@@ -1,0 +1,335 @@
+// Package ghapp acts as a GitHub App: it signs the App's JWT, finds the App's installation
+// on a repository, and mints installation tokens narrowed to one repository and the
+// permissions one act needs (docs/adr/0003-agent-credentials.md). A token is never logged,
+// never put in a URL or a command line, and is revoked when the act is done.
+package ghapp
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"time"
+)
+
+// DefaultAPI is GitHub's REST API.
+const DefaultAPI = "https://api.github.com"
+
+// apiVersion pins the REST API version the requests are written against.
+const apiVersion = "2026-03-10"
+
+// LoadKey reads the App's private key: PKCS#1, as GitHub downloads it, or PKCS#8.
+func LoadKey(path string) (*rsa.PrivateKey, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("app key: %w", err)
+	}
+	return ParseKey(b)
+}
+
+// ParseKey parses a PEM-encoded RSA private key, PKCS#1 or PKCS#8.
+func ParseKey(b []byte) (*rsa.PrivateKey, error) {
+	block, _ := pem.Decode(b)
+	if block == nil {
+		return nil, errors.New("app key: no PEM block")
+	}
+	if k, err := x509.ParsePKCS1PrivateKey(block.Bytes); err == nil {
+		return k, nil
+	}
+	k, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		return nil, errors.New("app key: not an RSA private key in PKCS#1 or PKCS#8")
+	}
+	rk, ok := k.(*rsa.PrivateKey)
+	if !ok {
+		return nil, errors.New("app key: not an RSA key")
+	}
+	return rk, nil
+}
+
+// App is a GitHub App, identified by its App ID and private key.
+type App struct {
+	ID   string
+	Key  *rsa.PrivateKey
+	API  string       // REST base URL; DefaultAPI when empty
+	HTTP *http.Client // http.DefaultClient when nil
+	Now  func() time.Time
+}
+
+func (a *App) now() time.Time {
+	if a.Now != nil {
+		return a.Now()
+	}
+	return time.Now()
+}
+
+// JWT signs a token that authenticates as the App itself, valid for nine minutes (GitHub
+// allows ten) and dated a minute back to absorb clock drift.
+func (a *App) JWT() (string, error) {
+	if a.ID == "" || a.Key == nil {
+		return "", errors.New("app: ID and key are required")
+	}
+	now := a.now()
+	header := b64json(map[string]string{"alg": "RS256", "typ": "JWT"})
+	claims := b64json(map[string]any{
+		"iat": now.Add(-time.Minute).Unix(),
+		"exp": now.Add(9 * time.Minute).Unix(),
+		"iss": a.ID,
+	})
+	signed := header + "." + claims
+	sum := sha256.Sum256([]byte(signed))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, a.Key, crypto.SHA256, sum[:])
+	if err != nil {
+		return "", fmt.Errorf("app: sign JWT: %w", err)
+	}
+	return signed + "." + base64.RawURLEncoding.EncodeToString(sig), nil
+}
+
+func b64json(v any) string {
+	b, _ := json.Marshal(v)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+// Installed is one of the App's installations: on which account, on all its repositories or
+// selected ones, and with which permissions.
+type Installed struct {
+	ID          int64             `json:"id"`
+	AppSlug     string            `json:"app_slug"`
+	Selection   string            `json:"repository_selection"`
+	Permissions map[string]string `json:"permissions"`
+	Account     struct {
+		Login string `json:"login"`
+	} `json:"account"`
+}
+
+// Explain says which App the key belongs to and where it is installed, for an operator
+// whose installation lookup failed. Neither is secret.
+func (a *App) Explain(ctx context.Context) string {
+	jwt, err := a.JWT()
+	if err != nil {
+		return err.Error()
+	}
+	c := a.client(jwt)
+	var me struct {
+		ID   int64  `json:"id"`
+		Slug string `json:"slug"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/app", nil, &me); err != nil {
+		return fmt.Sprintf("the key and App ID %s were not accepted: %v", a.ID, err)
+	}
+	var inst []Installed
+	if err := c.do(ctx, http.MethodGet, "/app/installations", nil, &inst); err != nil {
+		return fmt.Sprintf("App %s (ID %d): installations: %v", me.Slug, me.ID, err)
+	}
+	if len(inst) == 0 {
+		return fmt.Sprintf("App %s (ID %d) is not installed anywhere: install it from the App's settings page", me.Slug, me.ID)
+	}
+	var where []string
+	for _, i := range inst {
+		where = append(where, fmt.Sprintf("%s (%s repositories)", i.Account.Login, i.Selection))
+	}
+	return fmt.Sprintf("App %s (ID %d) is installed on: %s; add the repository to its installation",
+		me.Slug, me.ID, strings.Join(where, ", "))
+}
+
+// Installation returns the ID of the App's installation that covers owner/repo.
+func (a *App) Installation(ctx context.Context, owner, repo string) (int64, error) {
+	in, err := a.InstallationOn(ctx, owner, repo)
+	return in.ID, err
+}
+
+// InstallationOn describes the App's installation that covers owner/repo.
+func (a *App) InstallationOn(ctx context.Context, owner, repo string) (Installed, error) {
+	var in Installed
+	jwt, err := a.JWT()
+	if err != nil {
+		return in, err
+	}
+	if err := a.client(jwt).do(ctx, http.MethodGet, "/repos/"+esc(owner)+"/"+esc(repo)+"/installation", nil, &in); err != nil {
+		return in, fmt.Errorf("app installation on %s/%s: %w", owner, repo, err)
+	}
+	if in.ID == 0 {
+		return in, fmt.Errorf("app installation on %s/%s: no installation in the response", owner, repo)
+	}
+	return in, nil
+}
+
+// Mint asks for an installation token limited to one repository (a bare name, not
+// owner/repo) and the given permissions, such as {"contents": "write"}, and returns a
+// Client that carries it. The token's value never leaves the Client.
+func (a *App) Mint(ctx context.Context, installation int64, repo string, perms map[string]string) (*Client, error) {
+	if repo == "" || strings.Contains(repo, "/") {
+		return nil, fmt.Errorf("app token: repository must be a bare name, got %q", repo)
+	}
+	if len(perms) == 0 {
+		return nil, errors.New("app token: name the permissions the act needs")
+	}
+	jwt, err := a.JWT()
+	if err != nil {
+		return nil, err
+	}
+	body := map[string]any{"repositories": []string{repo}, "permissions": perms}
+	var out struct {
+		Token string `json:"token"`
+	}
+	path := fmt.Sprintf("/app/installations/%d/access_tokens", installation)
+	if err := a.client(jwt).do(ctx, http.MethodPost, path, body, &out); err != nil {
+		return nil, fmt.Errorf("app token: %w", err)
+	}
+	if out.Token == "" {
+		return nil, errors.New("app token: empty token in response")
+	}
+	return a.client(out.Token), nil
+}
+
+func (a *App) client(bearer string) *Client {
+	api := a.API
+	if api == "" {
+		api = DefaultAPI
+	}
+	h := a.HTTP
+	if h == nil {
+		h = http.DefaultClient
+	}
+	return &Client{api: strings.TrimRight(api, "/"), http: h, bearer: bearer}
+}
+
+// Client calls the REST API with one token. Its String method never shows the token.
+type Client struct {
+	api    string
+	http   *http.Client
+	bearer string
+}
+
+func (c *Client) String() string { return "ghapp.Client{token: redacted}" }
+
+// GitAuthHeader is the HTTP header git sends to authenticate a push with this token.
+func (c *Client) GitAuthHeader() string {
+	return "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+c.bearer))
+}
+
+// Revoke ends the token now instead of at its expiry.
+func (c *Client) Revoke(ctx context.Context) error {
+	if err := c.do(ctx, http.MethodDelete, "/installation/token", nil, nil); err != nil {
+		return fmt.Errorf("revoke token: %w", err)
+	}
+	return nil
+}
+
+// Repo is the part of a repository's description Hyperion needs.
+type Repo struct {
+	DefaultBranch string `json:"default_branch"`
+}
+
+// Repo describes owner/repo (metadata: read, which every installation token has).
+func (c *Client) Repo(ctx context.Context, owner, repo string) (Repo, error) {
+	var r Repo
+	err := c.do(ctx, http.MethodGet, "/repos/"+esc(owner)+"/"+esc(repo), nil, &r)
+	return r, err
+}
+
+// PR is the part of a pull request Hyperion needs.
+type PR struct {
+	Number int    `json:"number"`
+	URL    string `json:"html_url"`
+}
+
+// OpenPR returns the open pull request from branch in owner/repo, or nil if there is none.
+func (c *Client) OpenPR(ctx context.Context, owner, repo, branch string) (*PR, error) {
+	q := url.Values{"head": {owner + ":" + branch}, "state": {"open"}}
+	var prs []PR
+	if err := c.do(ctx, http.MethodGet, "/repos/"+esc(owner)+"/"+esc(repo)+"/pulls?"+q.Encode(), nil, &prs); err != nil {
+		return nil, err
+	}
+	if len(prs) == 0 {
+		return nil, nil
+	}
+	return &prs[0], nil
+}
+
+// CreatePR opens a pull request from branch into base.
+func (c *Client) CreatePR(ctx context.Context, owner, repo, branch, base, title, body string) (*PR, error) {
+	in := map[string]any{"head": branch, "base": base, "title": title, "body": body}
+	var pr PR
+	if err := c.do(ctx, http.MethodPost, "/repos/"+esc(owner)+"/"+esc(repo)+"/pulls", in, &pr); err != nil {
+		return nil, err
+	}
+	return &pr, nil
+}
+
+func esc(s string) string { return url.PathEscape(s) }
+
+// apiError is GitHub's message for a failed request, with the details a 422 carries: each
+// error's own message, or its field and code.
+func apiError(data []byte) string {
+	var e struct {
+		Message string `json:"message"`
+		Errors  []struct {
+			Field   string `json:"field"`
+			Code    string `json:"code"`
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	_ = json.Unmarshal(data, &e)
+	msg := e.Message
+	for _, d := range e.Errors {
+		switch {
+		case d.Message != "":
+			msg += "; " + d.Message
+		case d.Field != "":
+			msg += "; " + d.Field + " " + d.Code
+		}
+	}
+	return msg
+}
+
+// do sends one request. Errors carry the status and GitHub's message, never the token.
+func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	var body io.Reader
+	if in != nil {
+		b, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		body = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.api+path, body)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", apiVersion)
+	req.Header.Set("Authorization", "Bearer "+c.bearer)
+	if in != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return fmt.Errorf("%s %s: %w", method, strings.SplitN(path, "?", 2)[0], err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode/100 != 2 {
+		return fmt.Errorf("%s %s: %s: %s", method, strings.SplitN(path, "?", 2)[0], resp.Status, apiError(data))
+	}
+	if out == nil || len(data) == 0 {
+		return nil
+	}
+	return json.Unmarshal(data, out)
+}

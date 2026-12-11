@@ -1,0 +1,3 @@
+# Author emails of bot accounts whose commits need an Assisted-by trailer.
+# The GitHub App: agents' commits are authored as it (ADR 0003).
+367915257+tidefox-hyperion[bot]@users.noreply.github.com

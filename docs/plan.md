@@ -1,0 +1,272 @@
+# Hyperion plan
+
+Status: draft, 2026-12-11. The design and build order for the first version.
+
+## What it is
+
+A harness enhancement, not a new agent. A project already has an agent (Claude Code, and
+others), its own build and test commands, its own CI and its own review rules. Hyperion
+adds what a single agent session lacks:
+
+- a **board** of work, captured and ordered;
+- **lanes**: one agent session per item, each in its own git worktree;
+- a **foreman** that waits on CI and wakes lanes, so no agent ever waits;
+- **gates**: the human decides only where the project says so;
+- a **journal** of attempts, so a retry starts informed.
+
+Hyperion never knows how a project builds or what "safe" means there. It reads one adapter
+file in the project and calls the project's own commands.
+
+## Shape
+
+| Choice | Pick | Why |
+|---|---|---|
+| Process model | Stateless CLI + one Rex event script | No daemon to supervise; anything can crash and restart, and the foreman rebuilds its view from GitHub |
+| State | GitHub (board, issues, PRs) and git, plus a local journal | Humans and every harness can read it; nothing hidden |
+| Coordinator | None. Deterministic code | An LLM coordinator spends budget on bookkeeping that code does for free |
+| LLM role | Planner only: proposes in checked JSON | It can't act, so it can't advance a gate |
+| UI | Board (web, mobile), Rex panes, `hyp status` | A custom TUI becomes the thing to maintain |
+| Language | Go (CLI), Lua 5.1 (Rex scripts) | One static binary; Rex scripts are Lua |
+
+Other shapes considered: event-driven in CI (agent runs in Actions; good later for small items),
+session managers (tmux + worktrees; attended only), local daemon with its own database (more to
+run, state hidden from GitHub).
+
+## The adapter: `.hyperion.toml` in the project
+
+The only Hyperion file a project holds. Example for a made-up project:
+
+```toml
+[project]
+board     = "owner/3"                    # GitHub Project (user or org) number
+base      = "origin/main"
+worktree  = "../acme-widgets-{slug}"     # created with: git worktree add -b {type}/{slug} <path> <base>
+max_lanes = 2
+
+[commands]                               # the project's own entry points; Hyperion only calls them
+verify  = "make verify"
+pre_pr  = "make pre-pr"
+deliver = "/deliver"                     # a harness command or a shell command
+cleanup = "make clean-worktrees"
+
+[gates]
+human = ["needs:human", "risk:high"]     # labels the foreman never advances by itself
+
+[harness]
+order = ["claude"]                       # first available wins; adapters below
+
+[deadlines]
+ci_minutes      = 45
+ci_start_minutes = 10
+lane_turn_minutes = 30
+
+[attribution]                            # on by default; see "Attribution" below
+enabled        = true
+trailer        = "Assisted-by"           # value "<harness>:<model>", one line per tool
+bots           = ["acme-bot@users.noreply.github.com"]   # authors whose commits need it
+human_coauthor = "Dana <dana@example.com>"                # the supervising human
+```
+
+The schema lives in `schema/adapter.json`; the CLI validates the file on every run.
+
+## The board
+
+- A GitHub Project. Status: Inbox, Ready, In progress, In review, **Needs you**, Done. Fields:
+  Priority, Size, Lane.
+- **The backlog is draft items.** A draft becomes a real issue only when a lane claims it, so the
+  Issues tab shows only work in flight, and `Closes #n` still works.
+- The tracker is a Go interface; GitHub Projects is the first implementation.
+- An App cannot reach a Project owned by a personal account: the board needs a classic token
+  with the `project` scope only, or an organization (ADR 0003, open).
+
+## Workflow of one item
+
+```
+Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait --green--> Gate --> Merged
+                planner          draft->issue  session      foreman            human     cleanup,
+                proposes,        worktree,     ends its     polls checks       label?    journal close,
+                code checks      brief file    turn                            review    next item
+                                     |              |
+                                     |              +--red--> wake lane (at most 2) --> Needs you
+                                     +--choked / permission prompt / unclear --------> Needs you
+```
+
+1. **Capture:** a human or an agent adds a draft.
+2. **Shape:** the planner proposes size, predicted paths, a done-when check, dependencies and
+   conflicts. Code validates the result, then the item moves to Ready.
+3. **Claim (code):** a free lane, no predicted-path overlap with a running lane, not human-gated
+   unless attended. Draft → issue, worktree, `.hyperion/brief.md` (git-ignored).
+4. **Lane:** a Rex pane runs the harness on the brief. The project's own rules apply. The
+   session commits and **ends its turn**; it holds no GitHub credential.
+5. **Push (code):** Hyperion mints an App token for this one repository, pushes the lane's
+   own branch and opens or updates its pull request (`docs/adr/0003-agent-credentials.md`).
+6. **Watch (foreman):** polls checks to a terminal state or the deadline. Red: wake the lane
+   with the failure. Green: the gate.
+7. **Gate:** human-gated items request review; others auto-merge per the project's rules.
+8. **Close:** remove the worktree, close the journal, free the lane, claim the next item.
+
+## The LLM as planner
+
+| Job | Owner |
+|---|---|
+| Lane free? Claim, worktree, launch | Code |
+| Human gates | Code; never advanced by any model |
+| Arrange the Ready queue | LLM proposes (`claude -p --json-schema`), code checks: rejects unknown items or anything that skips a gate |
+| Conflict prevention | Code: never run two lanes whose predicted paths overlap |
+| Conflict detection | Code: `git merge-tree --write-tree` of each open lane against the base after every merge |
+| Conflict resolution | The lane's own session (it has the context); two failures → Needs you |
+| Item too big or unclear | LLM proposes a split or a question; never splits by itself |
+
+One planner call per queue change, not per tick. Planner down or over budget: fall back to board
+order (priority, then age).
+
+## Agents never wait
+
+Failures this prevents: an agent that chokes silently; one that loops on a watch command that
+never exits 0; one that waits on CI that went red or never started; one that sets a timer and
+never comes back.
+
+1. **Waiting is the foreman's job.** A lane ends at "pushed". A PreToolUse hook in the lane
+   blocks in-session waiting (sleep loops, CI watch commands, scheduling tools) with: "end your
+   turn; the foreman will wake you". The foreman wakes the lane by resuming its session
+   (`claude --resume <id>`) or typing into its pane.
+2. **Every foreman wait is bounded and terminal-complete.** Every terminal check state ends the
+   wait (success, failure, cancelled, timed_out, action_required, startup_failure, stale,
+   skipped). A required check still queued after `ci_start_minutes` counts as "CI didn't
+   start". At a deadline the item fails with a reason; it never keeps waiting.
+3. **Choke detection from outside.** Lane hooks (PostToolUse, Stop, Notification) write a
+   heartbeat file. The foreman reads it and a hash of the pane: heartbeat silent but screen
+   changing = working; Stop = turn ended, read PR state; both frozen for N minutes = choked →
+   Esc + "status?", then kill and Needs you with the last 100 lines saved. A permission prompt is
+   Needs you at once.
+4. **Retries are budgeted.** At most 2 automatic wakes per failure kind per item, then Needs
+   you. Each timeout, kill and retry is one line on the item's issue.
+
+The foreman learns state from hooks, GitHub and the screen, never from the agent's own claim.
+
+## Verification before CI
+
+The lane plugin's Stop hook runs the adapter's `verify` command. The turn can't end as "done"
+until it passes, or until 2 tries, after which it ends as "failed" with the output. An optional
+second-opinion step (another harness reviews the diff) runs before a human sees the PR. Keep PRs
+small: the planner proposes a split above about 400 changed lines.
+
+## Attribution
+
+Every commit an agent writes says which tools helped, in one trailer per tool, the form the
+Linux kernel's guidance for AI coding assistants uses:
+
+```
+Assisted-by: claude-code:claude-opus-5-5
+Co-authored-by: Dana <dana@example.com>
+```
+
+The author is the bot (the GitHub App, ADR 0003); the supervising human is `Co-authored-by`. An agent never
+writes `Signed-off-by`: a sign-off certifies origin, and only a human can give it.
+
+Hyperion supplies the mechanism; the project supplies the policy and the enforcement.
+
+1. **Stamp:** each lane's worktree gets a `commit-msg` hook that appends the trailer from the
+   lane's harness and model (`HYPERION_HARNESS`, `HYPERION_MODEL`, set at launch) and the
+   `human_coauthor` line. The harness's own attribution is turned off at launch where the
+   harness allows it, so the trailer is not doubled. `scripts/commit-msg` is that hook; this
+   repository uses it by hand until lanes install it.
+2. **Policy:** the adapter's `[attribution]` table turns it off or changes the trailer.
+3. **Catch early:** `hyp attribution check <base> <head>` from the project's pre-push hook.
+4. **Enforce:** the same command as a required check in the project's CI, over every commit
+   of the pull request: a bot-authored commit needs a well-formed trailer, and no bot-authored
+   commit and no bot identity carries a sign-off. This repository runs it on itself.
+
+A rule an agent only promised to follow is not enforced; the check is. See
+`docs/adr/0001-ai-attribution.md`.
+
+## Pings
+
+GitHub only, at first: the App requests reviews, assigns or @-mentions the human, and
+GitHub Mobile delivers the push. Pings carry a bare pointer (an item link), never detail.
+Approvals stay in GitHub. Known gap: no "repeat until acknowledged" and no dead-man ping when
+the host sleeps; a push-service sink (ntfy, Pushover, webhook) can be added behind the `notify`
+interface later.
+
+## Memory
+
+| Kind | Home |
+|---|---|
+| Project knowledge: rules, decisions, lessons | The project repo, reviewed by PR |
+| Work state: queue, owner, blocked, handoffs | GitHub: board fields, issue and PR bodies |
+| Lane journal: attempts, wakes, timeouts, session ids | `~/.local/state/hyperion/<project>/<item>.jsonl` |
+
+The brief is plain markdown built from the issue, the journal and the last failure, so any
+harness or human resumes from the same text. A failure seen twice drafts a "lesson" item for the
+project's board; it lands in the project by PR, never in hidden memory.
+
+## Harnesses
+
+Contract: launch with a brief, a session id, hooks for heartbeat and wait-blocking, resume by id,
+a headless JSON mode for the planner.
+
+| Order | Harness | Fit |
+|---|---|---|
+| 1 | Claude Code | Full: `--plugin-dir` (hooks and lane skill without touching the project's settings), `--session-id`/`--resume`, `-p --json-schema` |
+| 2 | Antigravity CLI (`agy`) | `-p`, `--json-schema`, model and effort flags; heartbeat falls back to the screen hash where hooks are missing |
+| later | OpenCode, Codex CLI | Adapter slot kept. Use each model vendor's own harness where one exists |
+
+## Rex as the driver
+
+Facts the design depends on: Lua 5.1; `io.popen` and `os.execute` are blocked, so commands go
+through `rex.exec`; commands die when the script ends unless started with `detach = true`;
+`rex.on` handlers register only at top level; a misspelled event name fails silently, so the
+foreman self-tests its events on start (open and close a throwaway pane).
+
+`foreman.lua`: `rex.on("terminal.child_exited")` plus `rex.every(...)` polling of PR and check
+state through the CLI. `lane.lua`: open one labelled lane pane.
+
+## Repo skeleton
+
+```
+go.mod       module github.com/tidefox/gh-hyperion
+cmd/gh-hyperion/main.go
+internal/
+  config/    adapter parse + validate
+  tracker/   interface; GitHub Projects (drafts, status, convert at claim)
+  lane/      worktree, brief, harness launch spec
+  watch/     one-shot check poll: terminal states, never-started, deadlines
+  planner/   headless JSON call, validator, fallback order
+  notify/    interface; GitHub (assign, mention, review request)
+  journal/   append-only JSONL per item
+  attribution/ trailer check (pre-push, CI) and the lane's commit-msg stamp
+  hook/      `hyp hook <event>`: heartbeat, wait-blocker, handoff
+rex/         foreman.lua, lane.lua, lib/hyperion.lua
+harness/
+  claude/plugin/   hooks/hooks.json, skills/lane/SKILL.md
+  agy/
+schema/      adapter, planner output, brief, journal
+docs/        plan.md, adapter.md, lane-contract.md
+testdata/    fake gh responses
+scripts/     scrub.sh (gitleaks, deny list and attribution before push)
+.github/     ci.yml (vet, test, gitleaks, attribution), hyperion-bots.txt
+```
+
+## Build order (each phase works alone, by hand first)
+
+0. **Repo hygiene:** `scripts/scrub.sh` (gitleaks, the private word list and the attribution
+   check) and a CI workflow that runs `go vet`, `go test`, gitleaks and `hyp attribution
+   check` with no secrets. The attribution check is a required status check on `main`.
+1. **Board:** `hyp board` commands (add draft, list, move, convert at claim) on GitHub
+   Projects. Exit: a project runs its queue on the board for a week, by hand.
+2. **Credentials:** the GitHub App, `hyp` minting a token per act, and Hyperion pushing a
+   lane's branch and opening its pull request; the bot user retires (ADR 0003). Exit: a pull
+   request opened by the App, from a session that held no GitHub credential.
+3. **Lanes:** `hyp claim` + `lane.lua`; a human starts each lane from Rex. Each worktree gets
+   the attribution `commit-msg` hook. Exit: five items delivered through lanes with no hand
+   edits to the queue.
+4. **Foreman:** `foreman.lua` + `hyp watch` + the lane hooks, one lane, attended. Exit: a
+   week with no hang and no wrong advance.
+5. **Planner:** queue shaping with the validator and fallback.
+6. **Two lanes, unattended**, on items the project marks safe for that, within a usage budget.
+
+## Open questions
+
+- The board's credential on a personal account: a `project`-only token, or an organization.
+- Usage budget source: how the foreman reads remaining agent usage before opening a lane.
+- Whether drafts stay out of the Issues tab in practice (check once in the UI).

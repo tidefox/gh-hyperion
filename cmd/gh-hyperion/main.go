@@ -1,0 +1,137 @@
+// Command gh-hyperion runs coding agents on a project. Run it as `gh hyperion`, on its
+// own, or through the short alias `hyp`.
+package main
+
+import (
+	"bufio"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"github.com/tidefox/gh-hyperion/internal/attribution"
+	"github.com/tidefox/gh-hyperion/internal/commitmsg"
+)
+
+const usage = `usage:
+  gh-hyperion attribution check [flags] <base> <head>
+      Checks the non-merge commits in base..head: a bot-authored commit needs an
+      Assisted-by: <harness>:<model> trailer, and no bot signs off.
+  gh-hyperion commits check [-C dir] <base> <head>
+      Checks the form of every non-merge commit message in base..head: a
+      conventional-commit subject of at most 72 characters, a blank line after
+      it, and no emoji.
+` + pushUsage + "\n" + appUsage
+
+func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+
+type list []string
+
+func (l *list) String() string     { return strings.Join(*l, ",") }
+func (l *list) Set(v string) error { *l = append(*l, v); return nil }
+
+func run(args []string, stdout, stderr io.Writer) int {
+	switch {
+	case len(args) >= 2 && args[0] == "attribution" && args[1] == "check":
+		return attributionCheck(args[2:], stdout, stderr)
+	case len(args) >= 2 && args[0] == "commits" && args[1] == "check":
+		return commitsCheck(args[2:], stdout, stderr)
+	case len(args) >= 2 && args[0] == "app" && args[1] == "check":
+		return appCheck(args[2:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "push":
+		return pushCmd(args[1:], stdout, stderr)
+	}
+	fmt.Fprintln(stderr, usage)
+	return 2
+}
+
+func commitsCheck(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("commits check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dir := fs.String("C", ".", "git repository")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 2 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	commits, err := attribution.Log(*dir, fs.Arg(0), fs.Arg(1))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	failed := 0
+	for _, c := range commits {
+		if err := commitmsg.Message(c.Message); err != nil {
+			fmt.Fprintf(stdout, "%s: %v\n", c.SHA, err)
+			failed++
+		}
+	}
+	if failed > 0 {
+		return 1
+	}
+	fmt.Fprintf(stdout, "commits: %d commits ok\n", len(commits))
+	return 0
+}
+
+func attributionCheck(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("attribution check", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var bots list
+	fs.Var(&bots, "bot-email", "author email of a bot account (repeatable)")
+	botsFile := fs.String("bots-file", "", "file of bot emails, one per line; # starts a comment")
+	trailer := fs.String("trailer", attribution.DefaultTrailer, "trailer key a bot commit must carry")
+	dir := fs.String("C", ".", "git repository")
+	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	if fs.NArg() != 2 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if *botsFile != "" {
+		more, err := readList(*botsFile)
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 2
+		}
+		bots = append(bots, more...)
+	}
+	if len(bots) == 0 {
+		fmt.Fprintln(stderr, "attribution check: no bot emails given (--bot-email or --bots-file)")
+		return 2
+	}
+	commits, err := attribution.Log(*dir, fs.Arg(0), fs.Arg(1))
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	bad := attribution.Check(attribution.Policy{BotEmails: bots, Trailer: *trailer}, commits)
+	for _, v := range bad {
+		fmt.Fprintln(stdout, v)
+	}
+	if len(bad) > 0 {
+		return 1
+	}
+	fmt.Fprintf(stdout, "attribution: %d commits ok\n", len(commits))
+	return 0
+}
+
+func readList(path string) ([]string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	var out []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		line, _, _ := strings.Cut(sc.Text(), "#")
+		if line = strings.TrimSpace(line); line != "" {
+			out = append(out, line)
+		}
+	}
+	return out, sc.Err()
+}

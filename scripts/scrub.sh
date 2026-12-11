@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Run before every push, by hand or as the pre-push hook:
+#   ln -s ../../scripts/scrub.sh .git/hooks/pre-push
+#
+# Checks the working tree and the commits not yet on the remote:
+#   1. gitleaks: secrets.
+#   2. The private deny list: words from other projects that must never land here. The list
+#      lives outside the repo (it holds the very words it blocks), so this step runs only
+#      locally; CI never has it. A missing or empty list fails, it does not skip.
+#   3. Attribution and commit form: the same checks CI runs on a pull request.
+#
+# The base is SCRUB_BASE, else the branch's upstream, else origin/main.
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+cd "$root"
+
+deny=${HYPERION_DENY:-${XDG_CONFIG_HOME:-$HOME/.config}/hyperion/deny.txt}
+base=${SCRUB_BASE:-$(git rev-parse -q --verify '@{u}' || git rev-parse -q --verify origin/main || true)}
+if [ -z "$base" ]; then
+	echo "scrub: no base to compare with; set SCRUB_BASE" >&2
+	exit 1
+fi
+range="$base..HEAD"
+failed=0
+fail() { echo "scrub: $*" >&2; failed=1; }
+
+echo "scrub: checking $range"
+
+# 1. Secrets.
+gitleaks dir --no-banner --redact . || fail "gitleaks found a secret in the working tree"
+gitleaks git --no-banner --redact --log-opts="$range" . || fail "gitleaks found a secret in $range"
+
+# 2. Deny list.
+words=$(mktemp)
+trap 'rm -f "$words"' EXIT
+if [ ! -f "$deny" ]; then
+	fail "no deny list at $deny (one word per line, # for comments)"
+else
+	grep -v -e '^[[:space:]]*$' -e '^[[:space:]]*#' "$deny" >"$words" || true
+	if [ ! -s "$words" ]; then
+		fail "deny list $deny is empty"
+	else
+		if git grep -n -I -i -F --untracked -f "$words" -- .; then
+			fail "a denied word is in the working tree (above)"
+		fi
+		if git log -p --format='commit %H%n%an <%ae>%n%B' "$range" | grep -n -i -F -f "$words"; then
+			fail "a denied word is in a commit in $range (above)"
+		fi
+		if git rev-parse --abbrev-ref HEAD | grep -i -F -f "$words"; then
+			fail "a denied word is in the branch name"
+		fi
+	fi
+fi
+
+# 3. Attribution and commit form.
+go run ./cmd/gh-hyperion attribution check --bots-file .github/hyperion-bots.txt "$base" HEAD ||
+	fail "attribution check failed (see docs/adr/0001-ai-attribution.md)"
+go run ./cmd/gh-hyperion commits check "$base" HEAD ||
+	fail "commit message check failed (see AGENTS.md, Working here)"
+
+if [ "$failed" -ne 0 ]; then
+	echo "scrub: FAILED; do not push" >&2
+	exit 1
+fi
+echo "scrub: ok"

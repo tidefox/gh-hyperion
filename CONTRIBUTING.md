@@ -1,0 +1,91 @@
+# Contributing
+
+The rules for working here are in [`AGENTS.md`](AGENTS.md). They apply to people and agents
+alike; this page covers only setup and the pull request flow.
+
+## Setup
+
+You need Go (the version in `go.mod`), git, and [gitleaks](https://github.com/gitleaks/gitleaks)
+for the pre-push check.
+
+```sh
+ln -s ../../scripts/commit-msg .git/hooks/commit-msg   # stamps Assisted-by for agents
+ln -s ../../scripts/scrub.sh   .git/hooks/pre-push     # secrets, deny list, commit checks
+go vet ./... && go test ./...
+```
+
+`scripts/scrub.sh` also checks a private deny list at `~/.config/hyperion/deny.txt` that only
+maintainers hold. Without one it fails, so an outside contributor can skip the pre-push hook:
+CI runs every other check.
+
+## Branches
+
+`main` is the only long-lived branch, and nothing is pushed to it directly.
+
+```sh
+git switch main && git pull --ff-only
+git switch -c feat/widget-export          # <type>/<slug>: feat, fix, docs, ci, chore...
+# ...commit...
+git fetch origin && git rebase origin/main  # before review, and when main moves
+git push --force-with-lease -u origin HEAD
+```
+
+GitHub deletes the branch when its pull request merges; then `git fetch --prune` and
+`git branch -d` it locally.
+
+## Pull requests
+
+- One change per pull request, on its own branch, into `main`.
+- Commits land on `main` as they are (rebase merge), so make each one clean: a conventional
+  subject (`feat(scope): summary`, at most 72 characters), a blank line, a body that says why.
+  Squash fixups before asking for review.
+- CI must be green: `test`, `gitleaks`, `attribution`, `commits`, `govulncheck`, `zizmor`.
+- A decision that is hard to reverse needs an ADR in the same pull request
+  ([`docs/adr/0002-repo-governance.md`](docs/adr/0002-repo-governance.md)).
+- A pull request from a fork waits for a maintainer to approve its CI run.
+- Review threads must be resolved, and the branch up to date with `main`, before merge.
+
+## Bot credentials (maintainers)
+
+Agents act through a bot, never through the owner's account, which is admin and could bypass
+the ruleset ([ADR 0003](docs/adr/0003-agent-credentials.md)). Make the App from its
+template, so nothing is added by hand.
+
+- **The GitHub App:** private, no webhook, never workflows or administration. Signed in as the
+  owner; then install it on the chosen repositories only, and keep its private key outside
+  every repository:
+  <https://github.com/settings/apps/new?name=tidefox-hyperion&description=Hyperion%20lanes%3A%20push%20a%20lane%27s%20branch%20and%20open%20its%20pull%20request&url=https://github.com/tidefox/gh-hyperion&public=false&webhook_active=false&contents=write&pull_requests=write&issues=write&actions=read&checks=read&statuses=read&metadata=read>
+
+`hyp push` acts as the App: it pushes the checked-out branch and opens its pull request,
+with a token minted for that one repository and act, then revoked. It needs the App ID in
+`HYPERION_APP_ID` and the key at `~/.config/hyperion/app.pem` (or `HYPERION_APP_KEY`):
+
+```sh
+install -d -m 700 ~/.config/hyperion
+mv ~/Downloads/<app>.*.private-key.pem ~/.config/hyperion/app.pem && chmod 600 ~/.config/hyperion/app.pem
+HYPERION_APP_ID=<id> hyp push            # --force after a rebase, --no-pr to push only
+```
+
+An agent session commits as the App, unsigned (an App holds no signing key), so its
+commits carry the App's bot email that `.github/hyperion-bots.txt` lists. Set this in the
+session's environment, for example the `env` of `.claude/settings.local.json`, not in your
+global git config, which your own commits use:
+
+```sh
+GIT_AUTHOR_NAME='tidefox-hyperion[bot]'
+GIT_AUTHOR_EMAIL='367915257+tidefox-hyperion[bot]@users.noreply.github.com'
+GIT_COMMITTER_NAME and GIT_COMMITTER_EMAIL: the same
+GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=commit.gpgsign GIT_CONFIG_VALUE_0=false
+```
+
+The bot's ID comes from `gh api 'users/<app-slug>[bot]' --jq .id`.
+
+## AI-assisted work
+
+Welcome, on two conditions. Add an `Assisted-by: <tool>:<model>` trailer to each commit an AI
+tool helped write ([`docs/adr/0001-ai-attribution.md`](docs/adr/0001-ai-attribution.md)), and
+read and understand every line before you open the pull request: you answer for it, not the
+tool. No AI tool signs off a commit.
+
+By contributing you agree that your contribution is licensed under the MIT license of this
+repository.
