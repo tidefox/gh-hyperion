@@ -66,6 +66,18 @@ mv ~/Downloads/<app>.*.private-key.pem ~/.config/hyperion/app.pem && chmod 600 ~
 HYPERION_APP_ID=<id> hyp push            # --force after a rebase, --no-pr to push only
 ```
 
+A host that holds no GitHub credential reads the repository the same way. `hyp fetch`
+fetches the default branch into `origin/main` with a read-only token, and nothing else:
+`origin/<your branch>` stays the record of what `hyp push` last pushed, which `--force`
+relies on. Into a new empty repository it makes a clone:
+
+```sh
+git init gh-hyperion && cd gh-hyperion
+git remote add origin https://github.com/tidefox/gh-hyperion.git
+HYPERION_APP_ID=<id> hyp fetch && git switch main
+HYPERION_APP_ID=<id> hyp fetch && git rebase origin/main   # when main moves
+```
+
 An agent session commits as the App, unsigned (an App holds no signing key), so its
 commits carry the App's bot email that `.github/hyperion-bots.txt` lists. Set this in the
 session's environment, for example the `env` of `.claude/settings.local.json`, not in your

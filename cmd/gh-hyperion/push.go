@@ -101,7 +101,7 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 	if err != nil {
 		return err
 	}
-	defer revoke(pr, stderr)
+	defer revoke(pr, "push", stderr)
 	open, err := pr.OpenPR(ctx, remote.Owner, remote.Repo, branch)
 	if err != nil {
 		return err
@@ -126,7 +126,7 @@ func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Rem
 	if err != nil {
 		return "", err
 	}
-	defer revoke(gh, stderr)
+	defer revoke(gh, "push", stderr)
 	repo, err := gh.Repo(ctx, remote.Owner, remote.Repo)
 	if err != nil {
 		return "", err
@@ -189,10 +189,10 @@ func loadApp() (*ghapp.App, error) {
 
 // revoke ends a token as soon as its act is done; a failure is reported, not fatal, since
 // the token expires within the hour anyway.
-func revoke(c *ghapp.Client, stderr io.Writer) {
+func revoke(c *ghapp.Client, cmd string, stderr io.Writer) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	if err := c.Revoke(ctx); err != nil {
-		fmt.Fprintln(stderr, "push: warning:", err)
+		fmt.Fprintln(stderr, cmd+": warning:", err)
 	}
 }
