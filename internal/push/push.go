@@ -1,4 +1,4 @@
-// Package push pushes a lane's branch as the GitHub App (docs/adr/0003-agent-credentials.md).
+// Package push pushes a lane's branch, and fetches the default branch, as the GitHub App (docs/adr/0003-agent-credentials.md).
 //
 // The lane's repository is the agent's: its config and hooks are the agent's to write, so
 // the token never enters a git process that reads them. Push copies the branch into a
@@ -7,6 +7,9 @@
 // environment, as an HTTP header scoped to https://github.com/; it sees no global or system
 // config and no credential helper, so it cannot fall back to another credential or be
 // rewritten to SSH. Push fails rather than push as someone else.
+//
+// Fetch is the same in reverse: the token fetches into a fresh stage, and a local fetch
+// with no token copies the branch from there into the lane.
 //
 // It does not defend against whoever runs hyp: that process can read the App key. Lanes run
 // sandboxed for that (ADR 0003).
@@ -128,7 +131,32 @@ func NewStage(ctx context.Context, src, branch string) (*Stage, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir, err := os.MkdirTemp("", "hyp-push-")
+	s, err := newStage(ctx, src, branch)
+	if err != nil {
+		return nil, err
+	}
+	ref := "refs/heads/" + branch
+	if _, err := git(ctx, s.dir, Env(os.Environ()), "fetch", "--quiet", "--no-tags", src, ref+":"+ref); err != nil {
+		s.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// NewFetchStage makes an empty stage to fetch branch from GitHub into before it is copied
+// into the repository at dst, so the token never enters a git process that reads dst's
+// config: a url.insteadOf or proxy set there could send it elsewhere. Close removes it.
+func NewFetchStage(ctx context.Context, dst, branch string) (*Stage, error) {
+	if _, err := git(ctx, ".", Env(os.Environ()), "check-ref-format", "refs/heads/"+branch); err != nil || strings.HasPrefix(branch, "-") {
+		return nil, fmt.Errorf("not a branch name: %q", branch)
+	}
+	return newStage(ctx, dst, branch)
+}
+
+// newStage makes an empty bare repository with the object format of the repository at like,
+// and no hooks and no config of its.
+func newStage(ctx context.Context, like, branch string) (*Stage, error) {
+	dir, err := os.MkdirTemp("", "hyp-stage-")
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +164,7 @@ func NewStage(ctx context.Context, src, branch string) (*Stage, error) {
 	clean := Env(os.Environ())
 	// The stage must hash objects the way the lane does: git will not fetch between a SHA-1
 	// and a SHA-256 repository.
-	format, err := git(ctx, src, clean, "rev-parse", "--show-object-format")
+	format, err := git(ctx, like, clean, "rev-parse", "--show-object-format")
 	if err != nil {
 		s.Close()
 		return nil, err
@@ -146,11 +174,6 @@ func NewStage(ctx context.Context, src, branch string) (*Stage, error) {
 		return nil, fmt.Errorf("unknown object format %q", format)
 	}
 	if _, err := git(ctx, dir, clean, "init", "--quiet", "--bare", "--template=", "--object-format="+format); err != nil {
-		s.Close()
-		return nil, err
-	}
-	ref := "refs/heads/" + branch
-	if _, err := git(ctx, dir, clean, "fetch", "--quiet", "--no-tags", src, ref+":"+ref); err != nil {
 		s.Close()
 		return nil, err
 	}
@@ -186,6 +209,22 @@ func (s *Stage) Push(ctx context.Context, url, header, lease string) error {
 	}
 	args = append(args, url, ref+":"+ref)
 	_, err := git(ctx, s.dir, Env(os.Environ(), auth(header)), args...)
+	return err
+}
+
+// Fetch fetches the branch from url into the stage, authenticated only by header.
+func (s *Stage) Fetch(ctx context.Context, url, header string) error {
+	ref := "refs/heads/" + s.branch
+	_, err := git(ctx, s.dir, Env(os.Environ(), auth(header)), "fetch", "--quiet", "--no-tags", url, "+"+ref+":"+ref)
+	return err
+}
+
+// Deliver copies the staged branch into the repository at dir as origin/<branch>: a local
+// fetch with no token in the environment and dir's hooks off.
+func (s *Stage) Deliver(ctx context.Context, dir string) error {
+	_, err := git(ctx, dir, Env(os.Environ(), [2]string{"core.hooksPath", "/dev/null"}),
+		"fetch", "--quiet", "--no-tags", "--no-write-fetch-head", s.dir,
+		"+refs/heads/"+s.branch+":refs/remotes/origin/"+s.branch)
 	return err
 }
 
