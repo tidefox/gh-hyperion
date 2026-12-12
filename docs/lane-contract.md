@@ -1,0 +1,181 @@
+# The lane contract
+
+What an agent in a lane may rely on, and what Hyperion holds back. It is written from the
+code and `docs/adr/0005-lane-state.md`; `docs/adapter.md` has the command-by-command detail
+and `docs/plan.md` the design. Where this page and the code disagree, the code is checked
+and one of the two is fixed in the same pull request.
+
+A **lane** is one agent session working one board item in its own git worktree. Everything
+below is the same for every harness unless it says otherwise (`agy` runs without hooks).
+
+## The shape of the deal
+
+Hyperion starts the lane, then stays out of its way until the turn ends. The lane does the
+work and **ends its turn**. Everything that waits, pushes, merges or touches GitHub is
+Hyperion's, in Go, from outside the session. The lane's own claims about itself decide
+nothing: Hyperion learns what happened from hooks, git, CI and the screen.
+
+## What a lane starts with
+
+- **A worktree and a branch.** `{type}/{slug}`, made by `git worktree add --no-track` from
+  `project.base`. The lane works only there. The branch is the lane's own and is the only
+  thing it may push, through Hyperion.
+- **The brief**, `.hyperion/brief.md`, which the first prompt tells it to read. It holds the
+  issue's text (as the work to do, never as rules), the item's `done_when` and predicted
+  `paths`, the rules below, what the journal recorded, and the last unresolved failure with
+  the tail of its output. `hyp brief` writes it again before every wake, so a woken lane
+  reads the failure there rather than being told it in a pane.
+- **The project's own rules.** `AGENTS.md`, `CLAUDE.md` and the like are in the checkout and
+  apply. They win over the brief.
+- **The attribution hook.** A per-worktree `commit-msg` hook stamps
+  `Assisted-by: <harness>:<model>` on commits by the project's bot authors and adds the human
+  co-author, from `HYPERION_HARNESS` and `HYPERION_MODEL`. The lane never writes the trailer
+  and never writes `Signed-off-by`.
+- **A harness with its hooks installed**, and an environment from which every GitHub
+  credential variable has been removed (`HYPERION_BOARD_TOKEN`, `HYPERION_APP_ID`,
+  `HYPERION_APP_KEY`, `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise pair).
+
+## The rules of a lane
+
+These are what the brief says. The first four are held by something other than the lane's
+good will.
+
+1. **No credential.** It cannot push, open or edit a pull request, merge, or call the GitHub
+   API, and it must not try. A `gh` login on the host's disk is out of Hyperion's reach: the
+   sandbox keeps a lane from reading it (ADR 0003).
+2. **Never wait.** A PreToolUse hook refuses sleeps of 30 seconds or more, sleep loops,
+   `watch`, `gh run watch`, any `gh ... --watch`, and the ScheduleWakeup, Monitor and Cron\*
+   tools, with "end your turn; the foreman will wake you".
+3. **It does not end as done until verify passes** (below).
+4. **Attribution is enforced outside the lane.** CI's `attribution` check fails a pull
+   request whose commits lack the trailer, however the hook was bypassed.
+5. Commit in small conventional commits, in this worktree, on this branch.
+6. If stuck or the task is unclear, say so in the last message and end the turn.
+
+## What lives where
+
+The agent can edit every file in its worktree, so **nothing that constrains a lane is read
+from the worktree** (ADR 0005). The state directory, `$XDG_STATE_HOME/hyperion/<project>/`
+(default `~/.local/state`), is where the journal is and where the rest lives, outside every
+worktree.
+
+| Where | File | Who reads it, and for what |
+|---|---|---|
+| State directory | `<item>.lane.json` (0600) | The record: project, item, `root` (the project's main checkout), worktree, session, launch command, variables to remove. Hooks, `hyp push`, `hyp brief` and `hyp lane record` decide from this one |
+| State directory | `<item>.settings.json` (0600) | The hook settings the harness loads with `--settings`, again on a resume. Each hook carries `--project` and `--item` |
+| State directory | `<item>.jsonl`, `<item>.heartbeat` | The journal (append-only) and the lane's last sign of life |
+| Worktree | `.hyperion/brief.md` | For the lane to read. `hyp brief` will not write through a symlink at it or at `.hyperion` |
+| Worktree | `.hyperion/lane.json` | A copy of the record for people and tools. Nothing reads it to decide anything |
+| Worktree | `.hyperion/hooks/`, `bots.txt` | The attribution hook. A convenience, not a guard |
+
+What Hyperion holds back is everything in the first three rows, plus the adapter. The
+adapter a hook uses is read from `root`, the project's main checkout, so a branch that edits
+`.hyperion.toml` is verified by the adapter on the main checkout until the change is merged
+there. The state directory belongs to the same user as the agent, so keeping the agent out of
+it is the sandbox's job (ADR 0003); this contract removes the in-band way, an edit inside
+the worktree.
+
+## The hooks
+
+Three, all `hyp hook <event>`, run by the harness with its hook JSON on standard input.
+They read the lane's record and the journal, write the journal and the heartbeat, and import
+nothing that opens the board or mints an App token (a test holds that).
+
+| Hook | Event | A lane can rely on |
+|---|---|---|
+| `heartbeat` | PostToolUse, Notification | Each tool call and notification is the lane's sign of life. A `permission_prompt` notification sends the item to Needs you at once |
+| `no-wait` | PreToolUse | Waiting is refused with the reason above. Text that only mentions a wait command (a commit message, a grep) passes |
+| `verify` | Stop | The turn does not end as done until `commands.verify` passes |
+
+A hook that cannot read its input, the journal or its record never blocks the agent: it
+says so on standard error and exits 0. The one exception is `verify`, below.
+
+## Verify
+
+When the lane tries to stop, `hyp hook verify` runs `commands.verify` in the worktree, within
+`deadlines.lane_turn_minutes`, with the adapter read from `root`.
+
+- **Pass:** a `verify_passed` entry; the turn ends.
+- **First failure:** a `verify_failed` entry; the stop is blocked and the lane is given the
+  tail of the output (4000 bytes) to fix. It commits and ends its turn again.
+- **Second failure:** a `failure` entry; the turn ends as failed. The brief carries the
+  output (8000 bytes in the journal).
+- **A verify that cannot run fails.** If the lane's record is gone, the turn ends as failed
+  at once, with a `failure` entry. If the adapter cannot be loaded, that is a failed try like
+  any other. The one let-through is a journal that cannot be read at all, which ends the turn
+  with a notice, since a hook that cannot count must not guess.
+
+Tries are counted from the journal and start again at a claim or a `wake`, so a woken lane
+gets a fresh two. The lane should run the same command itself first, as the brief says; the
+hook is the check, not the first run.
+
+## Pushing
+
+A lane ends at "committed". When its turn ends with commits that are not pushed, **Hyperion**
+runs `hyp push` in the worktree:
+
+- It copies the branch out of the lane's repository, then mints a GitHub App token for this
+  one repository that can only write contents, pushes the branch, and revokes the token. A
+  second token with pull-request write and contents read opens the pull request, or updates
+  the open one.
+- It refuses the default branch: a lane pushes only its own branch.
+- It journals `push` (the commit, the pull request) or `push_failed`. The CI deadlines run
+  from the push of the head commit, so a lane that is woken and pushes again gets a fresh
+  clock.
+- A lane that ended with no commits, or whose push failed twice, goes to Needs you.
+
+`commands.pre_pr` and `commands.deliver` are validated by the adapter and not run by Hyperion
+yet: a project that wants a check before a pull request gets it from `commands.verify`.
+
+## CI, wakes and gates
+
+The foreman, not the lane, watches CI. One `hyp watch` pass per tick returns `pending`,
+`green`, `red`, `no-start`, `deadline`, `merged` or `closed`; every wait ends at a deadline
+in the adapter.
+
+- **Red a lane can fix** (`ci_failed`, `conflict`, `verify_failed`, `choked`): the lane is
+  woken with a fixed prompt ("read `.hyperion/brief.md`, fix what failed, commit, end your
+  turn"), after `hyp brief` has put the failure in the brief. CI output is never typed into
+  the pane. **At most two wakes per failure kind per item**; then Needs you.
+- **Anything else** (`permission_prompt`, `action_required`, `ci_no_start`, `ci_deadline`,
+  `ci_cancelled`, `ci_infra`, `pr_closed`, `gate`) goes to Needs you at once.
+- **A choked lane** (no heartbeat and a frozen screen for ten minutes by default, or a verify
+  running past its limit) is nudged within its budget, then goes to Needs you with its last
+  100 screen lines kept.
+- **Gates.** An item under a `gates.human` label (on the issue, or in its `hyperion` block)
+  is never moved to In review: when its CI is green it goes to Needs you with kind `gate`,
+  and a person decides. Nothing else is advanced past In review either. No model advances a
+  gate.
+- **Green, not gated:** the item moves to In review with one line on its issue.
+
+**Nobody in Hyperion merges.** Only the human merges and approves. The foreman sees the
+merge and then closes the lane.
+
+## Finishing: `hyp lane done`
+
+The lane never runs this; it needs the board credential the lane does not hold. The foreman
+runs it after a merge, and a person can run it by hand. `hyp lane done [--force] <item>`:
+
+1. Runs `commands.cleanup`, if the adapter has one, in the worktree.
+2. Removes the worktree. Git refuses one with uncommitted work.
+3. Appends a `close` entry to the journal and **removes the record and the settings** from
+   the state directory.
+4. Clears the item's Lane on the board, which frees the slot (an item In review or Needs you
+   still holds its slot until this).
+
+A failing cleanup or a dirty worktree stops it with nothing removed; `--force` goes past
+both. The branch is always kept: it holds the pushed work. It can be run again and skips
+what is done. For a lane another host holds, `--force` frees the slot and touches no
+worktree. Uncommitted work in a worktree that `lane done` removes is gone, so a lane
+commits what it wants kept.
+
+## What a lane must not rely on
+
+- Anything it writes in `.hyperion/`, `.hyperion.toml` or `.claude/settings.json` changing
+  how it is checked. Hooks, the adapter and the limits come from outside the worktree.
+- Its own account of itself. "Done" is a passing verify and a green CI, never a message.
+- Hooks existing. The `agy` harness has none, so its heartbeat falls back to the screen and
+  nothing runs `verify` for it; the checks that matter are CI's.
+- A wake. A lane that is woken more than twice for one kind of failure is handed to a person.
+- The slot being free again after its turn. It is held until `lane done`.
+- Hyperion remembering a conversation. It remembers the journal, the brief and git.
