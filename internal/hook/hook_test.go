@@ -423,3 +423,23 @@ func TestHooksImportNoCredentialedPackage(t *testing.T) {
 		}
 	}
 }
+
+// An idle_prompt notification comes after a turn has ended. It is no sign of life, and it must
+// not replace the Stop the foreman has yet to answer.
+func TestHeartbeatIgnoresAnIdlePrompt(t *testing.T) {
+	jr, rec, _ := lane(t)
+	if err := WriteBeat(jr, rec, Beat{Event: "Stop"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Heartbeat(jr, rec, Input{Event: "Notification", Message: "Claude is waiting for your input", NotificationType: "idle_prompt"}); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := ReadBeat(jr, rec.Project, rec.Item); err != nil || b.Event != "Stop" {
+		t.Fatalf("beat = %+v, %v", b, err)
+	}
+	// Any other notification still counts.
+	Heartbeat(jr, rec, Input{Event: "Notification", NotificationType: "permission_prompt"})
+	if b, _ := ReadBeat(jr, rec.Project, rec.Item); b.NotificationType != "permission_prompt" {
+		t.Errorf("beat = %+v", b)
+	}
+}

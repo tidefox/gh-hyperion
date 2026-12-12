@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -25,7 +27,12 @@ type laneEnvT struct {
 
 func newLaneEnv(t *testing.T) *laneEnvT {
 	t.Helper()
-	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	return newLaneEnvWith(t, claimAdapter)
+}
+
+func newLaneEnvWith(t *testing.T, adapter string) *laneEnvT {
+	t.Helper()
+	e := newClaimEnv(t, adapter, "claim-items.json", writeOps)
 	gh := newFakeGitHub(t)
 	info := claimed(t, e)
 	e.s.On("Items", "claim-items-running.json").On("SetStatus", "set-status-needs-you.json")
@@ -36,6 +43,39 @@ func (e *laneEnvT) beat(t *testing.T, b hook.Beat) {
 	t.Helper()
 	if err := hook.WriteBeat(e.jr, lanerec.Info{Project: "acme-widgets", Item: "PVTI_claim0102"}, b); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// replay writes the heartbeats a recorded lane left, in order, the way the hooks wrote them:
+// "heartbeat" lines go through `hyp hook heartbeat`'s code, "verify" lines are the beats the
+// verify hook writes itself.
+func (e *laneEnvT) replay(t *testing.T, file string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "heartbeat", file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := lanerec.Info{Project: "acme-widgets", Item: "PVTI_claim0102"}
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var l struct {
+			By    string
+			Input hook.Input
+			Beat  hook.Beat
+		}
+		if err := json.Unmarshal([]byte(line), &l); err != nil {
+			t.Fatalf("%s: %v in %q", file, err, line)
+		}
+		switch l.By {
+		case "heartbeat":
+			err = hook.Heartbeat(e.jr, rec, l.Input)
+		case "verify":
+			err = hook.WriteBeat(e.jr, rec, l.Beat)
+		default:
+			t.Fatalf("%s: unknown writer %q", file, l.By)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -290,5 +330,69 @@ func TestTickIgnoresAnEarlierRunsPullRequest(t *testing.T) {
 		if len(o.Argv) > 0 && (o.Argv[0] == "board" || o.Argv[0] == "lane") {
 			t.Errorf("closing op %v", o.Argv)
 		}
+	}
+}
+
+// A harness sends an idle_prompt Notification after the turn has ended. It is not work, and it
+// must not hide the Stop before it: the lane's pull request is still looked at.
+func TestTickAfterALateIdlePrompt(t *testing.T) {
+	e := newLaneEnvWith(t, strings.Replace(claimAdapter, `cleanup = "make clean"`, `cleanup = "true"`, 1))
+	head := e.commit(t)
+	e.pushed(t, head, 7)
+	e.replay(t, "late-idle.jsonl")
+
+	// Green: the lane goes to In review, not left as working.
+	e.gh.pr = "pr_green.json"
+	if s := e.tick(t, "alive", "waiting for your input\n"); s.Action != "review" || opNames(s) != "hyp:in-review" {
+		t.Fatalf("green after an idle prompt: %+v (%s)", s, opNames(s))
+	}
+	if code, out, _ := hyp("status", "-C", e.root, "--no-checks", "--json"); code != 0 || !strings.Contains(out, `"activity": "turn-ended"`) {
+		t.Errorf("status after an idle prompt (code %d): %s", code, out)
+	}
+
+	// Merged: the lane closes, the item reaches Done, and the lane is freed.
+	e.gh.pr = "pr_merged.json"
+	s := e.tick(t, "alive", "waiting for your input\n")
+	if s.Action != "close" || !s.ClaimNext || opNames(s) != "hyp:board hyp:lane close_pane" {
+		t.Fatalf("merged after an idle prompt: %+v (%s)", s, opNames(s))
+	}
+	e.s.On("SetStatus", "set-status-in-progress.json")
+	for _, o := range s.Ops {
+		if o.Op != "hyp" {
+			continue
+		}
+		if code, out, errb := hyp(o.Argv...); code != 0 {
+			t.Fatalf("%v: code %d, out %q, err %q", o.Argv, code, out, errb)
+		}
+	}
+	if set, ok := e.s.Last("SetStatus"); !ok || set.Vars["option"] != "opt_done" || set.Vars["item"] != "PVTI_claim0102" {
+		t.Errorf("the item did not reach Done: %+v, %v", set, ok)
+	}
+	if clr, ok := e.s.Last("ClearField"); !ok || clr.Vars["item"] != "PVTI_claim0102" {
+		t.Errorf("the lane was not freed: %+v, %v", clr, ok)
+	}
+	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	if last := es[len(es)-1]; last.Kind != "close" {
+		t.Errorf("the close is not journaled: %+v", last)
+	}
+}
+
+// A lane whose heartbeat file an idle_prompt already replaced (the Stop is lost) is closed all
+// the same once its pull request merged, whatever the activity says.
+func TestTickClosesAMergedLaneWhateverItsActivity(t *testing.T) {
+	for name, b := range map[string]hook.Beat{
+		"idle prompt": {Event: "Notification", NotificationType: "idle_prompt"},
+		"tool use":    {Event: "PostToolUse", Tool: "Bash"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newLaneEnv(t)
+			head := e.commit(t)
+			e.pushed(t, head, 7)
+			e.beat(t, b)
+			e.gh.pr = "pr_merged.json"
+			if s := e.tick(t, "alive", "waiting for your input\n"); s.Action != "close" || opNames(s) != "hyp:board hyp:lane close_pane" {
+				t.Fatalf("%+v (%s)", s, opNames(s))
+			}
+		})
 	}
 }
