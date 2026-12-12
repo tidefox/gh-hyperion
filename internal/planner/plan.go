@@ -1,0 +1,102 @@
+package planner
+
+import (
+	"context"
+	"errors"
+	"time"
+)
+
+// Options says how a plan is made.
+type Options struct {
+	Runner     Runner
+	Model      string        // passed to the harness; empty for its default
+	BudgetUSD  float64       // the most one call may spend
+	Timeout    time.Duration // the longest one call may take
+	Force      bool          // ignore the cache and call the planner
+	CachePath  string        // where to keep the answer to a queue; empty for no cache
+	RetryAfter time.Duration // how long a cached failure stands before the planner is tried again
+	Now        func() time.Time
+}
+
+// Outcome is the plan, and how it was reached.
+type Outcome struct {
+	Plan    Plan
+	Hash    string
+	Called  bool     // the planner was called
+	Cached  bool     // the answer came from the cache
+	Failure *Failure // why the plan is a fallback; nil when the planner's answer was used
+}
+
+// Decide plans the queue: the cached answer to this queue if there is one, else one planner
+// call, else the fallback. The reason for a fallback is in Outcome.Failure. Whatever the
+// planner says is checked by Validate before it is used.
+func Decide(ctx context.Context, in Input, o Options) Outcome {
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	if o.RetryAfter == 0 {
+		o.RetryAfter = 10 * time.Minute
+	}
+	if o.Timeout <= 0 {
+		o.Timeout = 3 * time.Minute
+	}
+	out := Outcome{Hash: Hash(in, o.Model)}
+	if len(in.Queue()) == 0 {
+		out.Plan = Fallback(in, "nothing is waiting in Inbox or Ready")
+		return out
+	}
+	fallback := func(f *Failure, store bool) Outcome {
+		out.Failure = f
+		out.Plan = Fallback(in, f.Error())
+		if store && o.CachePath != "" {
+			saveCache(o.CachePath, entry{Hash: out.Hash, Time: o.Now().UTC(), Failure: f})
+		}
+		return out
+	}
+
+	if o.CachePath != "" && !o.Force {
+		if e := loadCache(o.CachePath); e.Hash == out.Hash {
+			switch {
+			case e.Proposal != nil:
+				if plan, err := Validate(in, *e.Proposal); err == nil {
+					plan.Source = "cache"
+					out.Plan, out.Cached = plan, true
+					return out
+				}
+			case e.Failure != nil && o.Now().Sub(e.Time) < o.RetryAfter:
+				out.Cached = true
+				return fallback(e.Failure, false)
+			}
+		}
+	}
+
+	prompt, err := BuildPrompt(in)
+	if err != nil {
+		return fallback(&Failure{TooLarge, err.Error()}, true)
+	}
+	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+	out.Called = true
+	raw, err := o.Runner.Run(ctx, Request{System: prompt.System, Prompt: prompt.User, Schema: Schema, Model: o.Model, BudgetUSD: o.BudgetUSD})
+	if err != nil {
+		var f *Failure
+		if !errors.As(err, &f) {
+			f = &Failure{Errored, oneLine(err.Error())}
+		}
+		return fallback(f, true)
+	}
+	prop, err := Decode(raw)
+	if err != nil {
+		return fallback(&Failure{Invalid, oneLine(err.Error())}, true)
+	}
+	prop = prompt.Resolve(prop)
+	plan, err := Validate(in, prop)
+	if err != nil {
+		return fallback(&Failure{Invalid, oneLine(err.Error())}, true)
+	}
+	out.Plan = plan
+	if o.CachePath != "" {
+		saveCache(o.CachePath, entry{Hash: out.Hash, Time: o.Now().UTC(), Proposal: &prop})
+	}
+	return out
+}
