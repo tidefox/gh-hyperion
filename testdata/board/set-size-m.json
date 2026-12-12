@@ -1,0 +1,25 @@
+{
+  "data": {
+    "updateProjectV2ItemFieldValue": {
+      "projectV2Item": {
+        "id": "PVTI_plan0001",
+        "type": "DRAFT_ISSUE",
+        "isArchived": false,
+        "createdAt": "2026-12-01T09:00:00Z",
+        "content": {
+          "title": "Add widget export",
+          "body": "Export widgets as CSV.",
+          "contentId": "DI_plan0001"
+        },
+        "status": {
+          "name": "Inbox"
+        },
+        "priority": null,
+        "size": {
+          "name": "M"
+        },
+        "lane": null
+      }
+    }
+  }
+}

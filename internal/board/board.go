@@ -67,6 +67,9 @@ type Item struct {
 	// Labels are an issue's or pull request's labels. A draft has none: GitHub holds labels
 	// on issues only.
 	Labels []string `json:"labels,omitempty"`
+	// ContentID is the node ID of the draft or issue behind the item, which is what
+	// editing its body takes; the item's own ID is the board's.
+	ContentID string `json:"content_id,omitempty"`
 }
 
 // Ref is how an issue or pull request is named in text: "owner/name#12", or "" for a draft.
@@ -96,7 +99,25 @@ type Tracker interface {
 	// HasLane reports whether the board has a Lane field SetLane can write, so a claim can
 	// refuse before it changes anything.
 	HasLane() bool
+	// SetSize writes the item's Size field, as the project holds it: a single-select option
+	// (matched without regard to case) or text. The project must have such a field.
+	SetSize(ctx context.Context, item, size string) (Item, error)
+	// Sizes lists the values SetSize takes: a single select's options, DefaultSizes for a
+	// text field, nil when the project has no Size field to write.
+	Sizes() []string
+	// SetBody replaces the body of a draft or an issue and returns the item with it. The
+	// whole body is written: a caller edits the text it read and sends it back.
+	SetBody(ctx context.Context, item, body string) (Item, error)
+	// Reorder moves the items, by board item ID, to follow one another in this order, the
+	// first to the top of the project. Items not named keep their relative places.
+	Reorder(ctx context.Context, ids []string) error
 }
+
+// DefaultSizes are the sizes a text Size field is offered, smallest first.
+var DefaultSizes = []string{"XS", "S", "M", "L", "XL"}
+
+// MaxBody is GitHub's limit on the body of an issue, and so of a draft.
+const MaxBody = 65536
 
 // minPrefix is the shortest abbreviation of an item ID Find accepts; node IDs share their
 // first characters, so a shorter one would be a coincidence.

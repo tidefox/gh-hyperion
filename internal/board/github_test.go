@@ -418,3 +418,102 @@ func TestHasLane(t *testing.T) {
 		}
 	}
 }
+
+func TestSetSize(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").On("Items", "plan-items.json").On("SetField", "set-size-m.json")
+	g := open(t, s, acme)
+	it, err := g.SetSize(context.Background(), "PVTI_plan0001", " m ")
+	if err != nil || it.Size != "M" {
+		t.Fatalf("item = %+v, %v", it, err)
+	}
+	req, _ := s.Last("SetField")
+	if req.Vars["field"] != "PVTSSF_size" || !reflect.DeepEqual(req.Vars["value"], map[string]any{"singleSelectOptionId": "opt_m"}) {
+		t.Errorf("SetField vars = %v", req.Vars)
+	}
+}
+
+func TestSetSizeRefusals(t *testing.T) {
+	for name, tc := range map[string]struct{ project, size, want string }{
+		"unknown option": {"project.json", "XL", `no option "XL"`},
+		"no field":       {"project-no-size.json", "M", "no Size field"},
+		"number field":   {"project-size-number.json", "M", "no Size field"},
+	} {
+		s := boardtest.New(t).On("Project", tc.project).On("Items", "plan-items.json")
+		g := open(t, s, acme)
+		_, err := g.SetSize(context.Background(), "PVTI_plan0001", tc.size)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, tc.want)
+		}
+		for _, op := range s.Ops() {
+			if op == "SetField" || op == "ClearField" {
+				t.Errorf("%s: a refused SetSize still wrote", name)
+			}
+		}
+	}
+}
+
+func TestSizes(t *testing.T) {
+	for file, want := range map[string][]string{
+		"project.json":             {"S", "M", "L"},
+		"project-size-text.json":   board.DefaultSizes,
+		"project-no-size.json":     nil,
+		"project-size-number.json": nil,
+	} {
+		g := open(t, boardtest.New(t).On("Project", file), acme)
+		if got := g.Sizes(); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: Sizes = %v, want %v", file, got, want)
+		}
+	}
+}
+
+func TestSetBody(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").On("Items", "plan-items.json").
+		On("UpdateDraft", "update-draft.json").On("UpdateIssue", "update-issue.json")
+	g := open(t, s, acme)
+	ctx := context.Background()
+	it, err := g.SetBody(ctx, "PVTI_plan0001", "new draft body")
+	if err != nil || it.Body != "new draft body" || it.ContentID != "DI_plan0001" {
+		t.Fatalf("draft = %+v, %v", it, err)
+	}
+	req, _ := s.Last("UpdateDraft")
+	if !reflect.DeepEqual(req.Vars, map[string]any{"draft": "DI_plan0001", "body": "new draft body"}) {
+		t.Errorf("UpdateDraft vars = %v", req.Vars)
+	}
+	if _, err := g.SetBody(ctx, "acme/widgets#21", "new issue body"); err != nil {
+		t.Fatal(err)
+	}
+	req, _ = s.Last("UpdateIssue")
+	if !reflect.DeepEqual(req.Vars, map[string]any{"issue": "I_plan0002", "body": "new issue body"}) {
+		t.Errorf("UpdateIssue vars = %v", req.Vars)
+	}
+	before := len(s.Requests())
+	if _, err := g.SetBody(ctx, "PVTI_plan0003", "x"); err == nil || !strings.Contains(err.Error(), "content ID") {
+		t.Errorf("a pull request body was written: %v", err)
+	}
+	if _, err := g.SetBody(ctx, "PVTI_plan0001", strings.Repeat("x", board.MaxBody+1)); err == nil {
+		t.Error("an oversized body was written")
+	}
+	for _, r := range s.Requests()[before:] {
+		if r.Op != "Items" {
+			t.Errorf("a refused SetBody sent %s", r.Op)
+		}
+	}
+}
+
+func TestReorderChainsEachItemAfterTheLast(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").On("Position", "position.json")
+	g := open(t, s, acme)
+	if err := g.Reorder(context.Background(), []string{"PVTI_b", "PVTI_a", "PVTI_c"}); err != nil {
+		t.Fatal(err)
+	}
+	var got [][2]any
+	for _, r := range s.Requests() {
+		if r.Op == "Position" {
+			got = append(got, [2]any{r.Vars["item"], r.Vars["after"]})
+		}
+	}
+	want := [][2]any{{"PVTI_b", nil}, {"PVTI_a", "PVTI_b"}, {"PVTI_c", "PVTI_a"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("moves = %v, want %v", got, want)
+	}
+}

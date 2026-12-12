@@ -1,0 +1,84 @@
+{
+  "data": {
+    "node": {
+      "items": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        },
+        "nodes": [
+          {
+            "id": "PVTI_plan0001",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-01T09:00:00Z",
+            "content": {
+              "title": "Add widget export",
+              "body": "Export widgets as CSV.",
+              "contentId": "DI_plan0001"
+            },
+            "status": {
+              "name": "Inbox"
+            },
+            "priority": null,
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_plan0002",
+            "type": "ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-02T09:00:00Z",
+            "content": {
+              "title": "Fix widget sort",
+              "body": "Sorting is wrong.",
+              "contentId": "I_plan0002",
+              "number": 21,
+              "url": "https://github.com/acme/widgets/issues/21",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              },
+              "labels": {
+                "nodes": [
+                  {
+                    "name": "bug"
+                  }
+                ]
+              }
+            },
+            "status": {
+              "name": "Ready"
+            },
+            "priority": null,
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_plan0003",
+            "type": "PULL_REQUEST",
+            "isArchived": false,
+            "createdAt": "2026-12-03T09:00:00Z",
+            "content": {
+              "title": "Add docs",
+              "body": "",
+              "number": 22,
+              "url": "https://github.com/acme/widgets/issues/22",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              },
+              "labels": {
+                "nodes": []
+              }
+            },
+            "status": {
+              "name": "In review"
+            },
+            "priority": null,
+            "size": null,
+            "lane": null
+          }
+        ]
+      }
+    }
+  }
+}
