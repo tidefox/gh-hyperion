@@ -18,7 +18,8 @@ lives so that a claim follows it, and where its dependencies and conflicts live.
   the whole answer. The model sees items as `I1`, `I2`, ..., not board IDs.
 - **Code checks all of it or none of it.** `planner.Validate` rejects unknown or repeated
   items, a human-gated Inbox item made Ready, paths that are not plain repository-relative
-  ones, a size the board does not offer, a dependency that is unknown or cyclic, an order that
+  ones or are not in the repository at `project.base` (they must exist there, or be a new
+  file whose directory does, so a wrong guess cannot quietly weaken the overlap check), a size the board does not offer, a dependency that is unknown or cyclic, an order that
   is not exactly the Ready queue, and any dependency ordered after what depends on it. One bad
   field means a fallback, because a model that gets one thing wrong cannot be trusted on the
   rest. A split or a question is only reported; no code path creates an item from one.
@@ -45,7 +46,9 @@ lives so that a claim follows it, and where its dependencies and conflicts live.
 
 - A claim now follows board position, so an unplanned board is claimed in the order its items
   were added, which is what age gave, unless a person has reordered it.
-- Predicted paths and sizes written by the planner are guesses; a person's own values in the
+- Predicted paths and sizes written by the planner are guesses, though a path must exist at
+  `project.base` or be a new file in a directory that does (an unreadable base fails the
+  check, so the plan is the fallback); a person's own values in the
   block win, and a re-plan does not overwrite what is already there. A changed title or body
   is a queue change and gets a new call, but the old guesses stay until someone clears them.
 - Writing an issue's body needs a token that may edit issues; the project-only scope may not.

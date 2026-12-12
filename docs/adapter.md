@@ -235,8 +235,10 @@ every write is code.
    rejected whole if any of these holds: an unknown or repeated item; an Inbox item under a
    `gates.human` label made Ready; a `size` the board's Size field does not offer; a `type`
    that is not a commit type; no `paths`, or a path that is absolute, has `..`, or has a glob;
-   no `done_when`; a `depends_on` or `conflicts_with` that is not a live item, is the item
-   itself or repeats; a dependency cycle; an `order` that is not exactly the Ready items plus
+   a path that is not in the repository at `project.base` (it must exist there, or be a new
+   file whose directory does; a trailing slash says a directory, which must exist; if
+   `project.base` cannot be read, no path can be shown to exist); no `done_when`; a
+   `depends_on` or `conflicts_with` that is not a live item, is the item itself or repeats; a dependency cycle; an `order` that is not exactly the Ready items plus
    the Inbox items being shaped, or puts an item before what it depends on; a split with
    fewer than two parts; an item both shaped and held. The schema has no status and no label,
    so a proposal that asks for one is not valid.
