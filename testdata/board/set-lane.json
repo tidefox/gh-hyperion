@@ -1,0 +1,28 @@
+{
+  "data": {
+    "updateProjectV2ItemFieldValue": {
+      "projectV2Item": {
+        "id": "PVTI_lADOacme0001",
+        "type": "DRAFT_ISSUE",
+        "isArchived": false,
+        "createdAt": "2026-12-01T09:00:00Z",
+        "content": {
+          "title": "Add widget export",
+          "body": "Export widgets as CSV.\n\nDone when `acme export` works."
+        },
+        "status": {
+          "name": "Ready"
+        },
+        "priority": {
+          "name": "P1"
+        },
+        "size": {
+          "name": "M"
+        },
+        "lane": {
+          "text": "2"
+        }
+      }
+    }
+  }
+}

@@ -95,6 +95,7 @@ func TestBoardListJSON(t *testing.T) {
 		"id": "PVTI_lADOacme0002", "kind": "issue", "title": "Fix gizmo crash", "body": "It crashes.",
 		"status": "In progress", "priority": "P0", "size": "S", "lane": "1",
 		"repo": "acme/widgets", "number": float64(12), "url": "https://github.com/acme/widgets/issues/12",
+		"created": "2026-11-20T08:30:00Z", "labels": []any{"bug", "risk:high"},
 	}
 	if !reflect.DeepEqual(items[1], want) {
 		t.Fatalf("item = %v\nwant   %v", items[1], want)

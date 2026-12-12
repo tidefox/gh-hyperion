@@ -24,7 +24,8 @@
             "size": {
               "name": "M"
             },
-            "lane": null
+            "lane": null,
+            "createdAt": "2026-12-01T09:00:00Z"
           },
           {
             "id": "PVTI_lADOacme0002",
@@ -37,6 +38,16 @@
               "url": "https://github.com/acme/widgets/issues/12",
               "repository": {
                 "nameWithOwner": "acme/widgets"
+              },
+              "labels": {
+                "nodes": [
+                  {
+                    "name": "bug"
+                  },
+                  {
+                    "name": "risk:high"
+                  }
+                ]
               }
             },
             "status": {
@@ -50,7 +61,8 @@
             },
             "lane": {
               "text": "1"
-            }
+            },
+            "createdAt": "2026-11-20T08:30:00Z"
           }
         ]
       }
