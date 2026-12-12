@@ -156,6 +156,11 @@ func finishWorktree(ctx context.Context, cleanup, project, item string, repo lan
 			step("cleanup ran: %s", cleanup)
 		}
 	}
+	if _, err := os.Stat(wt); err != nil { // a cleanup such as `make clean-worktrees` may remove it itself
+		repo.Git(ctx, "worktree", "prune")
+		step("worktree %s removed by the cleanup; branch %s kept", wt, res.Branch)
+		return nil
+	}
 	if err := repo.RemoveWorktree(ctx, wt, force); err != nil {
 		return fmt.Errorf("%w (--force removes a worktree with uncommitted work)", err)
 	}

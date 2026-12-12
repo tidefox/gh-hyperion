@@ -192,6 +192,19 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 	return spec, ""
 }
 
+// Gated says which human gate an item is under, or "" if none: the first of its labels, on
+// the issue or in the hyperion block of its body, that gates names. Labels in a draft's block
+// are never applied to the issue made from it, so a check that reads the issue's labels alone
+// would miss them; anything that decides whether a human must look (the foreman, before it
+// advances an item) asks here. A block that cannot be read fails closed: it counts as gated.
+func Gated(it board.Item, gates []string) string {
+	spec, _, err := ParseSpec(it.Body)
+	if err != nil {
+		return "(unreadable hyperion block)"
+	}
+	return gateLabel(gates, it.Labels, spec.Labels)
+}
+
 // gateLabel returns the first of the item's labels, from the issue or its block, that the
 // adapter names as a human gate, matched without regard to case; "" if none.
 func gateLabel(gates []string, label ...[]string) string {

@@ -73,14 +73,15 @@ func WantsSettings(order []string) bool {
 
 // ClaudeSettings is the settings file the lane's Claude Code session loads with --settings:
 // the three lane hooks, and the harness's own attribution switched off (the commit-msg hook
-// stamps the trailer instead, so it is not doubled). hyp is the path of this binary; verify
-// is how long the Stop hook may run, in seconds.
-func ClaudeSettings(hyp string, verifySeconds int) ([]byte, error) {
+// stamps the trailer instead, so it is not doubled). hyp is the path of this binary;
+// stopSeconds is how long the harness lets the Stop hook run, which must be longer than the
+// verify command's own limit, so that hyp, not the harness, ends a slow verify and records it.
+func ClaudeSettings(hyp string, stopSeconds int) ([]byte, error) {
 	cmd := func(sub string) map[string]any {
 		return map[string]any{"type": "command", "command": shq(hyp) + " hook " + sub}
 	}
 	stop := cmd("verify")
-	stop["timeout"] = verifySeconds
+	stop["timeout"] = stopSeconds
 	hook := func(matcher string, h ...map[string]any) []any {
 		g := map[string]any{"hooks": h}
 		if matcher != "" {
@@ -89,8 +90,7 @@ func ClaudeSettings(hyp string, verifySeconds int) ([]byte, error) {
 		return []any{g}
 	}
 	settings := map[string]any{
-		"includeCoAuthoredBy": false,
-		"attribution":         map[string]any{"commit": "", "pr": ""},
+		"attribution": map[string]any{"commit": "", "pr": "", "sessionUrl": false},
 		"hooks": map[string]any{
 			"PreToolUse":   hook("*", cmd("no-wait")),
 			"PostToolUse":  hook("*", cmd("heartbeat")),

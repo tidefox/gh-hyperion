@@ -175,7 +175,7 @@ func TestClaimPicksAndSetsUpALane(t *testing.T) {
 		t.Errorf("lane.json = %+v, %v", rec, err)
 	}
 	settings, _ := os.ReadFile(info.Settings)
-	if !strings.Contains(string(settings), "'/opt/hyp/hyp' hook no-wait") || !strings.Contains(string(settings), `"timeout": 1800`) {
+	if !strings.Contains(string(settings), "'/opt/hyp/hyp' hook no-wait") || !strings.Contains(string(settings), `"timeout": 1920`) {
 		t.Errorf("settings = %s", settings)
 	}
 	// The hook stamps a commit made in the lane.
@@ -568,5 +568,21 @@ func TestLaneUsage(t *testing.T) {
 		if code, _, _ := hyp(args...); code != 2 {
 			t.Errorf("%v: code %d, want 2", args, code)
 		}
+	}
+}
+
+func TestLaneDoneWhenCleanupRemovesTheWorktree(t *testing.T) {
+	e := newClaimEnv(t, strings.Replace(claimAdapter, `cleanup = "make clean"`, `cleanup = "cd / && rm -rf \"$HYPERION_WORKTREE\""`, 1), "claim-items.json", writeOps)
+	info := claimed(t, e)
+	e.s.On("Items", "claim-items-running.json")
+	code, out, errb := hyp("lane", "done", "-C", e.root, "PVTI_claim0102")
+	if code != 0 || !strings.Contains(out, "removed by the cleanup") || !strings.Contains(out, "lane 2 freed") {
+		t.Fatalf("code %d, out %q, stderr %q", code, out, errb)
+	}
+	if _, err := os.Stat(info.Worktree); err == nil {
+		t.Error("the worktree is back")
+	}
+	if paths, _ := (lane.Repo{Dir: e.root}).Worktrees(context.Background()); len(paths) != 1 {
+		t.Errorf("a stale worktree entry is left: %v", paths)
 	}
 }

@@ -313,3 +313,22 @@ func TestPickOnly(t *testing.T) {
 		t.Errorf("unknown: %v", err)
 	}
 }
+
+func TestGated(t *testing.T) {
+	gates := []string{"needs:human", "risk:high"}
+	for name, tc := range map[string]struct {
+		it   board.Item
+		want string
+	}{
+		"none":              {board.Item{Body: "plain"}, ""},
+		"issue label":       {board.Item{Labels: []string{"bug", "Risk:High"}}, "Risk:High"},
+		"block label":       {board.Item{Body: block(`labels = ["needs:human"]`)}, "needs:human"},
+		"other labels":      {board.Item{Labels: []string{"bug"}, Body: block(`labels = ["docs"]`)}, ""},
+		"unreadable block":  {board.Item{Body: block(`labels = [`)}, "(unreadable hyperion block)"},
+		"unknown key block": {board.Item{Body: block(`lables = ["x"]`)}, "(unreadable hyperion block)"},
+	} {
+		if got := Gated(tc.it, gates); got != tc.want {
+			t.Errorf("%s: Gated = %q, want %q", name, got, tc.want)
+		}
+	}
+}
