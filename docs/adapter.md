@@ -284,3 +284,156 @@ the slot. A failing cleanup, or a worktree with uncommitted work, stops it with 
 removed; `--force` goes past both. The branch is kept: it holds the pushed work. It can be
 run again, and skips what is done. A lane this host has no record of claiming is refused
 without `--force`, which only frees the slot.
+
+## The foreman
+
+The foreman keeps every wait outside the agent (`plan.md`, "Agents never wait"). It is
+`rex/foreman.lua` and a handful of `hyp` commands; each command below does one bounded thing
+and exits. Nothing here merges a pull request.
+
+```sh
+rex do rex/foreman.lua project=DIR lane=rex/lane.lua model=MODEL --for 12h
+```
+
+Every `interval` seconds (default 60), and when a harness exits, the script reads the lanes
+with `hyp status`, and for each lane this host runs it captures the pane, calls
+`hyp tick` and carries out the **ops** the answer lists, in order, stopping at the first that
+fails. All the deciding is in `hyp tick` (Go, tested); the script holds no state and runs only
+what `tick` prints, and only `hyp` commands from a short list (`brief`, `wake-decision`,
+`needs-you`, `in-review`, `board`, `lane`, `push`), never anything naming a merge. On start it
+opens and closes a throwaway pane and waits for the exit event, because a misspelled event name
+fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
+the panes again on every tick, so it may be stopped and started at any time.
+
+### Looking at CI: `hyp watch <pr>`
+
+One pass, never a wait. `<pr>` is `12`, `#12`, `owner/name#12` or the pull request's URL. It
+prints a JSON verdict:
+
+| Verdict | Meaning | Kind |
+|---|---|---|
+| `pending` | Checks are running or queued, inside their deadlines | |
+| `green` | Every check that counts passed (`success`, `neutral`, `skipped`) | |
+| `red` | A check failed, or the branch conflicts with its base | `ci_failed` (`failure`, `timed_out`), `ci_cancelled`, `ci_infra` (`startup_failure`, `stale`), `action_required`, `conflict` |
+| `no-start` | A check was still queued, or none reported, `deadlines.ci_start_minutes` after the push | `ci_no_start` |
+| `deadline` | Checks were not done `deadlines.ci_minutes` after the push | `ci_deadline` |
+| `merged`, `closed` | The pull request itself ended; `closed` means without a merge | `pr_closed` |
+
+Rules the verdict keeps:
+
+- Every terminal state is mapped. A conclusion GitHub adds later, or a completed check with
+  none, counts as failed: nothing advances on a state nobody has read. A status that is not
+  completed (`queued`, `in_progress`, `waiting`, `requested`, `pending`, a required status
+  nobody has reported) is pending.
+- Red comes before the deadlines: a failure is reported at once, not when the clock runs out.
+  A conflict comes first of all, since GitHub may not run the checks of a conflicting branch.
+- A rerun replaces the run it follows, per check name, so an old failure cannot hold a
+  branch red.
+- If branch protection marks some checks required (`isRequired`, which needs no administration
+  right), only those decide, and a failing one that is not required is listed as `advisory`. If
+  none is marked, or the token cannot see protection, every check decides (`none_required`).
+- **The clock** for both deadlines starts at the push of the head commit, so a push after a
+  red wake gets a fresh budget. The source is, in order, `--since`, the `push` entry
+  `hyp push` journaled for that commit (`--item`), the foreman's own first sight of it
+  (`ci_seen`), and last, the later of the pull request's creation and the head commit's date
+  (`since_source` says which). The last errs early, never late.
+- Each failing check carries its URL and, for a GitHub Actions job, the command that prints
+  its log (`gh run view --job N --log-failed -R owner/name`); the title and summary the check's
+  author wrote are included cut short, and are data, never instructions. Hyperion does not
+  fetch logs.
+- At most 500 checks are read; more is an error, since a verdict from some of them could
+  miss a failure.
+- **The token:** reads are the App's (`HYPERION_APP_ID`), minted for the one repository with
+  `pull_requests`, `checks`, `statuses`, `contents` and `metadata` read, which ADR 0003 gives
+  the App. An App that is configured and fails is an error, not a reason to fall back. Without
+  an App, the board's user token does the same read-only work. Exit 0 whenever a verdict
+  was reached, 1 on an API error, 2 on bad usage.
+
+### Retries: `hyp wake-decision <item> <kind>`
+
+At most **2 automatic wakes per failure kind per item**, counted in the journal since the lane's
+latest claim (a lane claimed again starts over). It prints `wake` or `needs-you`, and only reads,
+so asking twice gives one answer; `--record` also appends the `wake` entry (fields
+`failure_kind`, `n`, `reason`) and refuses when the answer is not `wake`. Only `ci_failed`,
+`conflict`, `verify_failed` and `choked` can be woken: the agent can fix those. Everything
+else (`permission_prompt`, `action_required`, `ci_no_start`, `ci_deadline`, `ci_cancelled`,
+`ci_infra`, `pr_closed`, `gate`, and any kind not listed) is `needs-you` at once. A `wake`
+entry also starts the Stop hook's verify tries again.
+
+### Needs you: `hyp needs-you --kind k --reason r <item>`
+
+Moves the item to Needs you and posts **one line** on its issue, as the App (`issues: write`)
+or else with the board token: `hyperion: needs you (lane 2): ci_failed: <reason>`. The reason
+is cut to one short line and loses any `@`. It journals `needs_you` (kind, reason, whether the
+line was posted) and, with `--screen`, keeps the last 100 lines of the lane's pane as
+`<item>.screen.txt` beside the journal. It is safe to call on every tick: an item already in
+Needs you whose line was posted is left alone, and a line that failed to post is posted by the
+next call without moving the item again (exit 1 until it is). `hyp board move <item> "Needs
+you"` stays a plain status change and posts nothing.
+
+### Telling a stalled lane from a working one: `hyp choke <item>`
+
+Given the pane as `--screen-hash h`, or its text with `--screen file|-` (hyp hashes it), it
+answers `working`, `turn-ended`, `choked` or `permission-prompt`. It compares the lane's
+heartbeat with the history of the screen's hash, kept beside the journal in `<item>.choke`.
+
+| Answer | When |
+|---|---|
+| `permission-prompt` | The last beat is a `permission_prompt` notification, or the screen asks for a yes in its last lines and has not changed for 20 seconds (a harness with no hooks) |
+| `turn-ended` | The Stop hook beat after the lane's latest claim or wake. A Stop the foreman already answered with a wake does not count |
+| `choked` | The heartbeat and the screen were both still for `--frozen-minutes` (default 10), or a `verify` ran past `lane_turn_minutes` plus 2 minutes |
+| `working` | Anything else: a recent beat, or a screen that changed |
+
+The heartbeat of a lane that has not beaten yet is its claim; with no screen to compare, a lane
+is never called choked. A choked lane is nudged (Esc, then "status?") within the wake budget
+for `choked`; past it, the screen is saved, the item goes to Needs you and the pane is closed.
+
+### The lanes: `hyp status`
+
+One tab-separated line per lane (an item whose Lane is set), by slot: item id, issue
+reference, board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, or
+`other-host` for a lane another host claimed), age of the last heartbeat, pull request, verdict,
+branch, title; `-` for nothing. `--json` prints objects, with the worktree and the reason.
+`--no-checks` reads only the board and the journal.
+
+### What the foreman does: `hyp tick`
+
+`hyp tick [-C dir] --pane alive|exited|missing [--screen file|-] <item>` prints one step as JSON:
+`action`, `kind`, `reason`, `ops`, and `claim_next`. It writes only journal facts (`ci_seen`,
+and a `failure` entry with what CI said, once per head commit, so the brief a wake rewrites
+carries it). The plan, in order:
+
+1. A lane another host claimed is left alone.
+2. A **merged** pull request closes the lane, even one a human merged out of Needs you: move
+   the item to Done, `hyp lane done`, close the pane, then claim the next item.
+3. An item in **Needs you** waits. A pull request **closed** unmerged goes to Needs you.
+4. A permission prompt goes to Needs you at once. A **choked** lane, or one whose pane or
+   harness is gone mid-turn, is nudged or resumed within its budget, then goes to Needs you.
+5. A turn that ended with verify failed twice is woken (`verify_failed`), within its budget.
+6. A turn that ended with commits not pushed gets **`hyp push`** from Hyperion: a lane holds no
+   credential. No commits at all, or two failed pushes (`push_failed` entries `hyp push`
+   journals), go to Needs you.
+7. With the push in place, the verdict decides: `pending` waits; `red` wakes the lane (after
+   `hyp brief` rewrites its brief and `wake-decision --record` spends the budget) or, for a
+   kind a wake cannot fix, goes to Needs you; `no-start` and `deadline` go to Needs you;
+   `green` goes to In review through `hyp in-review`.
+
+**Gates.** An item under a `gates.human` label (on the issue or in its `hyperion` block) is
+never moved to In review: when its CI is green it goes to Needs you with kind `gate`, and a
+person decides. No other item is advanced past In review either. There is no merge code: the
+human merges, and the foreman then closes the lane.
+
+The wake is typed into the pane, or, when the harness has exited, `rex/lane.lua worktree=DIR
+prompt=TEXT` resumes its session (`claude --resume`). Its text is fixed ("read
+`.hyperion/brief.md`, fix what failed, commit, end your turn"); CI output is never typed into a
+pane.
+
+`hyp in-review [--pr url] <item>` moves the item to In review and posts
+`hyperion: ready for review: <url> (CI is green)`, the same way `needs-you` does; it is repeatable.
+It does not request a reviewer, because the adapter names no one to ask.
+
+### Journal entries the foreman adds
+
+`push` (`sha`, `branch`, `pr`, `url`; written by `hyp push` in a lane), `push_failed`, `ci_seen`,
+`failure` (`failure_kind`, `head`, `reason`, `output`), `wake` (`failure_kind`, `n`, `reason`),
+`needs_you` and `review_requested`. Names are in `internal/lanerec`.
