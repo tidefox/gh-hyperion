@@ -237,8 +237,10 @@ every write is code.
 its `hyperion` block, labels and Priority, the gates, the Size options, the model and the
 prompt version. The plan's own writes (status, block, Size, position) are not in the hash, so
 the run after a plan makes no call; a claim, which takes an item out of the queue, or a
-person's edit does. A cached plan is checked again against the board as it is. A failed call
-is cached for ten minutes. `--force` calls again. `--dry-run` also caches, so the real run
+person's edit does. Once a run has carried a plan out, the same queue is **up to date**: later
+runs print that and write and journal nothing, so a person's drag of an item or move back to
+Inbox is not undone. A cached plan that was only dry-run is checked again against the board as
+it is, then applied. A failed call is cached for ten minutes. `--force` plans again. `--dry-run` also caches, so the real run
 that follows makes no second call, and writes nothing to the board.
 
 The output is a line for the source, then one tab-separated line per write (`done`, `would`,

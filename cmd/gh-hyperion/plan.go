@@ -45,17 +45,18 @@ type planOpts struct {
 
 // planReport is what a run prints with --json.
 type planReport struct {
-	Source  string         `json:"source"`
-	Reason  string         `json:"reason,omitempty"`
-	Hash    string         `json:"hash"`
-	Called  bool           `json:"called"`
-	Cached  bool           `json:"cached"`
-	DryRun  bool           `json:"dry_run"`
-	Order   []planOrdered  `json:"order"`
-	Acts    []planner.Act  `json:"acts"`
-	Holds   []planner.Hold `json:"holds"`
-	Failed  int            `json:"failed"`
-	Failure string         `json:"failure,omitempty"`
+	Source   string         `json:"source"`
+	Reason   string         `json:"reason,omitempty"`
+	Hash     string         `json:"hash"`
+	Called   bool           `json:"called"`
+	Cached   bool           `json:"cached"`
+	UpToDate bool           `json:"up_to_date"`
+	DryRun   bool           `json:"dry_run"`
+	Order    []planOrdered  `json:"order"`
+	Acts     []planner.Act  `json:"acts"`
+	Holds    []planner.Hold `json:"holds"`
+	Failed   int            `json:"failed"`
+	Failure  string         `json:"failure,omitempty"`
 }
 
 type planOrdered struct {
@@ -127,7 +128,12 @@ func doPlan(ctx context.Context, o planOpts, stderr io.Writer) (planReport, erro
 		Runner: plannerRunner(), Model: o.model, BudgetUSD: o.budget, Timeout: o.timeout, Force: o.force, CachePath: cache,
 	})
 	rep := planReport{Source: out.Plan.Source, Reason: out.Plan.Reason, Hash: out.Hash, Called: out.Called, Cached: out.Cached, DryRun: o.dry,
-		Order: []planOrdered{}, Acts: []planner.Act{}, Holds: out.Plan.Holds}
+		UpToDate: out.UpToDate, Order: []planOrdered{}, Acts: []planner.Act{}, Holds: out.Plan.Holds}
+	if out.UpToDate {
+		// This queue was planned and the plan carried out; whatever people have done to the
+		// board since stands. Nothing is written or journaled, and --force plans again.
+		return rep, nil
+	}
 	log := func(item, kind string, fields map[string]any) {
 		if _, err := jr.Append(a.Project.Name, item, kind, fields); err != nil {
 			fmt.Fprintln(stderr, "plan: journal:", err)
@@ -184,6 +190,11 @@ func doPlan(ctx context.Context, o planOpts, stderr io.Writer) (planReport, erro
 		for _, h := range out.Plan.Holds {
 			log(h.ID, planner.KindHeld, map[string]any{"kind": h.Kind, "reason": h.Reason, "parts": h.Parts})
 		}
+		if rep.Failed == 0 {
+			if err := planner.MarkApplied(cache, out.Hash); err != nil {
+				fmt.Fprintln(stderr, "plan:", err)
+			}
+		}
 		if out.Plan.Source != "fallback" {
 			log(planner.PlannerItem, planner.KindPlan, map[string]any{"source": out.Plan.Source, "hash": out.Hash, "order": out.Plan.Order,
 				"shaped": len(out.Plan.Shapes), "held": len(out.Plan.Holds), "failed": rep.Failed})
@@ -198,6 +209,9 @@ func oneLineTitle(it board.Item) string { return strings.Join(strings.Fields(it.
 // separated where there are columns.
 func printPlan(w io.Writer, r planReport) {
 	switch {
+	case r.UpToDate:
+		fmt.Fprintf(w, "plan: up to date; the queue has not changed since it was planned (queue %s; --force plans again)\n", r.Hash[:12])
+		return
 	case r.Source == "fallback" && r.Failure == "":
 		fmt.Fprintf(w, "plan: %s\n", r.Reason)
 	case r.Source == "fallback":

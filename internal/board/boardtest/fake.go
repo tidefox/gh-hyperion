@@ -97,6 +97,15 @@ func (s *Server) OnVar(op, name string, value any, file string) *Server {
 	return s
 }
 
+// Reset forgets the answers scripted for op, so a test can change the board between two runs.
+func (s *Server) Reset(op string) *Server {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.replies, op)
+	delete(s.byVar, op)
+	return s
+}
+
 // OnItems answers a listing of the board with its two pages of items, however often it is
 // asked.
 func (s *Server) OnItems() *Server {
