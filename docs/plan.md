@@ -230,7 +230,7 @@ damaged line makes a read fail, naming the line; an append refuses a file cut mi
 a crash can't be papered over. Claims write `claim`, `claim_aborted` and `close`; the Stop hook
 writes `verify_failed`, `verify_passed` and `failure`; the foreman writes `wake`, `needs_you`,
 `review_requested`, `ci_seen` and its `failure` entries, and `hyp push` writes `push` and
-`push_failed`; `hyp plan` writes `plan`, `plan_fallback` (in the project's `planner.jsonl`) and `shaped`
+`push_failed`, and `hyp rebase` writes `rebase` and `rebase_failed`; `hyp plan` writes `plan`, `plan_fallback` (in the project's `planner.jsonl`) and `shaped`
 and `plan_held` on the item. The names are a vocabulary the brief and the hooks read, kept in
 `internal/lanerec`. A lane's last sign of life is a separate file beside the journal,
 `<item>.heartbeat`, only ever the latest.
