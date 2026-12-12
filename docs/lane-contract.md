@@ -124,6 +124,12 @@ runs `hyp push` in the worktree:
   clock.
 - A lane that ended with no commits, or whose push failed twice, goes to Needs you.
 
+A branch that falls behind the default branch after a merge is rebased by Hyperion, not by the
+lane: `hyp rebase` (`docs/adapter.md`, "Bringing a branch up to date") rebases it, checks the
+attribution trailers, runs `commands.verify`, and force-pushes with a lease. A conflict is not
+resolved there: the branch is left as it was and the conflicting files go to the foreman, which
+wakes the lane as a `conflict` failure within its two wakes or asks a person.
+
 `commands.pre_pr` and `commands.deliver` are validated by the adapter and not run by Hyperion
 yet: a project that wants a check before a pull request gets it from `commands.verify`.
 

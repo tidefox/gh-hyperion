@@ -532,6 +532,53 @@ The heartbeat of a lane that has not beaten yet is its claim; with no screen to 
 is never called choked. A choked lane is nudged (Esc, then "status?") within the wake budget
 for `choked`; past it, the screen is saved, the item goes to Needs you and the pane is closed.
 
+### Bringing a branch up to date: `hyp rebase`
+
+Pull requests merge by rebase only, so once one lands, every other open branch is "out of
+date with the base branch" without a conflict, and someone has to rebase it. `hyp rebase
+[-C dir] [--json]` is that act, run by Hyperion in a lane's worktree and never by the lane.
+It does not decide *when*: no foreman op calls it yet, so a tick does not run it, and adding the
+op changes `hyp tick` and `rex/foreman.lua` together (ADR 0006). Run it only while the lane's
+turn has ended.
+
+In order:
+
+1. Refuses outside a lane (the record is read from the state directory), when the worktree is
+   not on the lane's branch, has uncommitted changes to tracked files or is in the middle of a
+   rebase, merge or cherry-pick, or when `hyp push` has never pushed the branch (it has no pull
+   request yet, so nothing is out of date).
+2. Fetches the default branch as `hyp fetch` does (App, read-only token).
+3. A branch that already holds `origin/<default>` is **up to date**: nothing is rewritten or
+   pushed, since a needless force push restarts CI and its deadlines.
+4. Rebases onto `origin/<default>` with the lane's hooks off, no editor, no global git config,
+   and no credential in git's environment. Each commit keeps its message, so its attribution
+   trailers stay; the committer of the replayed commits is the committer of the old head.
+5. Checks attribution over `origin/<default>..HEAD` with the adapter's `[attribution]`, as
+   `hyp attribution check` does.
+6. Runs `commands.verify` in the worktree, with the credential variables left out of its
+   environment, within `deadlines.lane_turn_minutes`. It runs the lane's code as the user
+   that runs hyp, who can read the App key: like `hyp push`, this relies on lanes running
+   sandboxed or as another user (ADR 0003), which it does not provide.
+7. Pushes as `hyp push --force` does: the App, a token that can only write contents, leased on
+   what hyp last pushed, so a commit someone added to the pull request since is never dropped;
+   it journals `push` (so the CI clock starts again) and updates the pull request.
+
+A conflict is **not resolved here**. The rebase is aborted, the branch is as it was, and the
+result names the conflicting files. The same goes for a failed attribution check, a failed
+verify, a rebase git could not do, and a push that was refused: nothing is left half done, and
+the branch is put back where it was. `--json` prints the result: `outcome` (`up_to_date`,
+`rebased`, `failed`), and for `failed` a `kind` (`conflict`, `verify_failed`, `attribution`,
+`rebase_error`), a one-line `reason` (the files, for a conflict), `files`, and `next`: what
+`hyp wake-decision` would answer for that kind now, `wake` for a `conflict` or `verify_failed`
+within its two wakes and `needs-you` otherwise. `next` only reads: the foreman records the wake
+(`wake-decision --record`) or moves the item (`needs-you --kind conflict --reason <reason>`).
+A failed rebase is journaled as `rebase_failed`, whose reason and output the brief shows as
+the last failure, so a woken lane reads the files, or the failing verify, and runs the rebase
+itself. A push that landed but whose pull request step failed keeps the branch at what was
+pushed and is an error (exit 1). Exit 0 when the
+branch is up to date or was rebased and pushed, 3 when it could not be, 1 on an error (a
+refusal, a fetch or push that failed), 2 on bad usage.
+
 ### The lanes: `hyp status`
 
 One tab-separated line per lane (an item whose Lane is set), by slot: item id, issue
@@ -584,6 +631,8 @@ It does not request a reviewer, because the adapter names no one to ask.
 
 ### Journal entries the foreman adds
 
-`push` (`sha`, `branch`, `pr`, `url`; written by `hyp push` in a lane), `push_failed`, `ci_seen`,
+`push` (`sha`, `branch`, `pr`, `url`; written by `hyp push` in a lane), `push_failed`, `rebase`
+(`branch`, `onto`, `from`, `sha`; `hyp rebase` pushed a rebased branch) and `rebase_failed`
+(`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back), `ci_seen`,
 `failure` (`failure_kind`, `head`, `reason`, `output`), `wake` (`failure_kind`, `n`, `reason`),
 `needs_you` and `review_requested`. Names are in `internal/lanerec`.
