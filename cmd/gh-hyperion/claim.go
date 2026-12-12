@@ -28,7 +28,8 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--model m] [--rep
       predicted paths overlap a running lane's. With <item> (an ID, or owner/name#12) it
       claims that Ready item instead of picking one. Then: draft to issue (in --repo, else
       the remote of project.base), git worktree add -b {type}/{slug} at the adapter's
-      worktree, .hyperion/brief.md, the attribution commit-msg hook, Lane and In progress
+      worktree, the lane's record and harness settings in the state directory (never
+      the worktree), .hyperion/brief.md, the attribution commit-msg hook, Lane and In progress
       on the board, and a "claim" line in the journal. Every refusal comes before the first
       change on GitHub. The model that will run is --model or $HYPERION_MODEL; the
       attribution trailer names it. Does not fetch: run git fetch first. Exit 0 on a claim,
@@ -169,7 +170,11 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		Root: root, Worktree: wt, Brief: filepath.Join(wt, lane.Dir, "brief.md"), Session: session,
 	}
 	if lane.WantsSettings(a.Harness.Order) {
-		info.Settings = filepath.Join(wt, lane.Dir, "settings.json")
+		// Outside every worktree: the harness reads this file again on a resume, and the agent
+		// must not be able to take its hooks out of it.
+		if info.Settings, err = jr.File(info.Project, info.Item, lanerec.SettingsExt); err != nil {
+			return lane.Info{}, err
+		}
 	}
 	if info, err = lane.Harness(a.Harness.Order, o.model, info, hyp, lookPath); err != nil {
 		return lane.Info{}, err
@@ -244,11 +249,11 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal
 		return err
 	}
 	if info.Settings != "" {
-		b, err := lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60+stopMargin)
+		b, err := lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60+stopMargin, info.Project, info.Item)
 		if err != nil {
 			return err
 		}
-		if err := os.WriteFile(info.Settings, b, 0o644); err != nil {
+		if err := lanerec.WriteFilePrivate(info.Settings, b); err != nil {
 			return err
 		}
 	}
