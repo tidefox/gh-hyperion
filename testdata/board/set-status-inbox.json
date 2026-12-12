@@ -1,0 +1,21 @@
+{
+  "data": {
+    "updateProjectV2ItemFieldValue": {
+      "projectV2Item": {
+        "id": "PVTI_lADOacme0008",
+        "type": "DRAFT_ISSUE",
+        "isArchived": false,
+        "content": {
+          "title": "Write the docs",
+          "body": "Cover the adapter."
+        },
+        "status": {
+          "name": "Inbox"
+        },
+        "priority": null,
+        "size": null,
+        "lane": null
+      }
+    }
+  }
+}

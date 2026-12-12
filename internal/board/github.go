@@ -1,0 +1,538 @@
+package board
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strconv"
+	"strings"
+)
+
+// DefaultAPI is GitHub's GraphQL API.
+const DefaultAPI = "https://api.github.com/graphql"
+
+// maxResponse bounds one response; a page of 100 items with bodies is far below it.
+const maxResponse = 16 << 20
+
+// maxPages bounds a listing, so a loop in a bad response cannot run forever: 100 pages of
+// 100 is far more work than a lane queue holds.
+const maxPages = 100
+
+// Config says which board to open and how to reach it.
+type Config struct {
+	Board Spec         // the Project: its owner (user or organization) and number
+	Token string       // never logged, never in an error
+	API   string       // GraphQL endpoint; DefaultAPI when empty
+	HTTP  *http.Client // http.DefaultClient when nil
+}
+
+// GitHub is a Tracker over a GitHub Project (v2): a project owned by a user or an
+// organization, read and written through the GraphQL API. Its String method never shows the
+// token.
+type GitHub struct {
+	spec     Spec
+	api      string
+	http     *http.Client
+	token    string
+	id       string            // the project's node ID
+	title    string            // the project's title
+	statusID string            // the Status field's node ID
+	options  map[string]string // status -> option ID in that field
+}
+
+var _ Tracker = (*GitHub)(nil)
+
+// String and Format show the project and never the token, whichever verb prints a GitHub.
+func (g GitHub) String() string { return "github project " + g.spec.String() }
+
+func (g GitHub) Format(f fmt.State, _ rune) { io.WriteString(f, g.String()) }
+
+// Title is the project's title.
+func (g *GitHub) Title() string { return g.title }
+
+const itemFragment = `
+fragment Value on ProjectV2ItemFieldValue {
+  ... on ProjectV2ItemFieldSingleSelectValue { name }
+  ... on ProjectV2ItemFieldTextValue { text }
+  ... on ProjectV2ItemFieldNumberValue { number }
+}
+fragment Item on ProjectV2Item {
+  id
+  type
+  isArchived
+  content {
+    ... on DraftIssue { title body }
+    ... on Issue { title body number url repository { nameWithOwner } }
+    ... on PullRequest { title body number url repository { nameWithOwner } }
+  }
+  status: fieldValueByName(name: "Status") { ...Value }
+  priority: fieldValueByName(name: "Priority") { ...Value }
+  size: fieldValueByName(name: "Size") { ...Value }
+  lane: fieldValueByName(name: "Lane") { ...Value }
+}
+`
+
+const projectQuery = `
+query Project($owner: String!, $number: Int!) {
+  repositoryOwner(login: $owner) {
+    ... on User { projectV2(number: $number) { ...Proj } }
+    ... on Organization { projectV2(number: $number) { ...Proj } }
+  }
+}
+fragment Proj on ProjectV2 {
+  id
+  title
+  fields(first: 100) {
+    nodes {
+      ... on ProjectV2FieldCommon { id name dataType }
+      ... on ProjectV2SingleSelectField { options { id name } }
+    }
+  }
+}
+`
+
+const itemsQuery = `
+query Items($project: ID!, $after: String) {
+  node(id: $project) {
+    ... on ProjectV2 {
+      items(first: 100, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ...Item }
+      }
+    }
+  }
+}
+` + itemFragment
+
+const addDraftMutation = `
+mutation AddDraft($project: ID!, $title: String!, $body: String) {
+  addProjectV2DraftIssue(input: {projectId: $project, title: $title, body: $body}) {
+    projectItem { id }
+  }
+}
+`
+
+const setStatusMutation = `
+mutation SetStatus($project: ID!, $item: ID!, $field: ID!, $option: String!) {
+  updateProjectV2ItemFieldValue(input: {
+    projectId: $project, itemId: $item, fieldId: $field, value: {singleSelectOptionId: $option}
+  }) {
+    projectV2Item { ...Item }
+  }
+}
+` + itemFragment
+
+const repoQuery = `
+query Repo($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) { id nameWithOwner }
+}
+`
+
+const convertMutation = `
+mutation Convert($item: ID!, $repo: ID!) {
+  convertProjectV2DraftIssueItemToIssue(input: {itemId: $item, repositoryId: $repo}) {
+    item { ...Item }
+  }
+}
+` + itemFragment
+
+// Open finds the project and checks that its Status field has every status. A project
+// without one fails here, naming what is missing, before anything is read or written.
+func Open(ctx context.Context, cfg Config) (*GitHub, error) {
+	if cfg.Token == "" {
+		return nil, errors.New("no board token")
+	}
+	if cfg.API == "" {
+		cfg.API = DefaultAPI
+	}
+	if cfg.HTTP == nil {
+		cfg.HTTP = http.DefaultClient
+	}
+	g := &GitHub{spec: cfg.Board, api: cfg.API, http: cfg.HTTP, token: cfg.Token}
+	var out struct {
+		RepositoryOwner *struct {
+			ProjectV2 *struct {
+				ID     string `json:"id"`
+				Title  string `json:"title"`
+				Fields struct {
+					Nodes []struct {
+						ID       string `json:"id"`
+						Name     string `json:"name"`
+						DataType string `json:"dataType"`
+						Options  []struct {
+							ID   string `json:"id"`
+							Name string `json:"name"`
+						} `json:"options"`
+					} `json:"nodes"`
+				} `json:"fields"`
+			} `json:"projectV2"`
+		} `json:"repositoryOwner"`
+	}
+	vars := map[string]any{"owner": cfg.Board.Owner, "number": cfg.Board.Number}
+	if err := g.do(ctx, "Project", projectQuery, vars, &out); err != nil {
+		var ge *graphQLError
+		if errors.As(err, &ge) && ge.notFound {
+			return nil, fmt.Errorf("board %s: %w (check the owner and number; the token needs the `project` scope)", cfg.Board, err)
+		}
+		return nil, fmt.Errorf("board %s: %w", cfg.Board, err)
+	}
+	if out.RepositoryOwner == nil {
+		return nil, fmt.Errorf("board %s: no user or organization %q", cfg.Board, cfg.Board.Owner)
+	}
+	p := out.RepositoryOwner.ProjectV2
+	if p == nil {
+		return nil, fmt.Errorf("board %s: no project number %d for %s, or the token cannot see it (it needs the `project` scope)",
+			cfg.Board, cfg.Board.Number, cfg.Board.Owner)
+	}
+	g.id, g.title = p.ID, p.Title
+	var have []string
+	byName := map[string]string{}
+	for _, f := range p.Fields.Nodes {
+		if !strings.EqualFold(f.Name, "Status") || f.DataType != "SINGLE_SELECT" {
+			continue
+		}
+		g.statusID = f.ID
+		for _, o := range f.Options {
+			have = append(have, o.Name)
+			byName[strings.ToLower(o.Name)] = o.ID
+		}
+	}
+	if g.statusID == "" {
+		return nil, fmt.Errorf("board %s: the project has no single-select field named Status; add one with the options %s",
+			cfg.Board, strings.Join(Statuses, ", "))
+	}
+	g.options = map[string]string{}
+	var missing []string
+	for _, st := range Statuses {
+		if id, ok := byName[strings.ToLower(st)]; ok {
+			g.options[st] = id
+		} else {
+			missing = append(missing, strconv.Quote(st))
+		}
+	}
+	if len(missing) > 0 {
+		return nil, fmt.Errorf("board %s: the Status field has no option %s (it has: %s); add them in the project's settings",
+			cfg.Board, strings.Join(missing, ", "), strings.Join(have, ", "))
+	}
+	return g, nil
+}
+
+// wireItem is a project item as the Item fragment returns it.
+type wireItem struct {
+	ID         string `json:"id"`
+	Type       string `json:"type"`
+	IsArchived bool   `json:"isArchived"`
+	Content    *struct {
+		Title      string `json:"title"`
+		Body       string `json:"body"`
+		Number     int    `json:"number"`
+		URL        string `json:"url"`
+		Repository *struct {
+			NameWithOwner string `json:"nameWithOwner"`
+		} `json:"repository"`
+	} `json:"content"`
+	Status   *wireValue `json:"status"`
+	Priority *wireValue `json:"priority"`
+	Size     *wireValue `json:"size"`
+	Lane     *wireValue `json:"lane"`
+}
+
+// wireValue is a field value: one of a single select's option name, text, or a number.
+type wireValue struct {
+	Name   *string  `json:"name"`
+	Text   *string  `json:"text"`
+	Number *float64 `json:"number"`
+}
+
+func (v *wireValue) String() string {
+	switch {
+	case v == nil:
+		return ""
+	case v.Name != nil:
+		return *v.Name
+	case v.Text != nil:
+		return *v.Text
+	case v.Number != nil:
+		return strconv.FormatFloat(*v.Number, 'f', -1, 64)
+	}
+	return ""
+}
+
+func (w *wireItem) item() Item {
+	it := Item{
+		ID:       w.ID,
+		Status:   w.Status.String(),
+		Priority: w.Priority.String(),
+		Size:     w.Size.String(),
+		Lane:     w.Lane.String(),
+	}
+	switch w.Type {
+	case "DRAFT_ISSUE":
+		it.Kind = KindDraft
+	case "ISSUE":
+		it.Kind = KindIssue
+	case "PULL_REQUEST":
+		it.Kind = KindPullRequest
+	default:
+		it.Kind = KindRedacted
+	}
+	if c := w.Content; c != nil {
+		it.Title, it.Body, it.URL = c.Title, c.Body, c.URL
+		if c.Repository != nil {
+			it.Repo, it.Number = c.Repository.NameWithOwner, c.Number
+		}
+	}
+	return it
+}
+
+// all reads every live item on the board, in board order.
+func (g *GitHub) all(ctx context.Context) ([]Item, error) {
+	var items []Item
+	after := (*string)(nil)
+	for page := 0; page < maxPages; page++ {
+		var out struct {
+			Node *struct {
+				Items struct {
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+					Nodes []wireItem `json:"nodes"`
+				} `json:"items"`
+			} `json:"node"`
+		}
+		if err := g.do(ctx, "Items", itemsQuery, map[string]any{"project": g.id, "after": after}, &out); err != nil {
+			return nil, fmt.Errorf("board %s: list items: %w", g.spec, err)
+		}
+		if out.Node == nil {
+			return nil, fmt.Errorf("board %s: project %s is gone", g.spec, g.id)
+		}
+		for i := range out.Node.Items.Nodes {
+			if w := &out.Node.Items.Nodes[i]; !w.IsArchived {
+				items = append(items, w.item())
+			}
+		}
+		if !out.Node.Items.PageInfo.HasNextPage {
+			return items, nil
+		}
+		cursor := out.Node.Items.PageInfo.EndCursor
+		after = &cursor
+	}
+	return nil, fmt.Errorf("board %s: more than %d pages of items", g.spec, maxPages)
+}
+
+// List implements Tracker.
+func (g *GitHub) List(ctx context.Context, status string) ([]Item, error) {
+	if status != "" {
+		var err error
+		if status, err = ParseStatus(status); err != nil {
+			return nil, err
+		}
+	}
+	items, err := g.all(ctx)
+	if err != nil || status == "" {
+		return items, err
+	}
+	var out []Item
+	for _, it := range items {
+		if strings.EqualFold(it.Status, status) {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+// Add implements Tracker: a draft item in Inbox.
+func (g *GitHub) Add(ctx context.Context, title, body string) (Item, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return Item{}, errors.New("a draft needs a title")
+	}
+	var out struct {
+		AddProjectV2DraftIssue struct {
+			ProjectItem struct {
+				ID string `json:"id"`
+			} `json:"projectItem"`
+		} `json:"addProjectV2DraftIssue"`
+	}
+	vars := map[string]any{"project": g.id, "title": title, "body": body}
+	if err := g.do(ctx, "AddDraft", addDraftMutation, vars, &out); err != nil {
+		return Item{}, fmt.Errorf("board %s: add draft: %w", g.spec, err)
+	}
+	id := out.AddProjectV2DraftIssue.ProjectItem.ID
+	if id == "" {
+		return Item{}, fmt.Errorf("board %s: add draft: no item came back", g.spec)
+	}
+	it, err := g.setStatus(ctx, id, Inbox)
+	if err != nil {
+		return Item{}, fmt.Errorf("draft %s was added but is not in %s: %w", id, Inbox, err)
+	}
+	return it, nil
+}
+
+// Move implements Tracker.
+func (g *GitHub) Move(ctx context.Context, item, status string) (Item, error) {
+	status, err := ParseStatus(status)
+	if err != nil {
+		return Item{}, err
+	}
+	it, err := g.find(ctx, item)
+	if err != nil {
+		return Item{}, err
+	}
+	return g.setStatus(ctx, it.ID, status)
+}
+
+func (g *GitHub) find(ctx context.Context, ref string) (Item, error) {
+	items, err := g.all(ctx)
+	if err != nil {
+		return Item{}, err
+	}
+	it, err := Find(items, ref)
+	if err != nil {
+		return Item{}, fmt.Errorf("board %s: %w", g.spec, err)
+	}
+	return it, nil
+}
+
+// setStatus sets the Status of the item with this ID; status is a canonical status.
+func (g *GitHub) setStatus(ctx context.Context, id, status string) (Item, error) {
+	var out struct {
+		Update struct {
+			Item *wireItem `json:"projectV2Item"`
+		} `json:"updateProjectV2ItemFieldValue"`
+	}
+	vars := map[string]any{"project": g.id, "item": id, "field": g.statusID, "option": g.options[status]}
+	if err := g.do(ctx, "SetStatus", setStatusMutation, vars, &out); err != nil {
+		return Item{}, fmt.Errorf("board %s: set status %s: %w", g.spec, status, err)
+	}
+	if out.Update.Item == nil {
+		return Item{}, fmt.Errorf("board %s: set status %s: no item came back", g.spec, status)
+	}
+	return out.Update.Item.item(), nil
+}
+
+var repoPat = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)$`)
+
+// Convert implements Tracker. Only a draft can be converted.
+func (g *GitHub) Convert(ctx context.Context, item, repo string) (Item, error) {
+	m := repoPat.FindStringSubmatch(repo)
+	if m == nil {
+		return Item{}, fmt.Errorf("repository %q must look like owner/name", repo)
+	}
+	it, err := g.find(ctx, item)
+	if err != nil {
+		return Item{}, err
+	}
+	if it.Kind != KindDraft {
+		if it.Ref() != "" {
+			return Item{}, fmt.Errorf("item %s is not a draft: it is already %s", it.ID, it.Ref())
+		}
+		return Item{}, fmt.Errorf("item %s is not a draft (it is a %s)", it.ID, it.Kind)
+	}
+	var repoOut struct {
+		Repository *struct {
+			ID string `json:"id"`
+		} `json:"repository"`
+	}
+	if err := g.do(ctx, "Repo", repoQuery, map[string]any{"owner": m[1], "name": m[2]}, &repoOut); err != nil {
+		return Item{}, fmt.Errorf("find repository %s: %w", repo, err)
+	}
+	if repoOut.Repository == nil {
+		return Item{}, fmt.Errorf("repository %s not found, or the token cannot see it", repo)
+	}
+	var out struct {
+		Convert struct {
+			Item *wireItem `json:"item"`
+		} `json:"convertProjectV2DraftIssueItemToIssue"`
+	}
+	vars := map[string]any{"item": it.ID, "repo": repoOut.Repository.ID}
+	if err := g.do(ctx, "Convert", convertMutation, vars, &out); err != nil {
+		return Item{}, fmt.Errorf("board %s: convert %s to an issue in %s: %w", g.spec, it.ID, repo, err)
+	}
+	if out.Convert.Item == nil {
+		return Item{}, fmt.Errorf("board %s: convert %s: no item came back", g.spec, it.ID)
+	}
+	return out.Convert.Item.item(), nil
+}
+
+// do sends one GraphQL operation and decodes its data. Errors carry GitHub's own messages,
+// never the token.
+func (g *GitHub) do(ctx context.Context, op, query string, vars map[string]any, out any) error {
+	body, err := json.Marshal(map[string]any{"operationName": op, "query": query, "variables": vars})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.api, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+g.token)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+	req.Header.Set("User-Agent", "gh-hyperion")
+	resp, err := g.http.Do(req)
+	if err != nil {
+		// A url.Error repeats the URL, which is not secret but is noise; the token is only
+		// ever in a header.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return fmt.Errorf("%s: %w", op, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
+	if err != nil {
+		return err
+	}
+	var env struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Type    string `json:"type"`
+			Message string `json:"message"`
+		} `json:"errors"`
+		Message string `json:"message"` // a REST-style error, as a 401 sends
+	}
+	jsonErr := json.Unmarshal(data, &env)
+	switch {
+	case resp.StatusCode == http.StatusUnauthorized:
+		return fmt.Errorf("%s: %s: the token was refused (%s)", op, resp.Status, TokenEnv)
+	case resp.StatusCode/100 != 2:
+		return fmt.Errorf("%s: %s%s", op, resp.Status, suffix(env.Message))
+	case jsonErr != nil:
+		return fmt.Errorf("%s: unreadable response: %w", op, jsonErr)
+	case len(env.Errors) > 0:
+		e := &graphQLError{op: op}
+		for _, x := range env.Errors {
+			e.msgs = append(e.msgs, x.Message)
+			e.notFound = e.notFound || x.Type == "NOT_FOUND"
+		}
+		return e
+	case len(env.Data) == 0 || string(env.Data) == "null":
+		return fmt.Errorf("%s: the response held no data", op)
+	}
+	return json.Unmarshal(env.Data, out)
+}
+
+// graphQLError is the errors a GraphQL response carried.
+type graphQLError struct {
+	op       string
+	msgs     []string
+	notFound bool
+}
+
+func (e *graphQLError) Error() string { return e.op + ": " + strings.Join(e.msgs, "; ") }
+
+func suffix(msg string) string {
+	if msg == "" {
+		return ""
+	}
+	return ": " + msg
+}

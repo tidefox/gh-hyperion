@@ -1,0 +1,303 @@
+package board_test
+
+import (
+	"context"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
+)
+
+func open(t *testing.T, s *boardtest.Server, spec board.Spec) *board.GitHub {
+	t.Helper()
+	g, err := board.Open(context.Background(), board.Config{Board: spec, Token: boardtest.Token, API: s.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return g
+}
+
+var acme = board.Spec{Owner: "acme", Number: 3}
+
+func TestOpenFindsUserAndOrganizationProjects(t *testing.T) {
+	for file, id := range map[string]string{"project.json": "PVT_kwDOacmeOrg3", "project-user.json": "PVT_kwDOacmeUser7"} {
+		s := boardtest.New(t).On("Project", file).On("Items", "items-2.json")
+		g := open(t, s, acme)
+		if g.Title() != "acme-widgets" || g.String() != "github project acme/3" {
+			t.Errorf("%s: title %q, string %q", file, g.Title(), g)
+		}
+		if _, err := g.List(context.Background(), ""); err != nil {
+			t.Fatal(err)
+		}
+		req, _ := s.Last("Items")
+		if req.Vars["project"] != id {
+			t.Errorf("%s: items asked of project %v, want %s", file, req.Vars["project"], id)
+		}
+		req, _ = s.Last("Project")
+		if req.Vars["owner"] != "acme" || req.Vars["number"] != float64(3) {
+			t.Errorf("%s: project vars %v", file, req.Vars)
+		}
+		// One query serves both kinds of owner.
+		for _, frag := range []string{"... on User", "... on Organization"} {
+			if !strings.Contains(req.Query, frag) {
+				t.Errorf("project query lacks %q", frag)
+			}
+		}
+	}
+}
+
+func TestOpenFailures(t *testing.T) {
+	for name, tc := range map[string]struct {
+		file string
+		want []string
+	}{
+		"missing options": {"project-missing-status.json", []string{`"Needs you"`, `"Done"`, "it has: Inbox, Ready, In progress, In review"}},
+		"no status field": {"project-no-status.json", []string{"no single-select field named Status", "Inbox, Ready"}},
+		"not found":       {"project-none.json", []string{"acme/3", "ProjectV2 with the number 9", "`project` scope"}},
+		"no project":      {"project-null.json", []string{"acme/3", "no project number 3", "`project` scope"}},
+		"no owner":        {"project-no-owner.json", []string{"no user or organization", `"acme"`}},
+		"scopes":          {"error-scope.json", []string{"required scopes"}},
+	} {
+		s := boardtest.New(t).On("Project", tc.file)
+		_, err := board.Open(context.Background(), board.Config{Board: acme, Token: boardtest.Token, API: s.URL})
+		if err == nil {
+			t.Errorf("%s: opened", name)
+			continue
+		}
+		for _, w := range tc.want {
+			if !strings.Contains(err.Error(), w) {
+				t.Errorf("%s: error %q lacks %q", name, err, w)
+			}
+		}
+	}
+}
+
+func TestOpenRefusedToken(t *testing.T) {
+	s := boardtest.New(t)
+	_, err := board.Open(context.Background(), board.Config{Board: acme, Token: "ghp_wrong_token_value", API: s.URL})
+	if err == nil || !strings.Contains(err.Error(), "refused") || !strings.Contains(err.Error(), board.TokenEnv) {
+		t.Fatalf("error = %v", err)
+	}
+	if strings.Contains(err.Error(), "ghp_wrong_token_value") {
+		t.Fatalf("error shows the token: %v", err)
+	}
+	if _, err := board.Open(context.Background(), board.Config{Board: acme, API: s.URL}); err == nil {
+		t.Fatal("opened with no token")
+	}
+}
+
+func TestOpenServerErrors(t *testing.T) {
+	s := boardtest.New(t).OnRaw("Project", 502, `{"message":"Bad gateway upstream"}`)
+	_, err := board.Open(context.Background(), board.Config{Board: acme, Token: boardtest.Token, API: s.URL})
+	if err == nil || !strings.Contains(err.Error(), "502") || !strings.Contains(err.Error(), "Bad gateway upstream") {
+		t.Fatalf("error = %v", err)
+	}
+	s = boardtest.New(t).OnRaw("Project", 200, `<html>`)
+	_, err = board.Open(context.Background(), board.Config{Board: acme, Token: boardtest.Token, API: s.URL})
+	if err == nil || !strings.Contains(err.Error(), "unreadable") {
+		t.Fatalf("error = %v", err)
+	}
+	// Nothing listens: the error names the operation, not a URL.
+	dead := boardtest.New(t)
+	url := dead.URL
+	dead.Close()
+	_, err = board.Open(context.Background(), board.Config{Board: acme, Token: boardtest.Token, API: url})
+	if err == nil || strings.Contains(err.Error(), url) {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestList(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").OnItems()
+	g := open(t, s, acme)
+	items, err := g.List(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Two pages, and the archived item is not shown.
+	var ids []string
+	for _, it := range items {
+		ids = append(ids, it.ID)
+	}
+	want := []string{"PVTI_lADOacme0001", "PVTI_lADOacme0002", "PVTI_lADOacme0003", "PVTI_lADOacme0004", "PVTI_lADOacme0006", "PVTI_lADOacme0007"}
+	if !reflect.DeepEqual(ids, want) {
+		t.Fatalf("ids = %v, want %v", ids, want)
+	}
+	reqs := s.Requests()
+	if got := reqs[1].Vars["after"]; got != nil {
+		t.Errorf("first page cursor = %v", got)
+	}
+	if got := reqs[2].Vars["after"]; got != "cursor-1" {
+		t.Errorf("second page cursor = %v", got)
+	}
+
+	draft := items[0]
+	wantDraft := board.Item{
+		ID: "PVTI_lADOacme0001", Kind: board.KindDraft, Title: "Add widget export",
+		Body: "Export widgets as CSV.\n\nDone when `acme export` works.", Status: "Ready", Priority: "P1", Size: "M",
+	}
+	if draft != wantDraft {
+		t.Errorf("draft = %+v\nwant   %+v", draft, wantDraft)
+	}
+	issue := items[1]
+	if issue.Kind != board.KindIssue || issue.Ref() != "acme/widgets#12" || issue.Lane != "1" ||
+		issue.URL != "https://github.com/acme/widgets/issues/12" || issue.Status != board.InProgress {
+		t.Errorf("issue = %+v", issue)
+	}
+	if pr := items[2]; pr.Kind != board.KindPullRequest || pr.Ref() != "acme/widgets#15" || pr.Status != board.InReview || pr.Priority != "" {
+		t.Errorf("pr = %+v", pr)
+	}
+	if red := items[3]; red.Kind != board.KindRedacted || red.Title != "" {
+		t.Errorf("redacted = %+v", red)
+	}
+	if nostatus := items[4]; nostatus.Status != "" || nostatus.Lane != "2" {
+		t.Errorf("no status = %+v", nostatus) // a number field reads as its number
+	}
+}
+
+func TestListByStatus(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").OnItems()
+	g := open(t, s, acme)
+	items, err := g.List(context.Background(), "in-progress")
+	if err != nil || len(items) != 1 || items[0].Ref() != "acme/widgets#12" {
+		t.Fatalf("items = %+v, %v", items, err)
+	}
+	items, err = g.List(context.Background(), "needs you")
+	if err != nil || len(items) != 0 {
+		t.Fatalf("items = %+v, %v", items, err)
+	}
+	if _, err = g.List(context.Background(), "blocked"); err == nil || !strings.Contains(err.Error(), "unknown status") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestAdd(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").On("AddDraft", "add-draft.json").On("SetStatus", "set-status-inbox.json")
+	g := open(t, s, acme)
+	it, err := g.Add(context.Background(), "  Write the docs ", "Cover the adapter.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.ID != "PVTI_lADOacme0008" || it.Kind != board.KindDraft || it.Status != board.Inbox || it.Title != "Write the docs" {
+		t.Errorf("item = %+v", it)
+	}
+	add, _ := s.Last("AddDraft")
+	if add.Vars["project"] != "PVT_kwDOacmeOrg3" || add.Vars["title"] != "Write the docs" || add.Vars["body"] != "Cover the adapter." {
+		t.Errorf("AddDraft vars = %v", add.Vars)
+	}
+	set, _ := s.Last("SetStatus")
+	want := map[string]any{"project": "PVT_kwDOacmeOrg3", "item": "PVTI_lADOacme0008", "field": "PVTSSF_status", "option": "opt_inbox"}
+	if !reflect.DeepEqual(set.Vars, want) {
+		t.Errorf("SetStatus vars = %v, want %v", set.Vars, want)
+	}
+	if _, err := g.Add(context.Background(), "  ", ""); err == nil {
+		t.Error("an untitled draft was added")
+	}
+}
+
+func TestAddStatusFailureNamesTheDraft(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").On("AddDraft", "add-draft.json").On("SetStatus", "error-scope.json")
+	g := open(t, s, acme)
+	_, err := g.Add(context.Background(), "x", "")
+	if err == nil || !strings.Contains(err.Error(), "PVTI_lADOacme0008") || !strings.Contains(err.Error(), "not in Inbox") {
+		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestMove(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").OnItems().On("SetStatus", "set-status-in-progress.json")
+	g := open(t, s, acme)
+	it, err := g.Move(context.Background(), "PVTI_lADOacme0001", "In-Progress")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Status != board.InProgress || it.ID != "PVTI_lADOacme0001" {
+		t.Errorf("item = %+v", it)
+	}
+	set, _ := s.Last("SetStatus")
+	want := map[string]any{"project": "PVT_kwDOacmeOrg3", "item": "PVTI_lADOacme0001", "field": "PVTSSF_status", "option": "opt_in_progress"}
+	if !reflect.DeepEqual(set.Vars, want) {
+		t.Errorf("SetStatus vars = %v, want %v", set.Vars, want)
+	}
+	// An issue is named by its number.
+	if _, err := g.Move(context.Background(), "acme/widgets#12", "done"); err != nil {
+		t.Fatal(err)
+	}
+	if set, _ = s.Last("SetStatus"); set.Vars["item"] != "PVTI_lADOacme0002" || set.Vars["option"] != "opt_done" {
+		t.Errorf("SetStatus vars = %v", set.Vars)
+	}
+}
+
+func TestMoveRefusals(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").OnItems()
+	g := open(t, s, acme)
+	if _, err := g.Move(context.Background(), "PVTI_lADOacme9999", "ready"); err == nil || !strings.Contains(err.Error(), "no item") {
+		t.Errorf("unknown item: %v", err)
+	}
+	if _, err := g.Move(context.Background(), "PVTI_lADOacme0001", "blocked"); err == nil || !strings.Contains(err.Error(), "unknown status") {
+		t.Errorf("unknown status: %v", err)
+	}
+	if _, err := g.Move(context.Background(), "PVTI_lADOacme", "ready"); err == nil || !strings.Contains(err.Error(), "ambiguous") {
+		t.Errorf("ambiguous: %v", err)
+	}
+	for _, r := range s.Requests() {
+		if r.Op == "SetStatus" {
+			t.Error("a refused move still wrote to the board")
+		}
+	}
+}
+
+func TestConvert(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").OnItems().
+		On("Repo", "repo.json").On("Convert", "convert.json")
+	g := open(t, s, acme)
+	it, err := g.Convert(context.Background(), "PVTI_lADOacme0001", "acme/widgets")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it.Kind != board.KindIssue || it.Ref() != "acme/widgets#21" || it.Status != board.Ready || it.Priority != "P1" {
+		t.Errorf("item = %+v", it)
+	}
+	repo, _ := s.Last("Repo")
+	if repo.Vars["owner"] != "acme" || repo.Vars["name"] != "widgets" {
+		t.Errorf("Repo vars = %v", repo.Vars)
+	}
+	conv, _ := s.Last("Convert")
+	if !reflect.DeepEqual(conv.Vars, map[string]any{"item": "PVTI_lADOacme0001", "repo": "R_kgDOacmeWidgets"}) {
+		t.Errorf("Convert vars = %v", conv.Vars)
+	}
+}
+
+func TestConvertRefusals(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").OnItems().On("Repo", "repo-missing.json")
+	g := open(t, s, acme)
+	ctx := context.Background()
+	for name, tc := range map[string]struct{ item, repo, want string }{
+		"already an issue": {"acme/widgets#12", "acme/widgets", "already acme/widgets#12"},
+		"a pull request":   {"acme/widgets#15", "acme/widgets", "not a draft"},
+		"bad repository":   {"PVTI_lADOacme0001", "widgets", "owner/name"},
+		"no such item":     {"PVTI_lADOacme9999", "acme/widgets", "no item"},
+		"no such repo":     {"PVTI_lADOacme0001", "acme/nope", "Could not resolve to a Repository"},
+	} {
+		if _, err := g.Convert(ctx, tc.item, tc.repo); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, tc.want)
+		}
+	}
+	for _, r := range s.Requests() {
+		if r.Op == "Convert" {
+			t.Error("a refused conversion still wrote to the board")
+		}
+	}
+}
+
+func TestTokenIsNotLeaked(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json")
+	g := open(t, s, acme)
+	for _, v := range []any{g, *g} {
+		if got := strings.Join([]string{formatV(v), formatPlus(v)}, " "); strings.Contains(got, boardtest.Token) {
+			t.Errorf("formatting a board shows the token: %s", got)
+		}
+	}
+}
