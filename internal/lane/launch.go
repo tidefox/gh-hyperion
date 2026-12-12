@@ -76,9 +76,13 @@ func WantsSettings(order []string) bool {
 // stamps the trailer instead, so it is not doubled). hyp is the path of this binary;
 // stopSeconds is how long the harness lets the Stop hook run, which must be longer than the
 // verify command's own limit, so that hyp, not the harness, ends a slow verify and records it.
-func ClaudeSettings(hyp string, stopSeconds int) ([]byte, error) {
+//
+// Each hook is given its project and item, which pick the lane's record in the state
+// directory: the file lives outside every worktree, so what a hook is told cannot be changed
+// from inside one.
+func ClaudeSettings(hyp string, stopSeconds int, project, item string) ([]byte, error) {
 	cmd := func(sub string) map[string]any {
-		return map[string]any{"type": "command", "command": shq(hyp) + " hook " + sub}
+		return map[string]any{"type": "command", "command": shq(hyp) + " hook " + sub + " --project " + shq(project) + " --item " + shq(item)}
 	}
 	stop := cmd("verify")
 	stop["timeout"] = stopSeconds

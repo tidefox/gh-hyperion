@@ -396,7 +396,7 @@ func TestHarnessLaunch(t *testing.T) {
 }
 
 func TestClaudeSettings(t *testing.T) {
-	b, err := ClaudeSettings("/opt/it's here/hyp", 1800)
+	b, err := ClaudeSettings("/opt/it's here/hyp", 1800, "acme-widgets", "PVTI_x")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -416,7 +416,7 @@ func TestClaudeSettings(t *testing.T) {
 	cmd := func(ev string) string { return s.Hooks[ev][0].Hooks[0].Command }
 	q := `'/opt/it'\''s here/hyp'`
 	for ev, sub := range map[string]string{"PreToolUse": "no-wait", "PostToolUse": "heartbeat", "Notification": "heartbeat", "Stop": "verify"} {
-		if got := cmd(ev); got != q+" hook "+sub {
+		if got := cmd(ev); got != q+" hook "+sub+" --project 'acme-widgets' --item 'PVTI_x'" {
 			t.Errorf("%s command = %q", ev, got)
 		}
 	}

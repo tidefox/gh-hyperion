@@ -192,8 +192,17 @@ func TestClaimPicksAndSetsUpALane(t *testing.T) {
 		t.Errorf("%s is not private to the user", p)
 	}
 	settings, _ := os.ReadFile(info.Settings)
-	if !strings.Contains(string(settings), "'/opt/hyp/hyp' hook no-wait") || !strings.Contains(string(settings), `"timeout": 1920`) {
+	if !strings.Contains(string(settings), "'/opt/hyp/hyp' hook no-wait --project 'acme-widgets' --item 'PVTI_claim0102'") || !strings.Contains(string(settings), `"timeout": 1920`) {
 		t.Errorf("settings = %s", settings)
+	}
+	// The settings install the lane's hooks, and `claude --resume` reads them again, so they
+	// are outside every worktree, where the agent cannot rewrite them: in the state directory,
+	// private, with nothing left in the worktree for the agent to edit.
+	if want, _ := jr.File(info.Project, info.Item, lanerec.SettingsExt); info.Settings != want || !private(t, info.Settings) {
+		t.Errorf("settings at %s, want %s, mode private %v", info.Settings, want, private(t, info.Settings))
+	}
+	if _, err := os.Stat(filepath.Join(wt, lane.Dir, "settings.json")); err == nil {
+		t.Error("the worktree holds a settings file the agent could edit")
 	}
 	// The hook stamps a commit made in the lane.
 	cmd := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "feat: x")
