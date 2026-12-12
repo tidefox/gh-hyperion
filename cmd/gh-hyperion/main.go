@@ -22,7 +22,7 @@ const usage = `usage:
       Checks the form of every non-merge commit message in base..head: a
       conventional-commit subject of at most 72 characters, a blank line after
       it, and no emoji.
-` + adapterUsage + "\n" + pushUsage + "\n" + fetchUsage + "\n" + appUsage
+` + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + fetchUsage + "\n" + appUsage
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -41,6 +41,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return adapterCheck(args[2:], stdout, stderr)
 	case len(args) >= 2 && args[0] == "app" && args[1] == "check":
 		return appCheck(args[2:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "board":
+		return boardCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "push":
 		return pushCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "fetch":
