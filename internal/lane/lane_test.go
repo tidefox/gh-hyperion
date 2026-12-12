@@ -439,3 +439,11 @@ func TestWithoutSpec(t *testing.T) {
 		}
 	}
 }
+
+func TestLaneEnvDropsCredentialsAndGitPointers(t *testing.T) {
+	in := []string{"PATH=/bin", "GITHUB_TOKEN=x", "HYPERION_APP_KEY=/k", "HYPERION_APP_ID=1", "GH_TOKEN=y", "GIT_DIR=/elsewhere", "HOME=/h", "HYPERION_MODEL=m"}
+	got := strings.Join(LaneEnv(in), " ")
+	if got != "PATH=/bin HOME=/h HYPERION_MODEL=m" {
+		t.Errorf("LaneEnv = %q", got)
+	}
+}

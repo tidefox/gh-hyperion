@@ -228,6 +228,13 @@ func (s *Stage) Deliver(ctx context.Context, dir string) error {
 	return err
 }
 
+// Git runs one git command in dir with env (nil inherits the environment) and returns its
+// standard output. Callers that act on a lane's repository build env with Env, so the
+// lane's hooks and the credentials stay out of it.
+func Git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
+	return git(ctx, dir, env, args...)
+}
+
 // git runs one git command in dir. With env nil it inherits the environment. Its error
 // carries git's stderr and stdout, which never hold the header (git does not print config
 // values); stdout matters for push --porcelain, which reports why a ref was rejected there.
