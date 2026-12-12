@@ -38,6 +38,7 @@ The only Hyperion file a project holds. Example for a made-up project:
 
 ```toml
 [project]
+name      = "acme-widgets"               # optional; default: the directory's name
 board     = "owner/3"                    # GitHub Project (user or org) number
 base      = "origin/main"
 worktree  = "../acme-widgets-{slug}"     # created with: git worktree add -b {type}/{slug} <path> <base>
@@ -67,7 +68,9 @@ bots           = ["acme-bot@users.noreply.github.com"]   # authors whose commits
 human_coauthor = "Dana <dana@example.com>"                # the supervising human
 ```
 
-The schema lives in `schema/adapter.json`; the CLI validates the file on every run.
+The schema lives in `schema/adapter.json` and the contract, key by key, in `docs/adapter.md`;
+the CLI validates the file on every run (`hyp adapter check`). A test keeps the schema, the
+Go types and the examples in step.
 
 ## The board
 
@@ -227,7 +230,7 @@ state through the CLI. `lane.lua`: open one labelled lane pane.
 go.mod       module github.com/tidefox/gh-hyperion
 cmd/gh-hyperion/main.go
 internal/
-  config/    adapter parse + validate
+  adapter/   adapter parse + validate (.hyperion.toml)
   tracker/   interface; GitHub Projects (drafts, status, convert at claim)
   lane/      worktree, brief, harness launch spec
   watch/     one-shot check poll: terminal states, never-started, deadlines
