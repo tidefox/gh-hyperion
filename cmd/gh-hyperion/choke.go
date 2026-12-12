@@ -1,0 +1,111 @@
+package main
+
+import (
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/hook"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+)
+
+const chokeUsage = `  gh-hyperion choke [-C dir] (--screen-hash h | --screen file|-) [--frozen-minutes n] [--json] <item>
+      What a lane is doing, from outside: working, turn-ended, choked or permission-prompt.
+      It compares the lane's last heartbeat with the pane. The pane is given as a hash
+      (--screen-hash) or as its text (--screen, a file or - for standard input; hyp hashes it,
+      and also reads the end of it for a permission prompt, for a harness with no hooks). The
+      last hash and since when it has not changed are kept beside the journal as
+      <item>.choke, so call it once per look. turn-ended: the Stop hook ran after the lane's
+      latest claim or wake. choked: the heartbeat and the screen were both still for
+      --frozen-minutes (default 10), or a verify ran past deadlines.lane_turn_minutes.
+      permission-prompt: a permission_prompt notification, or a still screen that asks for a
+      yes. <item> is a board item ID. Exit 0 with the answer, 1 on an error, 2 on bad usage.`
+
+func chokeCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var dir, hash, screen string
+	var frozen int
+	var asJSON bool
+	fs := flag.NewFlagSet("choke", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.StringVar(&hash, "screen-hash", "", "a hash of the lane's pane")
+	fs.StringVar(&screen, "screen", "", "the lane's pane: a file, or - for standard input")
+	fs.IntVar(&frozen, "frozen-minutes", int(foreman.DefaultFrozen/time.Minute), "how long heartbeat and screen may both be still")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 1 || (hash == "") == (screen == "") || frozen < 1 {
+		fmt.Fprintln(stderr, "usage:\n"+chokeUsage)
+		return 2
+	}
+	var text string
+	if screen != "" {
+		src := stdin
+		if screen != "-" {
+			f, err := os.Open(screen)
+			if err != nil {
+				fmt.Fprintln(stderr, "choke:", err)
+				return 1
+			}
+			defer f.Close()
+			src = f
+		}
+		b, err := io.ReadAll(io.LimitReader(src, maxScreen))
+		if err != nil {
+			fmt.Fprintln(stderr, "choke:", err)
+			return 1
+		}
+		text = string(b)
+		hash = foreman.HashScreen(text)
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "choke:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "choke:", err)
+		return 1
+	}
+	got, err := detectChoke(jr, a.Project.Name, rest[0], hash, text, time.Duration(frozen)*time.Minute,
+		time.Duration(a.Deadlines.LaneTurnMinutes)*time.Minute+2*time.Minute, time.Now())
+	if err != nil {
+		fmt.Fprintln(stderr, "choke:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "choke", got)
+	}
+	fmt.Fprintln(stdout, got.State)
+	return 0
+}
+
+// detectChoke reads the lane's heartbeat and journal, records the screen's hash, and
+// classifies the lane.
+func detectChoke(jr *journal.Journal, project, item, hash, text string, frozen, turnLimit time.Duration, now time.Time) (foreman.Choke, error) {
+	entries, err := jr.Read(project, item)
+	if err != nil {
+		return foreman.Choke{}, err
+	}
+	var beat *hook.Beat
+	switch b, err := hook.ReadBeat(jr, project, item); {
+	case err == nil:
+		beat = &b
+	case !errors.Is(err, fs.ErrNotExist):
+		return foreman.Choke{}, err
+	}
+	p, err := jr.File(project, item, ".choke")
+	if err != nil {
+		return foreman.Choke{}, err
+	}
+	scr, err := foreman.ObserveScreen(p, hash, now)
+	if err != nil {
+		return foreman.Choke{}, err
+	}
+	return foreman.Detect(foreman.ChokeInput{Beat: beat, Entries: entries, Screen: scr, Text: text, Now: now, Frozen: frozen, TurnLimit: turnLimit}), nil
+}

@@ -1,0 +1,213 @@
+package foreman
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/hook"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
+)
+
+// What a lane is doing, seen from outside (docs/plan.md, "Agents never wait", rule 3).
+const (
+	StateWorking          = "working"           // a recent heartbeat, or a screen that is still changing
+	StateTurnEnded        = "turn-ended"        // the Stop hook ran: the lane waits for the foreman
+	StateChoked           = "choked"            // heartbeat silent and screen frozen for the whole window
+	StatePermissionPrompt = "permission-prompt" // the harness waits for a human's yes
+)
+
+// DefaultFrozen is how long a lane's heartbeat and screen may both stay still before it counts
+// as choked. A long tool call keeps a spinner moving, and a hook beats on every tool, so a
+// quarter of an hour of nothing at all is a stall, not thought.
+const DefaultFrozen = 10 * time.Minute
+
+// promptStill is how long a screen that looks like a permission prompt must stay unchanged
+// before it counts, for harnesses that send no Notification: the words alone could be
+// something the agent printed.
+const promptStill = 20 * time.Second
+
+// Screen is the hash of the lane's pane, and since when it has not changed.
+type Screen struct {
+	Hash  string    `json:"hash"`
+	Since time.Time `json:"since"`
+	Seen  time.Time `json:"seen"` // the last time it was looked at
+}
+
+// HashScreen is the hash of a pane's text, ignoring trailing spaces and blank lines, which
+// a terminal may redraw without anything having happened.
+func HashScreen(text string) string {
+	lines := strings.Split(text, "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimRight(l, " \t\r")
+	}
+	sum := sha256.Sum256([]byte(strings.TrimRight(strings.Join(lines, "\n"), "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+// ObserveScreen records that the pane has hash now, in the file at path, and returns what is
+// known: the same hash as last time keeps its Since, a new one starts it again. The file is
+// replaced whole (a rename), and holds the latest observation only.
+func ObserveScreen(path, hash string, now time.Time) (Screen, error) {
+	if hash == "" {
+		return Screen{}, errors.New("no screen hash")
+	}
+	cur := Screen{Hash: hash, Since: now.UTC(), Seen: now.UTC()}
+	if b, err := os.ReadFile(path); err == nil {
+		var old Screen
+		if json.Unmarshal(b, &old) == nil && old.Hash == hash && !old.Since.IsZero() && !old.Since.After(now) {
+			cur.Since = old.Since
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return Screen{}, err
+	}
+	data, err := json.Marshal(cur)
+	if err != nil {
+		return Screen{}, err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".choke-*")
+	if err != nil {
+		return Screen{}, err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(append(data, '\n')); err != nil {
+		tmp.Close()
+		return Screen{}, err
+	}
+	if err := tmp.Close(); err != nil {
+		return Screen{}, err
+	}
+	return cur, os.Rename(tmp.Name(), path)
+}
+
+// ChokeInput is what is known about one lane.
+type ChokeInput struct {
+	Beat      *hook.Beat // the lane's last heartbeat; nil if it has not beaten
+	Entries   []journal.Entry
+	Screen    Screen // zero if the pane was not read
+	Text      string // the pane's text, if read: only used to recognise a permission prompt
+	Now       time.Time
+	Frozen    time.Duration // how long heartbeat and screen may both be still; DefaultFrozen if zero
+	TurnLimit time.Duration // how long a verify may run; past it a silent lane is choked
+}
+
+// Choke is the answer.
+type Choke struct {
+	State         string `json:"state"`
+	Reason        string `json:"reason"`
+	BeatEvent     string `json:"beat_event,omitempty"`
+	BeatAgeSecs   int    `json:"beat_age_seconds"` // since the last sign of life, or the claim or wake after it
+	ScreenStillS  int    `json:"screen_unchanged_seconds"`
+	TurnFailed    bool   `json:"turn_failed,omitempty"` // for turn-ended: verify gave up
+	ScreenChecked bool   `json:"screen_checked"`
+}
+
+// Detect classifies a lane. The foreman learns what a lane does from hooks and the screen,
+// never from the agent's own word.
+//
+// A heartbeat older than the lane's latest claim or wake is a sign of the run before: a
+// Stop beat the foreman has already answered must not read as a turn that just ended.
+// Order: a permission prompt, then a turn ended, then a silent verify past its limit, then
+// both signs frozen for the window (choked), else working.
+func Detect(in ChokeInput) Choke {
+	frozen := in.Frozen
+	if frozen <= 0 {
+		frozen = DefaultFrozen
+	}
+	baseline := baseline(in.Entries)
+	var beat hook.Beat
+	fresh := false // the beat belongs to this run of the lane, after the latest claim or wake
+	if in.Beat != nil {
+		beat = *in.Beat
+		fresh = baseline.IsZero() || !beat.Time.Before(baseline)
+	}
+	last := baseline
+	if fresh && beat.Time.After(last) {
+		last = beat.Time
+	}
+	c := Choke{ScreenChecked: in.Screen.Hash != ""}
+	if !last.IsZero() {
+		c.BeatAgeSecs = secs(in.Now.Sub(last))
+	}
+	if fresh {
+		c.BeatEvent = beat.Event
+	}
+	if in.Screen.Hash != "" {
+		c.ScreenStillS = secs(in.Now.Sub(in.Screen.Since))
+	}
+
+	switch {
+	case fresh && beat.Event == "Notification" && beat.NotificationType == "permission_prompt":
+		c.State, c.Reason = StatePermissionPrompt, "the harness is waiting for a permission"
+	case in.Screen.Hash != "" && in.Now.Sub(in.Screen.Since) >= promptStill && LooksLikePrompt(in.Text) && !(fresh && beat.Event == "Stop"):
+		c.State, c.Reason = StatePermissionPrompt, "the screen shows a prompt that has not changed"
+	case fresh && beat.Event == "Stop":
+		c.State, c.TurnFailed = StateTurnEnded, beat.Failed
+		c.Reason = "the Stop hook ran"
+		if beat.Failed {
+			c.Reason = "the Stop hook ran and the verify budget ran out"
+		}
+	case fresh && beat.Event == "verify_start":
+		// The pane is idle while the Stop hook runs the verify command, so a still screen
+		// says nothing; the command has its own limit, and only past it is the lane stuck.
+		c.State, c.Reason = StateWorking, "the verify command is running"
+		if in.TurnLimit > 0 && in.Now.Sub(beat.Time) > in.TurnLimit {
+			c.State, c.Reason = StateChoked, fmt.Sprintf("the verify command has run for more than %s", in.TurnLimit.Round(time.Minute))
+		}
+	case in.Now.Sub(last) >= frozen && in.Screen.Hash != "" && in.Now.Sub(in.Screen.Since) >= frozen && !last.IsZero():
+		c.State = StateChoked
+		c.Reason = fmt.Sprintf("no heartbeat for %s and the screen has not changed for %s", in.Now.Sub(last).Round(time.Second), in.Now.Sub(in.Screen.Since).Round(time.Second))
+	default:
+		c.State, c.Reason = StateWorking, "a recent heartbeat or a screen that changed"
+	}
+	return c
+}
+
+// baseline is the time of the lane's latest claim or wake: the earliest a sign of life
+// belongs to this run.
+func baseline(entries []journal.Entry) time.Time {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch entries[i].Kind {
+		case lanerec.KindClaim, lanerec.KindWake:
+			return entries[i].Time
+		}
+	}
+	return time.Time{}
+}
+
+func secs(d time.Duration) int {
+	if d < 0 {
+		return 0
+	}
+	return int(d / time.Second)
+}
+
+// promptWords are what a harness prints to ask for a yes. They are looked for in the last
+// few lines of the pane only.
+var promptWords = []string{
+	"do you want to proceed", "do you want to make this edit", "do you want to create", "do you want to allow",
+	"(y/n)", "[y/n]", "[y/n]?", "allow this action", "press enter to approve", "waiting for permission",
+}
+
+// LooksLikePrompt says whether the end of a pane's text reads like a permission prompt.
+func LooksLikePrompt(text string) bool {
+	lines := strings.Split(strings.TrimRight(text, "\n \t"), "\n")
+	if len(lines) > 12 {
+		lines = lines[len(lines)-12:]
+	}
+	tail := strings.ToLower(strings.Join(lines, "\n"))
+	for _, w := range promptWords {
+		if strings.Contains(tail, w) {
+			return true
+		}
+	}
+	return false
+}
