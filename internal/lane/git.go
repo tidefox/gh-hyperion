@@ -43,6 +43,23 @@ func cleanEnv(env []string) []string {
 	return out
 }
 
+// LaneEnv is env as a process that runs a lane's own code should see it: without the
+// variables that point git at another repository, and without any GitHub credential (the
+// lane's own environment has none either, ADR 0003).
+func LaneEnv(env []string) []string {
+	drop := map[string]bool{}
+	for _, v := range credentialVars {
+		drop[v] = true
+	}
+	var out []string
+	for _, e := range cleanEnv(env) {
+		if k, _, _ := strings.Cut(e, "="); !drop[k] {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
 // Repo is the project's repository, as seen from the directory holding the adapter.
 type Repo struct{ Dir string }
 

@@ -38,13 +38,20 @@ func ShellRunner(ctx context.Context, dir, command string, timeout time.Duration
 // run to an exit), and whether the time ran out, in which case its whole process group is
 // killed.
 func Shell(ctx context.Context, dir, command string, env []string, timeout time.Duration) (string, int, bool) {
+	if env != nil {
+		env = append(os.Environ(), env...)
+	}
+	return ShellEnv(ctx, dir, command, env, timeout)
+}
+
+// ShellEnv is Shell with the command's whole environment given: env is exactly what it sees
+// (nil inherits hyp's), so a caller can leave variables out.
+func ShellEnv(ctx context.Context, dir, command string, env []string, timeout time.Duration) (string, int, bool) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = dir
-	if env != nil {
-		cmd.Env = append(os.Environ(), env...)
-	}
+	cmd.Env = env
 	out := &tailBuffer{max: captureLimit}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second

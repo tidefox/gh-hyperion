@@ -360,6 +360,23 @@ func TestShellRunner(t *testing.T) {
 	}
 }
 
+// ShellEnv gives the command exactly the environment it is handed: a variable hyp has and the
+// caller left out is not there.
+func TestShellEnvIsExact(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	t.Setenv("HYP_TEST_SECRET", "s3cret")
+	dir := t.TempDir()
+	out, code, _ := ShellEnv(context.Background(), dir, `echo "[$HYP_TEST_SECRET][$KEPT]"`, []string{"PATH=" + os.Getenv("PATH"), "KEPT=yes"}, time.Minute)
+	if code != 0 || strings.TrimSpace(out) != "[][yes]" {
+		t.Errorf("out %q code %d", out, code)
+	}
+	if out, _, _ = Shell(context.Background(), dir, `echo "[$HYP_TEST_SECRET][$KEPT]"`, []string{"KEPT=yes"}, time.Minute); strings.TrimSpace(out) != "[s3cret][yes]" {
+		t.Errorf("Shell adds to hyp's environment: %q", out)
+	}
+}
+
 func TestHeartbeat(t *testing.T) {
 	jr, rec, _ := lane(t)
 	if _, err := ReadBeat(jr, rec.Project, rec.Item); !errors.Is(err, os.ErrNotExist) {
