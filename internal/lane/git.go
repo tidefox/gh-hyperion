@@ -83,6 +83,11 @@ func (r Repo) DeleteBranch(ctx context.Context, branch string) error {
 	return err
 }
 
+// Git runs git in the project's repository.
+func (r Repo) Git(ctx context.Context, args ...string) (string, error) {
+	return Git(ctx, r.Dir, args...)
+}
+
 // Worktrees lists the paths of the repository's worktrees.
 func (r Repo) Worktrees(ctx context.Context) ([]string, error) {
 	out, err := Git(ctx, r.Dir, "worktree", "list", "--porcelain")

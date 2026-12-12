@@ -425,3 +425,148 @@ func TestBriefRegeneratesFromTheJournal(t *testing.T) {
 		t.Errorf("no item outside a lane: code %d", code)
 	}
 }
+
+// claimed runs a claim in a fresh environment and returns the lane it made.
+func claimed(t *testing.T, e *claimEnv) lane.Info {
+	t.Helper()
+	code, out, errb := hyp("claim", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("claim: code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatal(err)
+	}
+	return info
+}
+
+func TestLaneDone(t *testing.T) {
+	e := newClaimEnv(t, strings.Replace(claimAdapter, `cleanup = "make clean"`, `cleanup = "echo $HYPERION_ITEM $HYPERION_BRANCH > ../cleanup-ran"`, 1), "claim-items.json", writeOps)
+	info := claimed(t, e)
+	// The board, as the claim left it: the issue in lane 2.
+	e.s.On("Items", "claim-items-running.json")
+
+	code, out, errb := hyp("lane", "done", "-C", e.root, "PVTI_claim0102")
+	if code != 0 {
+		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errb)
+	}
+	for _, want := range []string{"cleanup ran", "worktree " + info.Worktree + " removed; branch feat/add-widget-export kept", "journal closed", "lane 2 freed"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("output lacks %q:\n%s", want, out)
+		}
+	}
+	if b, err := os.ReadFile(filepath.Join(e.wd, "cleanup-ran")); err != nil || strings.TrimSpace(string(b)) != "PVTI_claim0102 feat/add-widget-export" {
+		t.Errorf("cleanup output = %q, %v", b, err)
+	}
+	if _, err := os.Stat(info.Worktree); err == nil {
+		t.Error("the worktree is still there")
+	}
+	if !(lane.Repo{Dir: e.root}).BranchExists(context.Background(), "feat/add-widget-export") {
+		t.Error("the branch was deleted")
+	}
+	if clr, ok := e.s.Last("ClearField"); !ok || clr.Vars["item"] != "PVTI_claim0102" {
+		t.Errorf("ClearField = %+v, %v", clr, ok)
+	}
+	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	if len(es) != 2 || es[1].Kind != "close" || es[1].Fields["branch"] != "feat/add-widget-export" {
+		t.Errorf("journal = %+v", es)
+	}
+	if _, open := openClaim(es); open {
+		t.Error("the claim is still open after done")
+	}
+
+	// Run again, when the board has cleared the lane: nothing left to do, and it says so.
+	e.s.On("Items", "claim-items.json")
+	code, _, errb = hyp("lane", "done", "-C", e.root, "PVTI_claim0102")
+	if code != 1 || !strings.Contains(errb, "is in no lane") {
+		t.Errorf("second done: code %d, stderr %q", code, errb)
+	}
+}
+
+func TestLaneDoneRefusals(t *testing.T) {
+	e := newClaimEnv(t, strings.Replace(claimAdapter, `cleanup = "make clean"`, `cleanup = "echo nope >&2; exit 7"`, 1), "claim-items.json", writeOps)
+	info := claimed(t, e)
+	e.s.On("Items", "claim-items-running.json")
+	writesBefore := len(e.writes())
+
+	// A failing cleanup stops the done, and nothing is removed.
+	code, _, errb := hyp("lane", "done", "-C", e.root, "PVTI_claim0102")
+	if code != 1 || !strings.Contains(errb, "cleanup `echo nope") || !strings.Contains(errb, "exit code 7") || !strings.Contains(errb, "nope") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	if _, err := os.Stat(info.Worktree); err != nil || len(e.writes()) != writesBefore {
+		t.Error("a failed cleanup still changed things")
+	}
+
+	// A passing cleanup, but uncommitted work: git refuses.
+	os.WriteFile(filepath.Join(info.Worktree, "wip.txt"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(e.root, ".hyperion.toml"), []byte(claimAdapter), 0o644) // cleanup is now `make clean`, which does not exist here
+	code, _, errb = hyp("lane", "done", "-C", e.root, "PVTI_claim0102")
+	if code != 1 || !strings.Contains(errb, "cleanup `make clean` failed") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	os.WriteFile(filepath.Join(e.root, ".hyperion.toml"), []byte(strings.Replace(claimAdapter, `cleanup = "make clean"`, "", 1)), 0o644)
+	code, _, errb = hyp("lane", "done", "-C", e.root, "PVTI_claim0102")
+	if code != 1 || !strings.Contains(errb, "--force") || len(e.writes()) != writesBefore {
+		t.Fatalf("dirty worktree: code %d, stderr %q", code, errb)
+	}
+	if _, err := os.Stat(info.Worktree); err != nil {
+		t.Error("a dirty worktree was removed")
+	}
+	// --force removes it.
+	code, out, errb := hyp("lane", "done", "--force", "-C", e.root, "PVTI_claim0102")
+	if code != 0 {
+		t.Fatalf("--force: code %d, stdout %q, stderr %q", code, out, errb)
+	}
+	if _, err := os.Stat(info.Worktree); err == nil {
+		t.Error("--force left the worktree")
+	}
+}
+
+func TestLaneDoneWithoutARecord(t *testing.T) {
+	// The board says the issue is in lane 1, but this host never claimed it.
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	code, _, errb := hyp("lane", "done", "-C", e.root, "acme/widgets#12")
+	if code != 1 || !strings.Contains(errb, "no record of claiming it") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	if len(e.writes()) != 0 {
+		t.Error("a refused done wrote")
+	}
+	code, out, errb := hyp("lane", "done", "--force", "-C", e.root, "acme/widgets#12")
+	if code != 0 || !strings.Contains(out, "lane 1 freed") {
+		t.Errorf("forced: code %d, out %q, stderr %q", code, out, errb)
+	}
+	if got := e.writes(); len(got) != 1 || got[0] != "ClearField" {
+		t.Errorf("writes = %v", got)
+	}
+	// An item in no lane has nothing to finish.
+	code, _, errb = hyp("lane", "done", "-C", e.root, "PVTI_claim0103")
+	if code != 1 || !strings.Contains(errb, "in no lane") {
+		t.Errorf("code %d, stderr %q", code, errb)
+	}
+}
+
+func TestLaneDoneAfterTheWorktreeIsGone(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	info := claimed(t, e)
+	e.s.On("Items", "claim-items-running.json")
+	if err := os.RemoveAll(info.Worktree); err != nil { // someone deleted it by hand
+		t.Fatal(err)
+	}
+	code, out, errb := hyp("lane", "done", "-C", e.root, "PVTI_claim0102")
+	if code != 0 || !strings.Contains(out, "already gone") || !strings.Contains(out, "lane 2 freed") {
+		t.Fatalf("code %d, out %q, stderr %q", code, out, errb)
+	}
+	if paths, _ := (lane.Repo{Dir: e.root}).Worktrees(context.Background()); len(paths) != 1 {
+		t.Errorf("a stale worktree entry is left: %v", paths)
+	}
+}
+
+func TestLaneUsage(t *testing.T) {
+	for _, args := range [][]string{{"lane"}, {"lane", "nope"}, {"lane", "done"}, {"lane", "done", "a", "b"}, {"claim", "a", "b"}} {
+		if code, _, _ := hyp(args...); code != 2 {
+			t.Errorf("%v: code %d, want 2", args, code)
+		}
+	}
+}
