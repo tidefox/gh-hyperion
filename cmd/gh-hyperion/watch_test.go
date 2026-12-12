@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
@@ -76,6 +77,35 @@ func TestWatchReadsTheClockFromTheJournal(t *testing.T) {
 	code, v, _ = watchVerdict(t, "-C", sub, "--item", "PVTI_unknown", "acme/widgets#7")
 	if code != 0 || v.SinceSource != "pr" {
 		t.Fatalf("fallback: code %d, %+v", code, v)
+	}
+}
+
+// Run inside a lane's worktree without --item, watch finds the lane itself: the push the lane
+// journaled for the head commit is the clock, not the pull request's creation.
+func TestWatchFindsTheLaneItsClockFromTheWorktree(t *testing.T) {
+	fg := newFakeGitHub(t)
+	fg.pr = "pr_no_rollup.json" // head commit abc123, no checks yet
+	_, sub := project(t, goodAdapter)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	jr, err := journal.New("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lanerec.Save(jr, lanerec.Info{Project: "acme-widgets", Item: "PVTI_x", Worktree: sub}); err != nil {
+		t.Fatal(err)
+	}
+	jr.Now = func() time.Time { return time.Now().Add(-2 * time.Minute) }
+	jr.Append("acme-widgets", "PVTI_x", "push", map[string]any{"sha": "abc123", "pr": 7})
+	code, v, errb := watchVerdict(t, "-C", sub, "acme/widgets#7")
+	if code != 0 || v.SinceSource != "push" || v.Verdict != watch.Pending || v.ElapsedSecs < 100 || v.ElapsedSecs > 200 {
+		t.Fatalf("code %d, %+v, %q", code, v, errb)
+	}
+	// Outside any lane the fallback is the pull request's own dates.
+	if err := lanerec.RemoveState(jr, "acme-widgets", "PVTI_x"); err != nil {
+		t.Fatal(err)
+	}
+	if _, v, _ = watchVerdict(t, "-C", sub, "acme/widgets#7"); v.SinceSource != "pr" {
+		t.Fatalf("outside a lane: %+v", v)
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
@@ -24,8 +26,9 @@ const watchUsage = `  gh-hyperion watch [-C dir] [--item id] [--since time] <pr>
       URL and a command that prints its log. Every conclusion is mapped: success, neutral and
       skipped pass; failure, cancelled, timed_out, action_required, startup_failure and stale
       do not. The deadlines run from --since (RFC 3339), else from the push journaled for
-      the item's head commit (--item, an ID from board list), else from the pull request's
-      creation or its head commit's date, whichever is later. Reads as the GitHub App
+      the item's head commit (--item, an ID from board list; without it, the lane whose
+      worktree holds -C), else from the pull request's creation or its head commit's date,
+      whichever is later. Reads as the GitHub App
       (HYPERION_APP_ID), else with the board token. Exit 0 whenever a verdict was reached,
       1 on an API error, 2 on bad usage.`
 
@@ -86,11 +89,23 @@ func watchCmd(args []string, stdout, stderr io.Writer) int {
 	switch {
 	case !flagSince.IsZero():
 		clock = watch.Since{Time: flagSince, Source: "flag"}
-	case item != "":
+	default:
+		proj := a.Project.Name
 		jr, err := journal.New("")
-		if err == nil {
+		if err == nil && item == "" {
+			// Run inside a lane's worktree, watch needs no --item: the lane is the one whose
+			// worktree holds dir. Outside any lane there is no journal to read.
+			var rec lanerec.Info
+			switch rec, err = lanerec.FindState(jr, dir); {
+			case errors.Is(err, lanerec.ErrNoLane):
+				err = nil
+			case err == nil:
+				proj, item = rec.Project, rec.Item
+			}
+		}
+		if err == nil && item != "" {
 			var entries []journal.Entry
-			if entries, err = jr.Read(a.Project.Name, item); err == nil {
+			if entries, err = jr.Read(proj, item); err == nil {
 				clock, _ = foreman.SinceFor(entries, snap.Head)
 			}
 		}

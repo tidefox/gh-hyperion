@@ -480,8 +480,8 @@ Rules the verdict keeps:
   none is marked, or the token cannot see protection, every check decides (`none_required`).
 - **The clock** for both deadlines starts at the push of the head commit, so a push after a
   red wake gets a fresh budget. The source is, in order, `--since`, the `push` entry
-  `hyp push` journaled for that commit (`--item`), the foreman's own first sight of it
-  (`ci_seen`), and last, the later of the pull request's creation and the head commit's date
+  `hyp push` journaled for that commit (`--item`, or else the lane whose worktree holds `-C`),
+  the foreman's own first sight of it (`ci_seen`), and last, the later of the pull request's creation and the head commit's date
   (`since_source` says which). The last errs early, never late.
 - Each failing check carries its URL and, for a GitHub Actions job, the command that prints
   its log (`gh run view --job N --log-failed -R owner/name`); the title and summary the check's
