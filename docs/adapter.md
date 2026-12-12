@@ -61,7 +61,7 @@ A test parses this block, so the example is always a valid file.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `name` | string | the directory holding the file | Names the project in the journal (`~/.local/state/hyperion/<name>/`) and in output. Letters, digits, `.`, `_`, `-`; at most 100. Set it if the file is read in a linked worktree, whose directory name differs |
-| `board` | string, **required** | | The GitHub Project as `owner/number`, for a user or an organization |
+| `board` | string, **required** | | The GitHub Project as `owner/number`, for a user or an organization. Its Status field must offer Inbox, Ready, In progress, In review, Needs you and Done; `hyp board` checks this and names what is missing |
 | `base` | string | `origin/main` | The ref a lane's branch starts from. No spaces |
 | `worktree` | string | `../<name>-{slug}` | A lane's worktree path, relative to the adapter's directory. `{slug}` is required, so two lanes never share a directory; `{type}` (the branch type, such as `feat`) is allowed; no other placeholder |
 | `max_lanes` | integer | `1` | Lanes that may run at once, 1 to 16 |
