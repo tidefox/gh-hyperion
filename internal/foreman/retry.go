@@ -58,8 +58,23 @@ type Decision struct {
 	Reason string `json:"reason"`
 }
 
+// sinceHandback is the entries since the later of the lane's latest claim and its latest
+// move to Needs you: a human who hands an item back has chosen to try again, with a fresh
+// budget.
+func sinceHandback(entries []journal.Entry) []journal.Entry {
+	start := LastClaim(entries)
+	for i := len(entries) - 1; i > start; i-- {
+		if entries[i].Kind == lanerec.KindNeedsYou {
+			start = i
+			break
+		}
+	}
+	return entries[start+1:]
+}
+
 // Decide counts the wakes already sent for kind in this run of the lane (the entries since
-// its latest claim, so a lane claimed again starts with a full budget) and answers: wake while
+// its latest claim or latest Needs you, so a lane claimed again, or handed back by a human,
+// starts with a full budget) and answers: wake while
 // fewer than MaxWakes were sent and the kind is one a wake can help, needs-you otherwise. It
 // reads the journal and nothing else, so asking twice gives the same answer.
 func Decide(entries []journal.Entry, kind string) (Decision, error) {
@@ -67,7 +82,7 @@ func Decide(entries []journal.Entry, kind string) (Decision, error) {
 		return Decision{}, err
 	}
 	d := Decision{Kind: kind, Budget: MaxWakes}
-	for _, e := range entries[LastClaim(entries)+1:] {
+	for _, e := range sinceHandback(entries) {
 		if e.Kind == lanerec.KindWake && str(e, "failure_kind") == kind {
 			d.Wakes++
 		}

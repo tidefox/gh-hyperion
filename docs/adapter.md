@@ -352,7 +352,8 @@ Rules the verdict keeps:
 ### Retries: `hyp wake-decision <item> <kind>`
 
 At most **2 automatic wakes per failure kind per item**, counted in the journal since the lane's
-latest claim (a lane claimed again starts over). It prints `wake` or `needs-you`, and only reads,
+latest claim or latest move to Needs you (a lane claimed again, or handed back by a human, starts
+over). It prints `wake` or `needs-you`, and only reads,
 so asking twice gives one answer; `--record` also appends the `wake` entry (fields
 `failure_kind`, `n`, `reason`) and refuses when the answer is not `wake`. Only `ci_failed`,
 `conflict`, `verify_failed` and `choked` can be woken: the agent can fix those. Everything
@@ -398,7 +399,11 @@ branch, title; `-` for nothing. `--json` prints objects, with the worktree and t
 
 ### What the foreman does: `hyp tick`
 
-`hyp tick [-C dir] --pane alive|exited|missing [--screen file|-] <item>` prints one step as JSON:
+`hyp tick [-C dir] --pane alive|exited|missing [--screen file|-] <item>` prints one step as JSON.
+The pull request it looks at is the one the latest `push` entry of this run (after the latest
+claim) names, never one found by branch name, which an earlier run or a fork may have used, and
+"pushed" is that entry's commit, not a git ref an earlier run may have left. `hyp status`, which
+only displays, may fall back to the open pull request from the branch and writes nothing. A step is
 `action`, `kind`, `reason`, `ops`, and `claim_next`. It writes only journal facts (`ci_seen`,
 and a `failure` entry with what CI said, once per head commit, so the brief a wake rewrites
 carries it). The plan, in order:

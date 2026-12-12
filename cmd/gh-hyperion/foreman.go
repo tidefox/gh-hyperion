@@ -20,7 +20,6 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
-	"github.com/tidefox/gh-hyperion/internal/push"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
@@ -30,7 +29,8 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--no-checks] [--json]
       permission-prompt, or other-host for a lane this host did not claim), age of the last
       heartbeat, pull request, verdict (pending, green, red, no-start, deadline, merged,
       closed), branch, title; "-" stands for nothing. --no-checks leaves the pull request
-      and verdict out, so nothing but the board is read. --json prints objects.
+      and verdict out, so nothing but the board is read. --json prints objects. It writes
+      nothing.
   gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-] <item>
       What the foreman does next for one lane, as JSON: an action (none, push, wake,
       needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
@@ -104,10 +104,12 @@ func (e *laneEnv) local(item board.Item) (localLane, error) {
 	return l, nil
 }
 
-// pullRequest looks once at the lane's pull request: the one its latest push named, else
-// the newest from its branch. nil with no error means there is none. It starts the clock for
-// a head commit the journal has no push for, from now.
-func (e *laneEnv) pullRequest(ctx context.Context, item board.Item, l localLane, stderr io.Writer) (*watch.Verdict, error) {
+// pullRequest looks once at the lane's pull request: the one its latest push in this run
+// named. A tick (act true) finds no other: not by branch name, which may be an old run's or a
+// fork's, and it starts the clock for a head commit the journal has no push for, from now.
+// For display (act false) with no push on record it shows the open pull request from the
+// branch, and writes nothing. nil with no error means there is none.
+func (e *laneEnv) pullRequest(ctx context.Context, item board.Item, l localLane, act bool, stderr io.Writer) (*watch.Verdict, error) {
 	owner, name, ok := strings.Cut(item.Repo, "/")
 	if !ok {
 		return nil, nil
@@ -118,7 +120,7 @@ func (e *laneEnv) pullRequest(ctx context.Context, item board.Item, l localLane,
 	}
 	defer gh.Close()
 	number := foreman.PRNumber(l.Entries)
-	if number == 0 && l.Branch != "" {
+	if number == 0 && !act && l.Branch != "" {
 		if number, err = watch.ForBranch(ctx, gh.Client, owner, name, l.Branch); err != nil {
 			return nil, err
 		}
@@ -131,13 +133,13 @@ func (e *laneEnv) pullRequest(ctx context.Context, item board.Item, l localLane,
 		return nil, err
 	}
 	since, ok := foreman.SinceFor(l.Entries, snap.Head)
-	if !ok && snap.State == "open" {
+	if !ok && snap.State == "open" && act {
 		if _, err := e.jr.Append(e.a.Project.Name, item.ID, lanerec.KindCISeen, map[string]any{"sha": snap.Head, "pr": number}); err != nil {
 			return nil, err
 		}
 		since, ok = watch.Since{Time: e.now, Source: "seen"}, true
 	}
-	v := watch.Evaluate(snap, limitsOf(e.a), since, e.now)
+	v := watch.Evaluate(snap, limitsOf(e.a), since, e.now) // no clock on record: the later of the pull request's creation and its head commit's date
 	return &v, nil
 }
 
@@ -216,7 +218,7 @@ func doStatus(ctx context.Context, dir string, noChecks bool, stderr io.Writer) 
 				r.Beat, r.BeatAge = l.Beat.Event, int(e.now.Sub(l.Beat.Time)/time.Second)
 			}
 			if !noChecks {
-				v, err := e.pullRequest(ctx, it, l, stderr)
+				v, err := e.pullRequest(ctx, it, l, false, stderr)
 				switch {
 				case err != nil:
 					r.Error = err.Error()
@@ -331,7 +333,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, stderr io.Writer) 
 	if f.Head, err = lane.Git(ctx, l.Worktree, "rev-parse", "HEAD"); err != nil {
 		return foreman.Step{}, fmt.Errorf("the lane's worktree %s: %w", l.Worktree, err)
 	}
-	f.Pushed = push.Pushed(ctx, l.Worktree, l.Branch)
+	f.Pushed = foreman.Pushed(l.Entries) // what hyp pushed in this run, not a ref that an older run may have left
 	if n, err := lane.Git(ctx, l.Worktree, "rev-list", "--count", e.a.Project.Base+"..HEAD"); err == nil {
 		fmt.Sscanf(n, "%d", &f.Ahead)
 	}
@@ -349,7 +351,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, stderr io.Writer) 
 	// item waiting on a person who may have merged it.
 	waiting := item.Status == board.InReview || item.Status == board.NeedsYou
 	if f.Pushed != "" && (f.Choke.State == foreman.StateTurnEnded || waiting) {
-		if f.PR, err = e.pullRequest(ctx, item, l, stderr); err != nil {
+		if f.PR, err = e.pullRequest(ctx, item, l, true, stderr); err != nil {
 			return foreman.Step{}, err
 		}
 	}

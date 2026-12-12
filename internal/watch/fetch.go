@@ -73,10 +73,11 @@ const snapshotQuery = `query($owner: String!, $name: String!, $number: Int!, $af
   }
 }`
 
-// branchQuery finds the pull request from a branch, newest first.
+// branchQuery finds the open pull request from a branch, newest first. It is for showing a
+// lane, never for deciding anything about it.
 const branchQuery = `query($owner: String!, $name: String!, $branch: String!) {
   repository(owner: $owner, name: $name) {
-    pullRequests(headRefName: $branch, first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
+    pullRequests(headRefName: $branch, states: OPEN, first: 5, orderBy: {field: CREATED_AT, direction: DESC}) {
       nodes { number state url headRefOid }
     }
   }
@@ -210,8 +211,9 @@ func statusCheck(name, state, url, desc string, at time.Time, required bool) Che
 	return c
 }
 
-// ForBranch returns the newest pull request from branch in owner/name, open or not, or 0 if
-// there is none.
+// ForBranch returns the newest open pull request from branch in owner/name, or 0 if there is
+// none. A branch name says nothing of which repository its head lives in, nor whether this
+// run of a lane made it: use it to display, never to act.
 func ForBranch(ctx context.Context, d Doer, owner, name, branch string) (int, error) {
 	var data struct {
 		Repository *struct {

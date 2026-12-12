@@ -184,6 +184,8 @@ end
 
 -- ---- ops ----
 
+local KEY_PAUSE = 1 -- seconds after a key press, before the next op
+
 -- Only these hyp commands may be run from a plan; anything else is refused, as is anything
 -- naming a merge. The plan comes from hyp, but this script does not take its word for it.
 local ALLOWED = {
@@ -267,6 +269,9 @@ local function run_ops(step, ctx)
         else
           local r, rerr = run({ "rex", "send-key", "-b", ctx.block, tostring(op.key) }, { timeout = 20 })
           good, err = r ~= nil and r.ok, rerr or (r and trim(r.stderr))
+          -- A full-screen harness reads Escape followed at once by a letter as Alt+letter, which
+          -- eats both; a pause lets the key stand alone.
+          rex.sleep(KEY_PAUSE)
         end
       elseif op.op == "close_pane" then
         if ctx.block then

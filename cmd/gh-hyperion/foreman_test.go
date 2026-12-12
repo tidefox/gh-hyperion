@@ -13,7 +13,6 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
-	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
 // laneEnvT is a claimed lane (PVTI_claim0102 in lane 2, real worktree), the board as the
@@ -51,11 +50,8 @@ func (e *laneEnvT) commit(t *testing.T) string {
 
 func (e *laneEnvT) pushed(t *testing.T, head string, pr int) {
 	t.Helper()
-	if err := push.RecordPushed(context.Background(), e.info.Worktree, e.info.Branch, head); err != nil {
-		t.Fatal(err)
-	}
-	// The fixture's head commit is abc123: that is what GitHub reports for the pull request.
-	e.jr.Append("acme-widgets", "PVTI_claim0102", "push", map[string]any{"sha": "abc123", "branch": e.info.Branch, "pr": pr})
+	e.gh.head = head // what GitHub reports as the pull request's head
+	e.jr.Append("acme-widgets", "PVTI_claim0102", "push", map[string]any{"sha": head, "branch": e.info.Branch, "pr": pr})
 }
 
 func (e *laneEnvT) tick(t *testing.T, pane, screen string) foreman.Step {
@@ -272,5 +268,27 @@ func TestInReview(t *testing.T) {
 	e.s.On("Items", "foreman-items-inreview.json")
 	if code, out, _ = hyp("in-review", "-C", e.root, "PVTI_claim0102"); code != 0 || !strings.Contains(out, "already in review") || len(e.gh.comments) != 1 {
 		t.Fatalf("again: code %d, out %q, comments %q", code, out, e.gh.comments)
+	}
+}
+
+// A lane claimed again must not read the push of the run before: a merged pull request from
+// an earlier claim of the same item cannot close the new lane.
+func TestTickIgnoresAnEarlierRunsPullRequest(t *testing.T) {
+	e := newLaneEnv(t)
+	head := e.commit(t)
+	e.pushed(t, head, 3)
+	e.jr.Append("acme-widgets", "PVTI_claim0102", "close", nil)
+	e.jr.Append("acme-widgets", "PVTI_claim0102", "claim", map[string]any{"worktree": e.info.Worktree, "branch": e.info.Branch, "lane": "2"})
+	e.gh.pr = "pr_merged.json" // pull request 3 is merged: the old run's
+	e.beat(t, hook.Beat{Event: "Stop"})
+	queries := e.gh.queries
+	s := e.tick(t, "alive", "done\n")
+	if s.Action != "push" || s.PR != 0 || e.gh.queries != queries {
+		t.Fatalf("a new run read the old run's pull request: %+v (queries %d to %d)", s, queries, e.gh.queries)
+	}
+	for _, o := range s.Ops {
+		if len(o.Argv) > 0 && (o.Argv[0] == "board" || o.Argv[0] == "lane") {
+			t.Errorf("closing op %v", o.Argv)
+		}
 	}
 }

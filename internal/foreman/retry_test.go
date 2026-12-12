@@ -70,3 +70,18 @@ func TestRecordWake(t *testing.T) {
 		t.Fatalf("journal %+v", es)
 	}
 }
+
+// A human who hands an item back from Needs you has chosen to try again: the wakes before it
+// no longer count.
+func TestDecideAfterAHandback(t *testing.T) {
+	es := []journal.Entry{
+		entry(0, "claim"), entry(1, "wake", "failure_kind", "ci_failed"), entry(2, "wake", "failure_kind", "ci_failed"),
+	}
+	if d, _ := Decide(es, "ci_failed"); d.Action != NeedsYou {
+		t.Fatalf("before: %+v", d)
+	}
+	es = append(es, entry(3, "needs_you", "failure_kind", "ci_failed"))
+	if d, _ := Decide(es, "ci_failed"); d.Action != Wake || d.Wakes != 0 {
+		t.Fatalf("after a hand-back: %+v", d)
+	}
+}

@@ -54,3 +54,20 @@ func TestLastClaim(t *testing.T) {
 		t.Errorf("got %d", got)
 	}
 }
+
+func TestRunScopesToTheLatestClaim(t *testing.T) {
+	es := []journal.Entry{
+		entry(0, "claim"), entry(1, "push", "sha", "aaa", "pr", 3.0), entry(2, "close"),
+		entry(10, "claim"),
+	}
+	if PRNumber(es) != 0 || Pushed(es) != "" {
+		t.Errorf("the old run's push: pr %d, pushed %q", PRNumber(es), Pushed(es))
+	}
+	if _, ok := SinceFor(es, "aaa"); ok {
+		t.Error("the old run's push still gives a clock")
+	}
+	es = append(es, entry(11, "push", "sha", "bbb", "pr", 8.0))
+	if PRNumber(es) != 8 || Pushed(es) != "bbb" {
+		t.Errorf("the new run's push: pr %d, pushed %q", PRNumber(es), Pushed(es))
+	}
+}
