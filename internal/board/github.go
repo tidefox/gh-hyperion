@@ -45,13 +45,31 @@ type GitHub struct {
 	statusID string            // the Status field's node ID
 	options  map[string]string // status -> option ID in that field
 	lane     *laneField        // the Lane field, nil if the project has none
+	size     *laneField        // the Size field, nil if the project has none that holds text
 }
 
-// laneField is the project's Lane field: text, a number, or a single select.
+// laneField is a project field Hyperion writes (Lane, Size): text, a number, or a single
+// select.
 type laneField struct {
 	id       string
 	dataType string
 	options  map[string]string // option name -> option ID, for a single select
+	names    []string          // the option names, in the field's order
+}
+
+// fieldOption is one option of a single-select field.
+type fieldOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+func newField(id, dataType string, opts []fieldOption) *laneField {
+	f := &laneField{id: id, dataType: dataType, options: map[string]string{}}
+	for _, o := range opts {
+		f.options[o.Name] = o.ID
+		f.names = append(f.names, o.Name)
+	}
+	return f
 }
 
 var _ Tracker = (*GitHub)(nil)
@@ -76,8 +94,8 @@ fragment Item on ProjectV2Item {
   isArchived
   createdAt
   content {
-    ... on DraftIssue { title body }
-    ... on Issue { title body number url repository { nameWithOwner } labels(first: 50) { nodes { name } } }
+    ... on DraftIssue { contentId: id title body }
+    ... on Issue { contentId: id title body number url repository { nameWithOwner } labels(first: 50) { nodes { name } } }
     ... on PullRequest { title body number url repository { nameWithOwner } labels(first: 50) { nodes { name } } }
   }
   status: fieldValueByName(name: "Status") { ...Value }
@@ -155,6 +173,30 @@ mutation ClearField($project: ID!, $item: ID!, $field: ID!) {
 }
 ` + itemFragment
 
+const updateDraftMutation = `
+mutation UpdateDraft($draft: ID!, $body: String!) {
+  updateProjectV2DraftIssue(input: {draftIssueId: $draft, body: $body}) {
+    draftIssue { id }
+  }
+}
+`
+
+const updateIssueMutation = `
+mutation UpdateIssue($issue: ID!, $body: String!) {
+  updateIssue(input: {id: $issue, body: $body}) {
+    issue { id }
+  }
+}
+`
+
+const positionMutation = `
+mutation Position($project: ID!, $item: ID!, $after: ID) {
+  updateProjectV2ItemPosition(input: {projectId: $project, itemId: $item, afterId: $after}) {
+    clientMutationId
+  }
+}
+`
+
 const repoQuery = `
 query Repo($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) { id nameWithOwner }
@@ -189,13 +231,10 @@ func Open(ctx context.Context, cfg Config) (*GitHub, error) {
 				Title  string `json:"title"`
 				Fields struct {
 					Nodes []struct {
-						ID       string `json:"id"`
-						Name     string `json:"name"`
-						DataType string `json:"dataType"`
-						Options  []struct {
-							ID   string `json:"id"`
-							Name string `json:"name"`
-						} `json:"options"`
+						ID       string        `json:"id"`
+						Name     string        `json:"name"`
+						DataType string        `json:"dataType"`
+						Options  []fieldOption `json:"options"`
 					} `json:"nodes"`
 				} `json:"fields"`
 			} `json:"projectV2"`
@@ -222,10 +261,11 @@ func Open(ctx context.Context, cfg Config) (*GitHub, error) {
 	byName := map[string]string{}
 	for _, f := range p.Fields.Nodes {
 		if f.Name == "Lane" && (f.DataType == "TEXT" || f.DataType == "NUMBER" || f.DataType == "SINGLE_SELECT") {
-			g.lane = &laneField{id: f.ID, dataType: f.DataType, options: map[string]string{}}
-			for _, o := range f.Options {
-				g.lane.options[o.Name] = o.ID
-			}
+			g.lane = newField(f.ID, f.DataType, f.Options)
+		}
+		// A number cannot hold a size such as "M": only text and select fields count.
+		if f.Name == "Size" && (f.DataType == "TEXT" || f.DataType == "SINGLE_SELECT") {
+			g.size = newField(f.ID, f.DataType, f.Options)
 		}
 		if f.Name != "Status" || f.DataType != "SINGLE_SELECT" {
 			continue
@@ -263,6 +303,7 @@ type wireItem struct {
 	IsArchived bool   `json:"isArchived"`
 	CreatedAt  string `json:"createdAt"`
 	Content    *struct {
+		ContentID  string `json:"contentId"`
 		Title      string `json:"title"`
 		Body       string `json:"body"`
 		Number     int    `json:"number"`
@@ -334,7 +375,7 @@ func (w *wireItem) item() Item {
 		it.Kind = KindRedacted
 	}
 	if c := w.Content; c != nil {
-		it.Title, it.Body, it.URL = c.Title, c.Body, c.URL
+		it.Title, it.Body, it.URL, it.ContentID = c.Title, c.Body, c.URL, c.ContentID
 		if c.Repository != nil {
 			it.Repo, it.Number = c.Repository.NameWithOwner, c.Number
 		}
@@ -480,28 +521,59 @@ func (g *GitHub) HasLane() bool { return g.lane != nil }
 // SetLane implements Tracker. The value is written the way the Lane field holds it: as text,
 // as a number, or as the single-select option of that name.
 func (g *GitHub) SetLane(ctx context.Context, item, lane string) (Item, error) {
-	lane = strings.TrimSpace(lane)
-	lf := g.lane
-	if lf == nil {
+	if g.lane == nil {
 		return Item{}, fmt.Errorf("board %s: the project has no Lane field; add a text, number or single-select field named Lane", g.spec)
 	}
-	var value map[string]any
+	return g.setField(ctx, item, "Lane", g.lane, strings.TrimSpace(lane))
+}
+
+// SetSize implements Tracker. A single select takes the option of that name, ignoring case.
+func (g *GitHub) SetSize(ctx context.Context, item, size string) (Item, error) {
+	if g.size == nil {
+		return Item{}, fmt.Errorf("board %s: the project has no Size field; add a text or single-select field named Size", g.spec)
+	}
+	size = strings.TrimSpace(size)
+	if g.size.dataType == "SINGLE_SELECT" {
+		for _, n := range g.size.names {
+			if strings.EqualFold(n, size) {
+				size = n
+			}
+		}
+	}
+	return g.setField(ctx, item, "Size", g.size, size)
+}
+
+// Sizes implements Tracker.
+func (g *GitHub) Sizes() []string {
 	switch {
-	case lane == "":
+	case g.size == nil:
+		return nil
+	case g.size.dataType == "SINGLE_SELECT":
+		return append([]string(nil), g.size.names...)
+	}
+	return append([]string(nil), DefaultSizes...)
+}
+
+// setField writes one of the project's own fields on an item, or clears it for an empty
+// value. name is the field's name, as an error shows it.
+func (g *GitHub) setField(ctx context.Context, item, name string, lf *laneField, value string) (Item, error) {
+	var val map[string]any
+	switch {
+	case value == "":
 	case lf.dataType == "NUMBER":
-		n, err := strconv.ParseFloat(lane, 64)
+		n, err := strconv.ParseFloat(value, 64)
 		if err != nil {
-			return Item{}, fmt.Errorf("board %s: the Lane field holds numbers; %q is not one", g.spec, lane)
+			return Item{}, fmt.Errorf("board %s: the %s field holds numbers; %q is not one", g.spec, name, value)
 		}
-		value = map[string]any{"number": n}
+		val = map[string]any{"number": n}
 	case lf.dataType == "SINGLE_SELECT":
-		id, ok := lf.options[lane]
+		id, ok := lf.options[value]
 		if !ok {
-			return Item{}, fmt.Errorf("board %s: the Lane field has no option %q; add it in the project's settings", g.spec, lane)
+			return Item{}, fmt.Errorf("board %s: the %s field has no option %q; add it in the project's settings", g.spec, name, value)
 		}
-		value = map[string]any{"singleSelectOptionId": id}
+		val = map[string]any{"singleSelectOptionId": id}
 	default:
-		value = map[string]any{"text": lane}
+		val = map[string]any{"text": value}
 	}
 	it, err := g.find(ctx, item)
 	if err != nil {
@@ -516,14 +588,14 @@ func (g *GitHub) SetLane(ctx context.Context, item, lane string) (Item, error) {
 		} `json:"clearProjectV2ItemFieldValue"`
 	}
 	vars := map[string]any{"project": g.id, "item": it.ID, "field": lf.id}
-	if value == nil {
+	if val == nil {
 		err = g.do(ctx, "ClearField", clearFieldMutation, vars, &out)
 	} else {
-		vars["value"] = value
+		vars["value"] = val
 		err = g.do(ctx, "SetField", setFieldMutation, vars, &out)
 	}
 	if err != nil {
-		return Item{}, fmt.Errorf("board %s: set lane of %s: %w", g.spec, it.ID, err)
+		return Item{}, fmt.Errorf("board %s: set %s of %s: %w", g.spec, strings.ToLower(name), it.ID, err)
 	}
 	var w *wireItem
 	switch {
@@ -533,9 +605,53 @@ func (g *GitHub) SetLane(ctx context.Context, item, lane string) (Item, error) {
 		w = out.Clear.Item
 	}
 	if w == nil {
-		return Item{}, fmt.Errorf("board %s: set lane of %s: no item came back", g.spec, it.ID)
+		return Item{}, fmt.Errorf("board %s: set %s of %s: no item came back", g.spec, strings.ToLower(name), it.ID)
 	}
 	return w.item(), nil
+}
+
+// SetBody implements Tracker. A draft is updated as a draft, an issue as an issue (which
+// the board's token must be allowed to edit); anything else is refused.
+func (g *GitHub) SetBody(ctx context.Context, item, body string) (Item, error) {
+	if len(body) > MaxBody {
+		return Item{}, fmt.Errorf("board %s: a body is at most %d bytes, this one is %d", g.spec, MaxBody, len(body))
+	}
+	it, err := g.find(ctx, item)
+	if err != nil {
+		return Item{}, err
+	}
+	var op, query string
+	var vars map[string]any
+	switch {
+	case it.ContentID == "":
+		return Item{}, fmt.Errorf("board %s: item %s has no content ID; it is not a draft or an issue", g.spec, it.ID)
+	case it.Kind == KindDraft:
+		op, query, vars = "UpdateDraft", updateDraftMutation, map[string]any{"draft": it.ContentID, "body": body}
+	case it.Kind == KindIssue:
+		op, query, vars = "UpdateIssue", updateIssueMutation, map[string]any{"issue": it.ContentID, "body": body}
+	default:
+		return Item{}, fmt.Errorf("board %s: item %s is a %s; only a draft or an issue has a body Hyperion may write", g.spec, it.ID, it.Kind)
+	}
+	var out json.RawMessage
+	if err := g.do(ctx, op, query, vars, &out); err != nil {
+		return Item{}, fmt.Errorf("board %s: set body of %s: %w", g.spec, it.ID, err)
+	}
+	it.Body = body
+	return it, nil
+}
+
+// Reorder implements Tracker.
+func (g *GitHub) Reorder(ctx context.Context, ids []string) error {
+	after := (*string)(nil)
+	for i := range ids {
+		var out json.RawMessage
+		vars := map[string]any{"project": g.id, "item": ids[i], "after": after}
+		if err := g.do(ctx, "Position", positionMutation, vars, &out); err != nil {
+			return fmt.Errorf("board %s: move %s: %w", g.spec, ids[i], err)
+		}
+		after = &ids[i]
+	}
+	return nil
 }
 
 var repoPat = regexp.MustCompile(`^([A-Za-z0-9][A-Za-z0-9-]*)/([A-Za-z0-9._-]+)$`)

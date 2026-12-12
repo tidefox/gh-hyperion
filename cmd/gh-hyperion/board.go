@@ -38,9 +38,6 @@ var (
 	ghToken  = board.GhAuthToken
 )
 
-// maxBody is GitHub's limit on the body of an issue, and so of a draft.
-const maxBody = 65536
-
 func boardCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage:\n"+boardUsage)
@@ -144,8 +141,8 @@ func boardAdd(ctx context.Context, t board.Tracker, o *boardOpts, _ []string) (a
 		if err != nil {
 			return nil, err
 		}
-		if len(b) > maxBody {
-			return nil, fmt.Errorf("%s is %d bytes; a body is at most %d", o.bodyFile, len(b), maxBody)
+		if len(b) > board.MaxBody {
+			return nil, fmt.Errorf("%s is %d bytes; a body is at most %d", o.bodyFile, len(b), board.MaxBody)
 		}
 		body = string(b)
 	}
