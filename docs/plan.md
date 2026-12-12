@@ -78,9 +78,17 @@ Go types and the examples in step.
   Priority, Size, Lane.
 - **The backlog is draft items.** A draft becomes a real issue only when a lane claims it, so the
   Issues tab shows only work in flight, and `Closes #n` still works.
-- The tracker is a Go interface; GitHub Projects is the first implementation.
-- An App cannot reach a Project owned by a personal account: the board needs a classic token
-  with the `project` scope only, or an organization (ADR 0003, open).
+- The tracker is a Go interface (`internal/board`); GitHub Projects (v2, over GraphQL) is the
+  first implementation, for a user's or an organization's project (`project.board = "owner/N"`).
+  The project's Status field must offer all six statuses; `hyp board` fails, naming the missing
+  ones, if it does not.
+- `hyp board list [--status s]`, `add --title t [--body-file f]` (a draft, in Inbox),
+  `move <item> <status>` and `convert <item> --repo owner/name` (draft to issue, at claim). Each
+  takes `--json`; the plain output is one tab-separated line per item, for scripts. An item is
+  named by its id, or an issue by `owner/name#12`.
+- An App cannot reach a Project owned by a personal account: the board is read and written
+  with a user's token, `HYPERION_BOARD_TOKEN` or else `gh auth token`, held by Hyperion and
+  never by a lane (`docs/adr/0004-board-credential.md`).
 
 ## Workflow of one item
 
@@ -237,7 +245,7 @@ go.mod       module github.com/tidefox/gh-hyperion
 cmd/gh-hyperion/main.go
 internal/
   adapter/   adapter parse + validate (.hyperion.toml)
-  tracker/   interface; GitHub Projects (drafts, status, convert at claim)
+  board/     Tracker interface; GitHub Projects (drafts, status, convert at claim)
   lane/      worktree, brief, harness launch spec
   watch/     one-shot check poll: terminal states, never-started, deadlines
   planner/   headless JSON call, validator, fallback order
@@ -276,6 +284,8 @@ scripts/     scrub.sh (gitleaks, deny list and attribution before push)
 
 ## Open questions
 
-- The board's credential on a personal account: a `project`-only token, or an organization.
+- The board's credential on a personal account: ADR 0004 proposes a user's token. Whether a
+  `project`-only token can also convert a draft into an issue (it creates one in the repository)
+  is unchecked against the live API.
 - Usage budget source: how the foreman reads remaining agent usage before opening a lane.
 - Whether drafts stay out of the Issues tab in practice (check once in the UI).
