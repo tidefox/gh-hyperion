@@ -100,3 +100,14 @@ func Decide(ctx context.Context, in Input, o Options) Outcome {
 	}
 	return out
 }
+
+// The journal entries the planner writes. The project's planner journal is the file for the
+// item named PlannerItem; an item's own journal gets Shaped and Held. None of them ends in
+// "_failed", so the brief does not read them as a lane's failure.
+const (
+	PlannerItem  = "planner"       // the journal item for facts about the plan, not one item
+	KindPlan     = "plan"          // a plan was applied: source, order, how many shaped and held
+	KindFallback = "plan_fallback" // the planner gave nothing usable: why, and the queue hash
+	KindShaped   = "shaped"        // an item was shaped: size, type, paths, done_when
+	KindHeld     = "plan_held"     // the planner proposed a split or a question for an item
+)
