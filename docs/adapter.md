@@ -257,19 +257,20 @@ can put the same under `hooks` in `.claude/settings.json`, with `hyp` on the PAT
 
 ```json
 {
-  "includeCoAuthoredBy": false,
-  "attribution": { "commit": "", "pr": "" },
+  "attribution": { "commit": "", "pr": "", "sessionUrl": false },
   "hooks": {
     "PreToolUse":   [{ "matcher": "*", "hooks": [{ "type": "command", "command": "hyp hook no-wait" }] }],
     "PostToolUse":  [{ "matcher": "*", "hooks": [{ "type": "command", "command": "hyp hook heartbeat" }] }],
     "Notification": [{ "hooks": [{ "type": "command", "command": "hyp hook heartbeat" }] }],
-    "Stop":         [{ "hooks": [{ "type": "command", "command": "hyp hook verify", "timeout": 1800 }] }]
+    "Stop":         [{ "hooks": [{ "type": "command", "command": "hyp hook verify", "timeout": 1920 }] }]
   }
 }
 ```
 
-`includeCoAuthoredBy` and `attribution` turn the harness's own attribution off, so the
-trailer the commit-msg hook adds is not doubled. A hook that cannot read its input, its
+`attribution` turns the harness's own commit trailer, pull request text and session link off,
+so the trailer the commit-msg hook adds is not doubled. The Stop hook's `timeout` is
+`deadlines.lane_turn_minutes` in seconds plus 120: verify's own limit is the shorter one, so
+`hyp` ends a slow verify and records it before the harness would kill it. A hook that cannot read its input, its
 journal or its record never blocks the agent: it says so on standard error and exits 0.
 The `agy` harness is started without hook settings; its hook contract is not known here, so
 its heartbeat falls back to the screen (`docs/plan.md`, "Harnesses").

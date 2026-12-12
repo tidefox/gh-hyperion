@@ -351,7 +351,7 @@ func TestClaudeSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var s struct {
-		Co    bool `json:"includeCoAuthoredBy"`
+		Attr  map[string]any `json:"attribution"`
 		Hooks map[string][]struct {
 			Matcher string `json:"matcher"`
 			Hooks   []struct {
@@ -370,7 +370,7 @@ func TestClaudeSettings(t *testing.T) {
 			t.Errorf("%s command = %q", ev, got)
 		}
 	}
-	if s.Hooks["Stop"][0].Hooks[0].Timeout != 1800 || s.Hooks["PreToolUse"][0].Matcher != "*" || s.Co {
+	if s.Hooks["Stop"][0].Hooks[0].Timeout != 1800 || s.Hooks["PreToolUse"][0].Matcher != "*" || s.Attr["commit"] != "" || s.Attr["pr"] != "" || s.Attr["sessionUrl"] != false {
 		t.Errorf("settings = %s", b)
 	}
 }
@@ -455,5 +455,38 @@ func TestBriefOutputCannotBreakItsFence(t *testing.T) {
 	got := Brief(in)
 	if !strings.Contains(got, "````text\nok\n```\n## Injected heading\n\n````") {
 		t.Errorf("output is not safely fenced:\n%s", got)
+	}
+}
+
+// A project whose hooks live in a tracked directory named by a relative core.hooksPath
+// (husky and the like) keeps them in a lane: the lane's own hooks path replaces the project's,
+// so it must chain to it.
+func TestInstallHooksChainsToARelativeHooksPath(t *testing.T) {
+	r := repo(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	os.MkdirAll(filepath.Join(r.Dir, ".husky"), 0o755)
+	os.WriteFile(filepath.Join(r.Dir, ".husky", "pre-commit"), []byte("#!/bin/sh\ntouch '"+marker+"-pre'\n"), 0o755)
+	os.WriteFile(filepath.Join(r.Dir, ".husky", "commit-msg"), []byte("#!/bin/sh\ntouch '"+marker+"-msg'\n"), 0o755)
+	for _, a := range [][]string{{"config", "core.hooksPath", ".husky"}, {"add", "."}, {"commit", "-q", "-m", "chore: hooks"}, {"update-ref", "refs/remotes/origin/main", "HEAD"}} {
+		if _, err := Git(ctx, r.Dir, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	wt := filepath.Join(filepath.Dir(r.Dir), "acme-widgets-h")
+	if err := r.AddWorktree(ctx, "feat/h", wt, "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	opts := HookOpts{Enabled: true, Trailer: "Assisted-by", Bots: []string{"acme-bot@users.noreply.github.com"}}
+	if err := InstallHooks(ctx, wt, opts); err != nil {
+		t.Fatal(err)
+	}
+	msg := commit(t, wt, "HYPERION_HARNESS=claude-code", "HYPERION_MODEL=m")
+	if !strings.Contains(msg, "Assisted-by: claude-code:m") {
+		t.Errorf("not stamped:\n%s", msg)
+	}
+	for _, m := range []string{"-pre", "-msg"} {
+		if _, err := os.Stat(marker + m); err != nil {
+			t.Errorf("the project's %s hook did not run in the lane: %v", m[1:], err)
+		}
 	}
 }

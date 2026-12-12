@@ -42,6 +42,11 @@ var (
 	hypBinary = os.Executable
 )
 
+// stopMargin is how many seconds longer than the verify command's limit the harness lets the
+// Stop hook run. Verify ends a slow command itself and records it; the harness killing hyp
+// first would leave no record and the command's process group running.
+const stopMargin = 120
+
 // claimWait bounds a whole claim, and git's work in it.
 const claimWait = 5 * time.Minute
 
@@ -236,7 +241,7 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, info lane.Info, ite
 		return err
 	}
 	if info.Settings != "" {
-		b, err := lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60)
+		b, err := lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60+stopMargin)
 		if err != nil {
 			return err
 		}
