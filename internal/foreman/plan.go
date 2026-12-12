@@ -104,8 +104,15 @@ func Plan(f Facts) Step {
 		s.Reason = fmt.Sprintf(format, a...)
 		return s
 	}
+	// hyp puts -C after the command, and after the subcommand of one that has them: flags
+	// parse only after the last command word.
 	hyp := func(stdin string, argv ...string) Op {
-		return Op{Op: "hyp", Argv: append([]string{argv[0], "-C", f.Dir}, argv[1:]...), Stdin: stdin}
+		n := 1
+		if argv[0] == "board" || argv[0] == "lane" {
+			n = 2
+		}
+		out := append(append(append([]string{}, argv[:n]...), "-C", f.Dir), argv[n:]...)
+		return Op{Op: "hyp", Argv: out, Stdin: stdin}
 	}
 	needsYou := func(kind, reason string, closePane bool) Step {
 		s.Action, s.Kind, s.Reason = ActNeedsYou, kind, reason
