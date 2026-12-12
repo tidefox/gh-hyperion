@@ -34,6 +34,7 @@ type fakeAPI struct {
 	revoked int
 	openPR  bool
 	created map[string]any
+	failPRs bool   // answer the pull request lookup with a server error
 	inst    string // the installation response; a default when empty, "404" for none
 }
 
@@ -86,6 +87,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	case "GET /repos/acme/widgets/pulls":
 		if !tokenOnly() {
+			return
+		}
+		if f.failPRs {
+			w.WriteHeader(500)
 			return
 		}
 		if got := r.URL.Query().Get("head"); got != "acme:feat/x" {

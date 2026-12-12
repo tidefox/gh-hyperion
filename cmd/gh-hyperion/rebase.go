@@ -1,0 +1,351 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/attribution"
+	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/hook"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/push"
+	"github.com/tidefox/gh-hyperion/internal/watch"
+)
+
+const rebaseUsage = `  gh-hyperion rebase [-C dir] [--json]
+      Brings a lane's branch up to date with the default branch, as Hyperion and never as
+      the lane: fetches it (the App, read-only), rebases the branch onto it with the lane's
+      hooks off, checks the attribution trailers, runs commands.verify, and pushes with
+      --force as the App, leased on what hyp last pushed. Run it only while the lane is
+      not working. Nothing is left half done: on a conflict, a failed verify or a bad
+      trailer the branch is as it was. A conflict is not resolved here; the answer names
+      its files and what the retry budget says (wake or needs-you), and the foreman acts
+      on it. Exit 0 when the branch is up to date or was rebased and pushed, 3 when it
+      could not be, 1 on an error, 2 on bad usage.`
+
+// The outcomes of a rebase, as the JSON answer names them.
+const (
+	rebaseUpToDate = "up_to_date" // the branch already holds the default branch: nothing was done
+	rebaseDone     = "rebased"    // rebased, verified and pushed
+	// A rebase that did not finish says why in its kind, which is a failure kind the foreman
+	// already knows: conflict and verify_failed can be woken; the rest go to a human.
+	kindAttribution = "attribution"  // a commit on the branch breaks the project's attribution rules
+	kindRebaseError = "rebase_error" // git failed to rebase, and not over a conflict
+)
+
+// rebaseResult is what hyp rebase prints with --json.
+type rebaseResult struct {
+	Outcome string   `json:"outcome"`        // up_to_date, rebased, or "failed"
+	Kind    string   `json:"kind,omitempty"` // when failed: conflict, verify_failed, attribution, rebase_error
+	Reason  string   `json:"reason,omitempty"`
+	Files   []string `json:"files,omitempty"` // the files a conflict is in
+	Branch  string   `json:"branch"`
+	Onto    string   `json:"onto,omitempty"` // the default branch's commit
+	From    string   `json:"from,omitempty"` // the branch's head before
+	Head    string   `json:"head,omitempty"` // the branch's head now (what was pushed)
+	// Next is what the retry budget says about a failure of this kind, read-only: "wake" or
+	// "needs-you". The foreman records the wake or moves the item; this command does neither.
+	Next string `json:"next,omitempty"`
+}
+
+const rebaseFailedExit = 3
+
+func rebaseCmd(args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("rebase", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dir := fs.String("C", ".", "a directory in the lane's worktree")
+	asJSON := fs.Bool("json", false, "print JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage:\n"+rebaseUsage)
+		return 2
+	}
+	// Fetch, verify and push each have their own limits; this is over all three.
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+	defer cancel()
+	res, err := doRebase(ctx, *dir, stdout, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "rebase:", err)
+		return 1
+	}
+	if *asJSON {
+		if code := printJSON(stdout, stderr, "rebase", res); code != 0 {
+			return code
+		}
+	} else {
+		fmt.Fprintln(stdout, rebaseLine(res))
+	}
+	if res.Outcome == "failed" {
+		return rebaseFailedExit
+	}
+	return 0
+}
+
+func rebaseLine(r rebaseResult) string {
+	switch r.Outcome {
+	case rebaseUpToDate:
+		return fmt.Sprintf("rebase: %s already holds %s", r.Branch, short(r.Onto))
+	case rebaseDone:
+		return fmt.Sprintf("rebase: %s rebased onto %s and pushed at %s", r.Branch, short(r.Onto), short(r.Head))
+	}
+	line := fmt.Sprintf("rebase: %s: %s: %s", r.Branch, r.Kind, r.Reason)
+	if r.Next != "" {
+		line += " (next: " + r.Next + ")"
+	}
+	return line
+}
+
+func short(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}
+
+// doRebase is the act. An error is something it could not even attempt, or that left the
+// branch to look at (a push that failed is journaled by push); a rebase that was tried and
+// did not finish is a result with Outcome "failed", the branch put back as it was and the
+// failure journaled for the brief.
+//
+// The order is the boundary. The fetch and the push hold a token, and no git process that
+// reads the lane's config or runs its commands does. The rebase runs with the lane's hooks
+// off and no credential in its environment, and so does the verify, which runs code the lane
+// wrote; the token is minted only afterwards, inside push.
+func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebaseResult, error) {
+	jr, err := journal.New("")
+	if err != nil {
+		return rebaseResult{}, err
+	}
+	// The record that decides is the state directory's: the adapter and the verify command
+	// are the project's, never read from the worktree the lane controls.
+	rec, err := lanerec.FindState(jr, dir)
+	if err != nil {
+		return rebaseResult{}, fmt.Errorf("%w: hyp rebase acts on a lane's branch", err)
+	}
+	if rec.Root == "" {
+		return rebaseResult{}, errors.New("the lane record has no project root; claim the lane again")
+	}
+	a, _, err := adapter.Load(rec.Root)
+	if err != nil {
+		return rebaseResult{}, fmt.Errorf("the adapter cannot be loaded: %w", err)
+	}
+	wt := rec.Worktree
+	branch, err := push.Branch(ctx, wt)
+	if err != nil {
+		return rebaseResult{}, err
+	}
+	res := rebaseResult{Branch: branch}
+	if rec.Branch != "" && branch != rec.Branch {
+		return res, fmt.Errorf("the worktree is on %s, but the lane's branch is %s", branch, rec.Branch)
+	}
+	g := rebaseGit{wt: wt}
+	if err := g.ready(ctx); err != nil {
+		return res, err
+	}
+	if push.Pushed(ctx, wt, branch) == "" {
+		return res, fmt.Errorf("%s has not been pushed by hyp: nothing is out of date yet, and the first push opens its pull request", branch)
+	}
+	from, err := g.run(ctx, "rev-parse", "HEAD")
+	if err != nil {
+		return res, err
+	}
+	res.From = from
+
+	def, err := doFetch(ctx, wt, io.Discard, stderr)
+	if err != nil {
+		return res, err
+	}
+	onto := "refs/remotes/origin/" + def
+	if res.Onto, err = g.run(ctx, "rev-parse", "--verify", onto+"^{commit}"); err != nil {
+		return res, err
+	}
+	behind, err := g.run(ctx, "rev-list", "--count", "HEAD.."+onto)
+	if err != nil {
+		return res, err
+	}
+	if behind == "0" {
+		res.Outcome, res.Head = rebaseUpToDate, from
+		return res, nil
+	}
+
+	// fail puts the branch back as it was, then records why and what the budget says.
+	fail := func(kind, reason, output string, files []string) (rebaseResult, error) {
+		if err := g.restore(ctx, from); err != nil {
+			return res, fmt.Errorf("%s (%s), and the branch could not be put back at %s: %w", kind, reason, short(from), err)
+		}
+		return failRebase(jr, rec, res, kind, reason, output, files)
+	}
+
+	if _, err := g.run(ctx, "rebase", onto); err != nil {
+		files, _ := g.run(ctx, "diff", "--name-only", "--diff-filter=U")
+		list := nonEmptyLines(files)
+		if len(list) > 0 {
+			reason := fmt.Sprintf("rebasing onto %s conflicts in %s: run `git rebase %s` in the worktree, resolve each file, `GIT_EDITOR=true git rebase --continue`, and end the turn",
+				"origin/"+def, strings.Join(list, ", "), "origin/"+def)
+			return fail(watch.KindConflict, reason, err.Error(), list)
+		}
+		return fail(kindRebaseError, "git could not rebase onto origin/"+def, err.Error(), nil)
+	}
+	if res.Head, err = g.run(ctx, "rev-parse", "HEAD"); err != nil {
+		return fail(kindRebaseError, "the rebased head cannot be read", err.Error(), nil)
+	}
+
+	// A rebase keeps each commit's message, so trailers survive; the check is that they did.
+	if a.Attribution.Enabled {
+		commits, err := attribution.Log(wt, onto, "HEAD")
+		if err != nil {
+			return fail(kindRebaseError, "the rebased commits cannot be read", err.Error(), nil)
+		}
+		pol := attribution.Policy{BotEmails: a.Attribution.Bots, Trailer: a.Attribution.Trailer}
+		if bad := attribution.Check(pol, commits); len(bad) > 0 {
+			var lines []string
+			for _, v := range bad {
+				lines = append(lines, v.String())
+			}
+			return fail(kindAttribution, fmt.Sprintf("%d commit(s) break the attribution rules after the rebase", len(bad)), strings.Join(lines, "\n"), nil)
+		}
+	}
+
+	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
+	out, code, timedOut := hook.ShellEnv(ctx, wt, a.Commands.Verify, lane.LaneEnv(os.Environ()), timeout)
+	if code != 0 || timedOut {
+		why := fmt.Sprintf("exit code %d", code)
+		if timedOut {
+			why = "it did not finish within " + timeout.String()
+		}
+		return fail(foreman.KindVerifyFailed, fmt.Sprintf("`%s` fails after rebasing onto origin/%s (%s): run `git rebase origin/%s` to reproduce it, fix it, and end the turn", a.Commands.Verify, def, why, def), out, nil)
+	}
+
+	// The same push a lane's turn gets, forced and leased on what hyp last pushed. A failed
+	// push is journaled by push itself, and the branch goes back so it matches what is on
+	// GitHub. A push that landed but whose pull request step failed is on GitHub: the branch
+	// stays where it was pushed, or the lane would hold a head older than GitHub's.
+	if err := doPush(ctx, wt, true, "", "", false, io.Discard, stderr); err != nil {
+		if push.Pushed(ctx, wt, branch) == res.Head {
+			g.journalRebase(jr, rec, branch, res, stderr)
+			return res, fmt.Errorf("the rebased branch was pushed at %s, but the pull request step failed: %w", short(res.Head), err)
+		}
+		if rerr := g.restore(ctx, from); rerr != nil {
+			err = fmt.Errorf("%w (and the branch could not be put back at %s: %v)", err, short(from), rerr)
+		}
+		return res, err
+	}
+	res.Outcome = rebaseDone
+	g.journalRebase(jr, rec, branch, res, stderr)
+	return res, nil
+}
+
+// journalRebase records a rebased branch that is on GitHub. A journal that cannot be written
+// is a warning: the push is done.
+func (g rebaseGit) journalRebase(jr *journal.Journal, rec lanerec.Info, branch string, res rebaseResult, stderr io.Writer) {
+	if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindRebase, map[string]any{"branch": branch, "onto": res.Onto, "from": res.From, "sha": res.Head}); err != nil {
+		fmt.Fprintln(stderr, "rebase: warning: the journal was not written:", err)
+	}
+}
+
+// failRebase journals a rebase that did not finish, and says what the budget would answer.
+// The entry's reason and output are what `hyp brief` shows a woken lane.
+func failRebase(jr *journal.Journal, rec lanerec.Info, res rebaseResult, kind, reason, output string, files []string) (rebaseResult, error) {
+	res.Outcome, res.Kind, res.Reason, res.Files = "failed", kind, oneLine(reason, 400), files
+	res.Head = ""
+	fields := map[string]any{"failure_kind": kind, "reason": res.Reason, "output": clipText(output, 6000), "onto": res.Onto, "from": res.From}
+	if len(files) > 0 {
+		fields["files"] = strings.Join(files, ",")
+	}
+	if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindRebaseFailed, fields); err != nil {
+		return res, fmt.Errorf("%s: %s (the branch is as it was, but the journal was not written: %w)", kind, res.Reason, err)
+	}
+	if entries, err := jr.Read(rec.Project, rec.Item); err == nil {
+		if d, err := foreman.Decide(entries, kind); err == nil {
+			res.Next = d.Action
+		}
+	}
+	return res, nil
+}
+
+func nonEmptyLines(s string) []string {
+	var out []string
+	for _, l := range strings.Split(s, "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// rebaseGit runs git in a lane's worktree the way the rebase needs it: no hook of the lane's
+// runs, no editor opens, nothing reads the user's global config, and no credential is in
+// the environment.
+type rebaseGit struct{ wt string }
+
+// env is the environment for a git process that reads the lane's config: hyp's own with no
+// credential in it and no variable that points git elsewhere, and the user's and the
+// system's git config left out.
+func (g rebaseGit) env(config ...[2]string) []string {
+	return push.Env(lane.LaneEnv(os.Environ()), config...)
+}
+
+// gitEnv adds to env what a rebase needs: the lane's hooks off, a committer for the commits
+// it replays (the committer of the head, since the global config is not read), and no
+// editor.
+func (g rebaseGit) gitEnv(ctx context.Context) ([]string, error) {
+	who, err := push.Git(ctx, g.wt, g.env(), "log", "-1", "--format=%cn%n%ce")
+	if err != nil {
+		return nil, err
+	}
+	name, email, _ := strings.Cut(who, "\n")
+	env := g.env([2]string{"core.hooksPath", "/dev/null"}, [2]string{"user.name", name}, [2]string{"user.email", email},
+		[2]string{"commit.gpgsign", "false"}, [2]string{"rebase.autoStash", "false"})
+	return append(env, "GIT_EDITOR=true", "GIT_SEQUENCE_EDITOR=true"), nil
+}
+
+func (g rebaseGit) run(ctx context.Context, args ...string) (string, error) {
+	env, err := g.gitEnv(ctx)
+	if err != nil {
+		return "", err
+	}
+	return push.Git(ctx, g.wt, env, args...)
+}
+
+// ready refuses a worktree the rebase must not start in: one with uncommitted changes to
+// tracked files, which the rebase would refuse or carry, or one in the middle of a rebase,
+// merge or cherry-pick.
+func (g rebaseGit) ready(ctx context.Context) error {
+	st, err := g.run(ctx, "status", "--porcelain", "--untracked-files=no")
+	if err != nil {
+		return err
+	}
+	if st != "" {
+		return errors.New("the worktree has uncommitted changes; the lane commits its work before Hyperion rebases it")
+	}
+	for _, name := range []string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD"} {
+		p, err := g.run(ctx, "rev-parse", "--git-path", name)
+		if err != nil {
+			return err
+		}
+		if !strings.HasPrefix(p, "/") {
+			p = g.wt + "/" + p
+		}
+		if _, err := os.Stat(p); err == nil {
+			return fmt.Errorf("the worktree is in the middle of a git operation (%s exists); finish or abort it first", name)
+		}
+	}
+	return nil
+}
+
+// restore puts the branch back at sha: it ends a rebase still in progress, then resets.
+func (g rebaseGit) restore(ctx context.Context, sha string) error {
+	g.run(ctx, "rebase", "--abort") // fails when there is none, which is fine
+	if _, err := g.run(ctx, "reset", "--hard", "--quiet", sha); err != nil {
+		return err
+	}
+	return g.ready(ctx)
+}
