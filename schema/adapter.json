@@ -55,12 +55,12 @@
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
         },
         "pre_pr": {
-          "description": "Runs before a pull request is opened.",
+          "description": "Run by hyp push in a lane's worktree, from the adapter at the project's main checkout, before the branch is pushed and its pull request opened. A failure stops the push.",
           "type": "string",
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
         },
         "deliver": {
-          "description": "Hands a finished lane over: a harness command or a shell command.",
+          "description": "Reserved for handing a finished lane over: a harness command or a shell command. Validated, and not run by Hyperion.",
           "type": "string",
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
         },

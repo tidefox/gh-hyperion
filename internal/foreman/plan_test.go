@@ -99,6 +99,32 @@ func TestPlan(t *testing.T) {
 			f.Entries = append(f.Entries, entry(1, "push_failed"), entry(2, "push_failed"))
 		}), ActNeedsYou, "push_failed", "hyp:needs-you"},
 		{"push failed once, tries again", facts(func(f *Facts) { f.Pushed = ""; f.Entries = append(f.Entries, entry(1, "push_failed")) }), ActPush, "", "hyp:push"},
+		// hyp push ran commands.pre_pr on this head and it failed: the lane can fix that, so it is
+		// woken (not pushed again, which would fail the same way) until its wakes run out.
+		{"pre_pr failed at this head: wake", facts(func(f *Facts) {
+			f.Pushed = ""
+			f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "abc", "reason", "scrub failed"))
+		}), ActWake, "pre_pr_failed", "hyp:brief hyp:wake-decision send key:enter"},
+		{"pre_pr failed at this head, wakes used", facts(used("pre_pr_failed"), func(f *Facts) {
+			f.Pushed = ""
+			f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "abc"))
+		}), ActNeedsYou, "pre_pr_failed", "hyp:needs-you"},
+		{"pre_pr failed, woken, nothing committed: wake again", facts(func(f *Facts) {
+			f.Pushed = ""
+			f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "abc"), entry(2, "wake", "failure_kind", "pre_pr_failed"))
+		}), ActWake, "pre_pr_failed", "hyp:brief hyp:wake-decision send key:enter"},
+		{"pre_pr failed, then a new commit: push again", facts(func(f *Facts) {
+			f.Pushed, f.Head = "", "def"
+			f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "abc"), entry(2, "wake", "failure_kind", "pre_pr_failed"))
+		}), ActPush, "", "hyp:push"},
+		{"pre_pr failed in an earlier run: push", facts(func(f *Facts) {
+			f.Pushed = ""
+			f.Entries = []journal.Entry{entry(0, "claim"), entry(1, "pre_pr_failed", "sha", "abc"), entry(2, "claim")}
+		}), ActPush, "", "hyp:push"},
+		{"pre_pr failed, nothing to push", facts(func(f *Facts) {
+			f.Pushed, f.Ahead = "", 0
+			f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "abc"))
+		}), ActNeedsYou, "no_commits", "hyp:needs-you"},
 		{"pushed, no pull request yet", facts(), ActNone, "", ""},
 		{"pending", facts(func(f *Facts) { f.PR = verdict(watch.Pending, "") }), ActNone, "", ""},
 		{"green asks for review", facts(func(f *Facts) { f.PR = verdict(watch.Green, "") }), ActReview, "", "hyp:in-review"},

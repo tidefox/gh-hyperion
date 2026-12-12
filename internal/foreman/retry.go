@@ -17,18 +17,19 @@ const MaxWakes = 2
 // The failure kinds the foreman names beside watch's. A kind is a short word that says what
 // went wrong, so the budget can count one kind apart from another.
 const (
-	KindVerifyFailed     = "verify_failed"     // the Stop hook gave up: the lane's own checks never passed
-	KindChoked           = "choked"            // heartbeat and screen both frozen
-	KindPermissionPrompt = "permission_prompt" // the harness waits for a human's yes
-	KindGate             = "gate"              // CI is green and a human gate holds the item
-	KindPushFailed       = "push_failed"       // hyp push failed twice
+	KindVerifyFailed     = "verify_failed"         // the Stop hook gave up: the lane's own checks never passed
+	KindChoked           = "choked"                // heartbeat and screen both frozen
+	KindPermissionPrompt = "permission_prompt"     // the harness waits for a human's yes
+	KindGate             = "gate"                  // CI is green and a human gate holds the item
+	KindPushFailed       = "push_failed"           // hyp push failed twice
+	KindPrePRFailed      = lanerec.KindPrePRFailed // commands.pre_pr failed in hyp push: the lane can fix it
 )
 
 // Wakeable lists the kinds for which a wake can help: the agent can fix a failing check, a
-// conflict, its own verify, or a stall. Any other kind goes straight to the human, and so
+// conflict, its own verify, a failing pre_pr, or a stall. Any other kind goes straight to the human, and so
 // does one nobody has listed: the budget is a list of what to try, not of what to skip.
 var wakeable = map[string]bool{
-	watch.KindCIFailed: true, watch.KindConflict: true, KindVerifyFailed: true, KindChoked: true,
+	watch.KindCIFailed: true, watch.KindConflict: true, KindVerifyFailed: true, KindPrePRFailed: true, KindChoked: true,
 }
 
 // IsWakeable says whether a wake is ever worth sending for this kind.

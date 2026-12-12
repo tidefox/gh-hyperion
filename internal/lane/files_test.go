@@ -494,6 +494,28 @@ func TestBriefFirstAttempt(t *testing.T) {
 	}
 }
 
+// A pre_pr that stopped a push, after the lane's own verify passed, is the brief's last
+// failure, with the end of its output; a verify that passes later resolves it.
+func TestBriefShowsAFailedPrePR(t *testing.T) {
+	in := briefInput()
+	in.Journal = []journal.Entry{
+		entry(KindClaim, 0, map[string]any{"lane": "1"}),
+		entry(KindVerifyPassed, 5, nil),
+		entry("pre_pr_failed", 6, map[string]any{"sha": "abc", "command": "scripts/scrub.sh", "reason": "`scripts/scrub.sh` failed before the pull request was opened (exit code 1)", "output": "scrub: found a secret in x.go"}),
+		entry(KindWake, 7, map[string]any{"reason": "pre_pr"}),
+	}
+	got := Brief(in)
+	for _, want := range []string{"## Last failure\n\npre_pr_failed at 2026-12-12 10:06:00Z: `scripts/scrub.sh` failed before", "scrub: found a secret in x.go"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("brief lacks %q:\n%s", want, got)
+		}
+	}
+	in.Journal = append(in.Journal, entry(KindVerifyPassed, 9, nil))
+	if strings.Contains(Brief(in), "## Last failure") {
+		t.Error("a pre_pr failure a later verify pass resolved is still quoted")
+	}
+}
+
 func TestBriefRetryHasHistoryAndLastFailure(t *testing.T) {
 	in := briefInput()
 	in.Journal = []journal.Entry{

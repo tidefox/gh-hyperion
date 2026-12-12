@@ -15,9 +15,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -286,7 +288,7 @@ func TestPushJournalsInALane(t *testing.T) {
 	laneDir, _, api := setup(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	jr, _ := journal.New("")
-	rec := lanerec.Info{Project: "acme-widgets", Item: "PVTI_x", Worktree: laneDir}
+	rec := lanerec.Info{Project: "acme-widgets", Item: "PVTI_x", Worktree: laneDir, Root: prePRProject(t, "")}
 	if err := lanerec.Save(jr, rec); err != nil {
 		t.Fatal(err)
 	}
@@ -330,5 +332,151 @@ func TestPushOutsideALaneWritesNoJournal(t *testing.T) {
 	}
 	if entries, _ := os.ReadDir(state); len(entries) != 0 {
 		t.Errorf("state dir holds %v", entries)
+	}
+}
+
+// prePRProject makes a project's main checkout whose adapter sets commands.pre_pr (none when
+// it is empty), and returns it.
+func prePRProject(t *testing.T, prePR string) string {
+	t.Helper()
+	root := t.TempDir()
+	toml := "[project]\nname = \"acme-widgets\"\nboard = \"acme/3\"\n\n[commands]\nverify = \"true\"\n"
+	if prePR != "" {
+		toml += "pre_pr = " + strconv.Quote(prePR) + "\n"
+	}
+	toml += "\n[deadlines]\nlane_turn_minutes = 1\n"
+	if err := os.WriteFile(filepath.Join(root, ".hyperion.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return root
+}
+
+// prePRLane makes a lane whose project sets pre_pr, and returns its worktree and journal.
+func prePRLane(t *testing.T, prePR string) (laneDir string, jr *journal.Journal, api *fakeAPI) {
+	t.Helper()
+	laneDir, _, api = setup(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	jr, _ = journal.New("")
+	rec := lanerec.Info{Project: "acme-widgets", Item: "PVTI_x", Worktree: laneDir, Root: prePRProject(t, prePR)}
+	if err := lanerec.Save(jr, rec); err != nil {
+		t.Fatal(err)
+	}
+	return laneDir, jr, api
+}
+
+// commands.pre_pr runs in the lane's worktree, from the adapter in the project's main
+// checkout, before anything is pushed; a pass changes nothing else.
+func TestPushRunsPrePR(t *testing.T) {
+	laneDir, jr, api := prePRLane(t, "pwd > ran.txt; env > env.txt")
+	t.Setenv("HYPERION_APP_ID_CHECK", "x") // anything in hyp's environment reaches the check, bar credentials
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
+		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
+	}
+	if !strings.Contains(out.String(), "running commands.pre_pr") || !strings.Contains(out.String(), "opened #5") {
+		t.Fatalf("out %q", &out)
+	}
+	ran, err := os.ReadFile(filepath.Join(laneDir, "ran.txt"))
+	if err != nil || strings.TrimSpace(string(ran)) != laneDir {
+		t.Fatalf("pre_pr ran in %q, %v; want the worktree %s", ran, err, laneDir)
+	}
+	env, _ := os.ReadFile(filepath.Join(laneDir, "env.txt"))
+	for _, v := range []string{"HYPERION_APP_ID=", "HYPERION_APP_KEY="} {
+		if strings.Contains(string(env), v) {
+			t.Errorf("the check saw %s", v)
+		}
+	}
+	if !strings.Contains(string(env), "HYPERION_APP_ID_CHECK=x") {
+		t.Errorf("the check lost the rest of the environment")
+	}
+	es, _ := jr.Read("acme-widgets", "PVTI_x")
+	if len(es) != 1 || es[0].Kind != "push" || len(api.perms) != 2 {
+		t.Fatalf("journal %+v, tokens %v", es, api.perms)
+	}
+}
+
+// A failing pre_pr stops the push and the pull request, before any token exists, and is
+// journaled as pre_pr_failed (the foreman wakes the lane for it) with the end of its output.
+func TestPushStopsOnFailingPrePR(t *testing.T) {
+	laneDir, jr, api := prePRLane(t, "echo first; yes line | head -3000; echo 'scrub: found a secret' >&2; exit 3")
+	head := gitIn(t, laneDir, "rev-parse", "HEAD")
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 1 {
+		t.Fatalf("code %d, want 1\nout: %s", code, &out)
+	}
+	if !strings.Contains(errb.String(), "scrub: found a secret") || !strings.Contains(errb.String(), "exit code 3") ||
+		!strings.Contains(errb.String(), "nothing was pushed") {
+		t.Errorf("err %q", &errb)
+	}
+	if len(api.perms) != 0 || api.created != nil {
+		t.Errorf("a token was minted (%v) or a pull request opened (%v)", api.perms, api.created)
+	}
+	es, err := jr.Read("acme-widgets", "PVTI_x")
+	if err != nil || len(es) != 1 || es[0].Kind != "pre_pr_failed" {
+		t.Fatalf("journal %+v, %v", es, err)
+	}
+	f := es[0].Fields
+	output, _ := f["output"].(string)
+	if f["sha"] != head || f["branch"] != "feat/x" || f["exit"] != float64(3) || f["timed_out"] != false || f["command"] == "" ||
+		!strings.HasSuffix(output, "scrub: found a secret") || strings.Contains(output, "first") || len(output) > 8100 ||
+		!strings.Contains(f["reason"].(string), "failed before the pull request was opened") {
+		t.Errorf("fields %+v", f)
+	}
+}
+
+// A project with no pre_pr, and a push that opens no pull request, run nothing.
+func TestPushWithoutPrePRRunsNothing(t *testing.T) {
+	laneDir, jr, _ := prePRLane(t, "")
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 || strings.Contains(out.String(), "pre_pr") {
+		t.Fatalf("code %d, out %q, err %q", code, &out, &errb)
+	}
+	if es, _ := jr.Read("acme-widgets", "PVTI_x"); len(es) != 1 || es[0].Kind != "push" {
+		t.Fatalf("journal %+v", es)
+	}
+
+	laneDir, jr, _ = prePRLane(t, "exit 1")
+	out.Reset()
+	if code := run([]string{"push", "-C", laneDir, "--no-pr"}, &out, &errb); code != 0 {
+		t.Fatalf("--no-pr: code %d, err %q", code, &errb)
+	}
+}
+
+// The adapter is the project's, not the worktree's: a lane that edits its own copy changes
+// nothing, and a project's adapter that cannot be read stops the push.
+func TestPushReadsPrePRFromTheMainCheckout(t *testing.T) {
+	laneDir, jr, _ := prePRLane(t, "exit 1")
+	os.WriteFile(filepath.Join(laneDir, ".hyperion.toml"), []byte("[commands]\npre_pr = \"true\"\n"), 0o644)
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 1 {
+		t.Fatalf("code %d: the lane's own adapter passed its pre_pr\nerr %q", code, &errb)
+	}
+	if es, _ := jr.Read("acme-widgets", "PVTI_x"); len(es) != 1 || es[0].Kind != "pre_pr_failed" {
+		t.Fatalf("journal %+v", es)
+	}
+
+	laneDir, jr, _ = prePRLane(t, "true")
+	rec, _ := lanerec.FindState(jr, laneDir)
+	os.WriteFile(filepath.Join(rec.Root, ".hyperion.toml"), []byte("not toml ["), 0o644)
+	errb.Reset()
+	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "adapter cannot be loaded") {
+		t.Fatalf("code %d, err %q", code, &errb)
+	}
+}
+
+// A pre_pr that runs past deadlines.lane_turn_minutes is stopped and fails the push.
+func TestPushPrePRTimesOut(t *testing.T) {
+	laneDir, jr, _ := prePRLane(t, "sleep 30")
+	old := minuteUnit
+	minuteUnit = 100 * time.Millisecond // lane_turn_minutes = 1
+	t.Cleanup(func() { minuteUnit = old })
+	var out, errb bytes.Buffer
+	start := time.Now()
+	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 1 || time.Since(start) > 20*time.Second {
+		t.Fatalf("code %d after %v, err %q", code, time.Since(start), &errb)
+	}
+	es, _ := jr.Read("acme-widgets", "PVTI_x")
+	if len(es) != 1 || es[0].Kind != "pre_pr_failed" || es[0].Fields["timed_out"] != true || !strings.Contains(es[0].Fields["reason"].(string), "did not finish within") {
+		t.Fatalf("journal %+v", es)
 	}
 }
