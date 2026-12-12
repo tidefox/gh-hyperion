@@ -1,0 +1,276 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/hook"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/push"
+)
+
+// laneEnvT is a claimed lane (PVTI_claim0102 in lane 2, real worktree), the board as the
+// claim left it, a fake GitHub, and the helpers a foreman test needs.
+type laneEnvT struct {
+	*claimEnv
+	gh   *fakeGitHub
+	info lane.Info
+}
+
+func newLaneEnv(t *testing.T) *laneEnvT {
+	t.Helper()
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	gh := newFakeGitHub(t)
+	info := claimed(t, e)
+	e.s.On("Items", "claim-items-running.json").On("SetStatus", "set-status-needs-you.json")
+	return &laneEnvT{claimEnv: e, gh: gh, info: info}
+}
+
+func (e *laneEnvT) beat(t *testing.T, b hook.Beat) {
+	t.Helper()
+	if err := hook.WriteBeat(e.jr, lanerec.Info{Project: "acme-widgets", Item: "PVTI_claim0102"}, b); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (e *laneEnvT) commit(t *testing.T) string {
+	t.Helper()
+	if _, err := lane.Git(context.Background(), e.info.Worktree, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "feat: work"); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := lane.Git(context.Background(), e.info.Worktree, "rev-parse", "HEAD")
+	return head
+}
+
+func (e *laneEnvT) pushed(t *testing.T, head string, pr int) {
+	t.Helper()
+	if err := push.RecordPushed(context.Background(), e.info.Worktree, e.info.Branch, head); err != nil {
+		t.Fatal(err)
+	}
+	// The fixture's head commit is abc123: that is what GitHub reports for the pull request.
+	e.jr.Append("acme-widgets", "PVTI_claim0102", "push", map[string]any{"sha": "abc123", "branch": e.info.Branch, "pr": pr})
+}
+
+func (e *laneEnvT) tick(t *testing.T, pane, screen string) foreman.Step {
+	t.Helper()
+	var out, errb bytes.Buffer
+	args := []string{"tick", "-C", e.root, "--pane", pane, "--screen", "-", "PVTI_claim0102"}
+	if code := runWith(args, strings.NewReader(screen), &out, &errb); code != 0 {
+		t.Fatalf("tick: code %d, stderr %q", code, &errb)
+	}
+	var s foreman.Step
+	if err := json.Unmarshal(out.Bytes(), &s); err != nil {
+		t.Fatalf("%v in %q", err, &out)
+	}
+	return s
+}
+
+func opNames(s foreman.Step) string {
+	var parts []string
+	for _, o := range s.Ops {
+		switch o.Op {
+		case "hyp":
+			parts = append(parts, "hyp:"+o.Argv[0])
+		case "key":
+			parts = append(parts, "key:"+o.Key)
+		default:
+			parts = append(parts, o.Op)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func TestTickFollowsALaneThroughItsTurns(t *testing.T) {
+	e := newLaneEnv(t)
+	jr := e.jr
+
+	// Just claimed: working, nothing to do.
+	if s := e.tick(t, "alive", "claude is thinking\n"); s.Action != "none" || !strings.Contains(s.Reason, "working") {
+		t.Fatalf("fresh lane: %+v", s)
+	}
+	// The turn ends with nothing committed: a human is needed.
+	e.beat(t, hook.Beat{Event: "Stop"})
+	if s := e.tick(t, "alive", "done\n"); s.Action != "needs-you" || s.Kind != "no_commits" {
+		t.Fatalf("no commits: %+v", s)
+	}
+	// With a commit, Hyperion pushes: the lane has no credential.
+	head := e.commit(t)
+	s := e.tick(t, "alive", "done\n")
+	if s.Action != "push" || len(s.Ops) != 1 || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree {
+		t.Fatalf("push: %+v", s)
+	}
+	if e.gh.queries != 0 {
+		t.Error("GitHub was read before anything was pushed")
+	}
+
+	// Pushed: CI is red, so the lane is woken. The failure is journaled for the brief.
+	e.pushed(t, head, 7)
+	s = e.tick(t, "alive", "done\n")
+	if s.Action != "wake" || s.Kind != "ci_failed" || opNames(s) != "hyp:brief hyp:wake-decision send key:enter" || s.PR != 7 {
+		t.Fatalf("red: %+v (%s)", s, opNames(s))
+	}
+	es, _ := jr.Read("acme-widgets", "PVTI_claim0102")
+	last := es[len(es)-1]
+	if last.Kind != "failure" || last.Fields["failure_kind"] != "ci_failed" || !strings.Contains(last.Fields["output"].(string), "gh run view --job 9001 --log-failed -R acme/widgets") {
+		t.Fatalf("journal tail %+v", last)
+	}
+	// A second tick before the wake lands does not journal the same failure again.
+	e.tick(t, "alive", "done\n")
+	if es2, _ := jr.Read("acme-widgets", "PVTI_claim0102"); countKind(es2, "failure") != 1 {
+		t.Errorf("failure journaled %d times", countKind(es2, "failure"))
+	}
+
+	// The wake is recorded by the op `hyp wake-decision --record`; run it as the script would.
+	var argv []string
+	for _, o := range s.Ops {
+		if o.Op == "hyp" && o.Argv[0] == "wake-decision" {
+			argv = o.Argv
+		}
+	}
+	if code, out, errb := hyp(argv...); code != 0 || out != "wake\n" {
+		t.Fatalf("wake-decision: code %d, out %q, err %q", code, out, errb)
+	}
+	// The lane works again (the Stop it was woken from no longer counts), then is green.
+	if s := e.tick(t, "alive", "fixing\n"); s.Action != "none" {
+		t.Fatalf("after the wake: %+v", s)
+	}
+	e.beat(t, hook.Beat{Event: "Stop"})
+	e.gh.pr = "pr_green.json"
+	if s := e.tick(t, "alive", "done\n"); s.Action != "review" || opNames(s) != "hyp:in-review" {
+		t.Fatalf("green: %+v", s)
+	}
+	// Merged by the human: the lane is finished, then the next item is claimed.
+	e.gh.pr = "pr_merged.json"
+	s = e.tick(t, "alive", "done\n")
+	if s.Action != "close" || !s.ClaimNext || opNames(s) != "hyp:board hyp:lane close_pane" {
+		t.Fatalf("merged: %+v", s)
+	}
+	for _, o := range s.Ops {
+		if strings.Contains(strings.Join(o.Argv, " "), "merge") {
+			t.Errorf("an op merges: %v", o.Argv)
+		}
+	}
+}
+
+func countKind(es []journal.Entry, kind string) int {
+	n := 0
+	for _, e := range es {
+		if e.Kind == kind {
+			n++
+		}
+	}
+	return n
+}
+
+func TestTickChokeAndPrompt(t *testing.T) {
+	e := newLaneEnv(t)
+	// Half an hour on: a screen unchanged for twenty minutes, and a heartbeat as old: choked.
+	start := time.Now()
+	clock = func() time.Time { return start.Add(30 * time.Minute) }
+	t.Cleanup(func() { clock = time.Now })
+	e.beat(t, hook.Beat{Time: start.Add(time.Minute), Event: "PostToolUse"})
+	p, _ := e.jr.File("acme-widgets", "PVTI_claim0102", ".choke")
+	foreman.ObserveScreen(p, foreman.HashScreen("stuck\n"), start.Add(10*time.Minute))
+	s := e.tick(t, "alive", "stuck\n")
+	if s.Action != "wake" || s.Kind != "choked" || opNames(s) != "hyp:brief hyp:wake-decision key:escape send key:enter" {
+		t.Fatalf("choked: %+v (%s)", s, opNames(s))
+	}
+	// The pane is gone: the session is resumed, not typed into.
+	s = e.tick(t, "missing", "")
+	if s.Action != "wake" || opNames(s) != "hyp:brief hyp:wake-decision reopen" {
+		t.Fatalf("missing pane: %+v (%s)", s, opNames(s))
+	}
+	// A permission prompt is the human's at once.
+	e.beat(t, hook.Beat{Time: start.Add(29 * time.Minute), Event: "Notification", NotificationType: "permission_prompt"})
+	if s := e.tick(t, "alive", "Allow?\n"); s.Action != "needs-you" || s.Kind != "permission_prompt" || s.Ops[0].Stdin != "screen" {
+		t.Fatalf("prompt: %+v", s)
+	}
+	// An item in Needs you is left alone.
+	e.s.On("Items", "foreman-items-needsyou.json")
+	if s := e.tick(t, "alive", ""); s.Action != "none" || !strings.Contains(s.Reason, "Needs you") {
+		t.Fatalf("needs you: %+v", s)
+	}
+}
+
+func TestTickUsageAndStrangers(t *testing.T) {
+	e := newLaneEnv(t)
+	for _, args := range [][]string{{}, {"PVTI_claim0102"}, {"--pane", "alive"}, {"--pane", "gone", "PVTI_claim0102"}} {
+		if code, _, _ := hyp(append([]string{"tick", "-C", e.root}, args...)...); code != 2 {
+			t.Errorf("%v: code %d, want 2", args, code)
+		}
+	}
+	// An item in a lane this host did not claim is not touched.
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	var out, errb bytes.Buffer
+	if code := run([]string{"tick", "-C", e.root, "--pane", "missing", "PVTI_claim0102"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "held by another host") {
+		t.Fatalf("code %d, out %q, err %q", code, &out, &errb)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	e := newLaneEnv(t)
+	e.beat(t, hook.Beat{Time: time.Now().Add(-3 * time.Minute), Event: "PostToolUse"})
+	code, out, errb := hyp("status", "-C", e.root, "--no-checks")
+	if code != 0 {
+		t.Fatalf("code %d, err %q", code, errb)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("lines %q", lines)
+	}
+	// Lane 1 is on the board but not claimed here; lane 2 is ours.
+	want1 := "PVTI_claim0104\tacme/widgets#12\tIn progress\t1\tother-host\t-\t-\t-\t-\tRunning board work"
+	want2 := "PVTI_claim0102\tacme/widgets#31\tIn progress\t2\tworking\t3m\t-\t-\t" + e.info.Branch + "\tfeat(export): Add widget export"
+	if lines[0] != want1 || lines[1] != want2 {
+		t.Fatalf("got\n%s\nwant\n%s\n%s", out, want1, want2)
+	}
+	if e.gh.queries != 0 {
+		t.Error("--no-checks read GitHub")
+	}
+
+	// With checks: the pull request of a pushed lane and its verdict.
+	head := e.commit(t)
+	e.pushed(t, head, 7)
+	code, out, errb = hyp("status", "-C", e.root, "--json")
+	var rows []statusRow
+	if code != 0 || json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 2 {
+		t.Fatalf("code %d, out %q, err %q", code, out, errb)
+	}
+	if r := rows[1]; r.Item != "PVTI_claim0102" || r.PR != 7 || r.Verdict != "red" || r.Host != "local" || r.Activity != "working" {
+		t.Errorf("row %+v", r)
+	}
+	if r := rows[0]; r.Host != "other" || r.PR != 0 {
+		t.Errorf("other host's row %+v", r)
+	}
+}
+
+func TestInReview(t *testing.T) {
+	e := newLaneEnv(t)
+	e.s.On("SetStatus", "set-status-in-progress.json")
+	code, out, errb := hyp("in-review", "-C", e.root, "--pr", "https://github.com/acme/widgets/pull/7", "PVTI_claim0102")
+	if code != 0 || !strings.Contains(out, "moved to In review") {
+		t.Fatalf("code %d, out %q, err %q", code, out, errb)
+	}
+	if set, _ := e.s.Last("SetStatus"); set.Vars["option"] != "opt_in_review" {
+		t.Errorf("SetStatus %v", set.Vars)
+	}
+	if len(e.gh.comments) != 1 || !strings.HasSuffix(e.gh.comments[0], "hyperion: ready for review: https://github.com/acme/widgets/pull/7 (CI is green)") {
+		t.Fatalf("comments %q", e.gh.comments)
+	}
+	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	if last := es[len(es)-1]; last.Kind != "review_requested" || last.Fields["commented"] != true {
+		t.Fatalf("journal %+v", last)
+	}
+	// The board now shows it In review: repeating changes nothing.
+	e.s.On("Items", "foreman-items-inreview.json")
+	if code, out, _ = hyp("in-review", "-C", e.root, "PVTI_claim0102"); code != 0 || !strings.Contains(out, "already in review") || len(e.gh.comments) != 1 {
+		t.Fatalf("again: code %d, out %q, comments %q", code, out, e.gh.comments)
+	}
+}

@@ -1,0 +1,177 @@
+package foreman
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/watch"
+)
+
+func facts(mods ...func(*Facts)) Facts {
+	f := Facts{
+		Item:  board.Item{ID: "PVTI_x", Kind: "issue", Status: board.InProgress, Lane: "1", Repo: "acme/widgets", Number: 31},
+		Local: true, Dir: "/src/acme-widgets", Worktree: "/src/acme-widgets-x", Branch: "feat/x",
+		Entries: []journal.Entry{entry(0, "claim")}, Pane: PaneAlive,
+		Choke: Choke{State: StateTurnEnded}, Ahead: 1, Head: "abc", Pushed: "abc",
+	}
+	for _, m := range mods {
+		m(&f)
+	}
+	return f
+}
+
+func verdict(v, kind string) *watch.Verdict {
+	return &watch.Verdict{Verdict: v, Kind: kind, Reason: "reason of " + v, PR: 7, URL: "https://github.com/acme/widgets/pull/7", Head: "abc", Repo: "acme/widgets"}
+}
+
+func ops(s Step) string {
+	var parts []string
+	for _, o := range s.Ops {
+		switch o.Op {
+		case "hyp":
+			parts = append(parts, "hyp:"+o.Argv[0])
+		case "send":
+			parts = append(parts, "send")
+		case "key":
+			parts = append(parts, "key:"+o.Key)
+		default:
+			parts = append(parts, o.Op)
+		}
+	}
+	return strings.Join(parts, " ")
+}
+
+func TestPlan(t *testing.T) {
+	used := func(kind string) func(*Facts) {
+		return func(f *Facts) {
+			f.Entries = append(f.Entries, entry(1, "wake", "failure_kind", kind), entry(2, "wake", "failure_kind", kind))
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		f      Facts
+		action string
+		kind   string
+		ops    string
+	}{
+		{"another host's lane", facts(func(f *Facts) { f.Local = false }), ActNone, "", ""},
+		{"a merged pull request closes the lane", facts(func(f *Facts) { f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane close_pane"},
+		{"a human merged it out of Needs you", facts(func(f *Facts) { f.Item.Status = board.NeedsYou; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane close_pane"},
+		{"merged, pane already gone", facts(func(f *Facts) { f.Pane = PaneMissing; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
+		{"Needs you waits for the human", facts(func(f *Facts) { f.Item.Status = board.NeedsYou; f.PR = verdict(watch.Red, "ci_failed") }), ActNone, "", ""},
+		{"closed without a merge", facts(func(f *Facts) { f.PR = verdict(watch.Closed, "pr_closed") }), ActNeedsYou, "pr_closed", "hyp:needs-you"},
+		{"permission prompt: at once", facts(func(f *Facts) { f.Choke.State = StatePermissionPrompt }), ActNeedsYou, "permission_prompt", "hyp:needs-you"},
+		{"working", facts(func(f *Facts) { f.Choke = Choke{State: StateWorking, Reason: "fresh"} }), ActNone, "", ""},
+		{"choked: nudge", facts(func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActWake, "choked", "hyp:brief hyp:wake-decision key:escape send key:enter"},
+		{"choked, budget used: kill and ask", facts(used("choked"), func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActNeedsYou, "choked", "hyp:needs-you close_pane"},
+		{"harness exited mid-turn: resume", facts(func(f *Facts) { f.Pane = PaneExited; f.Choke = Choke{State: StateWorking} }), ActWake, "choked", "hyp:brief hyp:wake-decision reopen"},
+		{"pane gone mid-turn, budget used", facts(used("choked"), func(f *Facts) { f.Pane = PaneMissing; f.Choke = Choke{State: StateWorking} }), ActNeedsYou, "choked", "hyp:needs-you"},
+		{"verify failed twice", facts(func(f *Facts) { f.Choke.TurnFailed = true }), ActWake, "verify_failed", "hyp:brief hyp:wake-decision send key:enter"},
+		{"verify failed, budget used", facts(used("verify_failed"), func(f *Facts) { f.Choke.TurnFailed = true }), ActNeedsYou, "verify_failed", "hyp:needs-you"},
+		{"ended with unpushed work", facts(func(f *Facts) { f.Pushed = "" }), ActPush, "", "hyp:push"},
+		{"ended with new commits since the push", facts(func(f *Facts) { f.Head = "def" }), ActPush, "", "hyp:push"},
+		{"ended with nothing to push", facts(func(f *Facts) { f.Pushed = ""; f.Ahead = 0 }), ActNeedsYou, "no_commits", "hyp:needs-you"},
+		{"push failed twice", facts(func(f *Facts) {
+			f.Pushed = ""
+			f.Entries = append(f.Entries, entry(1, "push_failed"), entry(2, "push_failed"))
+		}), ActNeedsYou, "push_failed", "hyp:needs-you"},
+		{"push failed once, tries again", facts(func(f *Facts) { f.Pushed = ""; f.Entries = append(f.Entries, entry(1, "push_failed")) }), ActPush, "", "hyp:push"},
+		{"pushed, no pull request yet", facts(), ActNone, "", ""},
+		{"pending", facts(func(f *Facts) { f.PR = verdict(watch.Pending, "") }), ActNone, "", ""},
+		{"green asks for review", facts(func(f *Facts) { f.PR = verdict(watch.Green, "") }), ActReview, "", "hyp:in-review"},
+		{"green and already in review", facts(func(f *Facts) { f.Item.Status = board.InReview; f.PR = verdict(watch.Green, "") }), ActNone, "", ""},
+		{"green under a human gate", facts(func(f *Facts) { f.Gated = "risk:high"; f.PR = verdict(watch.Green, "") }), ActNeedsYou, "gate", "hyp:needs-you"},
+		{"red: wake", facts(func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision send key:enter"},
+		{"red conflict: wake", facts(func(f *Facts) { f.PR = verdict(watch.Red, "conflict") }), ActWake, "conflict", "hyp:brief hyp:wake-decision send key:enter"},
+		{"red, wakes used", facts(used("ci_failed"), func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActNeedsYou, "ci_failed", "hyp:needs-you"},
+		{"red, but another kind's budget is used", facts(used("conflict"), func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision send key:enter"},
+		{"red, a human must act", facts(func(f *Facts) { f.PR = verdict(watch.Red, "action_required") }), ActNeedsYou, "action_required", "hyp:needs-you"},
+		{"red, cancelled", facts(func(f *Facts) { f.PR = verdict(watch.Red, "ci_cancelled") }), ActNeedsYou, "ci_cancelled", "hyp:needs-you"},
+		{"CI never started", facts(func(f *Facts) { f.PR = verdict(watch.NoStart, "ci_no_start") }), ActNeedsYou, "ci_no_start", "hyp:needs-you"},
+		{"CI past its deadline", facts(func(f *Facts) { f.PR = verdict(watch.Deadline, "ci_deadline") }), ActNeedsYou, "ci_deadline", "hyp:needs-you"},
+	} {
+		s := Plan(tc.f)
+		if s.Action != tc.action || s.Kind != tc.kind || ops(s) != tc.ops {
+			t.Errorf("%s: %s/%s [%s] (%s), want %s/%s [%s]", tc.name, s.Action, s.Kind, ops(s), s.Reason, tc.action, tc.kind, tc.ops)
+		}
+		for _, o := range s.Ops {
+			if strings.Contains(strings.Join(o.Argv, " "), "merge") || strings.Contains(strings.ToLower(o.Text), "merge") {
+				t.Errorf("%s: the plan merges: %+v", tc.name, o)
+			}
+		}
+		if (tc.action == ActClose) != s.ClaimNext {
+			t.Errorf("%s: claim_next %v", tc.name, s.ClaimNext)
+		}
+	}
+}
+
+// A lane the foreman has woken twice for CI is the human's, however red the checks stay;
+// and no plan ever advances a gated item to review.
+func TestPlanNeverAdvancesAGate(t *testing.T) {
+	for _, status := range []string{board.InProgress, board.InReview} {
+		f := facts(func(f *Facts) { f.Gated = "needs:human"; f.Item.Status = status; f.PR = verdict(watch.Green, "") })
+		s := Plan(f)
+		if s.Action != ActNeedsYou || s.Kind != "gate" {
+			t.Errorf("%s: %+v", status, s)
+		}
+		for _, o := range s.Ops {
+			if len(o.Argv) > 0 && (o.Argv[0] == "in-review" || o.Argv[0] == "board") {
+				t.Errorf("%s: %+v", status, o)
+			}
+		}
+	}
+}
+
+func TestPlanOpsAreComplete(t *testing.T) {
+	s := Plan(facts(func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }))
+	if s.Record == nil || s.Record.Kind != "ci_failed" || s.Record.Head != "abc" || !strings.Contains(s.Record.Output, "reason of red") {
+		t.Errorf("record %+v", s.Record)
+	}
+	want := []string{"brief", "-C", "/src/acme-widgets"}
+	if got := s.Ops[0].Argv; strings.Join(got[:3], " ") != strings.Join(want, " ") || got[3] != "PVTI_x" {
+		t.Errorf("brief argv %v", got)
+	}
+	if w := s.Ops[1].Argv; w[0] != "wake-decision" || !contains(w, "--record") || w[len(w)-1] != "ci_failed" || w[len(w)-2] != "PVTI_x" {
+		t.Errorf("wake argv %v", w)
+	}
+	if send := s.Ops[2]; send.Op != "send" || !strings.Contains(send.Text, "brief.md") || strings.Contains(send.Text, "reason of red") {
+		t.Errorf("wake text %q (CI output is never typed into a pane)", send.Text)
+	}
+	if push := Plan(facts(func(f *Facts) { f.Pushed = "" })).Ops[0]; strings.Join(push.Argv, " ") != "push -C /src/acme-widgets-x" {
+		t.Errorf("push argv %v", push.Argv)
+	}
+	if n := Plan(facts(func(f *Facts) { f.Choke.State = StatePermissionPrompt })).Ops[0]; n.Stdin != "screen" || !contains(n.Argv, "permission_prompt") {
+		t.Errorf("needs-you op %+v", n)
+	}
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPRNumberAndAge(t *testing.T) {
+	es := []journal.Entry{entry(0, "push", "sha", "a", "pr", 0.0), entry(1, "push", "sha", "b", "pr", 7.0), entry(2, "push", "sha", "c", "pr", 0.0)}
+	if got := PRNumber(es); got != 7 {
+		t.Errorf("PRNumber %d", got)
+	}
+	if PRNumber(nil) != 0 {
+		t.Error("none")
+	}
+	for d, want := range map[string]string{"30s": "30s", "5m": "5m", "90m": "1h30m", "50h": "2d"} {
+		dur, _ := time.ParseDuration(d)
+		if got := Age(at.Add(dur), at); got != want {
+			t.Errorf("Age(%s) = %s, want %s", d, got, want)
+		}
+	}
+	if Age(at, time.Time{}) != "-" {
+		t.Error("zero")
+	}
+}

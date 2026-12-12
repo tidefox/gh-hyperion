@@ -1,0 +1,309 @@
+package foreman
+
+import (
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/watch"
+)
+
+// Pane states, as the foreman's Rex script sees the lane's pane.
+const (
+	PaneAlive   = "alive"   // the pane exists and its program runs
+	PaneExited  = "exited"  // the pane exists but the harness has ended
+	PaneMissing = "missing" // no pane carries the lane's label
+)
+
+// The actions a step can be.
+const (
+	ActNone     = "none"      // nothing to do this tick
+	ActPush     = "push"      // the lane ended its turn with unpushed work: Hyperion pushes it
+	ActWake     = "wake"      // send the lane back to work
+	ActNeedsYou = "needs-you" // a human must look
+	ActReview   = "review"    // CI is green: the item goes to In review
+	ActClose    = "close"     // the pull request merged: finish the lane
+)
+
+// Facts is everything the plan knows about one lane, gathered by the caller. The plan is a
+// pure function of it.
+type Facts struct {
+	Item     board.Item
+	Gated    string // the human gate the item is under, "" if none
+	Local    bool   // this host holds the lane's claim
+	Dir      string // the project root, for the commands in the plan
+	Worktree string
+	Branch   string
+	Entries  []journal.Entry
+	Pane     string
+	Choke    Choke
+
+	Ahead  int    // commits on the lane's branch that the base has not
+	Head   string // the lane's HEAD
+	Pushed string // what hyp last pushed from the branch, "" if never
+
+	// PR is the verdict of this tick's look at the pull request, nil if there is none or it
+	// was not looked at. Fetched says it was looked for.
+	PR *watch.Verdict
+}
+
+// Op is one thing the foreman's script does. The script runs only what the plan prints, in
+// order, and stops at the first that fails: it has no judgement of its own.
+type Op struct {
+	Op     string   `json:"op"`               // hyp, send, key, reopen or close_pane
+	Argv   []string `json:"argv,omitempty"`   // hyp: its arguments (the binary is the script's)
+	Stdin  string   `json:"stdin,omitempty"`  // hyp: "screen" feeds it the pane's text
+	Text   string   `json:"text,omitempty"`   // send: typed into the pane
+	Key    string   `json:"key,omitempty"`    // key: a key name rex send-key knows
+	Prompt string   `json:"prompt,omitempty"` // reopen: the harness resumes its session with it
+	Note   string   `json:"note,omitempty"`   // what it is for, for the log
+}
+
+// Step is the plan for one lane on this tick.
+type Step struct {
+	Item      string `json:"item"`
+	Ref       string `json:"ref,omitempty"`
+	Action    string `json:"action"`
+	Kind      string `json:"kind,omitempty"`
+	Reason    string `json:"reason"`
+	Ops       []Op   `json:"ops,omitempty"`
+	ClaimNext bool   `json:"claim_next,omitempty"` // after the ops succeed, the lane's slot is free: claim again
+	PR        int    `json:"pr,omitempty"`
+	// Record is a failure the caller journals before the ops run, so the brief the wake
+	// rewrites carries it.
+	Record *Failure `json:"record,omitempty"`
+}
+
+// Failure is what CI said, as a journal "failure" entry.
+type Failure struct {
+	Kind   string `json:"kind"`
+	Head   string `json:"head"`
+	Reason string `json:"reason"`
+	Output string `json:"output"`
+}
+
+// WakeText is what a woken lane is told. It is fixed text: what failed is in the brief that
+// `hyp brief` rewrites first, never pasted from CI into the pane.
+func WakeText(kind string) string {
+	return "Hyperion woke you (" + kind + "). .hyperion/brief.md was just rewritten: read it, fix what failed, commit, and end your turn. Do not wait for CI; the foreman wakes you again."
+}
+
+// Plan decides what the foreman does for one lane. Human gates are absolute: an item under
+// one is never moved to In review, and never merged; the plan hands it to a human. Nothing
+// here merges a pull request.
+func Plan(f Facts) Step {
+	s := Step{Item: f.Item.ID, Ref: f.Item.Ref(), Action: ActNone}
+	if f.PR != nil {
+		s.PR = f.PR.PR
+	}
+	none := func(format string, a ...any) Step {
+		s.Reason = fmt.Sprintf(format, a...)
+		return s
+	}
+	hyp := func(stdin string, argv ...string) Op {
+		return Op{Op: "hyp", Argv: append([]string{argv[0], "-C", f.Dir}, argv[1:]...), Stdin: stdin}
+	}
+	needsYou := func(kind, reason string, closePane bool) Step {
+		s.Action, s.Kind, s.Reason = ActNeedsYou, kind, reason
+		s.Ops = []Op{hyp("screen", "needs-you", "--kind", kind, "--reason", reason, "--screen", "-", f.Item.ID)}
+		if closePane && f.Pane == PaneAlive {
+			s.Ops = append(s.Ops, Op{Op: "close_pane", Note: "the lane is stuck: its screen is saved"})
+		}
+		return s
+	}
+	// wake answers a failure the lane can fix: a wake while the budget lasts, else a human.
+	wake := func(kind, reason string, prep ...Op) Step {
+		d, err := Decide(f.Entries, kind)
+		if err != nil || d.Action != Wake {
+			why := reason
+			if err == nil {
+				why = reason + " (" + d.Reason + ")"
+			}
+			return needsYou(kind, why, kind == KindChoked)
+		}
+		s.Action, s.Kind, s.Reason = ActWake, kind, reason
+		s.Ops = append(s.Ops, prep...)
+		s.Ops = append(s.Ops, hyp("", "brief", f.Item.ID), hyp("", "wake-decision", "--record", "--reason", reason, f.Item.ID, kind))
+		switch {
+		case kind == KindChoked && f.Pane == PaneAlive:
+			// A stalled harness is nudged, not told the old news again.
+			s.Ops = append(s.Ops, Op{Op: "key", Key: "escape"}, Op{Op: "send", Text: "status?"}, Op{Op: "key", Key: "enter"})
+		case f.Pane == PaneAlive:
+			s.Ops = append(s.Ops, Op{Op: "send", Text: WakeText(kind)}, Op{Op: "key", Key: "enter"})
+		default:
+			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: WakeText(kind), Note: "the harness is not running: resume its session"})
+		}
+		return s
+	}
+
+	if !f.Local {
+		return none("lane %s is held by another host", f.Item.Lane)
+	}
+	// A merged pull request ends the lane, whatever else is true, even one a human merged
+	// out of Needs you.
+	if f.PR != nil && f.PR.Verdict == watch.Merged {
+		s.Action, s.Reason, s.ClaimNext = ActClose, f.PR.Reason, true
+		s.Ops = []Op{
+			hyp("", "board", "move", f.Item.ID, board.Done),
+			hyp("", "lane", "done", f.Item.ID),
+		}
+		if f.Pane != PaneMissing {
+			s.Ops = append(s.Ops, Op{Op: "close_pane", Note: "the lane is done"})
+		}
+		return s
+	}
+	if f.Item.Status == board.NeedsYou {
+		return none("waiting for a human (Needs you)")
+	}
+	if f.PR != nil && f.PR.Verdict == watch.Closed {
+		return needsYou(watch.KindPRClosed, f.PR.Reason, false)
+	}
+
+	state := f.Choke.State
+	if state != StateTurnEnded && state != StatePermissionPrompt && f.Pane != PaneAlive {
+		// A pane that is gone, or whose harness exited, cannot finish a turn. Treat it as a
+		// stall: the session is resumed, within the same budget.
+		state = StateChoked
+		f.Choke.Reason = "the harness is not running (pane " + f.Pane + ")"
+	}
+	switch state {
+	case StatePermissionPrompt:
+		return needsYou(KindPermissionPrompt, "the harness is waiting for a permission only a human can give", false)
+	case StateChoked:
+		return wake(KindChoked, f.Choke.Reason)
+	case StateWorking:
+		return none("working: %s", f.Choke.Reason)
+	}
+
+	// The turn ended.
+	if f.Choke.TurnFailed {
+		return wake(KindVerifyFailed, "the lane's own verify failed twice")
+	}
+	if f.Pushed == "" || f.Head != f.Pushed {
+		if f.Ahead == 0 {
+			return needsYou("no_commits", "the lane ended its turn without a commit", false)
+		}
+		if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
+			return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n), false)
+		}
+		s.Action, s.Kind, s.Reason = ActPush, "", "the lane ended its turn with commits that are not pushed"
+		s.Ops = []Op{{Op: "hyp", Argv: []string{"push", "-C", f.Worktree}, Note: "the lane has no credential: Hyperion pushes and opens the pull request"}}
+		return s
+	}
+	if f.PR == nil {
+		return none("pushed; no pull request to look at yet")
+	}
+	v := f.PR
+	switch v.Verdict {
+	case watch.Pending:
+		return none("%s", v.Reason)
+	case watch.Green:
+		if f.Gated != "" {
+			return needsYou(KindGate, fmt.Sprintf("CI is green; the item is under the human gate %q, so a person decides", f.Gated), false)
+		}
+		if f.Item.Status == board.InReview {
+			return none("in review: %s", v.URL)
+		}
+		s.Action, s.Reason = ActReview, "CI is green: "+v.Reason
+		s.Ops = []Op{hyp("", "in-review", "--pr", v.URL, f.Item.ID)}
+		return s
+	case watch.Red:
+		s.Record = &Failure{Kind: v.Kind, Head: v.Head, Reason: v.Reason, Output: failureOutput(*v)}
+		if IsWakeable(v.Kind) {
+			w := wake(v.Kind, v.Reason)
+			w.Record = s.Record
+			return w
+		}
+		n := needsYou(v.Kind, v.Reason, false)
+		n.Record = s.Record
+		return n
+	case watch.NoStart, watch.Deadline:
+		n := needsYou(v.Kind, v.Reason, false)
+		n.Record = &Failure{Kind: v.Kind, Head: v.Head, Reason: v.Reason, Output: failureOutput(*v)}
+		return n
+	}
+	return none("pull request verdict %s", v.Verdict)
+}
+
+// failureOutput is what a failing check says, for the brief: names, conclusions, and where
+// the log is. Text a check's author wrote is cut and fenced by the brief, as data.
+func failureOutput(v watch.Verdict) string {
+	var b strings.Builder
+	b.WriteString(v.Reason + "\n")
+	for _, f := range v.Failing {
+		fmt.Fprintf(&b, "\n%s: %s\n", f.Name, f.Conclusion)
+		if f.Title != "" {
+			b.WriteString("  title: " + f.Title + "\n")
+		}
+		if f.Summary != "" {
+			b.WriteString("  summary: " + f.Summary + "\n")
+		}
+		if f.URL != "" {
+			b.WriteString("  details: " + f.URL + "\n")
+		}
+		if f.Log != "" {
+			b.WriteString("  log: " + f.Log + "\n")
+		}
+	}
+	if len(v.Pending) > 0 {
+		b.WriteString("\nstill pending: " + strings.Join(v.Pending, ", ") + "\n")
+	}
+	return b.String()
+}
+
+// pushFailures counts the failed pushes since the lane's latest push or claim.
+func pushFailures(entries []journal.Entry) int {
+	n := 0
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch entries[i].Kind {
+		case lanerec.KindPushFailed:
+			n++
+		case lanerec.KindPush, lanerec.KindClaim:
+			return n
+		}
+	}
+	return n
+}
+
+// PRNumber is the pull request the latest push opened or updated, or 0.
+func PRNumber(entries []journal.Entry) int {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if e := entries[i]; e.Kind == lanerec.KindPush {
+			switch v := e.Fields["pr"].(type) {
+			case float64:
+				if v > 0 {
+					return int(v)
+				}
+			case int:
+				return v
+			case string:
+				n, _ := strconv.Atoi(v)
+				return n
+			}
+		}
+	}
+	return 0
+}
+
+// Age is how long ago t was, for a person.
+func Age(now, t time.Time) string {
+	if t.IsZero() {
+		return "-"
+	}
+	d := now.Sub(t)
+	switch {
+	case d < 0:
+		return "0s"
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm", int(d/time.Minute))
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh%dm", int(d/time.Hour), int(d/time.Minute)%60)
+	}
+	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
+}
