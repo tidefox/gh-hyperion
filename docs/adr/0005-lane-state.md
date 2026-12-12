@@ -32,8 +32,9 @@ the human can see (`docs/plan.md`, "Shape"), and a lane holds no GitHub credenti
   and a worktree-level `core.hooksPath`), never in the shared hooks directory, and it chains to the
   project's own hooks.
 - **Journal entry kinds are a vocabulary** (`claim`, `claim_aborted`, `verify_failed`,
-  `verify_passed`, `failure`, `wake`, `close`): the brief and the Stop hook's try count read
-  them, so renaming one changes behaviour.
+  `verify_passed`, `failure`, `wake`, `close`, and the foreman's `push`, `push_failed`,
+  `ci_seen`, `needs_you`, `review_requested`): the brief, the Stop hook's try count and the
+  foreman's retry budget and deadlines read them, so renaming one changes behaviour.
 
 ## Consequences
 
