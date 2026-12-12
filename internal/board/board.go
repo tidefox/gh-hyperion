@@ -61,6 +61,12 @@ type Item struct {
 	Repo     string `json:"repo,omitempty"`   // "owner/name", for an issue or pull request
 	Number   int    `json:"number,omitempty"` // its number there
 	URL      string `json:"url,omitempty"`
+	// Created is when the item was added to the board, RFC 3339 in UTC. Claim order uses it
+	// as the item's age.
+	Created string `json:"created,omitempty"`
+	// Labels are an issue's or pull request's labels. A draft has none: GitHub holds labels
+	// on issues only.
+	Labels []string `json:"labels,omitempty"`
 }
 
 // Ref is how an issue or pull request is named in text: "owner/name#12", or "" for a draft.
@@ -84,6 +90,9 @@ type Tracker interface {
 	// Convert turns a draft into an issue in repo ("owner/name"), as a lane claims it. The
 	// item keeps its place and fields on the board.
 	Convert(ctx context.Context, item, repo string) (Item, error)
+	// SetLane writes the item's Lane field, or clears it when lane is empty. A set Lane
+	// is what marks an item as running in a lane. The project must have a Lane field.
+	SetLane(ctx context.Context, item, lane string) (Item, error)
 }
 
 // minPrefix is the shortest abbreviation of an item ID Find accepts; node IDs share their

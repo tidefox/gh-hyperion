@@ -137,13 +137,15 @@ func TestList(t *testing.T) {
 	wantDraft := board.Item{
 		ID: "PVTI_lADOacme0001", Kind: board.KindDraft, Title: "Add widget export",
 		Body: "Export widgets as CSV.\n\nDone when `acme export` works.", Status: "Ready", Priority: "P1", Size: "M",
+		Created: "2026-12-01T09:00:00Z",
 	}
-	if draft != wantDraft {
+	if !reflect.DeepEqual(draft, wantDraft) {
 		t.Errorf("draft = %+v\nwant   %+v", draft, wantDraft)
 	}
 	issue := items[1]
 	if issue.Kind != board.KindIssue || issue.Ref() != "acme/widgets#12" || issue.Lane != "1" ||
-		issue.URL != "https://github.com/acme/widgets/issues/12" || issue.Status != board.InProgress {
+		issue.URL != "https://github.com/acme/widgets/issues/12" || issue.Status != board.InProgress ||
+		!reflect.DeepEqual(issue.Labels, []string{"bug", "risk:high"}) || issue.Created != "2026-11-20T08:30:00Z" {
 		t.Errorf("issue = %+v", issue)
 	}
 	if pr := items[2]; pr.Kind != board.KindPullRequest || pr.Ref() != "acme/widgets#15" || pr.Status != board.InReview || pr.Priority != "" {
@@ -328,5 +330,82 @@ func TestStatusFieldMustBeNamedStatus(t *testing.T) {
 	_, err := board.Open(context.Background(), board.Config{Board: acme, Token: boardtest.Token, API: s.URL})
 	if err == nil || !strings.Contains(err.Error(), "named Status") {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+func TestSetLane(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		project string
+		lane    string
+		want    map[string]any // the value written
+	}{
+		"text":   {"project.json", "2", map[string]any{"text": "2"}},
+		"number": {"project-lane-number.json", "2", map[string]any{"number": float64(2)}},
+		"select": {"project-lane-select.json", "2", map[string]any{"singleSelectOptionId": "opt_lane2"}},
+	} {
+		s := boardtest.New(t).On("Project", tc.project).OnItems().On("SetField", "set-lane.json")
+		g := open(t, s, acme)
+		it, err := g.SetLane(ctx, "PVTI_lADOacme0001", tc.lane)
+		if err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if it.Lane != "2" || it.ID != "PVTI_lADOacme0001" {
+			t.Errorf("%s: item = %+v", name, it)
+		}
+		req, _ := s.Last("SetField")
+		want := map[string]any{"project": "PVT_kwDOacmeOrg3", "item": "PVTI_lADOacme0001", "field": req.Vars["field"], "value": tc.want}
+		if !reflect.DeepEqual(req.Vars, want) {
+			t.Errorf("%s: SetField vars = %v, want %v", name, req.Vars, want)
+		}
+	}
+}
+
+func TestClearLane(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").OnItems().On("ClearField", "clear-lane.json")
+	g := open(t, s, acme)
+	it, err := g.SetLane(context.Background(), "acme/widgets#12", " ")
+	if err != nil || it.Lane != "" {
+		t.Fatalf("item = %+v, %v", it, err)
+	}
+	req, _ := s.Last("ClearField")
+	want := map[string]any{"project": "PVT_kwDOacmeOrg3", "item": "PVTI_lADOacme0002", "field": "PVTF_lane"}
+	if !reflect.DeepEqual(req.Vars, want) {
+		t.Errorf("ClearField vars = %v, want %v", req.Vars, want)
+	}
+	if _, ok := s.Last("SetField"); ok {
+		t.Error("clearing a lane wrote a value")
+	}
+}
+
+func TestSetLaneRefusals(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		project, item, lane, want string
+	}{
+		"no lane field":  {"project-no-lane.json", "PVTI_lADOacme0001", "1", "no Lane field"},
+		"no such option": {"project-lane-select.json", "PVTI_lADOacme0001", "9", `no option "9"`},
+		"not a number":   {"project-lane-number.json", "PVTI_lADOacme0001", "one", "holds numbers"},
+		"no such item":   {"project.json", "PVTI_lADOacme9999", "1", "no item"},
+	} {
+		s := boardtest.New(t).On("Project", tc.project).OnItems()
+		g := open(t, s, acme)
+		if _, err := g.SetLane(ctx, tc.item, tc.lane); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, tc.want)
+		}
+		for _, r := range s.Requests() {
+			if r.Op == "SetField" || r.Op == "ClearField" {
+				t.Errorf("%s: a refused SetLane still wrote to the board", name)
+			}
+		}
+	}
+}
+
+func TestBoardWithoutLaneFieldStillOpens(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project-no-lane.json").OnItems()
+	g := open(t, s, acme)
+	if _, err := g.List(context.Background(), ""); err != nil {
+		t.Fatal(err)
 	}
 }
