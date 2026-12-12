@@ -1,7 +1,7 @@
 -- lane.lua: open one lane in Rex. Lua 5.1, run with `rex do`.
 --
 --   rex do rex/lane.lua [project=DIR] [model=MODEL] [item=REF] [attended=true] [hyp=hyp]
---   rex do rex/lane.lua worktree=DIR [prompt=TEXT] [dry=true]
+--   rex do rex/lane.lua reopen=ITEM_ID [project=DIR] [hyp=hyp] [prompt=TEXT] [dry=true]
 --
 -- The first form claims an item with `hyp claim` (docs/adapter.md has what that does) and
 -- opens a tab in the new worktree that runs the harness on the brief. project defaults to the
@@ -11,7 +11,10 @@
 -- human-gated item through.
 --
 -- The second form reopens a lane that is already claimed, after Rex or the harness exited:
--- the harness resumes its session. It only works for claude. prompt=TEXT is the first thing the
+-- the harness resumes its session. It only works for claude. It reads the lane from
+-- `hyp lane record`, which answers from the state directory: the worktree is the agent's, so
+-- nothing about how to start the harness (the command, the credentials to remove, the hook
+-- settings) is read from it. prompt=TEXT is the first thing the
 -- resumed session is told (the foreman uses it to wake a lane whose harness has exited). With
 -- dry=true it opens nothing and returns what it would have opened, which is how to try the
 -- script without a claim.
@@ -39,16 +42,6 @@ end
 
 local function trim(s)
   return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
-end
-
-local function read_file(path)
-  local f, err = io.open(path, "r")
-  if not f then
-    return nil, err
-  end
-  local text = f:read("*a")
-  f:close()
-  return text
 end
 
 local function decode(text, what)
@@ -96,14 +89,23 @@ local function claim()
   return decode(r.stdout, "the output of hyp claim")
 end
 
--- reopen reads the lane record of a worktree that was claimed before.
-local function reopen(worktree)
-  local path = worktree .. "/.hyperion/lane.json"
-  local text, err = read_file(path)
-  if not text then
-    fail("not a lane: " .. tostring(err))
+-- reopen reads the record of a lane that was claimed before, from the state directory
+-- through `hyp lane record`; never from the worktree.
+local function reopen(item)
+  local hyp = args.hyp or "hyp"
+  local dir = project_dir()
+  local r, err = rex.exec({ hyp, "lane", "record", "-C", dir, item }, { cwd = dir })
+  if r == nil then
+    fail("cannot run " .. hyp .. ": " .. tostring(err))
   end
-  return decode(text, path)
+  if not r.ok then
+    local msg = trim(r.stderr)
+    if msg == "" then
+      msg = "hyp lane record exited " .. tostring(r.code)
+    end
+    fail(msg)
+  end
+  return decode(r.stdout, "the output of hyp lane record")
 end
 
 -- command is what to run in the pane. A new lane starts the harness with the argument
@@ -160,14 +162,14 @@ local function layout(info, reopening)
   }
 end
 
-local reopening = args.worktree ~= nil
+local reopening = args.reopen ~= nil
 if args.dry ~= nil and truthy(args.dry) and not reopening then
-  fail("dry=true needs worktree=DIR: a claim cannot be tried without making it")
+  fail("dry=true needs reopen=ITEM_ID: a claim cannot be tried without making it")
 end
 
 local info
 if reopening then
-  info = reopen(tostring(args.worktree))
+  info = reopen(tostring(args.reopen))
 else
   info = claim()
 end
@@ -194,7 +196,7 @@ local w, err = rex.session.new_window{
 }
 if w == nil then
   -- The lane is claimed and its worktree exists; say how to open it again.
-  fail("could not open the pane: " .. tostring(err) .. "\nthe lane is claimed; reopen it with: rex do rex/lane.lua worktree=" .. tostring(info.worktree))
+  fail("could not open the pane: " .. tostring(err) .. "\nthe lane is claimed; reopen it with: rex do rex/lane.lua reopen=" .. tostring(info.item) .. " project=" .. project_dir())
 end
 result.window_id = w.window_id
 result.block_id = w.block_ids and w.block_ids[1]

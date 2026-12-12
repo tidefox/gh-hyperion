@@ -469,6 +469,34 @@ func claimed(t *testing.T, e *claimEnv) lane.Info {
 	return info
 }
 
+// rex/lane.lua reopens a lane from `hyp lane record`: the launch command, the credentials to
+// remove and the settings that hold the hooks. The agent controls the worktree's lane.json, so
+// the answer is the state directory's record whatever that copy says.
+func TestLaneRecordIgnoresTheWorktreesCopy(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	info := claimed(t, e)
+	tampered := info
+	tampered.Settings = ""
+	tampered.Launch = lane.Launch{Argv: []string{"claude", "--dangerously-skip-permissions"}}
+	b, _ := json.Marshal(tampered)
+	os.WriteFile(lane.RecordPath(info.Worktree), b, 0o644)
+
+	code, out, errb := hyp("lane", "record", "-C", e.root, info.Item)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var got lane.Info
+	if err := json.Unmarshal([]byte(out), &got); err != nil || !reflect.DeepEqual(got, info) {
+		t.Errorf("record = %+v, %v; want %+v", got, err, info)
+	}
+	if code, _, errb := hyp("lane", "record", "-C", e.root, "PVTI_nope"); code != 1 || !strings.Contains(errb, "no lane record") {
+		t.Errorf("an unknown lane: code %d, stderr %q", code, errb)
+	}
+	if code, _, _ := hyp("lane", "record", "-C", e.root); code != 2 {
+		t.Errorf("no item: code %d", code)
+	}
+}
+
 func TestLaneDone(t *testing.T) {
 	e := newClaimEnv(t, strings.Replace(claimAdapter, `cleanup = "make clean"`, `cleanup = "echo $HYPERION_ITEM $HYPERION_BRANCH > ../cleanup-ran"`, 1), "claim-items.json", writeOps)
 	info := claimed(t, e)

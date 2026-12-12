@@ -210,12 +210,13 @@ local function op_allowed(op)
 end
 
 -- reopen starts the lane's harness again in its worktree, resuming its session with the
--- prompt, through lane.lua.
-local function reopen(worktree, prompt)
+-- prompt, through lane.lua. The lane is named by its item: lane.lua reads how to start it from
+-- hyp's record in the state directory, never from the worktree.
+local function reopen(item, prompt)
   if not lane_script then
     return false, "no lane=PATH: cannot reopen a harness"
   end
-  local r, err = run({ "rex", "do", lane_script, "worktree=" .. worktree, "prompt=" .. prompt, "--json" }, { timeout = 60 })
+  local r, err = run({ "rex", "do", lane_script, "reopen=" .. item, "project=" .. project, "hyp=" .. hyp, "prompt=" .. prompt, "--json" }, { timeout = 60 })
   if r == nil or not r.ok then
     return false, "lane.lua failed: " .. (r and trim(r.stderr .. r.stdout) or tostring(err))
   end
@@ -284,7 +285,7 @@ local function run_ops(step, ctx)
           run({ "rex", "block", "close", ctx.block }, { timeout = 20 }) -- the exited pane
           ctx.block = nil
         end
-        good, err = reopen(ctx.worktree or "", op.prompt or "")
+        good, err = reopen(ctx.item or "", op.prompt or "")
       else
         good, err = false, "unknown op " .. tostring(op.op)
       end
@@ -359,7 +360,7 @@ local function tick()
           if step.action ~= "none" then
             log(row.item, row.ref or "", step.action, step.kind or "", "-", step.reason or "")
           end
-          local ctx = { block = (state ~= "missing") and block or nil, screen = screen, worktree = row.worktree }
+          local ctx = { block = (state ~= "missing") and block or nil, screen = screen, item = row.item }
           local good, why = run_ops(step, ctx)
           if not good then
             log(row.item, "stopped: " .. tostring(why))
