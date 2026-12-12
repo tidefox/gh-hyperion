@@ -406,7 +406,8 @@ the worktree, appends a `close` line to the journal, removes the lane's record a
 from the state directory, and clears the item's Lane, which frees the slot. A failing cleanup, or a worktree with uncommitted work, stops it with nothing
 removed; `--force` goes past both. The branch is kept: it holds the pushed work. It can be
 run again, and skips what is done. A lane this host has no record of claiming is refused
-without `--force`, which only frees the slot.
+without `--force`, which only frees the slot. It does not move the item on the board: by hand,
+after a merge, run `hyp board move <item> done` as well (the foreman's close step does both).
 
 `hyp lane record <item>` prints a claimed lane's record from the state directory, as JSON; it
 is what `rex/lane.lua` reopens a lane from.

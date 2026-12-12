@@ -22,6 +22,8 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       goes on past a failed cleanup or a lane this host has no record of), appends a
       "close" line to the journal, and clears the item's Lane on the board, which frees
       the slot. The branch is kept. It can be run again: a step already done is skipped.
+      It does not move the item: after a merge, run "board move <item> done" too (the
+      foreman's close step does both).
       Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane record [-C dir] <item>
       Prints a claimed lane's record as JSON, from the state directory: what rex/lane.lua
