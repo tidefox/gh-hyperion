@@ -72,8 +72,21 @@ func ReadBeat(jr *journal.Journal, project, item string) (Beat, error) {
 	return b, nil
 }
 
-// Heartbeat records the sign of life a PostToolUse, Notification or other event is.
+// IdlePrompt is the Notification a harness sends when it has sat at its prompt for a while.
+const IdlePrompt = "idle_prompt"
+
+// IsIdlePrompt says whether b is that notification: the lane waits, it does not work.
+func (b Beat) IsIdlePrompt() bool {
+	return b.Event == "Notification" && b.NotificationType == IdlePrompt
+}
+
+// Heartbeat records the sign of life a PostToolUse, Notification or other event is. An
+// idle_prompt notification is none: it arrives after a turn has ended, and recording it would
+// replace the Stop the foreman has yet to answer, with a beat that reads as work.
 func Heartbeat(jr *journal.Journal, rec lanerec.Info, in Input) error {
+	if in.Event == "Notification" && in.NotificationType == IdlePrompt {
+		return nil
+	}
 	b := Beat{Event: in.Event, Session: in.SessionID, Tool: in.ToolName, NotificationType: in.NotificationType}
 	if in.Message != "" {
 		b.Message = clip(oneLine(in.Message), 200)

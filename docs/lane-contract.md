@@ -83,7 +83,7 @@ nothing that opens the board or mints an App token (a test holds that).
 
 | Hook | Event | A lane can rely on |
 |---|---|---|
-| `heartbeat` | PostToolUse, Notification | Each tool call and notification is the lane's sign of life. A `permission_prompt` notification sends the item to Needs you at once |
+| `heartbeat` | PostToolUse, Notification | Each tool call and notification is the lane's sign of life, except `idle_prompt`, which is the harness waiting and is not recorded. A `permission_prompt` notification sends the item to Needs you at once |
 | `no-wait` | PreToolUse | Waiting is refused with the reason above. Text that only mentions a wait command (a commit message, a grep) passes |
 | `verify` | Stop | The turn does not end as done until `commands.verify` passes |
 

@@ -36,6 +36,7 @@ func TestDetect(t *testing.T) {
 		{"stop blocked: the agent goes on", ChokeInput{Beat: beat(3, "StopBlocked"), Screen: screen(3), Now: at.Add(4 * time.Minute)}, StateWorking},
 		{"permission prompt", ChokeInput{Beat: &hook.Beat{Time: at.Add(2 * time.Minute), Event: "Notification", NotificationType: "permission_prompt"}, Screen: screen(2), Now: at.Add(2 * time.Minute)}, StatePermissionPrompt},
 		{"another notification is not a prompt", ChokeInput{Beat: &hook.Beat{Time: at.Add(2 * time.Minute), Event: "Notification", NotificationType: "idle_prompt"}, Screen: screen(2), Now: at.Add(3 * time.Minute)}, StateWorking},
+		{"an idle prompt is no sign of life", ChokeInput{Beat: &hook.Beat{Time: at.Add(9 * time.Minute), Event: "Notification", NotificationType: "idle_prompt"}, Screen: screen(1), Now: at.Add(12 * time.Minute)}, StateChoked},
 		{"verify running", ChokeInput{Beat: beat(2, "verify_start"), TurnLimit: 32 * time.Minute, Screen: screen(2), Now: at.Add(20 * time.Minute)}, StateWorking},
 		{"verify past its limit", ChokeInput{Beat: beat(2, "verify_start"), TurnLimit: 32 * time.Minute, Screen: screen(30), Now: at.Add(40 * time.Minute)}, StateChoked},
 		{"no heartbeat ever, screen frozen since the claim", ChokeInput{Screen: screen(0), Now: at.Add(12 * time.Minute)}, StateChoked},

@@ -342,7 +342,7 @@ or the App.
 
 | Command | Event | What it does |
 |---|---|---|
-| `hyp hook heartbeat` | PostToolUse, Notification | Writes `<state>/hyperion/<project>/<item>.heartbeat` (the latest only): time, event, session, tool, and for a Notification its type, so a `permission_prompt` is visible. The Stop heartbeat (`Stop`, or `StopBlocked`, with `failed` when the budget ran out) is written by `verify`, after it has run, so the foreman never sees a turn end that is about to be sent back |
+| `hyp hook heartbeat` | PostToolUse, Notification | Writes `<state>/hyperion/<project>/<item>.heartbeat` (the latest only): time, event, session, tool, and for a Notification its type, so a `permission_prompt` is visible. An `idle_prompt` notification (the harness waiting after a turn) is not recorded: it is no work, and it would replace the Stop. The Stop heartbeat (`Stop`, or `StopBlocked`, with `failed` when the budget ran out) is written by `verify`, after it has run, so the foreman never sees a turn end that is about to be sent back |
 | `hyp hook no-wait` | PreToolUse | Denies waiting: a `sleep` of 30 seconds or more or one in a `while`/`until`/`for` loop, `watch`, `gh run watch`, any `gh ... --watch`, and the ScheduleWakeup, Monitor and Cron* tools. The agent is told "end your turn; the foreman will wake you". Commands are read as shell words, so text that only mentions these (a commit message, a grep) passes, and `sh -c '...'` is looked into |
 | `hyp hook verify` | Stop | Runs `commands.verify` in the worktree, within `deadlines.lane_turn_minutes`. A pass lets the turn end. The first failure blocks the stop and gives the agent the output; the second ends the turn as failed (`failure` in the journal, `failed` in the heartbeat). Tries are counted from the journal and start again at a claim or a `wake` |
 
@@ -511,7 +511,7 @@ and a `failure` entry with what CI said, once per head commit, so the brief a wa
 carries it). The plan, in order:
 
 1. A lane another host claimed is left alone.
-2. A **merged** pull request closes the lane, even one a human merged out of Needs you: move
+2. A **merged** pull request closes the lane, whatever the lane's activity (the tick reads the pull request of every lane that has pushed), even one a human merged out of Needs you: move
    the item to Done, `hyp lane done`, close the pane, then claim the next item.
 3. An item in **Needs you** waits. A pull request **closed** unmerged goes to Needs you.
 4. A permission prompt goes to Needs you at once. A **choked** lane, or one whose pane or

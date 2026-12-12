@@ -347,10 +347,10 @@ func doTick(ctx context.Context, dir, ref, pane, text string, stderr io.Writer) 
 		return foreman.Step{}, err
 	}
 
-	// Look at the pull request only where it can change the plan: a turn that ended, or an
-	// item waiting on a person who may have merged it.
-	waiting := item.Status == board.InReview || item.Status == board.NeedsYou
-	if f.Pushed != "" && (f.Choke.State == foreman.StateTurnEnded || waiting) {
+	// Look at the pull request of every lane that has pushed: a merged or closed one ends the
+	// lane whatever the activity says, and the activity is only what hooks and a screen
+	// suggest (a late notification can hide a turn that ended).
+	if f.Pushed != "" {
 		if f.PR, err = e.pullRequest(ctx, item, l, true, stderr); err != nil {
 			return foreman.Step{}, err
 		}
