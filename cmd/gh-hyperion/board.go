@@ -1,0 +1,238 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/board"
+)
+
+const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
+  gh-hyperion board add [-C dir] --title t [--body-file f] [--json]
+  gh-hyperion board move [-C dir] [--json] <item> <status>
+  gh-hyperion board convert [-C dir] --repo owner/name [--json] <item>
+      The project's board (adapter project.board, a GitHub Project of a user or an
+      organization). Statuses: Inbox, Ready, In progress, In review, Needs you, Done;
+      the project's Status field must offer all six. list prints one item per line,
+      tab-separated, in board order: id, status, kind (draft, issue, pull_request),
+      issue reference, priority, size, lane, title; "-" stands for an empty field.
+      add puts a draft in Inbox; move sets the status; convert turns a draft into an
+      issue in the repository, as a lane claims it. add, move and convert print the
+      item as list would. An <item> is an id from list (or a unique prefix of at least
+      8 characters), or an issue as owner/name#12 or #12. --json prints items as JSON.
+      The token is $HYPERION_BOARD_TOKEN, else the output of "gh auth token"; it needs
+      the project scope. Exit 0 on success, 1 on a refusal or API error, 2 on bad usage.`
+
+// boardAPI is the GraphQL endpoint and ghToken what runs "gh auth token"; tests point them at
+// fakes. The endpoint does not come from the environment: it receives the board token.
+var (
+	boardAPI = board.DefaultAPI
+	ghToken  = board.GhAuthToken
+)
+
+// maxBody is GitHub's limit on the body of an issue, and so of a draft.
+const maxBody = 65536
+
+func boardCmd(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage:\n"+boardUsage)
+		return 2
+	}
+	var (
+		name string
+		pos  int // positional arguments
+		run  func(ctx context.Context, t board.Tracker, o *boardOpts, args []string) (any, error)
+	)
+	o := &boardOpts{}
+	fs := flag.NewFlagSet("board "+args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&o.dir, "C", ".", "a directory in the project")
+	fs.BoolVar(&o.json, "json", false, "print JSON")
+	switch args[0] {
+	case "list":
+		name, pos, run = "list", 0, boardList
+		fs.StringVar(&o.status, "status", "", "only items with this status")
+	case "add":
+		name, pos, run = "add", 0, boardAdd
+		fs.StringVar(&o.title, "title", "", "the draft's title")
+		fs.StringVar(&o.bodyFile, "body-file", "", "file holding the draft's body")
+	case "move":
+		name, pos, run = "move", 2, boardMove
+	case "convert":
+		name, pos, run = "convert", 1, boardConvert
+		fs.StringVar(&o.repo, "repo", "", "the repository the issue is created in, owner/name")
+	default:
+		fmt.Fprintln(stderr, "usage:\n"+boardUsage)
+		return 2
+	}
+	rest, err := parseInterspersed(fs, args[1:])
+	if err != nil || len(rest) != pos {
+		fmt.Fprintln(stderr, "usage:\n"+boardUsage)
+		return 2
+	}
+	if code := o.check(name, stderr); code != 0 {
+		return code
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	t, err := openBoard(ctx, o.dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "board "+name+":", err)
+		return 1
+	}
+	res, err := run(ctx, t, o, rest)
+	if err != nil {
+		fmt.Fprintln(stderr, "board "+name+":", err)
+		return 1
+	}
+	if err := printItems(stdout, res, o.json); err != nil {
+		fmt.Fprintln(stderr, "board "+name+":", err)
+		return 1
+	}
+	return 0
+}
+
+type boardOpts struct {
+	dir, status, title, bodyFile, repo string
+	json                               bool
+}
+
+// check reports a missing or bad flag before anything is sent.
+func (o *boardOpts) check(cmd string, stderr io.Writer) int {
+	var err error
+	switch cmd {
+	case "list":
+		if o.status != "" {
+			_, err = board.ParseStatus(o.status)
+		}
+	case "add":
+		if strings.TrimSpace(o.title) == "" {
+			err = errors.New("--title is required")
+		}
+	case "convert":
+		if o.repo == "" {
+			err = errors.New("--repo is required")
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "board "+cmd+":", err)
+		return 2
+	}
+	return 0
+}
+
+func boardList(ctx context.Context, t board.Tracker, o *boardOpts, _ []string) (any, error) {
+	items, err := t.List(ctx, o.status)
+	if items == nil {
+		items = []board.Item{}
+	}
+	return items, err
+}
+
+func boardAdd(ctx context.Context, t board.Tracker, o *boardOpts, _ []string) (any, error) {
+	var body string
+	if o.bodyFile != "" {
+		b, err := os.ReadFile(o.bodyFile)
+		if err != nil {
+			return nil, err
+		}
+		if len(b) > maxBody {
+			return nil, fmt.Errorf("%s is %d bytes; a body is at most %d", o.bodyFile, len(b), maxBody)
+		}
+		body = string(b)
+	}
+	return t.Add(ctx, o.title, body)
+}
+
+func boardMove(ctx context.Context, t board.Tracker, _ *boardOpts, args []string) (any, error) {
+	return t.Move(ctx, args[0], args[1])
+}
+
+func boardConvert(ctx context.Context, t board.Tracker, o *boardOpts, args []string) (any, error) {
+	return t.Convert(ctx, args[0], o.repo)
+}
+
+// openBoard opens the board the adapter at dir names.
+func openBoard(ctx context.Context, dir string) (board.Tracker, error) {
+	a, _, err := adapter.Load(dir)
+	var bad *adapter.Errors
+	switch {
+	case errors.As(err, &bad):
+		return nil, fmt.Errorf("the adapter is not valid (hyp adapter check):\n%v", bad)
+	case err != nil:
+		return nil, err
+	}
+	spec, err := board.ParseSpec(a.Project.Board)
+	if err != nil {
+		return nil, err
+	}
+	tok, err := board.Token(ctx, os.Getenv, ghToken)
+	if err != nil {
+		return nil, err
+	}
+	return board.Open(ctx, board.Config{Board: spec, Token: tok, API: boardAPI})
+}
+
+// printItems writes res, an item or a list of them, as JSON or as one tab-separated line
+// each.
+func printItems(w io.Writer, res any, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(res)
+	}
+	var items []board.Item
+	switch v := res.(type) {
+	case board.Item:
+		items = []board.Item{v}
+	case []board.Item:
+		items = v
+	}
+	for _, it := range items {
+		fmt.Fprintln(w, row(it))
+	}
+	return nil
+}
+
+// row is an item as one line: id, status, kind, issue reference, priority, size, lane and
+// title, separated by tabs, "-" for what is empty. A tab or newline in a value becomes a
+// space, so a line is always eight fields.
+func row(it board.Item) string {
+	cols := []string{it.ID, it.Status, it.Kind, it.Ref(), it.Priority, it.Size, it.Lane, it.Title}
+	for i, c := range cols {
+		if c = strings.Join(strings.Fields(c), " "); c == "" {
+			c = "-"
+		}
+		cols[i] = c
+	}
+	return strings.Join(cols, "\t")
+}
+
+// parseInterspersed parses flags that may come before, between and after the positional
+// arguments, which flag.Parse alone stops at: "move <item> <status> --json". A "--" ends the
+// flags.
+func parseInterspersed(fs *flag.FlagSet, args []string) ([]string, error) {
+	var pos []string
+	for {
+		if err := fs.Parse(args); err != nil {
+			return nil, err
+		}
+		rest := fs.Args()
+		if used := len(args) - len(rest); used > 0 && args[used-1] == "--" {
+			return append(pos, rest...), nil
+		}
+		if len(rest) == 0 {
+			return pos, nil
+		}
+		pos = append(pos, rest[0])
+		args = rest[1:]
+	}
+}
