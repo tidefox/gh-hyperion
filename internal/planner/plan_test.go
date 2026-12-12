@@ -284,3 +284,55 @@ func TestCacheFileIsPrivateAndDamageIsAMiss(t *testing.T) {
 		t.Errorf("a damaged cache was trusted: %+v", out)
 	}
 }
+
+func TestHashSurvivesTheBodyBeingWrittenBackWithLFEndings(t *testing.T) {
+	in := input()
+	in.Items[0].Body = "Line one.\r\nLine two."
+	before := Hash(in, "m")
+	// What Apply writes: the same text with LF endings and the block after it.
+	after := input()
+	after.Items[0].Body = "Line one.\nLine two.\n\n```hyperion\npaths = [\"a\"]\n```\n"
+	if Hash(after, "m") != before {
+		t.Error("writing a body with CRLF endings back changed the queue hash")
+	}
+	// And the same for a body that already had a block, with CRLF around it.
+	in.Items[0].Body = "Line one.\r\nLine two.\r\n\r\n```hyperion\r\npaths = [\"a\"]\r\n```\r\n"
+	if Hash(in, "m") != before {
+		t.Error("a CRLF body with a block hashes differently")
+	}
+}
+
+func TestMarkAppliedMakesTheQueueUpToDateUntilItChanges(t *testing.T) {
+	f := &fakeRunner{reply: []any{goodAnswer}}
+	out, cache := decide(t, f)
+	if err := MarkApplied(cache, out.Hash); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{Runner: f, Model: "m", Timeout: time.Minute, CachePath: cache}
+	again := Decide(context.Background(), input(), opts)
+	if !again.UpToDate || again.Called || len(f.reqs) != 1 {
+		t.Fatalf("outcome = %+v", again)
+	}
+	// A person's moves do not make it stale, even when the plan would no longer validate.
+	moved := input()
+	moved.Items[2].Status = board.Ready
+	if got := Decide(context.Background(), moved, opts); !got.UpToDate || got.Called {
+		t.Errorf("after a person moved an item: %+v", got)
+	}
+	// --force plans again.
+	opts.Force = true
+	if got := Decide(context.Background(), input(), opts); got.UpToDate || !got.Called {
+		t.Errorf("forced: %+v", got)
+	}
+	// A change to the queue's text is a new queue.
+	f.reply = []any{goodAnswer}
+	opts.Force = false
+	moved.Items[0].Title = "Add CSV export"
+	if got := Decide(context.Background(), moved, opts); got.UpToDate || !got.Called {
+		t.Errorf("after a title change: %+v", got)
+	}
+	// Marking a hash the cache no longer holds does nothing.
+	if err := MarkApplied(cache, "stale"); err != nil || loadCache(cache).Applied {
+		t.Errorf("a stale hash was marked: %v", err)
+	}
+}

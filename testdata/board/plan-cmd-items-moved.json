@@ -1,0 +1,121 @@
+{
+  "data": {
+    "node": {
+      "items": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        },
+        "nodes": [
+          {
+            "id": "PVTI_pl0002",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-02T09:00:00Z",
+            "content": {
+              "title": "Fix widget sort",
+              "body": "Sorting is wrong.\n\n```hyperion\npaths = [\"internal/sort\"]\n```\n",
+              "contentId": "DI_pl0002"
+            },
+            "status": {
+              "name": "Ready"
+            },
+            "priority": {
+              "name": "P1"
+            },
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_pl0004",
+            "type": "ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-04T09:00:00Z",
+            "content": {
+              "title": "Update the docs",
+              "body": "Docs are stale.",
+              "contentId": "I_pl0004",
+              "number": 40,
+              "url": "https://github.com/acme/widgets/issues/40",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              },
+              "labels": {
+                "nodes": []
+              }
+            },
+            "status": {
+              "name": "Ready"
+            },
+            "priority": {
+              "name": "P0"
+            },
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_pl0003",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-03T09:00:00Z",
+            "content": {
+              "title": "Rotate signing keys",
+              "body": "Rotate them.\n\n```hyperion\nlabels = [\"risk:high\"]\n```\n",
+              "contentId": "DI_pl0003"
+            },
+            "status": {
+              "name": "Inbox"
+            },
+            "priority": null,
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_pl0001",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-01T09:00:00Z",
+            "content": {
+              "title": "Add widget export",
+              "body": "Export widgets as CSV.",
+              "contentId": "DI_pl0001"
+            },
+            "status": {
+              "name": "Inbox"
+            },
+            "priority": null,
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_pl0005",
+            "type": "ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-05T09:00:00Z",
+            "content": {
+              "title": "Running work",
+              "body": "",
+              "contentId": "I_pl0005",
+              "number": 41,
+              "url": "https://github.com/acme/widgets/issues/41",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              },
+              "labels": {
+                "nodes": []
+              }
+            },
+            "status": {
+              "name": "In progress"
+            },
+            "priority": null,
+            "size": null,
+            "lane": {
+              "text": "1"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

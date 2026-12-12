@@ -73,7 +73,8 @@ func TestClaudeRunnerFailures(t *testing.T) {
 		err  error
 		kind string
 	}{
-		"over budget":   {`{"type":"result","subtype":"error_max_budget_usd","is_error":true,"result":""}`, errors.New("exit status 1"), OverBudget},
+		// What claude 2.1 printed, with exit status 1, for --max-budget-usd 0.000001.
+		"over budget":   {`{"type":"result","subtype":"error_max_budget_usd","is_error":true,"result":null,"structured_output":null,"terminal_reason":"budget_exhausted","errors":["Reached maximum budget ($0.000001)"]}`, errors.New("exit status 1"), OverBudget},
 		"error result":  {`{"type":"result","subtype":"error_during_execution","is_error":true,"result":"overloaded"}`, errors.New("exit status 1"), Errored},
 		"is_error":      {`{"type":"result","subtype":"success","is_error":true,"result":"x"}`, nil, Errored},
 		"no structure":  {`{"type":"result","subtype":"success","is_error":false,"result":"hello"}`, nil, Errored},

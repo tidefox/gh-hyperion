@@ -35,7 +35,9 @@ lives so that a claim follows it, and where its dependencies and conflicts live.
 - **The call is boxed.** `claude -p` with no tools, no MCP, no saved session, an empty working
   directory, the prompt on standard input, the GitHub credential variables removed, a budget
   and a timeout. The answer is cached by a hash of the queue in the state directory; a failed
-  call is cached for ten minutes so a down planner is not retried every run.
+  call is cached for ten minutes so a down planner is not retried every run. Once a plan has
+  been carried out the queue is up to date and later runs write nothing, so a person's changes
+  to the board (a drag, a move back to Inbox) are never undone by a cached plan.
 - **No planner means board order,** priority then age, for Ready only. Inbox is not shaped
   without a proposal, and every fallback is journaled with its reason.
 

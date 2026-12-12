@@ -23,6 +23,10 @@ type entry struct {
 	Time     time.Time `json:"time"`
 	Proposal *Proposal `json:"proposal,omitempty"` // with board item IDs, not the refs the model saw
 	Failure  *Failure  `json:"failure,omitempty"`
+	// Applied says a run that wrote to the board carried this plan out. Until the queue
+	// changes, nothing writes it again: people have changed the board since, and the plan
+	// must not undo that.
+	Applied bool `json:"applied,omitempty"`
 }
 
 // Hash names the queue as the planner sees it, so that one call is made per change of it.
@@ -40,7 +44,9 @@ func Hash(in Input, model string) string {
 	for _, it := range in.Queue() {
 		labels := append([]string(nil), it.Labels...)
 		sort.Strings(labels)
-		items = append(items, item{it.ID, it.Kind, it.Title, strings.TrimSpace(lane.WithoutSpec(it.Body)), it.Priority, labels})
+		// Line endings are read as LF: a body written back by SetSpec has them.
+		body := strings.ReplaceAll(it.Body, "\r\n", "\n")
+		items = append(items, item{it.ID, it.Kind, it.Title, strings.TrimSpace(lane.WithoutSpec(body)), it.Priority, labels})
 	}
 	sort.Slice(items, func(i, j int) bool { return items[i].ID < items[j].ID })
 	gates := append([]string(nil), in.Gates...)
@@ -48,6 +54,16 @@ func Hash(in Input, model string) string {
 	b, _ := json.Marshal(map[string]any{"v": PromptVersion, "model": model, "gates": gates, "sizes": in.Sizes, "items": items})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])
+}
+
+// MarkApplied records that the plan kept for this hash has been carried out on the board.
+func MarkApplied(path, hash string) error {
+	e := loadCache(path)
+	if e.Hash != hash {
+		return nil // the cache moved on, or was never written; there is nothing to mark
+	}
+	e.Applied = true
+	return saveCache(path, e)
 }
 
 // loadCache reads the cache file; a missing one is an empty entry.

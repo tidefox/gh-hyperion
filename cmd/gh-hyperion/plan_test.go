@@ -157,13 +157,21 @@ func TestPlanShapesReadiesAndOrders(t *testing.T) {
 		t.Errorf("held journal = %+v", es)
 	}
 
-	// A second run makes no call.
+	// A second run makes no call and writes nothing, whatever people have done to the
+	// board since: here one Ready item was dragged above another and the export draft is back
+	// in Inbox, and the plan must not put either right.
+	before := len(e.writes())
+	nBefore := len(e.journal(t, "planner"))
+	e.s.Reset("Items").On("Items", "plan-cmd-items-moved.json")
 	code, out, _ = hyp("plan", "-C", e.sub)
-	if code != 0 || e.run.calls != 1 || !strings.Contains(out, "plan: cache (no call") {
-		t.Errorf("second run: code %d, %d calls, out %q", code, e.run.calls, out)
+	if code != 0 || e.run.calls != 1 || !strings.Contains(out, "plan: up to date") || len(e.writes()) != before {
+		t.Errorf("second run: code %d, %d calls, %d new writes, out %q", code, e.run.calls, len(e.writes())-before, out)
 	}
-	// --force does.
-	if code, _, _ = hyp("plan", "-C", e.sub, "--force"); code != 0 || e.run.calls != 2 {
+	if n := len(e.journal(t, "planner")); n != nBefore || len(e.journal(t, "PVTI_pl0003")) != 1 {
+		t.Errorf("a run that did nothing journaled: %d entries", n)
+	}
+	// --force plans again, and writes.
+	if code, _, _ = hyp("plan", "-C", e.sub, "--force"); code != 0 || e.run.calls != 2 || len(e.writes()) == before {
 		t.Errorf("forced run: code %d, %d calls", code, e.run.calls)
 	}
 }
@@ -188,7 +196,8 @@ func TestPlanDryRunWritesNothing(t *testing.T) {
 	if code, _, errb = hyp("plan", "-C", e.sub); code != 0 || e.run.calls != 1 {
 		t.Errorf("real run: code %d, %d calls, err %q", code, e.run.calls, errb)
 	}
-	// And no plan entry was journaled by the dry run, only by the real one.
+	// And no plan entry was journaled by the dry run, only by the real one. A second dry run
+	// after the real one is up to date.
 	if es := e.journal(t, "planner"); len(es) != 1 || es[0].Kind != planner.KindPlan {
 		t.Errorf("journal = %+v", es)
 	}

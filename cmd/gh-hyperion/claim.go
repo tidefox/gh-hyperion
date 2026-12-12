@@ -21,7 +21,7 @@ import (
 
 const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--model m] [--repo owner/name] [<item>]
       Claims the next item for a lane and prints the lane as JSON, for rex/lane.lua.
-      Picks from the Ready column by priority, then age; passes over human-gated items
+      Picks from the Ready column by priority, then board order (hyp plan sets it); passes over human-gated items
       (gates.human labels, on the issue or in the item's hyperion block) unless
       --attended; refuses when project.max_lanes lanes run, and passes over an item whose
       predicted paths overlap a running lane's. With <item> (an ID, or owner/name#12) it
