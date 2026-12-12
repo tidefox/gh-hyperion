@@ -76,6 +76,23 @@ func (j *Journal) path(project, item string) (string, error) {
 	return filepath.Join(j.Root, project, item+".jsonl"), nil
 }
 
+// File returns the path of a file with another extension beside an item's journal (a
+// heartbeat, for one), and makes its directory. Only the journal itself is append-only;
+// whoever owns the sidecar says how it is written.
+func (j *Journal) File(project, item, ext string) (string, error) {
+	p, err := j.path(project, item)
+	if err != nil {
+		return "", err
+	}
+	if !partPat.MatchString(strings.TrimPrefix(ext, ".")) || ext == ".jsonl" || !strings.HasPrefix(ext, ".") {
+		return "", fmt.Errorf("journal: extension %q must be a dot and letters, and not .jsonl", ext)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return "", fmt.Errorf("journal: %w", err)
+	}
+	return strings.TrimSuffix(p, ".jsonl") + ext, nil
+}
+
 // Append adds one entry, stamped with the journal's clock in UTC, and returns it. The line
 // goes out in a single write to a file opened for append, so concurrent writers on one host
 // interleave whole lines. The journal and its directories are private to the user.

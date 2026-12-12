@@ -32,6 +32,11 @@ func (l *list) String() string     { return strings.Join(*l, ",") }
 func (l *list) Set(v string) error { *l = append(*l, v); return nil }
 
 func run(args []string, stdout, stderr io.Writer) int {
+	return runWith(args, os.Stdin, stdout, stderr)
+}
+
+// runWith is run with a standard input, which only the hooks read.
+func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch {
 	case len(args) >= 2 && args[0] == "attribution" && args[1] == "check":
 		return attributionCheck(args[2:], stdout, stderr)
@@ -45,6 +50,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return boardCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "claim":
 		return claimCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "hook":
+		return hookCmd(args[1:], stdin, stdout, stderr)
 	case len(args) >= 1 && args[0] == "brief":
 		return briefCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "push":
