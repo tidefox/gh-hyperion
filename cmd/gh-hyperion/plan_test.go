@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -71,8 +72,39 @@ func newPlanEnv(t *testing.T, reply any, ops ...func(*boardtest.Server)) *planEn
 	t.Setenv(board.TokenEnv, boardtest.Token)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
 	t.Setenv("HYPERION_PLANNER_MODEL", "")
-	root, sub := project(t, "[project]\nname = \"acme-widgets\"\nboard = \"acme/3\"\nmax_lanes = 2\n\n[commands]\nverify = \"make verify\"\n\n[gates]\nhuman = [\"risk:high\"]\n")
+	root, sub := project(t, "[project]\nname = \"acme-widgets\"\nboard = \"acme/3\"\nbase = \"main\"\nmax_lanes = 2\n\n[commands]\nverify = \"make verify\"\n\n[gates]\nhuman = [\"risk:high\"]\n")
+	commitTree(t, root, "internal/export/csv.go", "docs/guide.md", "internal/sort/sort.go")
 	return &planEnv{s: s, sub: sub, run: r, root: root}
+}
+
+// commitTree makes root a repository whose main branch holds these files, so a plan can read
+// what exists at project.base. project() left an empty .git there.
+func commitTree(t *testing.T, root string, files ...string) {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	if err := os.RemoveAll(filepath.Join(root, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range files {
+		p := filepath.Join(root, filepath.FromSlash(f))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"config", "user.name", "Test"},
+		{"config", "user.email", "acme-bot@users.noreply.github.com"}, {"add", "."},
+		{"-c", "commit.gpgsign=false", "commit", "-q", "-m", "chore: start"}} {
+		if _, err := lane.Git(context.Background(), root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 func writeAll(s *boardtest.Server) {
@@ -278,6 +310,46 @@ func TestPlanFallsBackToPriorityThenAge(t *testing.T) {
 		es := e.journal(t, "planner")
 		if len(es) != 1 || es[0].Kind != planner.KindFallback || es[0].Fields["why"] != tc.why {
 			t.Errorf("%s: journal = %+v", name, es)
+		}
+	}
+}
+
+func TestPlanHoldsAPlanWhosePathsDoNotExist(t *testing.T) {
+	e := newPlanEnv(t, readPlannerAnswer("answer-missing-dir.json"), writeAll)
+	code, out, errb := hyp("plan", "-C", e.sub)
+	if code != 0 {
+		t.Fatalf("code %d, err %q", code, errb)
+	}
+	// Nothing is shaped or moved to Ready; the Ready items are ordered as the fallback does.
+	if got, want := e.writes(), []string{"Position", "Position"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("writes = %v, want %v", got, want)
+	}
+	if !strings.Contains(out, "fallback to priority, then age") || !strings.Contains(out, `the directory "src" does not exist at project.base`) {
+		t.Errorf("output:\n%s", out)
+	}
+	es := e.journal(t, "planner")
+	if len(es) != 1 || es[0].Kind != planner.KindFallback || es[0].Fields["why"] != "invalid" ||
+		!strings.Contains(es[0].Fields["detail"].(string), `paths[0]: the directory "src" does not exist`) {
+		t.Errorf("journal = %+v", es)
+	}
+}
+
+func TestPlanFallsBackWhenTheBaseCannotBeRead(t *testing.T) {
+	e := newPlanEnv(t, planAnswer, writeAll)
+	if err := os.WriteFile(filepath.Join(e.root, ".hyperion.toml"), []byte(
+		"[project]\nname = \"acme-widgets\"\nboard = \"acme/3\"\nbase = \"origin/main\"\nmax_lanes = 2\n\n[commands]\nverify = \"make verify\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := hyp("plan", "-C", e.sub)
+	if code != 0 {
+		t.Fatalf("code %d, err %q", code, errb)
+	}
+	if !strings.Contains(errb, "cannot list origin/main") || !strings.Contains(out, "could not be read, so its paths cannot be checked") {
+		t.Errorf("stderr %q, output:\n%s", errb, out)
+	}
+	for _, w := range e.writes() {
+		if w != "Position" {
+			t.Errorf("writes = %v", e.writes())
 		}
 	}
 }

@@ -21,8 +21,9 @@ const planUsage = `  gh-hyperion plan [-C dir] [--dry-run] [--force] [--json] [-
       tools, no GitHub credential) per change of the queue: the answer is cached by a hash of
       the queue, in the state directory, and a second run makes no call. The proposal is
       checked in code before anything is written: an unknown item, a path outside the
-      repository, a dependency cycle or an Inbox item under a gates.human label rejects all of
-      it. A plan that passes shapes each item it names (its hyperion block, its Size) and
+      repository or one that is not in it at project.base (it must exist, or be a new file
+      whose directory does), a dependency cycle or an Inbox item under a gates.human label
+      rejects all of it. A plan that passes shapes each item it names (its hyperion block, its Size) and
       moves it from Inbox to Ready, then puts the Ready items in its order, which a claim
       follows after Priority. Values a person already wrote are kept; labels are never
       touched; a split or a question is only printed and the item stays where it is. When the
@@ -103,7 +104,7 @@ func planCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 func doPlan(ctx context.Context, o planOpts, stderr io.Writer) (planReport, error) {
-	a, _, err := loadProject(o.dir)
+	a, adapterPath, err := loadProject(o.dir)
 	if err != nil {
 		return planReport{}, err
 	}
@@ -131,6 +132,13 @@ func doPlan(ctx context.Context, o planOpts, stderr io.Writer) (planReport, erro
 		return planReport{}, err
 	}
 	in := planner.Input{Items: items, Gates: a.Gates.Human, Sizes: t.Sizes()}
+	// A tree that cannot be read is left nil: a proposal that shapes an item then fails its
+	// path check, and the plan is the fallback, with the reason journaled.
+	if tree, err := planner.ReadTree(ctx, filepath.Dir(adapterPath), a.Project.Base); err != nil {
+		fmt.Fprintln(stderr, "plan:", err)
+	} else {
+		in.Tree = tree
+	}
 	cache, err := jr.File(a.Project.Name, planner.PlannerItem, ".cache")
 	if err != nil {
 		return planReport{}, err

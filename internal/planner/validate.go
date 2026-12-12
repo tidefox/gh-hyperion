@@ -15,6 +15,10 @@ type Input struct {
 	Items []board.Item // the whole board, in board order
 	Gates []string     // the adapter's gates.human
 	Sizes []string     // the values the board's Size field takes; none if it has no such field
+	// Tree is what the repository holds at project.base, for the check of predicted paths. It
+	// is not part of the question to the planner. Nil means it could not be read, and then no
+	// path can be shown to exist, so a proposal that shapes an item is rejected.
+	Tree Tree
 }
 
 // Queue is the items the planner works on, in board order: those in Inbox or Ready that are
@@ -125,7 +129,9 @@ func Merge(have lane.Spec, s Shape) lane.Spec {
 //   - shaping an Inbox item that is under a human gate (it stays in Inbox for a person to
 //     move), and any field that is not in the schema (see Decode);
 //   - a size the board does not offer, a type that is not a commit type, no paths, a path
-//     that is not a plain repository-relative one, no done-when check;
+//     that is not a plain repository-relative one, a path that is not in the repository at
+//     project.base (it must exist there, or be a new file whose directory does; a trailing
+//     slash says a directory, which must exist), no done-when check;
 //   - a dependency or conflict that is not a live board item, is the item itself, or is
 //     listed twice; a dependency cycle; an order that puts an item before what it needs;
 //   - an order that is not exactly the Ready items plus the Inbox items being shaped;
@@ -192,6 +198,11 @@ func Validate(in Input, p Proposal) (Plan, error) {
 		if len(s.Paths) == 0 {
 			fail("%s: no paths; an item with none would overlap every lane", at)
 		}
+		if in.Tree == nil && len(s.Paths) > 0 {
+			// A path that cannot be shown to exist is wrong: a guess at a directory the
+			// repository does not have would weaken the overlap check between two lanes.
+			fail("%s: the repository at project.base could not be read, so its paths cannot be checked", at)
+		}
 		seen := map[string]bool{}
 		for j, path := range s.Paths {
 			c, err := lane.CleanPath(path)
@@ -202,6 +213,10 @@ func Validate(in Input, p Proposal) (Plan, error) {
 				fail("%s: paths[%d]: %q is listed twice", at, j, path)
 			default:
 				seen[c] = true
+				if why := in.Tree.check(path, c); in.Tree != nil && why != "" {
+					fail("%s: paths[%d]: %s", at, j, why)
+					continue
+				}
 				sh.Spec.Paths = append(sh.Spec.Paths, c)
 			}
 		}

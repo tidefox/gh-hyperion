@@ -28,7 +28,14 @@ func input() Input {
 		},
 		Gates: []string{"risk:high", "needs:human"},
 		Sizes: []string{"S", "M", "L"},
+		Tree:  testTree(),
 	}
+}
+
+// testTree is the repository of the fixtures, at project.base.
+func testTree() Tree {
+	return Tree{"docs": true, "docs/guide.md": false, "internal": true, "internal/export": true,
+		"internal/export/csv.go": false, "internal/sort": true, "go.mod": false}
 }
 
 func shape(id string) ItemShape {
@@ -59,31 +66,36 @@ func TestValidateRejects(t *testing.T) {
 		mod  mod
 		want string
 	}{
-		"unknown item shaped":        {func(p *Proposal) { p.Items = append(p.Items, shape("ZZ")) }, "items[1] (ZZ): not an Inbox or Ready item"},
-		"running item shaped":        {func(p *Proposal) { p.Items = append(p.Items, shape("R")) }, "items[1] (R): not an Inbox or Ready item"},
-		"unknown item ordered":       {func(p *Proposal) { p.Order = append(p.Order, "ZZ") }, `order[3]: "ZZ" is not an Inbox or Ready item`},
-		"item shaped twice":          {func(p *Proposal) { p.Items = append(p.Items, shape("A")) }, "shaped twice"},
-		"item ordered twice":         {func(p *Proposal) { p.Order = append(p.Order, "A") }, "listed twice"},
-		"order lacks a ready item":   {func(p *Proposal) { p.Order = []string{"B", "A"} }, "order lacks H"},
-		"order lacks a shaped item":  {func(p *Proposal) { p.Order = []string{"B", "H"} }, "order lacks A"},
-		"order has an unshaped item": {func(p *Proposal) { p.Order = []string{"B", "H", "A", "G"} }, `"G" is not Ready and is not being shaped`},
-		"gated item made ready":      {func(p *Proposal) { p.Items = append(p.Items, shape("G")); p.Order = append(p.Order, "G") }, "human-gated item (risk:high)"},
-		"size not offered":           {func(p *Proposal) { p.Items[0].Size = "XL" }, `size "XL" is not one of S, M, L`},
-		"type unknown":               {func(p *Proposal) { p.Items[0].Type = "wip" }, `type "wip"`},
-		"no paths":                   {func(p *Proposal) { p.Items[0].Paths = nil }, "no paths"},
-		"absolute path":              {func(p *Proposal) { p.Items[0].Paths = []string{"/etc/passwd"} }, "relative to the repository root"},
-		"path leaves the repo":       {func(p *Proposal) { p.Items[0].Paths = []string{"a/../../b"} }, "leaves the repository"},
-		"glob path":                  {func(p *Proposal) { p.Items[0].Paths = []string{"internal/**/*.go"} }, "not a plain path"},
-		"duplicate path":             {func(p *Proposal) { p.Items[0].Paths = []string{"docs", "./docs/"} }, "listed twice"},
-		"no done_when":               {func(p *Proposal) { p.Items[0].DoneWhen = "  " }, "done_when"},
-		"depends on unknown":         {func(p *Proposal) { p.Items[0].DependsOn = []string{"ZZ"} }, `depends_on[0]: "ZZ" is not a live item`},
-		"depends on finished":        {func(p *Proposal) { p.Items[0].DependsOn = []string{"D"} }, `"D" is not a live item`},
-		"depends on itself":          {func(p *Proposal) { p.Items[0].DependsOn = []string{"A"} }, "cannot name itself"},
-		"conflicts twice":            {func(p *Proposal) { p.Items[0].ConflictsWith = []string{"R", "R"} }, "listed twice"},
-		"order before dependency":    {func(p *Proposal) { p.Items[0].DependsOn = []string{"B"}; p.Order = []string{"A", "B", "H"} }, "puts A before B"},
-		"split shaped too":           {func(p *Proposal) { p.Splits = []SplitIdea{split("A")} }, "also shaped"},
-		"split of unknown item":      {func(p *Proposal) { p.Splits = []SplitIdea{split("ZZ")} }, "splits[0] (ZZ): not an Inbox or Ready"},
-		"split with one part":        {func(p *Proposal) { s := split("G"); s.Parts = s.Parts[:1]; p.Splits = []SplitIdea{s} }, "2 to 8 parts"},
+		"unknown item shaped":         {func(p *Proposal) { p.Items = append(p.Items, shape("ZZ")) }, "items[1] (ZZ): not an Inbox or Ready item"},
+		"running item shaped":         {func(p *Proposal) { p.Items = append(p.Items, shape("R")) }, "items[1] (R): not an Inbox or Ready item"},
+		"unknown item ordered":        {func(p *Proposal) { p.Order = append(p.Order, "ZZ") }, `order[3]: "ZZ" is not an Inbox or Ready item`},
+		"item shaped twice":           {func(p *Proposal) { p.Items = append(p.Items, shape("A")) }, "shaped twice"},
+		"item ordered twice":          {func(p *Proposal) { p.Order = append(p.Order, "A") }, "listed twice"},
+		"order lacks a ready item":    {func(p *Proposal) { p.Order = []string{"B", "A"} }, "order lacks H"},
+		"order lacks a shaped item":   {func(p *Proposal) { p.Order = []string{"B", "H"} }, "order lacks A"},
+		"order has an unshaped item":  {func(p *Proposal) { p.Order = []string{"B", "H", "A", "G"} }, `"G" is not Ready and is not being shaped`},
+		"gated item made ready":       {func(p *Proposal) { p.Items = append(p.Items, shape("G")); p.Order = append(p.Order, "G") }, "human-gated item (risk:high)"},
+		"size not offered":            {func(p *Proposal) { p.Items[0].Size = "XL" }, `size "XL" is not one of S, M, L`},
+		"type unknown":                {func(p *Proposal) { p.Items[0].Type = "wip" }, `type "wip"`},
+		"no paths":                    {func(p *Proposal) { p.Items[0].Paths = nil }, "no paths"},
+		"absolute path":               {func(p *Proposal) { p.Items[0].Paths = []string{"/etc/passwd"} }, "relative to the repository root"},
+		"path leaves the repo":        {func(p *Proposal) { p.Items[0].Paths = []string{"a/../../b"} }, "leaves the repository"},
+		"glob path":                   {func(p *Proposal) { p.Items[0].Paths = []string{"internal/**/*.go"} }, "not a plain path"},
+		"duplicate path":              {func(p *Proposal) { p.Items[0].Paths = []string{"docs", "./docs/"} }, "listed twice"},
+		"missing directory":           {func(p *Proposal) { p.Items[0].Paths = []string{"src/"} }, `items[0] (A): paths[0]: the directory "src" does not exist at project.base`},
+		"missing directory, no slash": {func(p *Proposal) { p.Items[0].Paths = []string{"src/main.go"} }, `"src/main.go" does not exist at project.base and neither does its directory "src"`},
+		"missing nested directory":    {func(p *Proposal) { p.Items[0].Paths = []string{"internal/nothere/x.go"} }, `neither does its directory "internal/nothere"`},
+		"file named as a directory":   {func(p *Proposal) { p.Items[0].Paths = []string{"go.mod/"} }, `"go.mod/" is a file, not a directory`},
+		"new file under a file":       {func(p *Proposal) { p.Items[0].Paths = []string{"go.mod/x"} }, `neither does its directory "go.mod"`},
+		"no done_when":                {func(p *Proposal) { p.Items[0].DoneWhen = "  " }, "done_when"},
+		"depends on unknown":          {func(p *Proposal) { p.Items[0].DependsOn = []string{"ZZ"} }, `depends_on[0]: "ZZ" is not a live item`},
+		"depends on finished":         {func(p *Proposal) { p.Items[0].DependsOn = []string{"D"} }, `"D" is not a live item`},
+		"depends on itself":           {func(p *Proposal) { p.Items[0].DependsOn = []string{"A"} }, "cannot name itself"},
+		"conflicts twice":             {func(p *Proposal) { p.Items[0].ConflictsWith = []string{"R", "R"} }, "listed twice"},
+		"order before dependency":     {func(p *Proposal) { p.Items[0].DependsOn = []string{"B"}; p.Order = []string{"A", "B", "H"} }, "puts A before B"},
+		"split shaped too":            {func(p *Proposal) { p.Splits = []SplitIdea{split("A")} }, "also shaped"},
+		"split of unknown item":       {func(p *Proposal) { p.Splits = []SplitIdea{split("ZZ")} }, "splits[0] (ZZ): not an Inbox or Ready"},
+		"split with one part":         {func(p *Proposal) { s := split("G"); s.Parts = s.Parts[:1]; p.Splits = []SplitIdea{s} }, "2 to 8 parts"},
 		"item held twice": {func(p *Proposal) {
 			p.Splits = []SplitIdea{split("G")}
 			p.Questions = []QuestionFor{{ID: "G", Question: "why?"}}
@@ -97,6 +109,43 @@ func TestValidateRejects(t *testing.T) {
 		if err == nil || !asValidation(err, &ve) || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
 		}
+	}
+}
+
+func TestValidateAcceptsPathsThatExistOrAreNewFilesInADirectoryThatDoes(t *testing.T) {
+	p := good()
+	// A directory with and without its slash, a file, a new file beside it, a new file at the
+	// root, and the whole repository.
+	p.Items[0].Paths = []string{"internal/export/", "internal/sort", "docs/guide.md", "docs/new.md", "NOTES.md", "."}
+	plan, err := Validate(input(), p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(plan.Shapes[0].Spec.Paths, ","); got != "internal/export,internal/sort,docs/guide.md,docs/new.md,NOTES.md,." {
+		t.Errorf("paths = %s", got)
+	}
+}
+
+func TestValidateReportsEveryMissingPath(t *testing.T) {
+	p := good()
+	p.Items[0].Paths = []string{"src/", "docs", "lib/x.go"}
+	_, err := Validate(input(), p)
+	ve, _ := err.(*ValidationError)
+	if ve == nil || len(ve.Problems) != 2 || !strings.Contains(ve.Problems[0], "paths[0]") || !strings.Contains(ve.Problems[1], "paths[2]") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestValidateRejectsAShapedItemWhenTheTreeIsUnknown(t *testing.T) {
+	in := input()
+	in.Tree = nil
+	_, err := Validate(in, good())
+	if err == nil || !strings.Contains(err.Error(), "project.base could not be read") {
+		t.Fatalf("err = %v", err)
+	}
+	// With nothing to shape there is no path to check.
+	if _, err := Validate(in, Proposal{Order: []string{"B", "H"}}); err != nil {
+		t.Fatal(err)
 	}
 }
 
