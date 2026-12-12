@@ -1,0 +1,239 @@
+package lane
+
+import (
+	"errors"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/board"
+)
+
+// PickInput is what the claim decides from.
+type PickInput struct {
+	Items    []board.Item // the whole board, in board order
+	MaxLanes int          // the adapter's project.max_lanes
+	Gates    []string     // the adapter's gates.human: labels a human decides on
+	Attended bool         // a human is here, so gated items may be claimed
+	Only     string       // a reference to the one item to claim, as board.Find reads it; empty to pick
+}
+
+// Skip is a Ready item the pick passed over, and why.
+type Skip struct {
+	Item   board.Item
+	Reason string
+}
+
+// Plan is the outcome of a pick.
+type Plan struct {
+	Item    board.Item // the item to claim
+	Spec    Spec       // what its body says
+	Slot    string     // the lane number it takes, "1" to max_lanes
+	Skipped []Skip     // Ready items passed over, in pick order
+}
+
+// Running returns the items in a lane: those whose Lane field is set. A lane is occupied
+// from claim until `lane done` clears the field, whatever the item's status.
+func Running(items []board.Item) []board.Item {
+	var out []board.Item
+	for _, it := range items {
+		if it.Lane != "" {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+// NoneError says nothing could be claimed.
+type NoneError struct{ Skipped []Skip }
+
+func (e *NoneError) Error() string {
+	if len(e.Skipped) == 0 {
+		return "nothing to claim: no item is Ready"
+	}
+	var lines []string
+	for _, s := range e.Skipped {
+		lines = append(lines, "  "+Describe(s.Item)+": "+s.Reason)
+	}
+	return "nothing to claim; every Ready item was passed over:\n" + strings.Join(lines, "\n")
+}
+
+// Describe names an item for a person: its reference or ID, and its title.
+func Describe(it board.Item) string {
+	id := it.Ref()
+	if id == "" {
+		id = it.ID
+	}
+	return fmt.Sprintf("%s (%s)", id, strings.Join(strings.Fields(it.Title), " "))
+}
+
+// PriorityRank orders the Priority field's values, lowest first: "P0" before "P1", then the
+// common words (urgent, critical; high; medium, normal; low), then a bare number. An unset
+// priority is last, and an unknown word comes before it.
+func PriorityRank(p string) int {
+	p = strings.ToLower(strings.TrimSpace(p))
+	switch p {
+	case "":
+		return 1000
+	case "urgent", "critical", "blocker":
+		return 0
+	case "high":
+		return 1
+	case "medium", "normal":
+		return 2
+	case "low":
+		return 3
+	}
+	if n, err := strconv.Atoi(strings.TrimPrefix(p, "p")); err == nil && n >= 0 && n < 100 {
+		return n
+	}
+	return 500
+}
+
+// Pick chooses the item to claim: the Ready item with the best priority, then the oldest,
+// then the lowest ID, that is not human-gated (unless attended), whose predicted paths do
+// not overlap a running lane's, and a free lane slot to put it in. It refuses when
+// max_lanes lanes are running. Passed-over items come back in the plan or in the NoneError.
+func Pick(in PickInput) (Plan, error) {
+	running := Running(in.Items)
+	if len(running) >= in.MaxLanes {
+		var names []string
+		for _, r := range running {
+			names = append(names, fmt.Sprintf("lane %s: %s", r.Lane, Describe(r)))
+		}
+		return Plan{}, fmt.Errorf("%d of %d lanes are running (%s); finish one with `lane done`", len(running), in.MaxLanes, strings.Join(names, "; "))
+	}
+	slot := freeSlot(running, in.MaxLanes)
+	runSpecs := make([]Spec, len(running))
+	for i, r := range running {
+		// A running lane whose body cannot be read has unknown paths, and so overlaps all.
+		s, _, err := ParseSpec(r.Body)
+		if err != nil {
+			s = Spec{}
+		}
+		runSpecs[i] = s
+	}
+
+	var cands []board.Item
+	if in.Only != "" {
+		it, err := board.Find(in.Items, in.Only)
+		if err != nil {
+			return Plan{}, err
+		}
+		if it.Status != board.Ready {
+			return Plan{}, fmt.Errorf("%s is %s, not Ready", Describe(it), orDash(it.Status))
+		}
+		cands = []board.Item{it}
+	} else {
+		for _, it := range in.Items {
+			if it.Status == board.Ready {
+				cands = append(cands, it)
+			}
+		}
+	}
+	sort.SliceStable(cands, func(i, j int) bool {
+		a, b := cands[i], cands[j]
+		if ra, rb := PriorityRank(a.Priority), PriorityRank(b.Priority); ra != rb {
+			return ra < rb
+		}
+		if ta, tb := created(a), created(b); !ta.Equal(tb) {
+			return ta.Before(tb)
+		}
+		return a.ID < b.ID
+	})
+
+	var skipped []Skip
+	for _, it := range cands {
+		spec, reason := judge(it, in, running, runSpecs)
+		if reason != "" {
+			skipped = append(skipped, Skip{it, reason})
+			continue
+		}
+		return Plan{Item: it, Spec: spec, Slot: slot, Skipped: skipped}, nil
+	}
+	if in.Only != "" && len(skipped) == 1 {
+		return Plan{}, errors.New(Describe(skipped[0].Item) + ": " + skipped[0].Reason)
+	}
+	return Plan{Skipped: skipped}, &NoneError{Skipped: skipped}
+}
+
+// judge says why an item cannot be claimed, or returns its spec and an empty reason.
+func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (Spec, string) {
+	switch it.Kind {
+	case board.KindDraft, board.KindIssue:
+	default:
+		return Spec{}, "a " + it.Kind + " cannot be worked in a lane"
+	}
+	if it.Lane != "" {
+		return Spec{}, "already in lane " + it.Lane
+	}
+	spec, _, err := ParseSpec(it.Body)
+	if err != nil {
+		return Spec{}, err.Error()
+	}
+	if !in.Attended {
+		if l := gateLabel(in.Gates, it.Labels, spec.Labels); l != "" {
+			return Spec{}, fmt.Sprintf("human-gated by %q; claim it attended", l)
+		}
+	}
+	for i, r := range running {
+		if Overlap(spec.Paths, runSpecs[i].Paths) {
+			why := "its paths overlap"
+			if len(spec.Paths) == 0 {
+				why = "it predicts no paths, so it may overlap"
+			} else if len(runSpecs[i].Paths) == 0 {
+				why = "that lane predicts no paths, so it may overlap"
+			}
+			return Spec{}, fmt.Sprintf("%s lane %s (%s)", why, r.Lane, Describe(r))
+		}
+	}
+	return spec, ""
+}
+
+// gateLabel returns the first of the item's labels, from the issue or its block, that the
+// adapter names as a human gate, matched without regard to case; "" if none.
+func gateLabel(gates []string, label ...[]string) string {
+	for _, ls := range label {
+		for _, l := range ls {
+			for _, g := range gates {
+				if strings.EqualFold(strings.TrimSpace(l), g) {
+					return l
+				}
+			}
+		}
+	}
+	return ""
+}
+
+// freeSlot is the lowest lane number from 1 to max that no running lane holds. Pick has
+// checked that fewer than max lanes run, so one exists unless two lanes share a number, in
+// which case a number past max is never returned.
+func freeSlot(running []board.Item, max int) string {
+	taken := map[string]bool{}
+	for _, r := range running {
+		taken[strings.TrimSpace(r.Lane)] = true
+	}
+	for n := 1; n <= max; n++ {
+		if s := strconv.Itoa(n); !taken[s] {
+			return s
+		}
+	}
+	return strconv.Itoa(max)
+}
+
+func created(it board.Item) time.Time {
+	t, err := time.Parse(time.RFC3339, it.Created)
+	if err != nil {
+		return time.Date(9999, 1, 1, 0, 0, 0, 0, time.UTC) // an unknown age sorts last
+	}
+	return t
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
+}

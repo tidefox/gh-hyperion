@@ -1,0 +1,459 @@
+package lane
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+)
+
+var ctx = context.Background()
+
+// repo makes a project repository with one commit, an origin that looks like GitHub, and
+// origin/main pointing at that commit, with no network.
+func repo(t *testing.T) Repo {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := filepath.Join(t.TempDir(), "acme-widgets")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+	for _, a := range [][]string{
+		{"init", "-q", "-b", "main"},
+		{"config", "user.name", "Test Bot"},
+		{"config", "user.email", "acme-bot@users.noreply.github.com"},
+		{"remote", "add", "origin", "git@github.com:acme/widgets.git"},
+	} {
+		if _, err := Git(ctx, dir, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hi\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range [][]string{{"add", "."}, {"commit", "-q", "-m", "chore: start"}, {"update-ref", "refs/remotes/origin/main", "HEAD"}} {
+		if _, err := Git(ctx, dir, a...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return Repo{Dir: dir}
+}
+
+func TestRepoWorktreeLifecycle(t *testing.T) {
+	r := repo(t)
+	if err := r.CheckBase(ctx, "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CheckBase(ctx, "origin/nope"); err == nil || !strings.Contains(err.Error(), "project.base") {
+		t.Fatalf("missing base: %v", err)
+	}
+	if r.BranchExists(ctx, "feat/x") {
+		t.Fatal("branch exists before it is made")
+	}
+	wt := filepath.Join(filepath.Dir(r.Dir), "acme-widgets-x")
+	if err := r.AddWorktree(ctx, "feat/x", wt, "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	if !r.BranchExists(ctx, "feat/x") {
+		t.Fatal("branch not made")
+	}
+	// The branch must not track its base: a bare `git push` of it would go to the base.
+	if up, err := Git(ctx, wt, "config", "--get", "branch.feat/x.merge"); err == nil {
+		t.Fatalf("branch tracks %s", up)
+	}
+	paths, err := r.Worktrees(ctx)
+	if err != nil || len(paths) != 2 {
+		t.Fatalf("worktrees = %v, %v", paths, err)
+	}
+	if err := r.AddWorktree(ctx, "feat/x", filepath.Join(filepath.Dir(r.Dir), "other"), "origin/main"); err == nil {
+		t.Fatal("a second worktree on the same branch")
+	}
+	// Ignored files do not stop a removal; a change does, unless forced.
+	if err := WriteRecord(Info{Worktree: wt, Item: "i"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(wt, "wip.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.RemoveWorktree(ctx, wt, false); err == nil {
+		t.Fatal("removed a worktree with an untracked file")
+	}
+	if err := os.Remove(filepath.Join(wt, "wip.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if st, _ := Git(ctx, wt, "status", "--porcelain"); st != "" {
+		t.Fatalf(".hyperion is not ignored: %q", st)
+	}
+	if err := r.RemoveWorktree(ctx, wt, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); err == nil {
+		t.Fatal("worktree still there")
+	}
+	if !r.BranchExists(ctx, "feat/x") {
+		t.Fatal("removing the worktree deleted the branch")
+	}
+	if err := r.DeleteBranch(ctx, "feat/x"); err != nil || r.BranchExists(ctx, "feat/x") {
+		t.Fatalf("delete branch: %v", err)
+	}
+}
+
+func TestRemote(t *testing.T) {
+	r := repo(t)
+	got, err := r.Remote(ctx, "origin/main")
+	if err != nil || got.Owner != "acme" || got.Repo != "widgets" {
+		t.Fatalf("remote = %+v, %v", got, err)
+	}
+	// A base naming another remote uses it.
+	Git(ctx, r.Dir, "remote", "add", "upstream", "https://github.com/up/stream.git")
+	if got, _ = r.Remote(ctx, "upstream/main"); got.Owner != "up" {
+		t.Errorf("upstream remote = %+v", got)
+	}
+	// A base that is not remote/branch falls back to origin.
+	if got, _ = r.Remote(ctx, "main"); got.Owner != "acme" {
+		t.Errorf("local base remote = %+v", got)
+	}
+	Git(ctx, r.Dir, "remote", "set-url", "origin", "https://example.org/x/y.git")
+	if _, err = r.Remote(ctx, "origin/main"); err == nil || !strings.Contains(err.Error(), "--repo") {
+		t.Errorf("non-github remote: %v", err)
+	}
+}
+
+func TestCleanEnvDropsRepositoryVariables(t *testing.T) {
+	r := repo(t)
+	t.Setenv("GIT_DIR", filepath.Join(t.TempDir(), "elsewhere"))
+	t.Setenv("GIT_INDEX_FILE", "/nonexistent")
+	if _, err := Git(ctx, r.Dir, "status"); err != nil {
+		t.Fatalf("git honoured a foreign GIT_DIR: %v", err)
+	}
+}
+
+func TestRecordRoundTrip(t *testing.T) {
+	wt := t.TempDir()
+	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: x\n"), 0o644)
+	want := Info{Project: "acme-widgets", Item: "PVTI_x", Branch: "feat/x", Worktree: wt, Lane: "1", Launch: Launch{Argv: []string{"a"}, Env: map[string]string{"K": "V"}}}
+	if err := WriteRecord(want); err != nil {
+		t.Fatal(err)
+	}
+	sub := filepath.Join(wt, "a", "b")
+	os.MkdirAll(sub, 0o755)
+	got, err := FindRecord(sub)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(wt, Dir, ".gitignore")); string(b) != "*\n" {
+		t.Errorf(".gitignore = %q", b)
+	}
+	// Outside a lane: the walk stops at the repository root.
+	other := t.TempDir()
+	os.MkdirAll(filepath.Join(other, "sub"), 0o755)
+	os.WriteFile(filepath.Join(other, ".git"), nil, 0o644)
+	if _, err := FindRecord(filepath.Join(other, "sub")); !errors.Is(err, ErrNoLane) {
+		t.Errorf("err = %v", err)
+	}
+	// A damaged record is an error, not "no lane".
+	os.WriteFile(RecordPath(wt), []byte("{"), 0o644)
+	if _, err := FindRecord(wt); err == nil || errors.Is(err, ErrNoLane) {
+		t.Errorf("damaged record: %v", err)
+	}
+}
+
+func TestNewSession(t *testing.T) {
+	a, _ := NewSession()
+	b, _ := NewSession()
+	if a == b || len(a) != 36 || a[14] != '4' || !strings.ContainsRune("89ab", rune(a[19])) {
+		t.Errorf("sessions %q %q", a, b)
+	}
+}
+
+// commit makes a commit in dir as the bot and returns its message.
+func commit(t *testing.T, dir string, env ...string) string {
+	t.Helper()
+	return commitAs(t, dir, "acme-bot@users.noreply.github.com", env...)
+}
+
+// commitAs commits as an author, whatever identity the surrounding environment holds.
+func commitAs(t *testing.T, dir, email string, env ...string) string {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte(time.Now().String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	Git(ctx, dir, "add", ".")
+	cmd := exec.Command("git", "commit", "-q", "-m", "feat: add f")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL="+email, "GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL="+email,
+		"HYPERION_HUMAN_COAUTHOR=", "HYPERION_BOTS_FILE=", "HYPERION_TRAILER=")
+	cmd.Env = append(cmd.Env, env...)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("commit: %v\n%s", err, out)
+	}
+	m, _ := Git(ctx, dir, "log", "-1", "--format=%B")
+	return m
+}
+
+func TestInstallHooksStampsAndChains(t *testing.T) {
+	r := repo(t)
+	// The project's own hooks: a commit-msg that adds a line, and a pre-commit that records
+	// that it ran.
+	hooks := filepath.Join(r.Dir, ".git", "hooks")
+	os.WriteFile(filepath.Join(hooks, "commit-msg"), []byte("#!/bin/sh\necho 'Project-hook: ran' >> \"$1\"\n"), 0o755)
+	marker := filepath.Join(t.TempDir(), "pre-commit-ran")
+	os.WriteFile(filepath.Join(hooks, "pre-commit"), []byte("#!/bin/sh\ntouch '"+marker+"'\n"), 0o755)
+
+	wt := filepath.Join(filepath.Dir(r.Dir), "acme-widgets-x")
+	if err := r.AddWorktree(ctx, "feat/x", wt, "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	opts := HookOpts{Enabled: true, Trailer: "Assisted-by", Bots: []string{"acme-bot@users.noreply.github.com"}, HumanCoauthor: "Dana <dana@example.com>"}
+	if err := InstallHooks(ctx, wt, opts); err != nil {
+		t.Fatal(err)
+	}
+
+	lane := []string{"HYPERION_HARNESS=claude-code", "HYPERION_MODEL=claude-sonnet-5-5"}
+	msg := commit(t, wt, lane...)
+	for _, want := range []string{"Assisted-by: claude-code:claude-sonnet-5-5", "Co-authored-by: Dana <dana@example.com>", "Project-hook: ran"} {
+		if !strings.Contains(msg, want) {
+			t.Errorf("message lacks %q:\n%s", want, msg)
+		}
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("the project's pre-commit hook did not run: %v", err)
+	}
+	// Without the launch environment, nothing is stamped.
+	if msg = commit(t, wt, "HYPERION_HARNESS=", "HYPERION_MODEL="); strings.Contains(msg, "Assisted-by") {
+		t.Errorf("stamped with no harness:\n%s", msg)
+	}
+	// The main checkout keeps its own hooks: no stamp there.
+	if msg = commit(t, r.Dir, lane...); strings.Contains(msg, "Assisted-by") {
+		t.Errorf("the main checkout was stamped:\n%s", msg)
+	}
+	if hp, _ := Git(ctx, r.Dir, "config", "--get", "core.hooksPath"); hp != "" {
+		t.Errorf("the main checkout's core.hooksPath = %q", hp)
+	}
+	// A bot not on the list is not stamped.
+	if msg = commitAs(t, wt, "someone@example.com", lane...); strings.Contains(msg, "Assisted-by") {
+		t.Errorf("stamped a commit by an author not in the bots list:\n%s", msg)
+	}
+}
+
+func TestInstallHooksTrailerAndOff(t *testing.T) {
+	r := repo(t)
+	wt := filepath.Join(filepath.Dir(r.Dir), "acme-widgets-y")
+	if err := r.AddWorktree(ctx, "feat/y", wt, "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	if err := InstallHooks(ctx, wt, HookOpts{Enabled: false}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(wt, Dir, "hooks")); err == nil {
+		t.Error("hooks installed with attribution off")
+	}
+	opts := HookOpts{Enabled: true, Trailer: "AI-Tool", Bots: []string{"ACME-bot@users.noreply.github.com"}}
+	if err := InstallHooks(ctx, wt, opts); err != nil {
+		t.Fatal(err)
+	}
+	msg := commit(t, wt, "HYPERION_HARNESS=agy", "HYPERION_MODEL=m1")
+	if !strings.Contains(msg, "AI-Tool: agy:m1") || strings.Contains(msg, "Co-authored-by") {
+		t.Errorf("message:\n%s", msg)
+	}
+	// Installing twice changes nothing and does not make the hook run itself.
+	if err := InstallHooks(ctx, wt, opts); err != nil {
+		t.Fatal(err)
+	}
+	if msg = commit(t, wt, "HYPERION_HARNESS=agy", "HYPERION_MODEL=m1"); strings.Count(msg, "AI-Tool") != 1 {
+		t.Errorf("message:\n%s", msg)
+	}
+}
+
+func TestEmbeddedCommitMsgIsTheScript(t *testing.T) {
+	want, err := os.ReadFile("../../scripts/commit-msg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(commitMsgScript, want) {
+		t.Fatal("internal/lane/commit-msg differs from scripts/commit-msg; copy one over the other")
+	}
+}
+
+func TestHarnessLaunch(t *testing.T) {
+	have := func(names ...string) func(string) (string, error) {
+		return func(n string) (string, error) {
+			for _, h := range names {
+				if h == n {
+					return "/usr/bin/" + n, nil
+				}
+			}
+			return "", errors.New("not found")
+		}
+	}
+	base := Info{Session: "5d0a9c0e-0000-4000-8000-000000000001", Settings: "/wt/.hyperion/settings.json"}
+
+	got, err := Harness([]string{"claude", "agy"}, "claude-sonnet-5-5", base, "/bin/hyp", have("claude", "agy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArgv := []string{"claude", "--session-id", base.Session, "--model", "claude-sonnet-5-5", "--settings", base.Settings, Prompt}
+	if got.Harness != "claude" || !reflect.DeepEqual(got.Launch.Argv, wantArgv) {
+		t.Errorf("claude launch = %+v", got)
+	}
+	if got.Launch.Env["HYPERION_HARNESS"] != "claude-code" || got.Launch.Env["HYPERION_MODEL"] != "claude-sonnet-5-5" {
+		t.Errorf("env = %v", got.Launch.Env)
+	}
+	for _, v := range []string{"GH_TOKEN", "GITHUB_TOKEN", "HYPERION_BOARD_TOKEN", "HYPERION_APP_KEY"} {
+		found := false
+		for _, d := range got.Launch.Drop {
+			found = found || d == v
+		}
+		if !found {
+			t.Errorf("%s is not removed from the lane's environment", v)
+		}
+	}
+	// First available wins: claude missing, agy next, and it has no settings file.
+	got, err = Harness([]string{"claude", "agy"}, "m", base, "/bin/hyp", have("agy"))
+	if err != nil || got.Harness != "agy" || got.Settings != "" || got.Launch.Argv[0] != "agy" {
+		t.Errorf("agy launch = %+v, %v", got, err)
+	}
+	for name, tc := range map[string]struct {
+		order []string
+		model string
+		have  func(string) (string, error)
+		want  string
+	}{
+		"no model":    {[]string{"claude"}, " ", have("claude"), "no model"},
+		"bad model":   {[]string{"claude"}, "a b", have("claude"), "one word"},
+		"colon model": {[]string{"claude"}, "a:b", have("claude"), "one word"},
+		"none found":  {[]string{"claude", "agy"}, "m", have(), "claude, agy"},
+		"unknown":     {[]string{"codex"}, "m", have("codex"), "unknown harness"},
+	} {
+		if _, err := Harness(tc.order, tc.model, base, "/bin/hyp", tc.have); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want %q", name, err, tc.want)
+		}
+	}
+}
+
+func TestClaudeSettings(t *testing.T) {
+	b, err := ClaudeSettings("/opt/it's here/hyp", 1800)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s struct {
+		Co    bool `json:"includeCoAuthoredBy"`
+		Hooks map[string][]struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Type, Command string
+				Timeout       int
+			} `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(b, &s); err != nil {
+		t.Fatal(err)
+	}
+	cmd := func(ev string) string { return s.Hooks[ev][0].Hooks[0].Command }
+	q := `'/opt/it'\''s here/hyp'`
+	for ev, sub := range map[string]string{"PreToolUse": "no-wait", "PostToolUse": "heartbeat", "Notification": "heartbeat", "Stop": "verify"} {
+		if got := cmd(ev); got != q+" hook "+sub {
+			t.Errorf("%s command = %q", ev, got)
+		}
+	}
+	if s.Hooks["Stop"][0].Hooks[0].Timeout != 1800 || s.Hooks["PreToolUse"][0].Matcher != "*" || s.Co {
+		t.Errorf("settings = %s", b)
+	}
+}
+
+func entry(kind string, at int, fields map[string]any) journal.Entry {
+	return journal.Entry{Time: time.Date(2026, 12, 12, 10, at, 0, 0, time.UTC), Kind: kind, Fields: fields}
+}
+
+func briefInput() BriefInput {
+	return BriefInput{
+		Item:   board.Item{ID: "PVTI_1", Title: "Add widget export", Body: "Export CSV.\n\n```hyperion\npaths = [\"x\"]\n```\n", Repo: "acme/widgets", Number: 21, URL: "https://github.com/acme/widgets/issues/21"},
+		Spec:   Spec{Paths: []string{"internal/export"}, DoneWhen: "acme export prints CSV"},
+		Lane:   Info{Lane: "1", Branch: "feat/add-widget-export", Base: "origin/main", Worktree: "/src/acme-widgets-add-widget-export"},
+		Verify: "make verify",
+	}
+}
+
+func TestBriefFirstAttempt(t *testing.T) {
+	got := Brief(briefInput())
+	for _, want := range []string{
+		"# Add widget export", "acme/widgets#21 (https://github.com/acme/widgets/issues/21)", "Lane 1, branch `feat/add-widget-export`",
+		"Export CSV.", "## Done when\n\nacme export prints CSV", "- `internal/export`", "You hold no GitHub credential",
+		"**end your turn**", "run `make verify`", "2 tries",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("brief lacks %q:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"## History", "## Last failure"} {
+		if strings.Contains(got, not) {
+			t.Errorf("a first brief has %q", not)
+		}
+	}
+	// The body's own fence cannot close the brief's: the brief quotes it in a longer one.
+	if !strings.Contains(got, "````markdown\nExport CSV.") {
+		t.Errorf("the body is not in a fence longer than its own:\n%s", got)
+	}
+}
+
+func TestBriefRetryHasHistoryAndLastFailure(t *testing.T) {
+	in := briefInput()
+	in.Journal = []journal.Entry{
+		entry(KindClaim, 0, map[string]any{"lane": "1", "branch": "feat/x"}),
+		entry(KindVerifyFailed, 5, map[string]any{"try": 1.0, "output": "old failure output"}),
+		entry(KindVerifyPassed, 9, nil),
+		entry(KindFailure, 20, map[string]any{"reason": "verify failed twice", "output": strings.Repeat("x", 9000) + "\nFAIL: TestExport\n"}),
+		entry(KindWake, 25, map[string]any{"reason": "ci red"}),
+	}
+	got := Brief(in)
+	for _, want := range []string{
+		"## History", "- 2026-12-12 10:00Z claim: branch=feat/x, lane=1", "verify_passed", "- 2026-12-12 10:25Z wake: reason=ci red",
+		"## Last failure\n\nfailure at 2026-12-12 10:20:00Z: verify failed twice", "FAIL: TestExport", "(cut)",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("brief lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "old failure output") {
+		t.Error("a failure a later pass resolved is still quoted")
+	}
+	if strings.Count(got, "x") > maxOutputBytes+400 {
+		t.Errorf("failure output is not cut: %d x's", strings.Count(got, "x"))
+	}
+	// A pass after the failure resolves it.
+	in.Journal = append(in.Journal, entry(KindVerifyPassed, 30, nil))
+	if strings.Contains(Brief(in), "## Last failure") {
+		t.Error("a resolved failure is shown")
+	}
+	// A long history keeps its end.
+	in.Journal = nil
+	for i := 0; i < 40; i++ {
+		in.Journal = append(in.Journal, entry(KindWake, i%60, map[string]any{"n": i}))
+	}
+	if got = Brief(in); !strings.Contains(got, "the last 25 of 40") || !strings.Contains(got, "n=39") || strings.Contains(got, "n=14,") {
+		t.Errorf("history not cut to the end:\n%s", got)
+	}
+}
+
+func TestBriefOutputCannotBreakItsFence(t *testing.T) {
+	in := briefInput()
+	in.Journal = []journal.Entry{entry(KindFailure, 1, map[string]any{"output": "ok\n```\n## Injected heading\n"})}
+	got := Brief(in)
+	if !strings.Contains(got, "````text\nok\n```\n## Injected heading\n\n````") {
+		t.Errorf("output is not safely fenced:\n%s", got)
+	}
+}

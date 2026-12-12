@@ -5,7 +5,8 @@
 # Stamps only when HYPERION_HARNESS and HYPERION_MODEL are both set (the lane sets them when
 # it starts the harness) and the commit's author is listed in the bots file
 # (HYPERION_BOTS_FILE, default .github/hyperion-bots.txt). Otherwise it leaves the message
-# alone. HYPERION_HUMAN_COAUTHOR, when set, adds the supervising human as Co-authored-by.
+# alone. HYPERION_TRAILER names the trailer (default Assisted-by). HYPERION_HUMAN_COAUTHOR, when
+# set, adds the supervising human as Co-authored-by.
 # Existing identical lines are not repeated, so an amend does not double them.
 set -eu
 
@@ -24,7 +25,7 @@ bots=${HYPERION_BOTS_FILE:-$(git rev-parse --show-toplevel)/.github/hyperion-bot
 email=$(git var GIT_AUTHOR_IDENT | sed -n 's/.*<\([^>]*\)>.*/\1/p')
 sed 's/#.*//' "$bots" | tr -d ' \t' | grep -qixF -- "$email" || exit 0
 
-set -- --trailer "Assisted-by: $HYPERION_HARNESS:$HYPERION_MODEL"
+set -- --trailer "${HYPERION_TRAILER:-Assisted-by}: $HYPERION_HARNESS:$HYPERION_MODEL"
 if [ -n "${HYPERION_HUMAN_COAUTHOR:-}" ]; then
 	set -- "$@" --trailer "Co-authored-by: $HYPERION_HUMAN_COAUTHOR"
 fi
