@@ -1,0 +1,105 @@
+package foreman
+
+import (
+	"fmt"
+	"regexp"
+
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/watch"
+)
+
+// MaxWakes is how many times the foreman wakes a lane for one kind of failure before it asks
+// the human (docs/plan.md, "Agents never wait", rule 4).
+const MaxWakes = 2
+
+// The failure kinds the foreman names beside watch's. A kind is a short word that says what
+// went wrong, so the budget can count one kind apart from another.
+const (
+	KindVerifyFailed     = "verify_failed"     // the Stop hook gave up: the lane's own checks never passed
+	KindChoked           = "choked"            // heartbeat and screen both frozen
+	KindPermissionPrompt = "permission_prompt" // the harness waits for a human's yes
+	KindGate             = "gate"              // CI is green and a human gate holds the item
+	KindPushFailed       = "push_failed"       // hyp push failed twice
+)
+
+// Wakeable lists the kinds for which a wake can help: the agent can fix a failing check, a
+// conflict, its own verify, or a stall. Any other kind goes straight to the human, and so
+// does one nobody has listed: the budget is a list of what to try, not of what to skip.
+var wakeable = map[string]bool{
+	watch.KindCIFailed: true, watch.KindConflict: true, KindVerifyFailed: true, KindChoked: true,
+}
+
+// IsWakeable says whether a wake is ever worth sending for this kind.
+func IsWakeable(kind string) bool { return wakeable[kind] }
+
+var kindPat = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
+
+// ValidKind checks a failure kind's form.
+func ValidKind(kind string) error {
+	if !kindPat.MatchString(kind) {
+		return fmt.Errorf("failure kind %q must be a lowercase word (letters, digits, '_')", kind)
+	}
+	return nil
+}
+
+// The two answers.
+const (
+	Wake     = "wake"
+	NeedsYou = "needs-you"
+)
+
+// Decision is the answer to "may the foreman wake this lane again for this failure?".
+type Decision struct {
+	Action string `json:"decision"` // wake or needs-you
+	Kind   string `json:"kind"`
+	Wakes  int    `json:"wakes"`  // sent so far for this kind, since the lane was claimed
+	Budget int    `json:"budget"` // MaxWakes
+	Reason string `json:"reason"`
+}
+
+// Decide counts the wakes already sent for kind in this run of the lane (the entries since
+// its latest claim, so a lane claimed again starts with a full budget) and answers: wake while
+// fewer than MaxWakes were sent and the kind is one a wake can help, needs-you otherwise. It
+// reads the journal and nothing else, so asking twice gives the same answer.
+func Decide(entries []journal.Entry, kind string) (Decision, error) {
+	if err := ValidKind(kind); err != nil {
+		return Decision{}, err
+	}
+	d := Decision{Kind: kind, Budget: MaxWakes}
+	for _, e := range entries[LastClaim(entries)+1:] {
+		if e.Kind == lanerec.KindWake && str(e, "failure_kind") == kind {
+			d.Wakes++
+		}
+	}
+	switch {
+	case !wakeable[kind]:
+		d.Action, d.Reason = NeedsYou, fmt.Sprintf("%s is not a failure a wake can fix", kind)
+	case d.Wakes >= MaxWakes:
+		d.Action, d.Reason = NeedsYou, fmt.Sprintf("%d of %d wakes for %s are used", d.Wakes, MaxWakes, kind)
+	default:
+		d.Action, d.Reason = Wake, fmt.Sprintf("wake %d of %d for %s", d.Wakes+1, MaxWakes, kind)
+	}
+	return d, nil
+}
+
+// RecordWake appends the wake Decide allowed, and refuses one it did not: a wake is never
+// sent without its line in the journal, nor over the budget.
+func RecordWake(jr *journal.Journal, project, item, kind, reason string) (Decision, error) {
+	entries, err := jr.Read(project, item)
+	if err != nil {
+		return Decision{}, err
+	}
+	d, err := Decide(entries, kind)
+	if err != nil {
+		return Decision{}, err
+	}
+	if d.Action != Wake {
+		return d, fmt.Errorf("no wake for %s: %s", kind, d.Reason)
+	}
+	if _, err := jr.Append(project, item, lanerec.KindWake, map[string]any{"failure_kind": kind, "n": d.Wakes + 1, "reason": reason}); err != nil {
+		return Decision{}, err
+	}
+	d.Wakes++
+	return d, nil
+}
