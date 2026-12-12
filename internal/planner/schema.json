@@ -1,0 +1,148 @@
+{
+  "title": "Hyperion planner proposal",
+  "description": "What the planner may propose about the Inbox and Ready items. It cannot move an item, change a label or act: code checks every field and applies what passes.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "order",
+    "items",
+    "splits",
+    "questions"
+  ],
+  "properties": {
+    "order": {
+      "description": "The Ready queue as it should be worked, first item first: every item that is Ready now and every item in items that is in Inbox now, each once.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "items": {
+      "description": "Items to shape: the planner's size, type, predicted paths and done-when check for each. An Inbox item named here becomes Ready.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "size",
+          "type",
+          "paths",
+          "done_when",
+          "depends_on",
+          "conflicts_with"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "size": {
+            "description": "One of the sizes the input lists.",
+            "type": "string"
+          },
+          "type": {
+            "description": "Conventional commit type.",
+            "type": "string",
+            "enum": [
+              "feat",
+              "fix",
+              "docs",
+              "test",
+              "refactor",
+              "perf",
+              "build",
+              "ci",
+              "chore",
+              "revert"
+            ]
+          },
+          "paths": {
+            "description": "Files and directories the work will touch, relative to the repository root, no globs. At least one.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "done_when": {
+            "description": "A check a person or a command can run to say the work is done.",
+            "type": "string"
+          },
+          "depends_on": {
+            "description": "Items that must be Done before this one starts.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "conflicts_with": {
+            "description": "Items this one must never run beside, although their paths do not overlap.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "splits": {
+      "description": "Items too big for one pull request (above about 400 changed lines), with the parts they could be cut into. Nothing is split for you: a person decides.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "reason",
+          "parts"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "parts": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "title",
+                "summary"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "summary": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "questions": {
+      "description": "Items too unclear to shape, with the one question a person must answer first.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "question"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "question": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}
