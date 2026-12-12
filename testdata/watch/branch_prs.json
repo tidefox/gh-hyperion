@@ -1,0 +1,22 @@
+{
+  "data": {
+    "repository": {
+      "pullRequests": {
+        "nodes": [
+          {
+            "number": 9,
+            "state": "OPEN",
+            "url": "u",
+            "headRefOid": "x"
+          },
+          {
+            "number": 4,
+            "state": "CLOSED",
+            "url": "u",
+            "headRefOid": "y"
+          }
+        ]
+      }
+    }
+  }
+}
