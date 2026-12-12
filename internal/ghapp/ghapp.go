@@ -216,6 +216,51 @@ type Client struct {
 
 func (c *Client) String() string { return "ghapp.Client{token: redacted}" }
 
+// NewClient returns a Client that carries a token the caller already holds, such as a user's,
+// for the reads and writes that need no installation token. api is the REST base URL,
+// DefaultAPI when empty. The token never leaves the Client.
+func NewClient(api, token string, h *http.Client) *Client {
+	if api == "" {
+		api = DefaultAPI
+	}
+	if h == nil {
+		h = http.DefaultClient
+	}
+	return &Client{api: strings.TrimRight(api, "/"), http: h, bearer: token}
+}
+
+// GraphQL runs one query against the API's /graphql endpoint, which sits beside the REST
+// base on api.github.com, and decodes its data into out. A response with errors is an error
+// whatever else it holds: a partial answer is never read as a whole one.
+func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any, out any) error {
+	var resp struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Message string `json:"message"`
+		} `json:"errors"`
+	}
+	if err := c.do(ctx, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp); err != nil {
+		return err
+	}
+	if len(resp.Errors) > 0 {
+		msgs := make([]string, len(resp.Errors))
+		for i, e := range resp.Errors {
+			msgs[i] = e.Message
+		}
+		return fmt.Errorf("POST /graphql: %s", strings.Join(msgs, "; "))
+	}
+	if out == nil {
+		return nil
+	}
+	return json.Unmarshal(resp.Data, out)
+}
+
+// Comment adds a comment to an issue or pull request.
+func (c *Client) Comment(ctx context.Context, owner, repo string, number int, body string) error {
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d/comments", esc(owner), esc(repo), number)
+	return c.do(ctx, http.MethodPost, path, map[string]string{"body": body}, nil)
+}
+
 // GitAuthHeader is the HTTP header git sends to authenticate a push with this token.
 func (c *Client) GitAuthHeader() string {
 	return "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+c.bearer))
