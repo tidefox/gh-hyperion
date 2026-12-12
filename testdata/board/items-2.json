@@ -1,0 +1,91 @@
+{
+  "data": {
+    "node": {
+      "items": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "cursor-2"
+        },
+        "nodes": [
+          {
+            "id": "PVTI_lADOacme0003",
+            "type": "PULL_REQUEST",
+            "isArchived": false,
+            "content": {
+              "title": "Bump deps",
+              "body": "",
+              "number": 15,
+              "url": "https://github.com/acme/widgets/pull/15",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              }
+            },
+            "status": {
+              "name": "In review"
+            },
+            "priority": null,
+            "size": {
+              "name": "S"
+            },
+            "lane": null
+          },
+          {
+            "id": "PVTI_lADOacme0004",
+            "type": "REDACTED",
+            "isArchived": false,
+            "content": null,
+            "status": null,
+            "priority": null,
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_lADOacme0005",
+            "type": "DRAFT_ISSUE",
+            "isArchived": true,
+            "content": {
+              "title": "Archived idea",
+              "body": ""
+            },
+            "status": {
+              "name": "Done"
+            },
+            "priority": null,
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_lADOacme0006",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "content": {
+              "title": "Tab\tand\nnewline in title",
+              "body": ""
+            },
+            "status": null,
+            "priority": null,
+            "size": null,
+            "lane": {
+              "number": 2
+            }
+          },
+          {
+            "id": "PVTI_lADOacme0007",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "content": {
+              "title": "Triage the backlog",
+              "body": ""
+            },
+            "status": {
+              "name": "Inbox"
+            },
+            "priority": null,
+            "size": null,
+            "lane": null
+          }
+        ]
+      }
+    }
+  }
+}

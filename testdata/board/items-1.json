@@ -1,0 +1,59 @@
+{
+  "data": {
+    "node": {
+      "items": {
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "cursor-1"
+        },
+        "nodes": [
+          {
+            "id": "PVTI_lADOacme0001",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "content": {
+              "title": "Add widget export",
+              "body": "Export widgets as CSV.\n\nDone when `acme export` works."
+            },
+            "status": {
+              "name": "Ready"
+            },
+            "priority": {
+              "name": "P1"
+            },
+            "size": {
+              "name": "M"
+            },
+            "lane": null
+          },
+          {
+            "id": "PVTI_lADOacme0002",
+            "type": "ISSUE",
+            "isArchived": false,
+            "content": {
+              "title": "Fix gizmo crash",
+              "body": "It crashes.",
+              "number": 12,
+              "url": "https://github.com/acme/widgets/issues/12",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              }
+            },
+            "status": {
+              "name": "In progress"
+            },
+            "priority": {
+              "name": "P0"
+            },
+            "size": {
+              "name": "S"
+            },
+            "lane": {
+              "text": "1"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -1,0 +1,98 @@
+{
+  "data": {
+    "repositoryOwner": {
+      "projectV2": {
+        "id": "PVT_kwDOacmeOrg3",
+        "title": "acme-widgets",
+        "fields": {
+          "nodes": [
+            {
+              "id": "PVTF_title",
+              "name": "Title",
+              "dataType": "TITLE"
+            },
+            {
+              "id": "PVTF_assignees",
+              "name": "Assignees",
+              "dataType": "ASSIGNEES"
+            },
+            {
+              "id": "PVTSSF_status",
+              "name": "Status",
+              "dataType": "SINGLE_SELECT",
+              "options": [
+                {
+                  "id": "opt_inbox",
+                  "name": "Inbox"
+                },
+                {
+                  "id": "opt_ready",
+                  "name": "Ready"
+                },
+                {
+                  "id": "opt_in_progress",
+                  "name": "In progress"
+                },
+                {
+                  "id": "opt_in_review",
+                  "name": "In review"
+                },
+                {
+                  "id": "opt_needs_you",
+                  "name": "Needs you"
+                },
+                {
+                  "id": "opt_done",
+                  "name": "Done"
+                }
+              ]
+            },
+            {
+              "id": "PVTSSF_priority",
+              "name": "Priority",
+              "dataType": "SINGLE_SELECT",
+              "options": [
+                {
+                  "id": "opt_p0",
+                  "name": "P0"
+                },
+                {
+                  "id": "opt_p1",
+                  "name": "P1"
+                },
+                {
+                  "id": "opt_p2",
+                  "name": "P2"
+                }
+              ]
+            },
+            {
+              "id": "PVTSSF_size",
+              "name": "Size",
+              "dataType": "SINGLE_SELECT",
+              "options": [
+                {
+                  "id": "opt_s",
+                  "name": "S"
+                },
+                {
+                  "id": "opt_m",
+                  "name": "M"
+                },
+                {
+                  "id": "opt_l",
+                  "name": "L"
+                }
+              ]
+            },
+            {
+              "id": "PVTF_lane",
+              "name": "Lane",
+              "dataType": "TEXT"
+            }
+          ]
+        }
+      }
+    }
+  }
+}
