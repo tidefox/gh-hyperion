@@ -19,6 +19,7 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
   gh-hyperion board add [-C dir] --title t [--body-file f] [--json]
   gh-hyperion board move [-C dir] [--json] <item> <status>
   gh-hyperion board convert [-C dir] --repo owner/name [--json] <item>
+  gh-hyperion board setup [-C dir]
       The project's board (adapter project.board, a GitHub Project of a user or an
       organization). Statuses: Inbox, Ready, In progress, In review, Needs you, Done;
       the project's Status field must offer all six. list prints one item per line,
@@ -29,7 +30,11 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
       item as list would. An <item> is an id from list (or a unique prefix of at least
       8 characters), or an issue as owner/name#12 or #12. --json prints items as JSON.
       The token is $HYPERION_BOARD_TOKEN, else the output of "gh auth token"; it needs
-      the project scope. Exit 0 on success, 1 on a refusal or API error, 2 on bad usage.`
+      the project scope. setup makes a new project fit: it gives the Status field the six
+      options (an option that differs only in case is renamed; any other is removed unless an
+      item holds it, and then it is kept and named) and creates the Lane, Priority and Size
+      fields when missing. It says what it changed and changes nothing on a second run.
+      Exit 0 on success, 1 on a refusal or API error, 2 on bad usage.`
 
 // boardAPI is the GraphQL endpoint and ghToken what runs "gh auth token"; tests point them at
 // fakes. The endpoint does not come from the environment: it receives the board token.
@@ -66,6 +71,8 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 	case "convert":
 		name, pos, run = "convert", 1, boardConvert
 		fs.StringVar(&o.repo, "repo", "", "the repository the issue is created in, owner/name")
+	case "setup":
+		name = "setup"
 	default:
 		fmt.Fprintln(stderr, "usage:\n"+boardUsage)
 		return 2
@@ -80,6 +87,9 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	if name == "setup" {
+		return boardSetup(ctx, o.dir, stdout, stderr)
+	}
 	t, err := openBoard(ctx, o.dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "board "+name+":", err)
@@ -155,6 +165,40 @@ func boardMove(ctx context.Context, t board.Tracker, _ *boardOpts, args []string
 
 func boardConvert(ctx context.Context, t board.Tracker, o *boardOpts, args []string) (any, error) {
 	return t.Convert(ctx, args[0], o.repo)
+}
+
+// boardSetup makes the adapter's board fit Hyperion and says what it changed. It cannot go
+// through openTracker: a board that needs setup is one Open refuses.
+func boardSetup(ctx context.Context, dir string, stdout, stderr io.Writer) int {
+	a, _, err := loadProject(dir)
+	var spec board.Spec
+	if err == nil {
+		spec, err = board.ParseSpec(a.Project.Board)
+	}
+	var tok string
+	if err == nil {
+		tok, err = board.Token(ctx, os.Getenv, ghToken)
+	}
+	var rep *board.Report
+	if err == nil {
+		rep, err = board.Setup(ctx, board.Config{Board: spec, Token: tok, API: boardAPI})
+	}
+	if rep != nil {
+		for _, c := range rep.Changes {
+			fmt.Fprintln(stdout, c)
+		}
+		if err == nil && len(rep.Changes) == 0 {
+			fmt.Fprintf(stdout, "board %s: nothing to change\n", spec)
+		}
+		for _, n := range rep.Notes {
+			fmt.Fprintln(stdout, n)
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "board setup:", err)
+		return 1
+	}
+	return 0
 }
 
 // loadProject loads the adapter at or above dir, naming every bad key if it is not valid.

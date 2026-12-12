@@ -1,0 +1,10 @@
+{
+  "data": {
+    "node": {
+      "items": {
+        "pageInfo": { "hasNextPage": false, "endCursor": null },
+        "nodes": [ { "status": { "optionId": "opt_ip" } } ]
+      }
+    }
+  }
+}

@@ -61,7 +61,7 @@ A test parses this block, so the example is always a valid file.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `name` | string | the directory holding the file | Names the project in the journal (`~/.local/state/hyperion/<name>/`) and in output. Letters, digits, `.`, `_`, `-`; at most 100. Set it if the file is read in a linked worktree, whose directory name differs |
-| `board` | string, **required** | | The GitHub Project as `owner/number`, for a user or an organization. Its Status field must offer Inbox, Ready, In progress, In review, Needs you and Done; `hyp board` checks this and names what is missing |
+| `board` | string, **required** | | The GitHub Project as `owner/number`, for a user or an organization. Its Status field must offer Inbox, Ready, In progress, In review, Needs you and Done; `hyp board` checks this and names what is missing; `hyp board setup` makes it so |
 | `base` | string | `origin/main` | The ref a lane's branch starts from. No spaces |
 | `worktree` | string | `../<name>-{slug}` | A lane's worktree path, relative to the adapter's directory. `{slug}` is required, so two lanes never share a directory; `{type}` (the branch type, such as `feat`) is allowed; no other placeholder |
 | `max_lanes` | integer | `1` | Lanes that may run at once, 1 to 16 |
@@ -143,6 +143,26 @@ board and its issues do.
 | Lane | text, number or single select, **required to claim** | The slot a running lane holds, `1` to `max_lanes`. Hyperion writes it at claim and clears it at `hyp lane done`. A single select needs an option per slot. A board with no Lane field cannot run lanes, and `hyp claim` says so before it changes anything |
 
 An item is **running** while its Lane is set, whatever its status.
+
+### Setting a board up
+
+A new GitHub Project has a Status field with Todo, In Progress and Done, which `hyp board`
+refuses. `hyp board setup [-C dir]` fits the project named by `project.board`; its token is
+the board's (`$HYPERION_BOARD_TOKEN`, else `gh auth token`, with the `project` scope).
+
+- **Status.** An option that matches one of the six without regard to case is renamed to the
+  spelling above (`In Progress` becomes `In progress`), keeping its ID, so its items stay. Any
+  other option is removed if no item holds it. If an item holds it, **it is kept** and named in
+  the output: move those items (`hyp board move`) and run setup again. Archived items count as
+  holding an option. Options keep the order they have; missing ones are added at the end. A
+  Status field that is missing is created with the six.
+- **Lane, Priority, Size.** Each is created when the project has no field of that name: Lane
+  as text, Priority as a single select (`P0` to `P3`), Size as a single select (`XS` to `XL`).
+  A field that exists is not touched, but one of a type the table above does not allow (for
+  example a date Lane, or a number Size) stops setup before it writes anything.
+- It prints one line per change, or `nothing to change`, then a line per option it kept. A
+  second run on a set-up board makes no write. Exit 0, 1 on a refusal or API error, 2 on bad
+  usage. If a write fails, the lines printed so far are what was done.
 
 ### The item's `hyperion` block
 
