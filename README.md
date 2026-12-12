@@ -28,6 +28,8 @@ gh-hyperion lane done <item>                   # cleanup, remove the worktree, f
 rex do rex/lane.lua model=claude-sonnet-5-5    # claim, then open the lane in a Rex tab
 gh-hyperion watch 12                           # one look at a pull request's checks: a JSON verdict
 gh-hyperion status                             # the lanes, their pull request and verdict
+gh-hyperion tick --pane alive <item>           # what the foreman does next for one lane (JSON ops)
+gh-hyperion in-review <item>                   # CI green: move to In review, post one line
 gh-hyperion wake-decision <item> ci_failed     # wake or needs-you (2 wakes per kind per item)
 gh-hyperion needs-you --kind k --reason r <item>  # move to Needs you, post one line on the issue
 gh-hyperion choke --screen-hash h <item>       # working, turn-ended, choked or permission-prompt

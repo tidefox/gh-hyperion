@@ -17,6 +17,7 @@ import (
 // survives a restart, and a new push after a red wake starts it again. ok is false when
 // neither exists yet.
 func SinceFor(entries []journal.Entry, head string) (since watch.Since, ok bool) {
+	entries = Run(entries)
 	for i := len(entries) - 1; i >= 0; i-- {
 		if e := entries[i]; e.Kind == lanerec.KindPush && str(e, "sha") == head {
 			return watch.Since{Time: e.Time, Source: "push"}, true
@@ -38,6 +39,22 @@ func SinceFor(entries []journal.Entry, head string) (since watch.Since, ok bool)
 func str(e journal.Entry, key string) string {
 	s, _ := e.Fields[key].(string)
 	return s
+}
+
+// Run is the entries of the lane's latest run: those after its latest claim. A lane that was
+// claimed again (the item went back to Ready, or its worktree was made anew) must not read a
+// push, a pull request or a wake of the run before.
+func Run(entries []journal.Entry) []journal.Entry { return entries[LastClaim(entries)+1:] }
+
+// Pushed is the commit of the latest push in this run, or "".
+func Pushed(entries []journal.Entry) string {
+	es := Run(entries)
+	for i := len(es) - 1; i >= 0; i-- {
+		if es[i].Kind == lanerec.KindPush {
+			return str(es[i], "sha")
+		}
+	}
+	return ""
 }
 
 // LastClaim is the index of the latest claim in the journal, or -1: what happened since is

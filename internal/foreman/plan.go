@@ -269,8 +269,11 @@ func pushFailures(entries []journal.Entry) int {
 	return n
 }
 
-// PRNumber is the pull request the latest push opened or updated, or 0.
+// PRNumber is the pull request the latest push of this run opened or updated, or 0. It is
+// never found by branch name: a name used before, or by a fork, would name another pull
+// request, and the foreman closes lanes on what a pull request says.
 func PRNumber(entries []journal.Entry) int {
+	entries = Run(entries)
 	for i := len(entries) - 1; i >= 0; i-- {
 		if e := entries[i]; e.Kind == lanerec.KindPush {
 			switch v := e.Fields["pr"].(type) {

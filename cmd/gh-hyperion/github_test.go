@@ -29,6 +29,7 @@ type fakeGitHub struct {
 	queries     int
 	failPR      bool
 	failComment bool
+	head        string // replaces the fixtures' head commit, abc123, when set
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -68,6 +69,9 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "watch", file))
 		if err != nil {
 			f.t.Error(err)
+		}
+		if f.head != "" {
+			data = []byte(strings.ReplaceAll(string(data), "abc123", f.head))
 		}
 		w.Write(data)
 	case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
