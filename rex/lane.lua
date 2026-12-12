@@ -1,7 +1,7 @@
 -- lane.lua: open one lane in Rex. Lua 5.1, run with `rex do`.
 --
 --   rex do rex/lane.lua [project=DIR] [model=MODEL] [item=REF] [attended=true] [hyp=hyp]
---   rex do rex/lane.lua worktree=DIR [dry=true]
+--   rex do rex/lane.lua worktree=DIR [prompt=TEXT] [dry=true]
 --
 -- The first form claims an item with `hyp claim` (docs/adapter.md has what that does) and
 -- opens a tab in the new worktree that runs the harness on the brief. project defaults to the
@@ -11,8 +11,10 @@
 -- human-gated item through.
 --
 -- The second form reopens a lane that is already claimed, after Rex or the harness exited:
--- the harness resumes its session. It only works for claude. With dry=true it opens nothing
--- and returns what it would have opened, which is how to try the script without a claim.
+-- the harness resumes its session. It only works for claude. prompt=TEXT is the first thing the
+-- resumed session is told (the foreman uses it to wake a lane whose harness has exited). With
+-- dry=true it opens nothing and returns what it would have opened, which is how to try the
+-- script without a claim.
 --
 -- The result is a table: item, ref, branch, worktree, lane, harness, block_id, window_id.
 -- The tab's pane is labelled "hyp:<item id>", which is how the foreman finds it. The pane
@@ -123,6 +125,10 @@ local function command(info, reopening)
   if info.settings and info.settings ~= "" then
     out[#out + 1] = "--settings"
     out[#out + 1] = info.settings
+  end
+  if args.prompt and tostring(args.prompt) ~= "" then
+    out[#out + 1] = "--"
+    out[#out + 1] = tostring(args.prompt)
   end
   return out
 end
