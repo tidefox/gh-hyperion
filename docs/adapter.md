@@ -139,6 +139,7 @@ board and its issues do.
 |---|---|---|
 | Status | single select, **required** | Inbox, Ready, In progress, In review, Needs you, Done |
 | Priority | single select, text or number | Claim order, best first: `P0`, `P1`, ... (`P` and a number), or `urgent`/`critical`, `high`, `medium`/`normal`, `low`, or a bare number. An unset or unknown value comes last |
+| Size | single select or text | Written by `hyp plan` (a single select needs the options it offers; a text field takes `XS`, `S`, `M`, `L` or `XL`). Number fields are not written. A board with no Size field is planned without sizes |
 | Lane | text, number or single select, **required to claim** | The slot a running lane holds, `1` to `max_lanes`. Hyperion writes it at claim and clears it at `hyp lane done`. A single select needs an option per slot. A board with no Lane field cannot run lanes, and `hyp claim` says so before it changes anything |
 
 An item is **running** while its Lane is set, whatever its status.
@@ -154,6 +155,8 @@ type      = "feat"                                # commit and branch type; defa
 paths     = ["internal/export/", "docs/export.md"]  # predicted paths
 labels    = ["risk:high"]                         # labels the item carries or will carry
 done_when = "acme export prints a CSV"            # the check that says it is done
+depends_on     = ["PVTI_xxxx"]                    # items (board item IDs) that must be Done first
+conflicts_with = ["PVTI_yyyy"]                    # items this must never run beside
 ```
 ````
 
@@ -163,6 +166,8 @@ done_when = "acme export prints a CSV"            # the check that says it is do
 | `paths` | Where the work is expected to touch: files or directories, relative to the repository root, no globs, no `..`. A path stands for itself and everything below it |
 | `labels` | A draft has no labels, since GitHub holds labels on issues only. Labels here count as the item's own when the claim checks `gates.human`; an issue's real labels count too |
 | `done_when` | Quoted in the brief as the lane's finish line |
+| `depends_on` | Board item IDs (as `board list` prints them) that must be Done before a claim picks this item. An item that is not on the board any more (archived once done) is not waited for |
+| `conflicts_with` | Board item IDs this item must never run beside, whatever the paths say. It holds from either side: a running lane that names the claimed item blocks it too |
 
 The block is read strictly: an unknown key, a second block, a block never closed or a bad
 value makes the claim pass the item over and say why. A block inside another fenced code
@@ -177,16 +182,74 @@ claimed. That is the price of an item nobody shaped, and the reason the shape st
 
 ### Claim order
 
-`hyp claim` takes, from Ready, the item with the best Priority, then the oldest on the board
-(the time it was added to it), then the lowest ID. It passes over, and says why for each:
+`hyp claim` takes, from Ready, the item with the best Priority, then the first on the board
+(the board's own order, which `hyp plan` writes and a person may drag). An unplanned board is in
+the order its items were added. It passes over, and says why for each:
 
 - an item gated by a `gates.human` label (compared without regard to case), unless
   `--attended`;
 - an item whose `hyperion` block cannot be read;
-- an item whose paths overlap a running lane's;
+- an item whose paths overlap a running lane's, or that names, or is named by, a running
+  lane's item in `conflicts_with`;
+- an item that `depends_on` an item that is not Done;
 - anything that is not a draft or issue.
 
 It refuses outright when `project.max_lanes` lanes are running.
+
+## Planning: `hyp plan`
+
+`hyp plan [-C dir] [--dry-run] [--force] [--json] [--model m] [--budget-usd n] [--timeout d]`
+shapes what is in Inbox and orders what is Ready (`plan.md`, "The LLM as planner";
+`docs/adr/0007-planner-proposes-code-applies.md`). Only the planner is a model; every check and
+every write is code.
+
+1. **Ask.** It lists the board and builds one prompt from the Inbox and Ready items (a draft or
+   an issue, not in a lane; at most 60; body text cut at 3000 bytes), plus the other live
+   items as context for dependencies. Items are named `I1`, `I2`, ... in the prompt. The
+   text of an item is data in a JSON document; the system prompt says so. It runs
+   `claude -p --output-format json --json-schema <schema/planner.json>` with no tools, no MCP
+   server, no saved session, an empty working directory, the prompt on standard input, the
+   board and GitHub credential variables removed, `--max-budget-usd` (default 1) and a timeout
+   (default 3 minutes). The model is `--model`, `$HYPERION_PLANNER_MODEL`, or the harness's own.
+2. **Check.** The answer must be one JSON value with exactly the schema's fields. It is
+   rejected whole if any of these holds: an unknown or repeated item; an Inbox item under a
+   `gates.human` label made Ready; a `size` the board's Size field does not offer; a `type`
+   that is not a commit type; no `paths`, or a path that is absolute, has `..`, or has a glob;
+   no `done_when`; a `depends_on` or `conflicts_with` that is not a live item, is the item
+   itself or repeats; a dependency cycle; an `order` that is not exactly the Ready items plus
+   the Inbox items being shaped, or puts an item before what it depends on; a split with
+   fewer than two parts; an item both shaped and held. The schema has no status and no label,
+   so a proposal that asks for one is not valid.
+3. **Write,** unless `--dry-run`, under the claim lock (so a claim and a plan do not
+   interleave; a plan refuses while a claim runs). For each item to shape: its `hyperion`
+   block (the keys it lacks: `type`, `paths`, `done_when`, `depends_on`, `conflicts_with`;
+   keys a person wrote stay, `labels` is never touched, the text around the block is kept),
+   then its Size if empty, then Inbox to Ready; an item whose write fails stays where it is.
+   Then the Ready items are put in the planner's order. A split and a question are printed and
+   journaled and change nothing: the item stays in Inbox (or Ready) for a person.
+4. **Fallback.** If the harness is not installed, the call times out or exceeds its budget,
+   it errors, or its answer fails the check, Ready is ordered by Priority, then age, then ID,
+   nothing is shaped, and the reason (`down`, `timeout`, `over_budget`, `error`, `invalid`,
+   `too_large`) is printed and journaled as `plan_fallback` in the project's `planner.jsonl`.
+
+**One call per queue change.** The answer is kept in the state directory
+(`<project>/planner.cache`), keyed by a hash of the queue: each item's ID, title, text without
+its `hyperion` block, labels and Priority, the gates, the Size options, the model and the
+prompt version. The plan's own writes (status, block, Size, position) are not in the hash, so
+the run after a plan makes no call; a claim, which takes an item out of the queue, or a
+person's edit does. A cached plan is checked again against the board as it is. A failed call
+is cached for ten minutes. `--force` calls again. `--dry-run` also caches, so the real run
+that follows makes no second call, and writes nothing to the board.
+
+The output is a line for the source, then one tab-separated line per write (`done`, `would`,
+`FAILED` or `skipped`, the op, the item, the detail), each hold and the order; `--json` prints
+the whole report. Exit 0 when a plan was made (a fallback is a plan), 1 if a write failed or the
+board could not be read, 2 on bad usage. Journal entries: `plan` (in `planner.jsonl`),
+`shaped` and `plan_held` (on the item).
+
+A body of an issue is written with the board's token, which may then need more than the
+`project` scope; drafts are written as drafts. A write the token cannot make is reported and
+leaves the item in Inbox.
 
 ## Claiming a lane
 
