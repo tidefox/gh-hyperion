@@ -89,6 +89,10 @@ Go types and the examples in step.
 - An App cannot reach a Project owned by a personal account: the board is read and written
   with a user's token, `HYPERION_BOARD_TOKEN` or else `gh auth token`, held by Hyperion and
   never by a lane (`docs/adr/0004-board-credential.md`).
+- The Lane field holds the slot a running lane occupies, `1` to `max_lanes`: set at claim,
+  cleared at `lane done`. It is how every host and the human see which lanes run. An item's
+  body may carry a fenced `hyperion` block (predicted paths, type, labels, a done-when check);
+  `docs/adapter.md` defines it.
 
 ## Workflow of one item
 
@@ -106,7 +110,10 @@ Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait 
 2. **Shape:** the planner proposes size, predicted paths, a done-when check, dependencies and
    conflicts. Code validates the result, then the item moves to Ready.
 3. **Claim (code):** a free lane, no predicted-path overlap with a running lane, not human-gated
-   unless attended. Draft → issue, worktree, `.hyperion/brief.md` (git-ignored).
+   unless attended. Draft → issue, worktree, `.hyperion/brief.md` (git-ignored). `hyp claim`
+   does it, in the order `docs/adapter.md` ("Claiming a lane") gives, with every refusal
+   before the first change on GitHub. A lane is running while its Lane field is set
+   (`docs/adr/0005-lane-state.md`).
 4. **Lane:** a Rex pane runs the harness on the brief. The project's own rules apply. The
    session commits and **ends its turn**; it holds no GitHub credential.
 5. **Push (code):** Hyperion mints an App token for this one repository, pushes the lane's
@@ -114,7 +121,7 @@ Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait 
 6. **Watch (foreman):** polls checks to a terminal state or the deadline. Red: wake the lane
    with the failure. Green: the gate.
 7. **Gate:** human-gated items request review; others auto-merge per the project's rules.
-8. **Close:** remove the worktree, close the journal, free the lane, claim the next item.
+8. **Close:** remove the worktree, close the journal, free the lane, claim the next item. `hyp lane done` does the first three.
 
 ## The LLM as planner
 
@@ -211,10 +218,14 @@ The journal is `internal/journal`: one JSON object per line, `{"time": <UTC, RFC
 <lowercase word>, "fields": {...}}`, in `$XDG_STATE_HOME/hyperion/<project>/<item>.jsonl` (default
 `~/.local/state`; `<project>` is the adapter's `project.name`). It is only appended to. A
 damaged line makes a read fail, naming the line; an append refuses a file cut mid-entry, so
-a crash can't be papered over. No command writes it yet: the foreman and lanes will.
+a crash can't be papered over. Claims write `claim`, `claim_aborted` and `close`; the Stop hook
+writes `verify_failed`, `verify_passed` and `failure`; the foreman will write `wake` and its
+own failures. The names are a vocabulary the brief and the hooks read, kept in
+`internal/lanerec`. A lane's last sign of life is a separate file beside the journal,
+`<item>.heartbeat`, only ever the latest.
 
-The brief is plain markdown built from the issue, the journal and the last failure, so any
-harness or human resumes from the same text. A failure seen twice drafts a "lesson" item for the
+The brief (`hyp brief` writes it again) is plain markdown built from the issue, the journal and
+the last failure, so any harness or human resumes from the same text. A failure seen twice drafts a "lesson" item for the
 project's board; it lands in the project by PR, never in hidden memory.
 
 ## Harnesses
@@ -224,8 +235,8 @@ a headless JSON mode for the planner.
 
 | Order | Harness | Fit |
 |---|---|---|
-| 1 | Claude Code | Full: `--plugin-dir` (hooks and lane skill without touching the project's settings), `--session-id`/`--resume`, `-p --json-schema` |
-| 2 | Antigravity CLI (`agy`) | `-p`, `--json-schema`, model and effort flags; heartbeat falls back to the screen hash where hooks are missing |
+| 1 | Claude Code | Full: `--settings` (the lane's hooks, without touching the project's settings; a plugin dir stays an option for a lane skill), `--session-id`/`--resume`, `-p --json-schema` |
+| 2 | Antigravity CLI (`agy`) | `-p`, `--json-schema`, model and effort flags; `--prompt-interactive` starts a lane. Started without hooks (its contract is unverified), so the heartbeat falls back to the screen hash |
 | later | OpenCode, Codex CLI | Adapter slot kept. Use each model vendor's own harness where one exists |
 
 ## Rex as the driver
@@ -236,7 +247,8 @@ through `rex.exec`; commands die when the script ends unless started with `detac
 foreman self-tests its events on start (open and close a throwaway pane).
 
 `foreman.lua`: `rex.on("terminal.child_exited")` plus `rex.every(...)` polling of PR and check
-state through the CLI. `lane.lua`: open one labelled lane pane.
+state through the CLI. `lane.lua`: run `hyp claim`, then open one lane tab (pane labelled
+`hyp:<item id>`) that starts the harness `claim` chose; it only runs what claim printed.
 
 ## Repo skeleton
 
@@ -246,17 +258,17 @@ cmd/gh-hyperion/main.go
 internal/
   adapter/   adapter parse + validate (.hyperion.toml)
   board/     Tracker interface; GitHub Projects (drafts, status, convert at claim)
-  lane/      worktree, brief, harness launch spec
+  lane/      the claim's pick, worktree and its files, brief, harness launch spec
+  lanerec/   the lane record and journal kinds the hooks share (no board, no credential)
   watch/     one-shot check poll: terminal states, never-started, deadlines
   planner/   headless JSON call, validator, fallback order
   notify/    interface; GitHub (assign, mention, review request)
   journal/   append-only JSONL per item
   attribution/ trailer check (pre-push, CI) and the lane's commit-msg stamp
-  hook/      `hyp hook <event>`: heartbeat, wait-blocker, handoff
-rex/         foreman.lua, lane.lua, lib/hyperion.lua
-harness/
-  claude/plugin/   hooks/hooks.json, skills/lane/SKILL.md
-  agy/
+  hook/      `hyp hook <event>`: heartbeat, wait-blocker, verify
+rex/         lane.lua (built), foreman.lua, lib/hyperion.lua
+harness/     (not yet: the Claude hooks are `claude --settings .hyperion/settings.json`, which claim
+              writes, so no plugin directory is needed; a lane skill would go here)
 schema/      adapter, planner output, brief, journal
 docs/        plan.md, adapter.md, lane-contract.md
 testdata/    fake gh responses
@@ -275,8 +287,9 @@ scripts/     scrub.sh (gitleaks, deny list and attribution before push)
    lane's branch and opening its pull request; the bot user retires (ADR 0003). Exit: a pull
    request opened by the App, from a session that held no GitHub credential.
 3. **Lanes:** `hyp claim` + `lane.lua`; a human starts each lane from Rex. Each worktree gets
-   the attribution `commit-msg` hook. Exit: five items delivered through lanes with no hand
-   edits to the queue.
+   the attribution `commit-msg` hook. Built, against fakes: `hyp claim`, `hyp brief`,
+   `hyp lane done`, the three `hyp hook`s and `rex/lane.lua`. Exit: five items delivered
+   through lanes with no hand edits to the queue.
 4. **Foreman:** `foreman.lua` + `hyp watch` + the lane hooks, one lane, attended. Exit: a
    week with no hang and no wrong advance.
 5. **Planner:** queue shaping with the validator and fallback.
