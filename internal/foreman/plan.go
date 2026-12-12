@@ -210,6 +210,11 @@ func Plan(f Facts) Step {
 		if f.Ahead == 0 {
 			return needsYou("no_commits", "the lane ended its turn without a commit", false)
 		}
+		// hyp push ran commands.pre_pr on this very head and it failed: pushing again would
+		// fail the same way. The lane fixes it with a new commit, within its wakes.
+		if why, ok := prePRFailedAt(f.Entries, f.Head); ok {
+			return wake(KindPrePRFailed, why)
+		}
 		if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
 			return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n), false)
 		}
@@ -283,6 +288,28 @@ func failureOutput(v watch.Verdict) string {
 		b.WriteString("\nstill pending: " + strings.Join(v.Pending, ", ") + "\n")
 	}
 	return b.String()
+}
+
+// prePRFailedAt says whether the latest push attempt of this run, since the lane's latest push
+// or claim, was stopped by commands.pre_pr at head, and gives the reason hyp journaled. A
+// wake in between does not hide it; a new commit does, since head then differs.
+func prePRFailedAt(entries []journal.Entry, head string) (string, bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch e := entries[i]; e.Kind {
+		case lanerec.KindPrePRFailed:
+			if str(e, "sha") != head {
+				return "", false
+			}
+			why := str(e, "reason")
+			if why == "" {
+				why = "commands.pre_pr failed before the pull request was opened"
+			}
+			return why, true
+		case lanerec.KindPush, lanerec.KindClaim:
+			return "", false
+		}
+	}
+	return "", false
 }
 
 // pushFailures counts the failed pushes since the lane's latest push or claim.

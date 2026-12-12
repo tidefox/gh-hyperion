@@ -8,11 +8,15 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 	"unicode/utf8"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
+	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
@@ -20,7 +24,10 @@ import (
 const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-file f] [--no-pr]
       Pushes the checked-out branch as the GitHub App and opens its pull request
       if none is open. Needs HYPERION_APP_ID; the key is HYPERION_APP_KEY, else
-      $XDG_CONFIG_HOME/hyperion/app.pem. Never pushes the default branch.`
+      $XDG_CONFIG_HOME/hyperion/app.pem. Never pushes the default branch. In a lane, with
+      a pull request to open, it first runs commands.pre_pr (read from the project's main
+      checkout, run in the worktree, within deadlines.lane_turn_minutes); if that fails,
+      nothing is pushed and the failure is journaled as pre_pr_failed.`
 
 // pushURL is where a push goes, and apiBase the REST API; tests point them at fakes. Neither
 // comes from the environment: the API base receives the App's JWT, which can mint any token
@@ -42,14 +49,19 @@ func pushCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage:\n"+pushUsage)
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	defer cancel()
-	if err := doPush(ctx, *dir, *force, *title, *bodyFile, *noPR, stdout, stderr); err != nil {
+	// No limit here: the pre_pr check has the adapter's, and the push after it has pushTimeout.
+	if err := doPush(context.Background(), *dir, *force, *title, *bodyFile, *noPR, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, "push:", err)
 		return 1
 	}
 	return 0
 }
+
+// minuteUnit is what a minute of the adapter's deadlines is; a test shortens it.
+var minuteUnit = time.Minute
+
+// pushTimeout bounds the push and the pull request, which start once pre_pr has passed.
+const pushTimeout = 5 * time.Minute
 
 func doPush(ctx context.Context, dir string, force bool, title, bodyFile string, noPR bool, stdout, stderr io.Writer) (err error) {
 	var pushed pushRecord
@@ -75,6 +87,21 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 		}
 		body = string(b)
 	}
+
+	// The project's own check, before anything leaves this machine and before any token
+	// exists: it runs code the lane wrote. A push with no pull request to open skips it.
+	if !noPR {
+		fail, err := runPrePR(ctx, dir, stdout)
+		if err != nil {
+			return err
+		}
+		if fail != nil {
+			pushed.prePR, pushed.branch = fail, branch
+			return errors.New(fail.message())
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
+	defer cancel()
 
 	// Copy the branch out of the lane's repository before any token exists.
 	stage, err := push.NewStage(ctx, dir, branch)
@@ -124,6 +151,76 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 	pushed.pr, pushed.url = open.Number, open.URL
 	fmt.Fprintf(stdout, "push: updated #%d %s\n", open.Number, open.URL)
 	return nil
+}
+
+// prePRFailure is a commands.pre_pr that did not pass, for the journal and the error.
+type prePRFailure struct {
+	sha, command, why, output string
+	exit                      int
+	timedOut                  bool
+}
+
+// Output limits, as the Stop hook's verify has them: what the journal keeps, what the error
+// shows. Both keep the end of the output, where a check says why it failed.
+const (
+	prePRJournalOutput = 8000
+	prePRErrorOutput   = 4000
+)
+
+func (f *prePRFailure) reason() string {
+	return fmt.Sprintf("`%s` failed before the pull request was opened (%s): run it in the worktree, fix what it reports, commit, and end your turn", oneLine(f.command, 200), f.why)
+}
+
+func (f *prePRFailure) message() string {
+	return fmt.Sprintf("commands.pre_pr failed, so nothing was pushed: %s\nthe end of its output:\n%s", f.reason(), tailText(f.output, prePRErrorOutput))
+}
+
+// runPrePR runs the adapter's commands.pre_pr for the lane that holds dir, in its worktree.
+// Outside a lane, or for a project that leaves pre_pr out, it does nothing. Like verify, it
+// is Hyperion's check and not the lane's: the adapter is read from the project's main
+// checkout named by the record in the state directory, never from the worktree the agent
+// controls, and the command runs with no GitHub credential in its environment. A failed
+// check returns a *prePRFailure; an error is a check that could not be set up, which stops
+// the push too.
+func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure, error) {
+	jr, err := journal.New("")
+	if err != nil {
+		return nil, err
+	}
+	rec, err := lanerec.FindState(jr, dir)
+	if errors.Is(err, lanerec.ErrNoLane) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if rec.Root == "" {
+		return nil, errors.New("the lane record has no project root, so commands.pre_pr cannot be read; claim the lane again")
+	}
+	a, _, err := adapter.Load(rec.Root)
+	if err != nil {
+		return nil, fmt.Errorf("the adapter cannot be loaded, so commands.pre_pr cannot be read: %w", err)
+	}
+	command := a.Commands.PrePR
+	if command == "" {
+		return nil, nil
+	}
+	env := lane.LaneEnv(os.Environ())
+	sha, err := push.Git(ctx, rec.Worktree, push.Env(os.Environ()), "rev-parse", "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * minuteUnit
+	fmt.Fprintf(stdout, "push: running commands.pre_pr: %s\n", oneLine(command, 200))
+	out, code, timedOut := hook.ShellEnv(ctx, rec.Worktree, command, env, timeout)
+	if code == 0 && !timedOut {
+		return nil, nil
+	}
+	why := fmt.Sprintf("exit code %d", code)
+	if timedOut {
+		why = "it did not finish within " + timeout.String()
+	}
+	return &prePRFailure{sha: sha, command: command, why: why, output: strings.TrimRight(out, "\n"), exit: code, timedOut: timedOut}, nil
 }
 
 // pushBranch pushes the staged branch with a token that can only write contents, revoked as
@@ -210,6 +307,7 @@ func revoke(c *ghapp.Client, cmd string, stderr io.Writer) {
 type pushRecord struct {
 	sha, branch, url string
 	pr               int
+	prePR            *prePRFailure // commands.pre_pr stopped the push
 }
 
 // journalPush records a push in the lane's journal when dir is a lane: the commit pushed and
@@ -231,7 +329,15 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 	if err == nil && p.sha != "" {
 		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPush, map[string]any{"sha": p.sha, "branch": p.branch, "pr": p.pr, "url": p.url})
 	}
-	if err == nil && pushErr != nil {
+	switch f := p.prePR; {
+	case err == nil && f != nil:
+		// Not a push failure: the lane can fix it, so the foreman wakes it (and counts push_failed
+		// only for a push that failed). The branch is recorded with the commit that was checked.
+		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPrePRFailed, map[string]any{
+			"sha": f.sha, "branch": p.branch, "command": f.command, "exit": f.exit, "timed_out": f.timedOut,
+			"reason": f.reason(), "output": tailText(f.output, prePRJournalOutput),
+		})
+	case err == nil && pushErr != nil:
 		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPushFailed, map[string]any{"reason": "push failed", "output": clipText(pushErr.Error(), 1500)})
 	}
 	if err != nil {
@@ -248,4 +354,16 @@ func clipText(s string, n int) string {
 		n--
 	}
 	return s[:n] + "..."
+}
+
+// tailText keeps the last n bytes of s, cut at a rune boundary and marked when cut.
+func tailText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return "(cut)\n" + s
 }

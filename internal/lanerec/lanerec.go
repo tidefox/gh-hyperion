@@ -270,6 +270,7 @@ const (
 	// The foreman's own entries (docs/adapter.md, "The foreman").
 	KindPush         = "push"             // hyp push put a head commit on GitHub: sha, pr, url
 	KindPushFailed   = "push_failed"      // hyp push failed in a lane: error
+	KindPrePRFailed  = "pre_pr_failed"    // commands.pre_pr failed in hyp push, so nothing was pushed: sha, branch, command, exit, timed_out, reason, output
 	KindRebase       = "rebase"           // hyp rebase moved the branch onto the default branch and pushed it: onto, from, sha
 	KindRebaseFailed = "rebase_failed"    // hyp rebase did not finish and the branch is as it was: failure_kind, reason, output, files
 	KindCISeen       = "ci_seen"          // the foreman first saw a head commit it has no push for: sha

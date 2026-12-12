@@ -74,8 +74,8 @@ calls them; it does not parse them.
 | Key | Default | Meaning |
 |---|---|---|
 | `verify` | **required** | Must pass before a lane's turn ends as done |
-| `pre_pr` | none | Reserved for a check before a pull request is opened. It is validated, and **Hyperion does not run it yet**: `hyp push` opens the pull request without it |
-| `deliver` | none | Reserved for handing a finished lane over. It is validated, and Hyperion does not run it yet |
+| `pre_pr` | none | A check `hyp push` runs before it pushes a lane's branch and opens its pull request. It runs in the lane's worktree, but from Hyperion and not the lane: the command is read from the adapter at the project's main checkout, never the worktree (ADR 0005), with no GitHub credential in its environment, and must finish within `deadlines.lane_turn_minutes`. A non-zero exit or a timeout stops the push: nothing is pushed and no pull request is opened or updated. It is journaled as `pre_pr_failed` with the end of the output, and the foreman wakes the lane to fix it (below). A project that leaves it out sees no change, and a push with `--no-pr`, or outside a lane, does not run it |
+| `deliver` | none | Reserved, and **not run**: it is validated so a project may name it, but nothing in Hyperion hands a finished lane over, and what that would mean (which harness, what it may touch) is not decided. A decision to run it is its own change |
 | `cleanup` | none | Removes what a finished lane left behind |
 
 A key that is present must not be empty; leave it out instead.
@@ -499,7 +499,7 @@ latest claim or latest move to Needs you (a lane claimed again, or handed back b
 over). It prints `wake` or `needs-you`, and only reads,
 so asking twice gives one answer; `--record` also appends the `wake` entry (fields
 `failure_kind`, `n`, `reason`) and refuses when the answer is not `wake`. Only `ci_failed`,
-`conflict`, `verify_failed` and `choked` can be woken: the agent can fix those. Everything
+`conflict`, `verify_failed`, `pre_pr_failed` and `choked` can be woken: the agent can fix those. Everything
 else (`permission_prompt`, `action_required`, `ci_no_start`, `ci_deadline`, `ci_cancelled`,
 `ci_infra`, `pr_closed`, `gate`, and any kind not listed) is `needs-you` at once. A `wake`
 entry also starts the Stop hook's verify tries again.
@@ -559,7 +559,9 @@ In order:
    environment, within `deadlines.lane_turn_minutes`. It runs the lane's code as the user
    that runs hyp, who can read the App key: like `hyp push`, this relies on lanes running
    sandboxed or as another user (ADR 0003), which it does not provide.
-7. Pushes as `hyp push --force` does: the App, a token that can only write contents, leased on
+7. Pushes as `hyp push --force` does: first `commands.pre_pr`, if the project sets one, on the
+   rebased branch (a failure puts the branch back, is journaled as `pre_pr_failed`, and is an
+   error, exit 1); then the App, a token that can only write contents, leased on
    what hyp last pushed, so a commit someone added to the pull request since is never dropped;
    it journals `push` (so the CI clock starts again) and updates the pull request.
 
@@ -612,7 +614,12 @@ carries it). The plan, in order:
 5. A turn that ended with verify failed twice is woken (`verify_failed`), within its budget.
 6. A turn that ended with commits not pushed gets **`hyp push`** from Hyperion: a lane holds no
    credential. No commits at all, or two failed pushes (`push_failed` entries `hyp push`
-   journals), go to Needs you.
+   journals), go to Needs you. A push stopped by `commands.pre_pr` is not a failed push: `hyp push`
+   journals `pre_pr_failed` for that commit, and while the branch is still at that commit the
+   foreman does not push again but wakes the lane (`pre_pr_failed`), within its two wakes, after
+   `hyp brief` has put the command's output in the brief; then Needs you. A new commit is pushed
+   (and checked) again. The foreman gives `hyp push` up to two hours, so a `pre_pr` has its
+   `lane_turn_minutes` and the push after it.
 7. With the push in place, the verdict decides: `pending` waits; `red` wakes the lane (after
    `hyp brief` rewrites its brief and `wake-decision --record` spends the budget) or, for a
    kind a wake cannot fix, goes to Needs you; `no-start` and `deadline` go to Needs you;
@@ -636,7 +643,9 @@ It does not request a reviewer, because the adapter names no one to ask.
 
 ### Journal entries the foreman adds
 
-`push` (`sha`, `branch`, `pr`, `url`; written by `hyp push` in a lane), `push_failed`, `rebase`
+`push` (`sha`, `branch`, `pr`, `url`; written by `hyp push` in a lane), `push_failed`, `pre_pr_failed`
+(`sha`, `branch`, `command`, `exit`, `timed_out`, `reason`, `output`: the last 8000 bytes; `hyp push`
+stopped before pushing, and the brief shows it as the last failure), `rebase`
 (`branch`, `onto`, `from`, `sha`; `hyp rebase` pushed a rebased branch) and `rebase_failed`
 (`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back), `ci_seen`,
 `failure` (`failure_kind`, `head`, `reason`, `output`), `wake` (`failure_kind`, `n`, `reason`),

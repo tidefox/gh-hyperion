@@ -119,6 +119,15 @@ runs `hyp push` in the worktree:
   second token with pull-request write and contents read opens the pull request, or updates
   the open one.
 - It refuses the default branch: a lane pushes only its own branch.
+- **Before anything is pushed it runs `commands.pre_pr`**, if the adapter sets one: in the
+  worktree, from Hyperion and not the lane, with the command read from the adapter at the
+  project's main checkout (ADR 0005) and no GitHub credential in its environment, within
+  `deadlines.lane_turn_minutes`. If it fails, nothing is pushed and no pull request is opened
+  or updated. Hyperion journals `pre_pr_failed` (the commit, the command, its exit code and the
+  end of its output) instead of `push_failed`, and the foreman wakes the lane for it: the brief
+  shows the output as the last failure, and the lane runs the command itself, fixes what it
+  reports, commits and ends its turn; a new commit is pushed (and checked) again. Two wakes
+  per item, then Needs you. A project that leaves `pre_pr` out is unchanged.
 - It journals `push` (the commit, the pull request) or `push_failed`. The CI deadlines run
   from the push of the head commit, so a lane that is woken and pushes again gets a fresh
   clock.
@@ -130,8 +139,8 @@ attribution trailers, runs `commands.verify`, and force-pushes with a lease. A c
 resolved there: the branch is left as it was and the conflicting files go to the foreman, which
 wakes the lane as a `conflict` failure within its two wakes or asks a person.
 
-`commands.pre_pr` and `commands.deliver` are validated by the adapter and not run by Hyperion
-yet: a project that wants a check before a pull request gets it from `commands.verify`.
+`commands.deliver` is validated by the adapter and not run by Hyperion: it stays reserved
+(`docs/adapter.md`).
 
 ## CI, wakes and gates
 
@@ -139,7 +148,7 @@ The foreman, not the lane, watches CI. One `hyp watch` pass per tick returns `pe
 `green`, `red`, `no-start`, `deadline`, `merged` or `closed`; every wait ends at a deadline
 in the adapter.
 
-- **Red a lane can fix** (`ci_failed`, `conflict`, `verify_failed`, `choked`): the lane is
+- **Red a lane can fix** (`ci_failed`, `conflict`, `verify_failed`, `pre_pr_failed`, `choked`): the lane is
   woken with a fixed prompt ("read `.hyperion/brief.md`, fix what failed, commit, end your
   turn"), after `hyp brief` has put the failure in the brief. CI output is never typed into
   the pane. **At most two wakes per failure kind per item**; then Needs you.
