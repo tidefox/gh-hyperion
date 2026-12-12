@@ -108,7 +108,8 @@ Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait 
 
 1. **Capture:** a human or an agent adds a draft.
 2. **Shape:** the planner proposes size, predicted paths, a done-when check, dependencies and
-   conflicts. Code validates the result, then the item moves to Ready.
+   conflicts. Code validates the result, then the item moves to Ready. `hyp plan` does it
+   (`docs/adr/0007-planner-proposes-code-applies.md`, `docs/adapter.md`, "Planning").
 3. **Claim (code):** a free lane, no predicted-path overlap with a running lane, not human-gated
    unless attended. Draft → issue, worktree, `.hyperion/brief.md` (git-ignored). `hyp claim`
    does it, in the order `docs/adapter.md` ("Claiming a lane") gives, with every refusal
@@ -138,8 +139,11 @@ Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait 
 | Conflict resolution | The lane's own session (it has the context); two failures → Needs you |
 | Item too big or unclear | LLM proposes a split or a question; never splits by itself |
 
-One planner call per queue change, not per tick. Planner down or over budget: fall back to board
-order (priority, then age).
+One planner call per queue change, not per tick: `hyp plan` caches the answer to a queue by a hash
+of it. Planner down, over budget, too slow or rejected by the validator: fall back to board order
+(priority, then age) for Ready, shape nothing, and journal why. A human-gated item is never moved out of Inbox by
+a plan, and a proposal has no field that could change a label or a status. The Ready order is
+written as the board's order, and `hyp claim` follows it after Priority.
 
 ## Agents never wait
 
@@ -225,7 +229,8 @@ damaged line makes a read fail, naming the line; an append refuses a file cut mi
 a crash can't be papered over. Claims write `claim`, `claim_aborted` and `close`; the Stop hook
 writes `verify_failed`, `verify_passed` and `failure`; the foreman writes `wake`, `needs_you`,
 `review_requested`, `ci_seen` and its `failure` entries, and `hyp push` writes `push` and
-`push_failed`. The names are a vocabulary the brief and the hooks read, kept in
+`push_failed`; `hyp plan` writes `plan`, `plan_fallback` (in the project's `planner.jsonl`) and `shaped`
+and `plan_held` on the item. The names are a vocabulary the brief and the hooks read, kept in
 `internal/lanerec`. A lane's last sign of life is a separate file beside the journal,
 `<item>.heartbeat`, only ever the latest.
 
@@ -300,7 +305,14 @@ scripts/     scrub.sh (gitleaks, deny list and attribution before push)
    week with no hang and no wrong advance. Built, against fakes: `hyp watch`, `status`, `tick`,
    `wake-decision`, `needs-you`, `in-review`, `choke`, and `rex/foreman.lua` (run once on the
    local Rex server with a fake `hyp`). The contract is in `docs/adapter.md` ("The foreman").
-5. **Planner:** queue shaping with the validator and fallback.
+5. **Planner:** queue shaping with the validator and fallback. Built, against fakes: `hyp plan`
+   (and `--dry-run`), the proposal schema `schema/planner.json`, the validator, the fallback
+   order, the cache by queue hash and the board writes (block, Size, status, position); one
+   run of the real `claude -p --json-schema` against a made-up queue returned a plan the
+   validator accepted. Not built: a call to `agy`, applying a split or a question, and a
+   foreman hook that runs `hyp plan` on a queue change (it is run by hand). Exit: a queue of
+   unshaped drafts goes to Ready with no hand edits, and a wrong or missing planner answer
+   changes nothing but the order.
 6. **Two lanes, unattended**, on items the project marks safe for that, within a usage budget.
 
 ## Open questions
