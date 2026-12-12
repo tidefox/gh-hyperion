@@ -310,8 +310,9 @@ scripts/     scrub.sh (gitleaks, deny list and attribution before push)
    (and `--dry-run`), the proposal schema `schema/planner.json`, the validator, the fallback
    order, the cache by queue hash and the board writes (block, Size, status, position); one
    run of the real `claude -p --json-schema` against a made-up queue returned a plan the
-   validator accepted. Not built: a call to `agy`, applying a split or a question, and a
-   foreman hook that runs `hyp plan` on a queue change (it is run by hand). Exit: a queue of
+   validator accepted. The foreman runs `hyp plan` on every tick, and the cache by queue hash
+   makes that one call per change of the queue. Not built: a call to `agy`, and applying a split
+   or a question. Exit: a queue of
    unshaped drafts goes to Ready with no hand edits, and a wrong or missing planner answer
    changes nothing but the order.
 6. **Two lanes, unattended**, on items the project marks safe for that, within a usage budget.

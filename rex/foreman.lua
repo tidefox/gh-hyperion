@@ -1,7 +1,7 @@
 -- foreman.lua: the one long-running piece of Hyperion. Lua 5.1, run with `rex do`.
 --
 --   rex do rex/foreman.lua project=DIR lane=PATH/TO/lane.lua [interval=60] [claim=true]
---                          [attended=false] [model=MODEL] [hyp=hyp] [once=true] [dry=true]
+--                          [attended=false] [plan=true] [model=MODEL] [hyp=hyp] [once=true] [dry=true]
 --                          --for 12h
 --
 -- Every `interval` seconds, and whenever a harness exits, it looks at each lane this host
@@ -22,9 +22,18 @@
 --   interval  seconds between ticks (default 60)
 --   claim     claim the next item after a lane's pull request merges (default true)
 --   attended  let that claim take a human-gated item (default false)
+--   plan      run `hyp plan` on every tick, before a claim (default true); see below
 --   model     the model for a claim (default $HYPERION_MODEL)
 --   once      run one tick and stop
 --   dry       print what each tick would do and run nothing
+--
+-- The queue: each tick, after the lanes and before a claim, it runs `hyp plan`, which shapes
+-- Inbox and orders Ready. Whether the queue changed is not decided here: `hyp plan` keeps the
+-- answer to a queue by a hash of it, so a run on a queue it has planned makes no call and
+-- writes nothing, and it holds the claim lock from before the planner is asked until its
+-- writes are done, so it never overlaps a claim or a plan run by hand (it then fails, and the
+-- next tick tries again). It journals what it did (`plan`, `plan_fallback`, `shaped`). A
+-- planner that is down gives a fallback and costs no tick: this script only logs the result.
 --
 -- What it never does: merge (no op can), advance an item under a gates.human label, or wait
 -- on anything: every command it starts has a timeout, and a tick that is still running makes
@@ -55,6 +64,7 @@ local hyp = args.hyp or "hyp"
 local interval = tonumber(args.interval) or 60
 local claim_next = not falsy(args.claim)
 local attended = truthy(args.attended)
+local plan_queue = not falsy(args.plan)
 local model = trim(args.model or os.getenv("HYPERION_MODEL"))
 local lane_script = args.lane
 local dry = truthy(args.dry)
@@ -322,6 +332,38 @@ local function claim_one()
   end
 end
 
+-- plan_once runs `hyp plan` and logs what it did. It decides nothing: whether the queue
+-- changed, and whether a claim or another plan is running, are `hyp plan`'s to say. The time
+-- limit is over the planner's own 3 minutes plus the board writes, so a plan is not cut short.
+local PLAN_TIMEOUT = 480
+
+local function plan_once()
+  if dry then
+    log("  would run: " .. hyp .. " plan (a dry run of the foreman asks no planner)")
+    return
+  end
+  local r, err = run({ hyp, "plan", "-C", project, "--json" }, { timeout = PLAN_TIMEOUT })
+  if r == nil then
+    log("plan failed: " .. tostring(err))
+    return
+  end
+  local v = decode(r.stdout)
+  if v == nil then
+    local msg = trim(r.stderr)
+    if msg == "" then
+      msg = hyp .. " plan exited " .. tostring(r.code)
+    end
+    log("plan failed: " .. msg:gsub("\n", " "))
+    return
+  end
+  if v.up_to_date then
+    return -- this queue was planned and the plan carried out: nothing to do, nothing to say
+  end
+  log("plan: " .. tostring(v.source) .. (v.called and ", one call" or ", no call") ..
+    ((v.reason and v.reason ~= "") and (", " .. v.reason) or "") .. "; " .. #(v.acts or {}) .. " writes, " ..
+    tostring(v.failed or 0) .. " failed")
+end
+
 -- ---- one tick ----
 
 local busy = false
@@ -369,6 +411,9 @@ local function tick()
           end
         end
       end
+    end
+    if plan_queue then
+      plan_once()
     end
     if claim_after and claim_next then
       claim_one()
