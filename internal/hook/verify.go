@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -135,7 +136,10 @@ func failedTries(entries []journal.Entry) int {
 	return n
 }
 
-// Verify is the Stop hook. It runs the adapter's verify command in the lane's worktree. A
+// Verify is the Stop hook. It runs the adapter's verify command in the lane's worktree. The
+// adapter is read from the project's main checkout (rec.Root), never from the worktree: the
+// agent controls the worktree, and a verify command it could edit is no check. rec must be
+// the lane's record from the state directory, not the worktree's copy. A
 // pass lets the turn end. A failure is the agent's to fix once: the first failed try blocks
 // the stop and hands the agent the output; the second ends the turn as failed, with the
 // output in the journal for the brief. Tries are counted from the journal, so a wake from the
@@ -156,7 +160,7 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 	var output string
 	var code int
 	var timedOut bool
-	if a, _, err := adapter.Load(rec.Worktree); err != nil {
+	if a, err := loadAdapter(rec); err != nil {
 		output, code = "the adapter cannot be loaded, so verify cannot run:\n"+err.Error(), -1
 	} else {
 		command = a.Commands.Verify
@@ -189,6 +193,25 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 	reason := fmt.Sprintf("verify failed %d times: `%s` (%s)", tries, command, why)
 	appendEntry(jr, rec, lanerec.KindFailure, map[string]any{"reason": reason, "output": lastBytes(output, journalOutput)})
 	WriteBeat(jr, rec, Beat{Event: "Stop", Session: session, Failed: true})
+	return Answer{Notice: "hyperion: " + reason + "; this lane ends as failed"}
+}
+
+// loadAdapter reads the adapter from the lane's project root. A record without one (it was
+// not written by a claim that knows the rule) fails rather than looking in the worktree.
+func loadAdapter(rec lanerec.Info) (*adapter.Adapter, error) {
+	if rec.Root == "" {
+		return nil, errors.New("the lane record has no project root; claim the lane again")
+	}
+	a, _, err := adapter.Load(rec.Root)
+	return a, err
+}
+
+// NoRecord is the answer when the lane's record cannot be read from the state directory: the
+// hook that would have verified cannot, and a lane nobody can verify must not pass. It
+// records the failure, which the foreman acts on, and ends the turn.
+func NoRecord(jr *journal.Journal, project, item string, cause error) Answer {
+	reason := "the lane's record cannot be read, so verify cannot run: " + cause.Error()
+	appendEntry(jr, lanerec.Info{Project: project, Item: item}, lanerec.KindFailure, map[string]any{"reason": reason})
 	return Answer{Notice: "hyperion: " + reason + "; this lane ends as failed"}
 }
 

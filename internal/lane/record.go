@@ -31,6 +31,9 @@ var (
 	RecordPath  = lanerec.RecordPath
 	WriteRecord = lanerec.WriteRecord
 	FindRecord  = lanerec.FindRecord
+	FindState   = lanerec.FindState
+	ReadState   = lanerec.ReadState
+	Save        = lanerec.Save
 )
 
 // NewSession returns a random UUID (version 4), the session ID a harness is given.

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -216,18 +217,22 @@ type pushRecord struct {
 // it), or the failure, which the foreman counts. Outside a lane it does nothing, and a
 // journal that cannot be written is a warning: the push itself is done.
 func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
-	rec, err := lanerec.FindRecord(dir)
+	jr, err := journal.New("")
 	if err != nil {
+		fmt.Fprintln(stderr, "push: warning: the journal was not written:", err)
 		return
 	}
-	jr, err := journal.New("")
-	if err == nil {
-		if p.sha != "" {
-			_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPush, map[string]any{"sha": p.sha, "branch": p.branch, "pr": p.pr, "url": p.url})
-		}
-		if err == nil && pushErr != nil {
-			_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPushFailed, map[string]any{"reason": "push failed", "output": clipText(pushErr.Error(), 1500)})
-		}
+	// The worktree's lane.json only says which lane to look up; the record is the state
+	// directory's, so an agent cannot aim a push entry at another lane's journal.
+	rec, err := lanerec.FindState(jr, dir)
+	if errors.Is(err, lanerec.ErrNoLane) {
+		return
+	}
+	if err == nil && p.sha != "" {
+		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPush, map[string]any{"sha": p.sha, "branch": p.branch, "pr": p.pr, "url": p.url})
+	}
+	if err == nil && pushErr != nil {
+		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPushFailed, map[string]any{"reason": "push failed", "output": clipText(pushErr.Error(), 1500)})
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "push: warning: the journal was not written:", err)

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -55,8 +54,12 @@ func doBrief(ctx context.Context, dir, ref string) (text, path string, err error
 	if err != nil {
 		return "", "", err
 	}
+	jr, err := journal.New("")
+	if err != nil {
+		return "", "", err
+	}
 	if ref == "" {
-		rec, err := lane.FindRecord(dir)
+		rec, err := lane.FindState(jr, dir)
 		if err != nil {
 			return "", "", fmt.Errorf("%w; name an item", err)
 		}
@@ -74,24 +77,18 @@ func doBrief(ctx context.Context, dir, ref string) (text, path string, err error
 	if err != nil {
 		return "", "", err
 	}
-	jr, err := journal.New("")
-	if err != nil {
-		return "", "", err
-	}
 	entries, err := jr.Read(a.Project.Name, item.ID)
 	if err != nil {
 		return "", "", err
 	}
-	claim, ok := openClaim(entries)
+	_, ok := openClaim(entries)
 	if !ok {
 		return "", "", fmt.Errorf("%s has no open claim on this host; claim it first", lane.Describe(item))
 	}
-	wt, _ := claim.Fields["worktree"].(string)
-	info, err := lane.FindRecord(wt)
+	// The record comes from the state directory: the brief's path is written to, and the
+	// agent can edit the worktree's copy of the record.
+	info, err := lane.ReadState(jr, a.Project.Name, item.ID)
 	if err != nil {
-		if errors.Is(err, lane.ErrNoLane) {
-			return "", "", fmt.Errorf("the worktree %s has no %s/lane.json; was it removed?", wt, lane.Dir)
-		}
 		return "", "", err
 	}
 	spec, _, err := lane.ParseSpec(item.Body)

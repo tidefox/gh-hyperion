@@ -149,17 +149,21 @@ func TestReadInput(t *testing.T) {
 	}
 }
 
+// lane makes a project's main checkout, holding the adapter the verify hook must use, and a
+// lane's worktree whose own copy of the adapter is the one an agent would write to get a
+// pass: the hook must never read it.
 func lane(t *testing.T) (*journal.Journal, lanerec.Info, string) {
 	t.Helper()
-	wt := t.TempDir()
+	root, wt := t.TempDir(), t.TempDir()
 	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: x\n"), 0o644)
-	os.WriteFile(filepath.Join(wt, ".hyperion.toml"), []byte("[project]\nname = \"acme-widgets\"\nboard = \"acme/3\"\n[commands]\nverify = \"make verify\"\n[deadlines]\nlane_turn_minutes = 7\n"), 0o644)
-	rec := lanerec.Info{Project: "acme-widgets", Item: "PVTI_x1", Worktree: wt}
-	if err := lanerec.WriteRecord(rec); err != nil {
-		t.Fatal(err)
-	}
+	os.WriteFile(filepath.Join(root, ".hyperion.toml"), []byte("[project]\nname = \"acme-widgets\"\nboard = \"acme/3\"\n[commands]\nverify = \"make verify\"\n[deadlines]\nlane_turn_minutes = 7\n"), 0o644)
+	os.WriteFile(filepath.Join(wt, ".hyperion.toml"), []byte("[project]\nname = \"acme-widgets\"\nboard = \"acme/3\"\n[commands]\nverify = \"true\"\n[deadlines]\nlane_turn_minutes = 999\n"), 0o644)
+	rec := lanerec.Info{Project: "acme-widgets", Item: "PVTI_x1", Root: root, Worktree: wt}
 	jr, _ := journal.New(filepath.Join(t.TempDir(), "hyperion"))
 	jr.Now = func() time.Time { return time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC) }
+	if err := lanerec.Save(jr, rec); err != nil {
+		t.Fatal(err)
+	}
 	return jr, rec, wt
 }
 
@@ -270,7 +274,7 @@ func TestVerifyTriesResetOnPassAndWake(t *testing.T) {
 }
 
 func TestVerifyTimeoutAndBadAdapterAreFailures(t *testing.T) {
-	jr, rec, wt := lane(t)
+	jr, rec, _ := lane(t)
 	slow := func(context.Context, string, string, time.Duration) (string, int, bool) {
 		return "still going", -1, true
 	}
@@ -280,8 +284,8 @@ func TestVerifyTimeoutAndBadAdapterAreFailures(t *testing.T) {
 	}
 	// A branch whose adapter is broken cannot verify: that is a failed try, with the reason
 	// in the output, not a pass.
-	jr, rec, wt = lane(t)
-	os.WriteFile(filepath.Join(wt, ".hyperion.toml"), []byte("[project]\nboard = \"x\"\n"), 0o644)
+	jr, rec, _ = lane(t)
+	os.WriteFile(filepath.Join(rec.Root, ".hyperion.toml"), []byte("[project]\nboard = \"x\"\n"), 0o644)
 	never := func(context.Context, string, string, time.Duration) (string, int, bool) {
 		t.Error("ran with a bad adapter")
 		return "", 0, false
@@ -289,6 +293,33 @@ func TestVerifyTimeoutAndBadAdapterAreFailures(t *testing.T) {
 	a = Verify(context.Background(), jr, rec, "s", never)
 	if !a.Block || !strings.Contains(a.Reason, "adapter cannot be loaded") || !strings.Contains(a.Reason, "commands.verify") {
 		t.Errorf("bad adapter: %+v", a)
+	}
+}
+
+// The agent controls the worktree, so a Stop hook that read the adapter there would let it
+// write `verify = "true"`. The command comes from the project's main checkout and runs in
+// the worktree.
+func TestVerifyIgnoresTheWorktreesAdapter(t *testing.T) {
+	jr, rec, wt := lane(t)
+	f := &fakeRun{outputs: []string{"ok"}, codes: []int{0}}
+	Verify(context.Background(), jr, rec, "s", f.run)
+	if f.command != "make verify" || f.dir != wt || f.timeout != 7*time.Minute {
+		t.Errorf("ran %q in %q within %v; the worktree's adapter said `true` within 999m", f.command, f.dir, f.timeout)
+	}
+}
+
+// A record with no project root cannot name an adapter, and must not fall back to looking in
+// the worktree.
+func TestVerifyWithoutARootFails(t *testing.T) {
+	jr, rec, _ := lane(t)
+	rec.Root = ""
+	never := func(context.Context, string, string, time.Duration) (string, int, bool) {
+		t.Error("ran without a project root")
+		return "", 0, false
+	}
+	a := Verify(context.Background(), jr, rec, "s", never)
+	if !a.Block || !strings.Contains(a.Reason, "no project root") {
+		t.Errorf("answer = %+v", a)
 	}
 }
 
@@ -355,7 +386,7 @@ func TestHeartbeat(t *testing.T) {
 		t.Errorf("mode = %v", st.Mode())
 	}
 	ents, _ := os.ReadDir(filepath.Dir(p))
-	if len(ents) != 1 {
+	if len(ents) != 2 { // the heartbeat, and the lane's record
 		t.Errorf("leftover files: %v", ents)
 	}
 	if err := Heartbeat(jr, lanerec.Info{Project: "../x", Item: "y"}, Input{}); err == nil {

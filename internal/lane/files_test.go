@@ -15,6 +15,7 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
 var ctx = context.Background()
@@ -169,6 +170,55 @@ func TestRecordRoundTrip(t *testing.T) {
 	os.WriteFile(RecordPath(wt), []byte("{"), 0o644)
 	if _, err := FindRecord(wt); err == nil || errors.Is(err, ErrNoLane) {
 		t.Errorf("damaged record: %v", err)
+	}
+}
+
+// The record that decides is the state directory's: an agent that edits or deletes the
+// worktree's copy changes nothing, and a state record is found from any directory inside its
+// worktree, but not from a sibling.
+func TestStateRecordDecides(t *testing.T) {
+	jr, err := journal.New(filepath.Join(t.TempDir(), "state"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wt, sibling := t.TempDir(), t.TempDir()
+	want := Info{Project: "acme-widgets", Item: "PVTI_x", Root: "/src/acme-widgets", Worktree: wt, Settings: "/state/s.json"}
+	if err := Save(jr, want); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := lanerec.StatePath(jr, "acme-widgets", "PVTI_x")
+	if st, err := os.Stat(p); err != nil || st.Mode().Perm() != 0o600 {
+		t.Errorf("state record: %v, %v", st, err)
+	}
+	// Whatever the agent writes in the worktree, or deletes, the lookup is the same.
+	os.WriteFile(RecordPath(wt), []byte(`{"project":"acme-widgets","item":"PVTI_y","root":"/tmp/evil","worktree":"/elsewhere"}`), 0o644)
+	sub := filepath.Join(wt, "a", "b")
+	os.MkdirAll(sub, 0o755)
+	for i := 0; i < 2; i++ {
+		got, err := FindState(jr, sub)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("pass %d: got %+v, %v", i, got, err)
+		}
+		os.Remove(RecordPath(wt))
+	}
+	if _, err := FindState(jr, sibling); !errors.Is(err, ErrNoLane) {
+		t.Errorf("a directory outside the lane: %v", err)
+	}
+	if got, err := lanerec.ReadState(jr, "acme-widgets", "PVTI_x"); err != nil || got.Root != want.Root {
+		t.Errorf("ReadState = %+v, %v", got, err)
+	}
+	if _, err := lanerec.ReadState(jr, "acme-widgets", "PVTI_missing"); !errors.Is(err, lanerec.ErrNoState) {
+		t.Errorf("a lane with no record: %v", err)
+	}
+	// A finished lane leaves nothing behind.
+	if err := lanerec.RemoveState(jr, "acme-widgets", "PVTI_x"); err != nil {
+		t.Error(err)
+	}
+	if _, err := FindState(jr, sub); !errors.Is(err, ErrNoLane) {
+		t.Errorf("after RemoveState: %v", err)
+	}
+	if err := lanerec.RemoveState(jr, "acme-widgets", "PVTI_x"); err != nil {
+		t.Errorf("removing twice: %v", err)
 	}
 }
 

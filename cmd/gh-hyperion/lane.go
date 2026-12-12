@@ -13,6 +13,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
 const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
@@ -117,6 +118,11 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 			return doneResult{}, err
 		}
 		step("journal closed")
+		// The record and settings go with the lane; a record left behind would still name its
+		// worktree to the hooks, and a later lane of the same item starts from its own.
+		if err := lanerec.RemoveState(jr, a.Project.Name, item.ID); err != nil {
+			return doneResult{}, fmt.Errorf("the journal is closed, but the lane's record could not be removed (run lane done again): %w", err)
+		}
 	}
 	if item.Lane != "" {
 		if _, err := t.SetLane(ctx, item.ID, ""); err != nil {

@@ -1,7 +1,12 @@
 // Package lanerec is the small part of a lane that its hooks share with the commands that make
-// it: the record in .hyperion/lane.json, and the names of the journal entries lanes write.
-// It imports nothing of the board or the GitHub App, because the hooks run inside a lane,
-// which holds no credential.
+// it: the lane's record, and the names of the journal entries lanes write. It imports
+// nothing of the board or the GitHub App, because the hooks run inside a lane, which holds no
+// credential.
+//
+// A lane's agent controls everything in its worktree, so nothing that constrains the lane is
+// read from there. The authoritative record is in the state directory, beside the journal
+// ($XDG_STATE_HOME/hyperion/<project>/<item>.lane.json); .hyperion/lane.json in the worktree
+// is a copy for people and tools to read, and a hint at best.
 package lanerec
 
 import (
@@ -11,14 +16,24 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
+
+	"github.com/tidefox/gh-hyperion/internal/journal"
 )
 
 // Dir is the directory in a lane's worktree that holds Hyperion's files for it. It ignores
 // itself, so nothing in it is ever committed.
 const Dir = ".hyperion"
 
+// The files a lane keeps in the state directory, beside its journal, as extensions of
+// journal.File: the record, and the harness settings (docs/adapter.md, "A lane's files").
+const (
+	StateExt    = ".lane.json"
+	SettingsExt = ".settings.json"
+)
+
 // Info describes a lane. It is what `hyp claim` prints for lane.lua, and what a lane's hooks
-// read back from .hyperion/lane.json to find their project and item.
+// read back from the state directory to find their project, item and project root.
 type Info struct {
 	Project  string `json:"project"` // the adapter's project.name: the journal's directory
 	Item     string `json:"item"`    // the board item's ID: the journal's file
@@ -28,9 +43,10 @@ type Info struct {
 	Lane     string `json:"lane"` // the slot, "1" to max_lanes
 	Branch   string `json:"branch"`
 	Base     string `json:"base"`
+	Root     string `json:"root"`     // absolute path of the project's main checkout: where the adapter is read from
 	Worktree string `json:"worktree"` // absolute path
 	Brief    string `json:"brief"`    // absolute path of .hyperion/brief.md
-	Settings string `json:"settings"` // absolute path of the harness hook settings, "" for a harness with none
+	Settings string `json:"settings"` // absolute path of the harness hook settings, in the state directory; "" for a harness with none
 	Session  string `json:"session"`  // the harness session ID, a UUID
 	Harness  string `json:"harness"`  // claude or agy
 	Model    string `json:"model"`
@@ -44,10 +60,92 @@ type Launch struct {
 	Drop []string          `json:"unset"` // removed from its environment: a lane holds no GitHub credential
 }
 
-// RecordPath is where a worktree's lane record lives.
+// RecordPath is where a worktree's copy of the lane record lives. The agent can change it, so
+// it decides nothing.
 func RecordPath(worktree string) string { return filepath.Join(worktree, Dir, "lane.json") }
 
-// WriteRecord writes the lane's .hyperion directory skeleton and lane.json.
+// StatePath is where a lane's authoritative record lives, in the state directory.
+func StatePath(jr *journal.Journal, project, item string) (string, error) {
+	return jr.File(project, item, StateExt)
+}
+
+// WriteState writes the lane's authoritative record, private to the user. It is replaced
+// whole, so a claim that reuses an item's name starts clean.
+func WriteState(jr *journal.Journal, i Info) error {
+	p, err := StatePath(jr, i.Project, i.Item)
+	if err != nil {
+		return err
+	}
+	return writePrivate(p, i)
+}
+
+// ReadState reads a lane's authoritative record. A lane claimed before records moved to the
+// state directory has none.
+func ReadState(jr *journal.Journal, project, item string) (Info, error) {
+	p, err := StatePath(jr, project, item)
+	if err != nil {
+		return Info{}, err
+	}
+	b, err := os.ReadFile(p)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Info{}, fmt.Errorf("%w: %s does not exist (a lane claimed before the record moved out of the worktree must be claimed again)", ErrNoState, p)
+	}
+	if err != nil {
+		return Info{}, err
+	}
+	var i Info
+	if err := json.Unmarshal(b, &i); err != nil {
+		return Info{}, fmt.Errorf("%s: %w", p, err)
+	}
+	if i.Project != project || i.Item != item {
+		return Info{}, fmt.Errorf("%s names %s/%s, not %s/%s", p, i.Project, i.Item, project, item)
+	}
+	return i, nil
+}
+
+// RemoveState deletes a lane's record and settings from the state directory; a lane that is
+// finished needs neither. Files already gone are not an error.
+func RemoveState(jr *journal.Journal, project, item string) error {
+	var first error
+	for _, ext := range []string{StateExt, SettingsExt} {
+		p, err := jr.File(project, item, ext)
+		if err == nil {
+			err = os.Remove(p)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+// WriteFilePrivate writes b to path with mode 0600 whether or not the file existed.
+func WriteFilePrivate(path string, b []byte) error {
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(path, 0o600)
+}
+
+func writePrivate(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return WriteFilePrivate(path, append(b, '\n'))
+}
+
+// Save writes both copies of a lane's record: the state directory's, which decides, and the
+// worktree's, which is for reading.
+func Save(jr *journal.Journal, i Info) error {
+	if err := WriteState(jr, i); err != nil {
+		return err
+	}
+	return WriteRecord(i)
+}
+
+// WriteRecord writes the lane's .hyperion directory skeleton and the worktree's copy of
+// lane.json.
 func WriteRecord(i Info) error {
 	d := filepath.Join(i.Worktree, Dir)
 	if err := os.MkdirAll(d, 0o755); err != nil {
@@ -63,15 +161,78 @@ func WriteRecord(i Info) error {
 	return os.WriteFile(RecordPath(i.Worktree), append(b, '\n'), 0o644)
 }
 
-// ErrNoLane means no lane record lies above the directory: it is not a lane's worktree.
-var ErrNoLane = errors.New("not in a lane: no .hyperion/lane.json above this directory")
+// ErrNoLane means the directory is not in a lane's worktree.
+var ErrNoLane = errors.New("not in a lane: no lane record names a worktree above this directory")
 
-// FindRecord walks up from dir to the worktree root (the first directory holding .git) and
-// reads its lane record.
-func FindRecord(dir string) (Info, error) {
+// ErrNoState means the state directory holds no record for the lane.
+var ErrNoState = errors.New("no lane record in the state directory")
+
+// FindState finds the lane whose worktree holds dir, for a caller that has only a directory.
+// It looks through the state directory's records for the one whose worktree is dir or the
+// nearest directory above it, and reads nothing from the worktree: the agent can edit or
+// delete the worktree's lane.json, and that must change nothing. The records of lanes that
+// are finished are removed (`lane done`), so the search covers the lanes still held.
+func FindState(jr *journal.Journal, dir string) (Info, error) {
 	d, err := filepath.Abs(dir)
 	if err != nil {
 		return Info{}, err
+	}
+	if r, err := filepath.EvalSymlinks(d); err == nil {
+		d = r
+	}
+	byWorktree := map[string]Info{}
+	projects, err := os.ReadDir(jr.Root)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return Info{}, err
+	}
+	for _, p := range projects {
+		if !p.IsDir() {
+			continue
+		}
+		files, _ := os.ReadDir(filepath.Join(jr.Root, p.Name()))
+		for _, f := range files {
+			if !strings.HasSuffix(f.Name(), StateExt) || f.IsDir() {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(jr.Root, p.Name(), f.Name()))
+			var i Info
+			if err != nil || json.Unmarshal(b, &i) != nil || i.Worktree == "" {
+				continue
+			}
+			byWorktree[canonDir(i.Worktree)] = i
+		}
+	}
+	for {
+		if i, ok := byWorktree[d]; ok {
+			return i, nil
+		}
+		parent := filepath.Dir(d)
+		if parent == d {
+			return Info{}, ErrNoLane
+		}
+		d = parent
+	}
+}
+
+func canonDir(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
+// FindRecord walks up from dir to the worktree root (the first directory holding .git) and
+// reads the worktree's copy of the lane record. That copy is the agent's to edit: nothing
+// that decides may use it. FindState and ReadState read the state directory instead.
+func FindRecord(dir string) (Info, error) {
+	i, _, err := findRecord(dir)
+	return i, err
+}
+
+func findRecord(dir string) (Info, string, error) {
+	d, err := filepath.Abs(dir)
+	if err != nil {
+		return Info{}, "", err
 	}
 	for {
 		b, err := os.ReadFile(RecordPath(d))
@@ -79,18 +240,18 @@ func FindRecord(dir string) (Info, error) {
 		case err == nil:
 			var i Info
 			if err := json.Unmarshal(b, &i); err != nil {
-				return Info{}, fmt.Errorf("%s: %w", RecordPath(d), err)
+				return Info{}, "", fmt.Errorf("%s: %w", RecordPath(d), err)
 			}
-			return i, nil
+			return i, d, nil
 		case !errors.Is(err, fs.ErrNotExist):
-			return Info{}, err
+			return Info{}, "", err
 		}
 		if _, err := os.Lstat(filepath.Join(d, ".git")); err == nil {
-			return Info{}, ErrNoLane
+			return Info{}, "", ErrNoLane
 		}
 		parent := filepath.Dir(d)
 		if parent == d {
-			return Info{}, ErrNoLane
+			return Info{}, "", ErrNoLane
 		}
 		d = parent
 	}

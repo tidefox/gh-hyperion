@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -13,11 +14,14 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
-const hookUsage = `  gh-hyperion hook heartbeat
-  gh-hyperion hook no-wait
-  gh-hyperion hook verify
+const hookUsage = `  gh-hyperion hook heartbeat [--project p --item i]
+  gh-hyperion hook no-wait [--project p --item i]
+  gh-hyperion hook verify [--project p --item i]
       Lane hooks, run by the harness inside a lane's worktree with its hook JSON on
       standard input (Claude Code's contract; docs/adapter.md has the settings).
+      The lane's settings file names its project and item with --project and --item; the hook
+      reads the lane's record from the state directory, never from the worktree, and a verify
+      that cannot read it fails the lane.
       heartbeat (PostToolUse, Notification) records the lane's last sign of life.
       no-wait (PreToolUse) refuses sleep loops, CI watch commands and scheduling tools:
       "end your turn; the foreman will wake you". verify (Stop) runs the adapter's
@@ -29,7 +33,7 @@ const hookUsage = `  gh-hyperion hook heartbeat
 var verifyRunner hook.Runner = hook.ShellRunner
 
 func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) != 1 {
+	if len(args) == 0 {
 		fmt.Fprintln(stderr, "usage:\n"+hookUsage)
 		return 2
 	}
@@ -39,21 +43,18 @@ func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage:\n"+hookUsage)
 		return 2
 	}
+	var project, item string
+	fs := flag.NewFlagSet("hook "+args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&project, "project", "", "the lane's project (the adapter's project.name)")
+	fs.StringVar(&item, "item", "", "the lane's board item ID")
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || (project == "") != (item == "") {
+		fmt.Fprintln(stderr, "usage:\n"+hookUsage)
+		return 2
+	}
 	in, err := hook.ReadInput(stdin)
 	if err != nil {
 		// A hook that cannot read its input must not stop the agent.
-		fmt.Fprintln(stderr, "hook "+args[0]+":", err)
-		return 0
-	}
-	dir := in.Cwd
-	if dir == "" {
-		dir, _ = os.Getwd()
-	}
-	rec, err := lanerec.FindRecord(dir)
-	if errors.Is(err, lanerec.ErrNoLane) {
-		return 0
-	}
-	if err != nil {
 		fmt.Fprintln(stderr, "hook "+args[0]+":", err)
 		return 0
 	}
@@ -61,6 +62,30 @@ func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "hook "+args[0]+":", err)
 		return 0
+	}
+	var rec lanerec.Info
+	if project != "" {
+		// The settings file, which the agent cannot reach, named the lane: the record is the
+		// one in the state directory. no-wait needs no record, so it works without one.
+		if rec, err = lanerec.ReadState(jr, project, item); err != nil && args[0] != "no-wait" {
+			if args[0] == "verify" {
+				stdout.Write(hook.NoRecord(jr, project, item, err).JSON())
+				return 0
+			}
+			fmt.Fprintln(stderr, "hook "+args[0]+":", err)
+			return 0
+		}
+	} else {
+		dir := in.Cwd
+		if dir == "" {
+			dir, _ = os.Getwd()
+		}
+		if rec, err = lanerec.FindState(jr, dir); errors.Is(err, lanerec.ErrNoLane) {
+			return 0
+		} else if err != nil {
+			fmt.Fprintln(stderr, "hook "+args[0]+":", err)
+			return 0
+		}
 	}
 	switch args[0] {
 	case "heartbeat":
