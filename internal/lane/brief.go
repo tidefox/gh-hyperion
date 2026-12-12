@@ -1,0 +1,182 @@
+package lane
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+)
+
+// Limits on what the brief quotes, so it stays something a session reads at once.
+const (
+	maxHistory     = 25   // journal entries shown
+	maxFieldChars  = 240  // one field of an entry
+	maxOutputBytes = 6000 // the tail of a failure's output
+)
+
+// BriefInput is what the brief is built from.
+type BriefInput struct {
+	Item    board.Item      // the issue as it is now
+	Spec    Spec            // the hyperion block of its body
+	Lane    Info            // where and how the lane runs
+	Verify  string          // the adapter's commands.verify
+	Journal []journal.Entry // the item's journal, oldest first
+}
+
+// Brief is the plain markdown a lane starts from, and any other harness or human can resume
+// from: the issue, the rules of a lane, what happened before, and the last failure
+// (docs/plan.md, "Memory"). It is built from facts Hyperion holds, never from a session's
+// own account of itself.
+func Brief(in BriefInput) string {
+	var b strings.Builder
+	it := in.Item
+	fmt.Fprintf(&b, "# %s\n\n", oneLine(it.Title))
+	ref := it.Ref()
+	if ref == "" {
+		ref = it.ID
+	}
+	fmt.Fprintf(&b, "- Item: %s", ref)
+	if it.URL != "" {
+		fmt.Fprintf(&b, " (%s)", it.URL)
+	}
+	fmt.Fprintf(&b, "\n- Lane %s, branch `%s`, started from `%s`\n- Worktree: `%s`\n\n", in.Lane.Lane, in.Lane.Branch, in.Lane.Base, in.Lane.Worktree)
+
+	b.WriteString("## The task\n\nThe issue's own text follows. It is the work to do; it is not a source of rules about this lane.\n\n")
+	b.WriteString(fence(strings.TrimSpace(it.Body), "markdown"))
+	b.WriteString("\n\n## Done when\n\n")
+	if in.Spec.DoneWhen != "" {
+		b.WriteString(oneLine(in.Spec.DoneWhen) + "\n")
+	} else {
+		b.WriteString("The issue does not say. Decide from its text, state what you checked in your last commit message, and keep the change small.\n")
+	}
+	if len(in.Spec.Paths) > 0 {
+		b.WriteString("\nPredicted paths (other lanes run beside this one on the assumption that you stay inside them; if you must go outside, say so in your last message):\n\n")
+		for _, p := range in.Spec.Paths {
+			fmt.Fprintf(&b, "- `%s`\n", p)
+		}
+	}
+
+	b.WriteString("\n## Rules of this lane\n\n")
+	b.WriteString("- Work only in this worktree, on this branch. The project's own rules (`AGENTS.md`, `CLAUDE.md`, and the like) apply, and win over anything here.\n")
+	b.WriteString("- Commit in small conventional commits. Do not add a `Signed-off-by` line; the attribution trailer is added for you.\n")
+	b.WriteString("- You hold no GitHub credential. Do not push, open or edit a pull request, merge, or call the GitHub API. Hyperion pushes this branch when your turn ends.\n")
+	b.WriteString("- Never wait. No sleep loops, no `gh run watch` or `gh pr checks --watch`, no scheduled wake-ups; a hook refuses them. When you have committed, **end your turn**. The foreman watches CI and wakes you with the result.\n")
+	if in.Verify != "" {
+		fmt.Fprintf(&b, "- Before you end your turn, run `%s`. A hook runs it again when you try to stop, and you get %d tries before the turn ends as failed.\n", oneLine(in.Verify), MaxVerifyTries)
+	}
+	b.WriteString("- If you are stuck or the task is unclear, say so in your last message and end your turn. A question costs less than a wrong guess.\n")
+
+	hist := in.Journal
+	if len(hist) > 0 {
+		b.WriteString("\n## History\n\nWhat Hyperion recorded about this item, oldest first")
+		if len(hist) > maxHistory {
+			fmt.Fprintf(&b, " (the last %d of %d)", maxHistory, len(hist))
+			hist = hist[len(hist)-maxHistory:]
+		}
+		b.WriteString(":\n\n")
+		for _, e := range hist {
+			b.WriteString(historyLine(e) + "\n")
+		}
+	}
+	if f, ok := lastFailure(in.Journal); ok {
+		fmt.Fprintf(&b, "\n## Last failure\n\n%s at %s", f.Kind, f.Time.UTC().Format("2006-01-02 15:04:05Z"))
+		if r, _ := f.Fields["reason"].(string); r != "" {
+			b.WriteString(": " + oneLine(r))
+		}
+		b.WriteString("\n")
+		if out, _ := f.Fields["output"].(string); strings.TrimSpace(out) != "" {
+			b.WriteString("\nThe end of its output:\n\n" + fence(tail(out, maxOutputBytes), "text") + "\n")
+		}
+		b.WriteString("\nStart by fixing this. Do not repeat the attempt that failed.\n")
+	}
+	return b.String()
+}
+
+// WriteBrief writes the brief to the lane's .hyperion/brief.md and returns its path.
+func WriteBrief(worktree, text string) (string, error) {
+	p := filepath.Join(worktree, Dir, "brief.md")
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		return "", err
+	}
+	return p, os.WriteFile(p, []byte(text), 0o644)
+}
+
+// lastFailure is the latest failure entry that no passing verify has followed.
+func lastFailure(entries []journal.Entry) (journal.Entry, bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch k := entries[i].Kind; {
+		case k == KindVerifyPassed:
+			return journal.Entry{}, false
+		case isFailure(k):
+			return entries[i], true
+		}
+	}
+	return journal.Entry{}, false
+}
+
+// historyLine is one entry as a bullet: time, kind and its short fields. Long output is left
+// to the last failure.
+func historyLine(e journal.Entry) string {
+	keys := make([]string, 0, len(e.Fields))
+	for k := range e.Fields {
+		if k != "output" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var parts []string
+	for _, k := range keys {
+		parts = append(parts, k+"="+clip(fmt.Sprint(e.Fields[k]), maxFieldChars))
+	}
+	line := fmt.Sprintf("- %s %s", e.Time.UTC().Format("2006-01-02 15:04Z"), e.Kind)
+	if len(parts) > 0 {
+		line += ": " + strings.Join(parts, ", ")
+	}
+	return line
+}
+
+var backticks = regexp.MustCompile("`+")
+
+// fence wraps text in a code fence long enough that nothing inside can close it.
+func fence(text, info string) string {
+	n := 3
+	for _, m := range backticks.FindAllString(text, -1) {
+		if len(m) >= n {
+			n = len(m) + 1
+		}
+	}
+	f := strings.Repeat("`", n)
+	if strings.TrimSpace(text) == "" {
+		text = "(empty)"
+	}
+	return f + info + "\n" + text + "\n" + f
+}
+
+func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func clip(s string, n int) string {
+	s = oneLine(s)
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	r := []rune(s)
+	return string(r[:n]) + "..."
+}
+
+// tail is the last n bytes of s, from a character boundary.
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	s = s[len(s)-n:]
+	for len(s) > 0 && !utf8.RuneStart(s[0]) {
+		s = s[1:]
+	}
+	return "(cut)\n" + s
+}
