@@ -118,9 +118,12 @@ Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait 
    session commits and **ends its turn**; it holds no GitHub credential.
 5. **Push (code):** Hyperion mints an App token for this one repository, pushes the lane's
    own branch and opens or updates its pull request (`docs/adr/0003-agent-credentials.md`).
-6. **Watch (foreman):** polls checks to a terminal state or the deadline. Red: wake the lane
-   with the failure. Green: the gate.
-7. **Gate:** human-gated items request review; others auto-merge per the project's rules.
+6. **Watch (foreman):** one `hyp watch` pass per tick, to a terminal state or the deadline,
+   measured from the push of the head commit. Red: wake the lane with the failure. Green: the
+   gate. Hyperion, not the lane, pushes when a turn ends with unpushed commits.
+7. **Gate:** a green item that is not human-gated moves to In review with one line on its
+   issue; a human-gated item goes to Needs you. No version of the foreman merges: the human
+   merges, and the foreman then closes the lane (`docs/adr/0006-foreman-decides-in-code.md`).
 8. **Close:** remove the worktree, close the journal, free the lane, claim the next item. `hyp lane done` does the first three.
 
 ## The LLM as planner
@@ -158,7 +161,8 @@ never comes back.
    Esc + "status?", then kill and Needs you with the last 100 lines saved. A permission prompt is
    Needs you at once.
 4. **Retries are budgeted.** At most 2 automatic wakes per failure kind per item, then Needs
-   you. Each timeout, kill and retry is one line on the item's issue.
+   you. Each timeout, kill and retry is one line on the item's issue (v1 posts a line for the move to
+   Needs you and for In review; wakes are in the journal only).
 
 The foreman learns state from hooks, GitHub and the screen, never from the agent's own claim.
 
@@ -219,8 +223,9 @@ The journal is `internal/journal`: one JSON object per line, `{"time": <UTC, RFC
 `~/.local/state`; `<project>` is the adapter's `project.name`). It is only appended to. A
 damaged line makes a read fail, naming the line; an append refuses a file cut mid-entry, so
 a crash can't be papered over. Claims write `claim`, `claim_aborted` and `close`; the Stop hook
-writes `verify_failed`, `verify_passed` and `failure`; the foreman will write `wake` and its
-own failures. The names are a vocabulary the brief and the hooks read, kept in
+writes `verify_failed`, `verify_passed` and `failure`; the foreman writes `wake`, `needs_you`,
+`review_requested`, `ci_seen` and its `failure` entries, and `hyp push` writes `push` and
+`push_failed`. The names are a vocabulary the brief and the hooks read, kept in
 `internal/lanerec`. A lane's last sign of life is a separate file beside the journal,
 `<item>.heartbeat`, only ever the latest.
 
@@ -246,8 +251,8 @@ through `rex.exec`; commands die when the script ends unless started with `detac
 `rex.on` handlers register only at top level; a misspelled event name fails silently, so the
 foreman self-tests its events on start (open and close a throwaway pane).
 
-`foreman.lua`: `rex.on("terminal.child_exited")` plus `rex.every(...)` polling of PR and check
-state through the CLI. `lane.lua`: run `hyp claim`, then open one lane tab (pane labelled
+`foreman.lua`: `rex.on("terminal.child_exited")` plus `rex.every(...)`, each tick calling `hyp
+status` and, per lane, `hyp tick`, whose ops it carries out; the decisions are Go. `lane.lua`: run `hyp claim`, then open one lane tab (pane labelled
 `hyp:<item id>`) that starts the harness `claim` chose; it only runs what claim printed.
 
 ## Repo skeleton
@@ -260,13 +265,14 @@ internal/
   board/     Tracker interface; GitHub Projects (drafts, status, convert at claim)
   lane/      the claim's pick, worktree and its files, brief, harness launch spec
   lanerec/   the lane record and journal kinds the hooks share (no board, no credential)
-  watch/     one-shot check poll: terminal states, never-started, deadlines
+  watch/     one-pass check read: terminal states, never-started, deadlines
+  foreman/   wake budget, choke detection, the per-lane plan (`hyp tick`)
   planner/   headless JSON call, validator, fallback order
   notify/    interface; GitHub (assign, mention, review request)
   journal/   append-only JSONL per item
   attribution/ trailer check (pre-push, CI) and the lane's commit-msg stamp
   hook/      `hyp hook <event>`: heartbeat, wait-blocker, verify
-rex/         lane.lua (built), foreman.lua, lib/hyperion.lua
+rex/         lane.lua, foreman.lua (built)
 harness/     (not yet: the Claude hooks are `claude --settings .hyperion/settings.json`, which claim
               writes, so no plugin directory is needed; a lane skill would go here)
 schema/      adapter, planner output, brief, journal
@@ -291,7 +297,9 @@ scripts/     scrub.sh (gitleaks, deny list and attribution before push)
    `hyp lane done`, the three `hyp hook`s and `rex/lane.lua`. Exit: five items delivered
    through lanes with no hand edits to the queue.
 4. **Foreman:** `foreman.lua` + `hyp watch` + the lane hooks, one lane, attended. Exit: a
-   week with no hang and no wrong advance.
+   week with no hang and no wrong advance. Built, against fakes: `hyp watch`, `status`, `tick`,
+   `wake-decision`, `needs-you`, `in-review`, `choke`, and `rex/foreman.lua` (run once on the
+   local Rex server with a fake `hyp`). The contract is in `docs/adapter.md` ("The foreman").
 5. **Planner:** queue shaping with the validator and fallback.
 6. **Two lanes, unattended**, on items the project marks safe for that, within a usage budget.
 

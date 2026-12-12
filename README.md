@@ -6,9 +6,11 @@ human only at the gates the project names. A project opts in with one adapter fi
 `.hyperion.toml`.
 
 **Status:** early. The commit checks, `push`, `app check`, `adapter check`, `board` (list, add,
-move, convert), `claim`, `brief`, `lane done`, the three lane `hook`s and `rex/lane.lua` work
-so far; nothing here is stable yet. The board, claim and lane code has run only against fake
-responses and a throwaway git repository, not a live project. The foreman is not built yet.
+move, convert), `claim`, `brief`, `lane done`, the three lane `hook`s, `rex/lane.lua`, and now
+the foreman (`watch`, `status`, `tick`, `wake-decision`, `needs-you`, `in-review`, `choke` and
+`rex/foreman.lua`) work so far; nothing here is stable yet. The board, claim, lane and foreman
+code has run only against fake responses and a throwaway git repository, not a live project:
+`hyp watch`'s GraphQL query is checked against GitHub's published schema, not a live repository.
 
 ```sh
 go install github.com/tidefox/gh-hyperion/cmd/gh-hyperion@latest
@@ -24,6 +26,12 @@ HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion claim   # pick from Ready, make a w
 gh-hyperion brief <item>                       # write the lane's brief again
 gh-hyperion lane done <item>                   # cleanup, remove the worktree, free the lane
 rex do rex/lane.lua model=claude-sonnet-5-5    # claim, then open the lane in a Rex tab
+gh-hyperion watch 12                           # one look at a pull request's checks: a JSON verdict
+gh-hyperion status                             # the lanes, their pull request and verdict
+gh-hyperion wake-decision <item> ci_failed     # wake or needs-you (2 wakes per kind per item)
+gh-hyperion needs-you --kind k --reason r <item>  # move to Needs you, post one line on the issue
+gh-hyperion choke --screen-hash h <item>       # working, turn-ended, choked or permission-prompt
+rex do rex/foreman.lua project=. lane=rex/lane.lua model=claude-sonnet-5-5 --for 12h
 ```
 
 A lane's harness runs three hooks, `gh-hyperion hook heartbeat|no-wait|verify` (see
