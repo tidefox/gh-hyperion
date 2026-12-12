@@ -22,7 +22,7 @@ const usage = `usage:
       Checks the form of every non-merge commit message in base..head: a
       conventional-commit subject of at most 72 characters, a blank line after
       it, and no emoji.
-` + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage
+` + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -60,6 +60,10 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return pushCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "fetch":
 		return fetchCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "wake-decision":
+		return wakeDecisionCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "needs-you":
+		return needsYouCmd(args[1:], stdin, stdout, stderr)
 	case len(args) >= 1 && args[0] == "watch":
 		return watchCmd(args[1:], stdout, stderr)
 	}

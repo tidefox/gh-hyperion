@@ -21,13 +21,14 @@ import (
 // token (the board token): a pull request's checks, the pull request of a branch, and issue
 // comments. Responses are canned files in testdata/watch.
 type fakeGitHub struct {
-	t        *testing.T
-	mu       sync.Mutex
-	pr       string // the file answering a pull request query
-	branch   string // the file answering a branch query
-	comments []string
-	queries  int
-	failPR   bool
+	t           *testing.T
+	mu          sync.Mutex
+	pr          string // the file answering a pull request query
+	branch      string // the file answering a branch query
+	comments    []string
+	queries     int
+	failPR      bool
+	failComment bool
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -70,6 +71,11 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write(data)
 	case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
+		if f.failComment {
+			w.WriteHeader(403)
+			fmt.Fprint(w, `{"message": "Resource not accessible by integration"}`)
+			return
+		}
 		var body struct{ Body string }
 		json.Unmarshal(b, &body)
 		f.comments = append(f.comments, r.URL.Path+" "+body.Body)
