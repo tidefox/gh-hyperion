@@ -255,3 +255,51 @@ func TestAPIError(t *testing.T) {
 		}
 	}
 }
+
+func TestClientFromToken(t *testing.T) {
+	var gotAuth, gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth, gotPath = r.Header.Get("Authorization"), r.URL.Path
+		gotBody = nil
+		b, _ := io.ReadAll(r.Body)
+		json.Unmarshal(b, &gotBody)
+		switch r.URL.Path {
+		case "/graphql":
+			if q, _ := gotBody["query"].(string); strings.Contains(q, "bad") {
+				fmt.Fprint(w, `{"data": {"x": 1}, "errors": [{"message": "no such field"}, {"message": "second"}]}`)
+				return
+			}
+			fmt.Fprint(w, `{"data": {"viewer": {"login": "dana"}}}`)
+		default:
+			w.WriteHeader(201)
+			fmt.Fprint(w, `{}`)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL+"/", secret, nil)
+	if strings.Contains(c.String(), secret) {
+		t.Fatal("String shows the token")
+	}
+
+	var out struct{ Viewer struct{ Login string } }
+	if err := c.GraphQL(context.Background(), "query{viewer{login}}", map[string]any{"a": 1}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Viewer.Login != "dana" || gotAuth != "Bearer "+secret || gotBody["variables"].(map[string]any)["a"] != float64(1) {
+		t.Fatalf("login %q, auth %q, body %v", out.Viewer.Login, gotAuth, gotBody)
+	}
+
+	// Errors win over data: a partial answer is not a whole one.
+	err := c.GraphQL(context.Background(), "query{bad}", nil, &out)
+	if err == nil || !strings.Contains(err.Error(), "no such field; second") || strings.Contains(err.Error(), secret) {
+		t.Fatalf("error %v", err)
+	}
+
+	if err := c.Comment(context.Background(), "acme", "widgets", 7, "hello"); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/repos/acme/widgets/issues/7/comments" || gotBody["body"] != "hello" {
+		t.Fatalf("comment went to %s with %v", gotPath, gotBody)
+	}
+}
