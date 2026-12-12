@@ -1,7 +1,9 @@
 package lane
 
 import (
+	"errors"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -164,19 +166,67 @@ func TestPickOrder(t *testing.T) {
 	if err != nil || p.Item.ID != "a" || p.Slot != "1" {
 		t.Fatalf("pick = %+v, %v", p.Item, err)
 	}
-	// Same priority: the older one. Same age: the lower ID.
+	// Same priority: the first on the board, whatever the age or the ID.
 	p, _ = Pick(PickInput{Items: items[:2], MaxLanes: 1})
-	if p.Item.ID != "b" {
-		t.Errorf("older first: %s", p.Item.ID)
+	if p.Item.ID != "c" {
+		t.Errorf("board order first: %s", p.Item.ID)
 	}
 	tie := []board.Item{ready("y", "P1", "2026-01-01T00:00:00Z", ""), ready("x", "P1", "2026-01-01T00:00:00Z", "")}
-	if p, _ = Pick(PickInput{Items: tie, MaxLanes: 1}); p.Item.ID != "x" {
+	if p, _ = Pick(PickInput{Items: tie, MaxLanes: 1}); p.Item.ID != "y" {
 		t.Errorf("tie: %s", p.Item.ID)
 	}
-	// An item with no readable age comes after one with an age.
-	noAge := []board.Item{ready("n", "P1", "", ""), ready("m", "P1", "2026-05-01T00:00:00Z", "")}
-	if p, _ = Pick(PickInput{Items: noAge, MaxLanes: 1}); p.Item.ID != "m" {
-		t.Errorf("no age: %s", p.Item.ID)
+}
+
+func TestLessIsPriorityThenAgeThenID(t *testing.T) {
+	items := []board.Item{
+		ready("n", "P1", "", ""),
+		ready("y", "P1", "2026-01-01T00:00:00Z", ""),
+		ready("x", "P1", "2026-01-01T00:00:00Z", ""),
+		ready("c", "P1", "2026-01-03T00:00:00Z", ""),
+		ready("a", "P0", "2026-01-09T00:00:00Z", ""),
+		ready("z", "", "2026-01-01T00:00:00Z", ""),
+	}
+	sort.SliceStable(items, func(i, j int) bool { return Less(items[i], items[j]) })
+	var got []string
+	for _, it := range items {
+		got = append(got, it.ID)
+	}
+	if want := []string{"a", "x", "y", "c", "n", "z"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("order = %v, want %v", got, want)
+	}
+}
+
+func TestPickHonoursDependsOnAndConflictsWith(t *testing.T) {
+	dep := board.Item{ID: "dep", Kind: board.KindIssue, Title: "Dep", Status: board.InReview, Repo: "acme/widgets", Number: 3}
+	waits := ready("w", "P0", "2026-01-01T00:00:00Z", block(`depends_on = ["dep"]`))
+	free := ready("f", "P2", "2026-01-02T00:00:00Z", block(`paths = ["a"]`))
+	p, err := Pick(PickInput{Items: []board.Item{dep, waits, free}, MaxLanes: 1})
+	if err != nil || p.Item.ID != "f" || len(p.Skipped) != 1 || !strings.Contains(p.Skipped[0].Reason, "depends on acme/widgets#3") {
+		t.Fatalf("plan = %+v, %v", p, err)
+	}
+	// Done, or gone from the board, no longer holds it back.
+	dep.Status = board.Done
+	if p, _ = Pick(PickInput{Items: []board.Item{dep, waits, free}, MaxLanes: 1}); p.Item.ID != "w" {
+		t.Errorf("a finished dependency still waits: %s", p.Item.ID)
+	}
+	if p, _ = Pick(PickInput{Items: []board.Item{waits, free}, MaxLanes: 1}); p.Item.ID != "w" {
+		t.Errorf("a missing dependency waits: %s", p.Item.ID)
+	}
+
+	// A conflict holds from either side, whatever the paths say.
+	run := running("r", "1", block(`paths = ["z"]`))
+	for name, items := range map[string][]board.Item{
+		"claimed names running": {ready("c1", "", "", block("paths = [\"a\"]\nconflicts_with = [\"r\"]")), run},
+		"running names claimed": {ready("c2", "", "", block(`paths = ["a"]`)), running("r", "1", block("paths = [\"z\"]\nconflicts_with = [\"c2\"]"))},
+	} {
+		_, err := Pick(PickInput{Items: items, MaxLanes: 2})
+		var none *NoneError
+		if !errors.As(err, &none) || !strings.Contains(none.Skipped[0].Reason, "conflicts with lane 1") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	if _, err := Pick(PickInput{Items: []board.Item{ready("c3", "", "", block(`paths = ["a"]`)), run}, MaxLanes: 2}); err != nil {
+		t.Errorf("no conflict, disjoint paths: %v", err)
 	}
 }
 
@@ -329,6 +379,63 @@ func TestGated(t *testing.T) {
 	} {
 		if got := Gated(tc.it, gates); got != tc.want {
 			t.Errorf("%s: Gated = %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
+func TestSetSpec(t *testing.T) {
+	spec := Spec{Type: "feat", Paths: []string{"internal/export", "docs"}, Labels: []string{"risk:high"}, DoneWhen: "acme export prints \"CSV\"\nand exits 0", DependsOn: []string{"PVTI_a"}, ConflictsWith: []string{"PVTI_b"}}
+	for name, tc := range map[string]struct{ body, want string }{
+		"no block":    {"Export widgets.", "Export widgets.\n\n```hyperion\n"},
+		"empty body":  {"", "```hyperion\n"},
+		"block":       {"Intro.\n\n```hyperion\npaths = [\"old\"]\n```\n\nOutro.\n", "Intro.\n\n```hyperion\n"},
+		"crlf":        {"Intro.\r\n\r\n```hyperion\r\npaths = [\"old\"]\r\n```\r\n", "Intro.\n\n```hyperion\n"},
+		"other fence": {"```go\nx := 1\n```\n", "```go\nx := 1\n```\n\n```hyperion\n"},
+	} {
+		got, err := SetSpec(tc.body, spec)
+		if err != nil || !strings.HasPrefix(got, tc.want) || !strings.HasSuffix(got, "```\n") && !strings.Contains(got, "Outro.") {
+			t.Fatalf("%s: %q, %v", name, got, err)
+		}
+		back, found, err := ParseSpec(got)
+		if err != nil || !found || !reflect.DeepEqual(back, spec) {
+			t.Errorf("%s: read back %+v, %v", name, back, err)
+		}
+		if strings.Count(got, "```hyperion") != 1 {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+	// The text around the block survives.
+	got, _ := SetSpec("Intro.\n\n```hyperion\npaths = [\"old\"]\n```\n\nOutro.\n", spec)
+	if !strings.HasPrefix(got, "Intro.\n\n```hyperion\n") || !strings.HasSuffix(got, "```\n\nOutro.\n") {
+		t.Errorf("around the block: %q", got)
+	}
+	// An empty spec still writes a block that reads back.
+	if got, err := SetSpec("x", Spec{}); err != nil || !strings.Contains(got, "```hyperion\n```") {
+		t.Errorf("empty spec: %q, %v", got, err)
+	}
+	for name, tc := range map[string]struct {
+		body string
+		spec Spec
+		want string
+	}{
+		"two blocks":    {"```hyperion\n```\n```hyperion\n```\n", Spec{}, "2 hyperion blocks"},
+		"never closed":  {"```hyperion\npaths = []\n", Spec{}, "never closed"},
+		"bad path":      {"x", Spec{Paths: []string{"/etc"}}, "relative"},
+		"bad reference": {"x", Spec{DependsOn: []string{"has space"}}, "board item ID"},
+	} {
+		if _, err := SetSpec(tc.body, tc.spec); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestWithoutSpec(t *testing.T) {
+	if got := WithoutSpec("A.\n\n```hyperion\npaths = [\"x\"]\n```\n\nB."); got != "A.\n\n\nB." {
+		t.Errorf("got %q", got)
+	}
+	for _, body := range []string{"plain", "```hyperion\nnever", "```go\n```hyperion\n```\n"} {
+		if WithoutSpec(body) != body {
+			t.Errorf("%q changed", body)
 		}
 	}
 }
