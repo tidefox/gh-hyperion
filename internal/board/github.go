@@ -59,8 +59,10 @@ type laneField struct {
 
 // fieldOption is one option of a single-select field.
 type fieldOption struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	Color       string `json:"color,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 func newField(id, dataType string, opts []fieldOption) *laneField {
@@ -118,7 +120,7 @@ fragment Proj on ProjectV2 {
   fields(first: 100) {
     nodes {
       ... on ProjectV2FieldCommon { id name dataType }
-      ... on ProjectV2SingleSelectField { options { id name } }
+      ... on ProjectV2SingleSelectField { options { id name color description } }
     }
   }
 }
@@ -211,9 +213,25 @@ mutation Convert($item: ID!, $repo: ID!) {
 }
 ` + itemFragment
 
-// Open finds the project and checks that its Status field has every status. A project
-// without one fails here, naming what is missing, before anything is read or written.
-func Open(ctx context.Context, cfg Config) (*GitHub, error) {
+// projectData is a project and its fields, as the Project query returns them.
+type projectData struct {
+	ID     string `json:"id"`
+	Title  string `json:"title"`
+	Fields struct {
+		Nodes []projectField `json:"nodes"`
+	} `json:"fields"`
+}
+
+// projectField is one field of a project; Options is set for a single select.
+type projectField struct {
+	ID       string        `json:"id"`
+	Name     string        `json:"name"`
+	DataType string        `json:"dataType"`
+	Options  []fieldOption `json:"options"`
+}
+
+// newGitHub checks the token and fills in the defaults of cfg.
+func newGitHub(cfg Config) (*GitHub, error) {
 	if cfg.Token == "" {
 		return nil, errors.New("no board token")
 	}
@@ -223,38 +241,45 @@ func Open(ctx context.Context, cfg Config) (*GitHub, error) {
 	if cfg.HTTP == nil {
 		cfg.HTTP = http.DefaultClient
 	}
-	g := &GitHub{spec: cfg.Board, api: cfg.API, http: cfg.HTTP, token: cfg.Token}
+	return &GitHub{spec: cfg.Board, api: cfg.API, http: cfg.HTTP, token: cfg.Token}, nil
+}
+
+// project reads the project and its fields.
+func (g *GitHub) project(ctx context.Context) (*projectData, error) {
 	var out struct {
 		RepositoryOwner *struct {
-			ProjectV2 *struct {
-				ID     string `json:"id"`
-				Title  string `json:"title"`
-				Fields struct {
-					Nodes []struct {
-						ID       string        `json:"id"`
-						Name     string        `json:"name"`
-						DataType string        `json:"dataType"`
-						Options  []fieldOption `json:"options"`
-					} `json:"nodes"`
-				} `json:"fields"`
-			} `json:"projectV2"`
+			ProjectV2 *projectData `json:"projectV2"`
 		} `json:"repositoryOwner"`
 	}
-	vars := map[string]any{"owner": cfg.Board.Owner, "number": cfg.Board.Number}
+	vars := map[string]any{"owner": g.spec.Owner, "number": g.spec.Number}
 	if err := g.do(ctx, "Project", projectQuery, vars, &out); err != nil {
 		var ge *graphQLError
 		if errors.As(err, &ge) && ge.notFound {
-			return nil, fmt.Errorf("board %s: %w (check the owner and number; the token needs the `project` scope)", cfg.Board, err)
+			return nil, fmt.Errorf("board %s: %w (check the owner and number; the token needs the `project` scope)", g.spec, err)
 		}
-		return nil, fmt.Errorf("board %s: %w", cfg.Board, err)
+		return nil, fmt.Errorf("board %s: %w", g.spec, err)
 	}
 	if out.RepositoryOwner == nil {
-		return nil, fmt.Errorf("board %s: no user or organization %q", cfg.Board, cfg.Board.Owner)
+		return nil, fmt.Errorf("board %s: no user or organization %q", g.spec, g.spec.Owner)
 	}
 	p := out.RepositoryOwner.ProjectV2
 	if p == nil {
 		return nil, fmt.Errorf("board %s: no project number %d for %s, or the token cannot see it (it needs the `project` scope)",
-			cfg.Board, cfg.Board.Number, cfg.Board.Owner)
+			g.spec, g.spec.Number, g.spec.Owner)
+	}
+	return p, nil
+}
+
+// Open finds the project and checks that its Status field has every status. A project
+// without one fails here, naming what is missing, before anything is read or written.
+func Open(ctx context.Context, cfg Config) (*GitHub, error) {
+	g, err := newGitHub(cfg)
+	if err != nil {
+		return nil, err
+	}
+	p, err := g.project(ctx)
+	if err != nil {
+		return nil, err
 	}
 	g.id, g.title = p.ID, p.Title
 	var have []string
