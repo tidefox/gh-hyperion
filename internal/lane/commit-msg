@@ -8,9 +8,31 @@
 # alone. HYPERION_TRAILER names the trailer (default Assisted-by). HYPERION_HUMAN_COAUTHOR, when
 # set, adds the supervising human as Co-authored-by.
 # Existing identical lines are not repeated, so an amend does not double them.
+#
+# Before stamping, when HYPERION_HYP names the hyp binary (the lane's hook sets it), the hook
+# runs the form check `hyp commits check` holds on the message being written (conventional
+# subject of at most 72 characters, a blank line after it, no emoji) and refuses the commit
+# with the reason, so the lane rewrites the message at once. A merge in progress is not
+# checked, as `commits check` skips merges. A binary that cannot run is reported and skipped:
+# the check at push is the one that holds.
 set -eu
 
 msg=$1
+
+if [ -n "${HYPERION_HYP:-}" ] && ! git rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1; then
+	rc=0
+	reason=$("$HYPERION_HYP" commits check-msg "$msg" 2>&1) || rc=$?
+	case $rc in
+	0) ;;
+	1)
+		echo "commit-msg: refused: $reason" >&2
+		echo "commit-msg: write the subject yourself, in at most 72 characters (<type>(<scope>): <summary>), and commit again." >&2
+		exit 1
+		;;
+	*) echo "commit-msg: could not run the form check with '$HYPERION_HYP' (status $rc); not checked here" >&2 ;;
+	esac
+fi
+
 [ -n "${HYPERION_HARNESS:-}" ] && [ -n "${HYPERION_MODEL:-}" ] || exit 0
 
 case "$HYPERION_HARNESS:$HYPERION_MODEL" in

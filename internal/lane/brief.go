@@ -64,7 +64,7 @@ func Brief(in BriefInput) string {
 
 	b.WriteString("\n## Rules of this lane\n\n")
 	b.WriteString("- Work only in this worktree, on this branch. The project's own rules (`AGENTS.md`, `CLAUDE.md`, and the like) apply, and win over anything here.\n")
-	b.WriteString("- Commit in small conventional commits. Do not add a `Signed-off-by` line; the attribution trailer is added for you.\n")
+	b.WriteString("- Commit in small conventional commits. Keep the subject at most 72 characters, and write it yourself: do not copy the issue title when it is longer. A commit-msg hook refuses a subject that is too long or not conventional, with the reason; rewrite the message and commit again. Do not add a `Signed-off-by` line; the attribution trailer is added for you.\n")
 	b.WriteString("- You hold no GitHub credential. Do not push, open or edit a pull request, merge, or call the GitHub API. Hyperion pushes this branch when your turn ends.\n")
 	b.WriteString("- Never wait. No sleep loops, no `gh run watch` or `gh pr checks --watch`, no scheduled wake-ups; a hook refuses them. When you have committed, **end your turn**. The foreman watches CI and wakes you with the result.\n")
 	if in.Verify != "" {

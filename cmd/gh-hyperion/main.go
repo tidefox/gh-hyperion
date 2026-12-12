@@ -22,6 +22,9 @@ const usage = `usage:
       Checks the form of every non-merge commit message in base..head: a
       conventional-commit subject of at most 72 characters, a blank line after
       it, and no emoji.
+  gh-hyperion commits check-msg <file>
+      Checks one commit message the same way, as the commit-msg hook does: exit 1 with
+      the reason when it fails. Comment lines (#) and leading blank lines are ignored.
 ` + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + planUsage
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
@@ -42,6 +45,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return attributionCheck(args[2:], stdout, stderr)
 	case len(args) >= 2 && args[0] == "commits" && args[1] == "check":
 		return commitsCheck(args[2:], stdout, stderr)
+	case len(args) >= 2 && args[0] == "commits" && args[1] == "check-msg":
+		return commitsCheckMsg(args[2:], stdout, stderr)
 	case len(args) >= 2 && args[0] == "adapter" && args[1] == "check":
 		return adapterCheck(args[2:], stdout, stderr)
 	case len(args) >= 2 && args[0] == "app" && args[1] == "check":
@@ -110,6 +115,24 @@ func commitsCheck(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	fmt.Fprintf(stdout, "commits: %d commits ok\n", len(commits))
+	return 0
+}
+
+// commitsCheckMsg is the form check on the message file git hands a commit-msg hook.
+func commitsCheckMsg(args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	b, err := os.ReadFile(args[0])
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return 2
+	}
+	if err := commitmsg.Message(commitmsg.Strip(string(b))); err != nil {
+		fmt.Fprintln(stdout, err)
+		return 1
+	}
 	return 0
 }
 

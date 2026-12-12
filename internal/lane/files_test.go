@@ -334,6 +334,37 @@ func TestInstallHooksStampsAndChains(t *testing.T) {
 	}
 }
 
+// The lane's hook runs the form check with the binary it was installed with, and refuses a
+// commit when the check says no; the stamp is unchanged for a message that passes.
+func TestInstallHooksRunsTheFormCheck(t *testing.T) {
+	r := repo(t)
+	wt := filepath.Join(filepath.Dir(r.Dir), "acme-widgets-form")
+	if err := r.AddWorktree(ctx, "feat/form", wt, "origin/main"); err != nil {
+		t.Fatal(err)
+	}
+	// A stand-in for hyp: it refuses a message whose first line mentions "long".
+	hyp := filepath.Join(t.TempDir(), "hyp")
+	os.WriteFile(hyp, []byte("#!/bin/sh\n[ \"$1 $2\" = \"commits check-msg\" ] || exit 2\nif head -n 1 \"$3\" | grep -q long; then echo 'subject too long: 99 characters, at most 72'; exit 1; fi\n"), 0o755)
+	opts := HookOpts{Enabled: true, Trailer: "Assisted-by", Bots: []string{"acme-bot@users.noreply.github.com"}, Hyp: hyp}
+	if err := InstallHooks(ctx, wt, opts); err != nil {
+		t.Fatal(err)
+	}
+	laneEnv := []string{"HYPERION_HARNESS=claude-code", "HYPERION_MODEL=claude-sonnet-5-5"}
+	if msg := commit(t, wt, laneEnv...); !strings.Contains(msg, "Assisted-by: claude-code:claude-sonnet-5-5") {
+		t.Errorf("a message that passes was not stamped:\n%s", msg)
+	}
+	os.WriteFile(filepath.Join(wt, "g.txt"), []byte("g"), 0o644)
+	Git(ctx, wt, "add", ".")
+	cmd := exec.Command("git", "commit", "-q", "-m", "feat: a long subject")
+	cmd.Dir = wt
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=acme-bot@users.noreply.github.com",
+		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=acme-bot@users.noreply.github.com")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "subject too long: 99 characters") {
+		t.Fatalf("a bad message was not refused with the reason: %v\n%s", err, out)
+	}
+}
+
 func TestInstallHooksTrailerAndOff(t *testing.T) {
 	r := repo(t)
 	wt := filepath.Join(filepath.Dir(r.Dir), "acme-widgets-y")
@@ -478,6 +509,7 @@ func TestBriefFirstAttempt(t *testing.T) {
 		"# Add widget export", "acme/widgets#21 (https://github.com/acme/widgets/issues/21)", "Lane 1, branch `feat/add-widget-export`",
 		"Export CSV.", "## Done when\n\nacme export prints CSV", "- `internal/export`", "You hold no GitHub credential",
 		"**end your turn**", "run `make verify`", "2 tries",
+		"subject at most 72 characters", "do not copy the issue title when it is longer",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("brief lacks %q:\n%s", want, got)
