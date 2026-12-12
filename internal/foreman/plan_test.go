@@ -175,3 +175,18 @@ func TestPRNumberAndAge(t *testing.T) {
 		t.Error("zero")
 	}
 }
+
+// A command with a subcommand takes its flags after the subcommand: `hyp board move -C dir`,
+// never `hyp board -C dir move`, which hyp rejects as bad usage.
+func TestPlanPutsDirAfterTheSubcommand(t *testing.T) {
+	s := Plan(facts(func(f *Facts) { f.PR = verdict(watch.Merged, "") }))
+	want := []string{
+		"board move -C /src/acme-widgets PVTI_x " + board.Done,
+		"lane done -C /src/acme-widgets PVTI_x",
+	}
+	for i, w := range want {
+		if got := strings.Join(s.Ops[i].Argv, " "); got != w {
+			t.Errorf("op %d: argv %q, want %q", i, got, w)
+		}
+	}
+}
