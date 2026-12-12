@@ -1,0 +1,195 @@
+-- lane.lua: open one lane in Rex. Lua 5.1, run with `rex do`.
+--
+--   rex do rex/lane.lua [project=DIR] [model=MODEL] [item=REF] [attended=true] [hyp=hyp]
+--   rex do rex/lane.lua worktree=DIR [dry=true]
+--
+-- The first form claims an item with `hyp claim` (docs/adapter.md has what that does) and
+-- opens a tab in the new worktree that runs the harness on the brief. project defaults to the
+-- directory `rex do` was run in. model defaults to $HYPERION_MODEL; it is the model the
+-- harness runs, and the commit trailer names it, so one of the two must be set. item names
+-- one Ready item to claim (an ID, or owner/name#12) instead of the pick; attended lets a
+-- human-gated item through.
+--
+-- The second form reopens a lane that is already claimed, after Rex or the harness exited:
+-- the harness resumes its session. It only works for claude. With dry=true it opens nothing
+-- and returns what it would have opened, which is how to try the script without a claim.
+--
+-- The result is a table: item, ref, branch, worktree, lane, harness, block_id, window_id.
+-- The tab's pane is labelled "hyp:<item id>", which is how the foreman finds it. The pane
+-- stays open after the harness exits, so what it printed can be read.
+--
+-- Everything that decides is in `hyp claim`: which item, which harness (the first of the
+-- adapter's harness.order that is installed), the command line, the environment. This script
+-- only runs what claim printed. The harness gets HYPERION_HARNESS and HYPERION_MODEL, and
+-- no GitHub credential: the variables claim names are removed from its environment.
+
+local TERMINAL = "com.superlogical.terminal.shell"
+
+local args = rex.args or {}
+
+local function fail(msg)
+  error(msg, 0)
+end
+
+local function truthy(v)
+  return v == true or v == "true" or v == "1" or v == 1
+end
+
+local function trim(s)
+  return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local function read_file(path)
+  local f, err = io.open(path, "r")
+  if not f then
+    return nil, err
+  end
+  local text = f:read("*a")
+  f:close()
+  return text
+end
+
+local function decode(text, what)
+  local value, err = rex.json.decode(text)
+  if value == nil then
+    fail(what .. " is not JSON: " .. tostring(err))
+  end
+  return value
+end
+
+local function project_dir()
+  local dir = args.project or os.getenv("PWD")
+  if not dir or dir == "" then
+    fail("no project directory: pass project=DIR")
+  end
+  return dir
+end
+
+-- claim runs `hyp claim` and returns the lane it printed.
+local function claim()
+  local model = trim(args.model or os.getenv("HYPERION_MODEL"))
+  if model == "" then
+    fail("no model: pass model=MODEL or set HYPERION_MODEL (the commit trailer names the model that ran)")
+  end
+  local hyp = args.hyp or "hyp"
+  local dir = project_dir()
+  local argv = { hyp, "claim", "-C", dir, "--model", model }
+  if truthy(args.attended) then
+    argv[#argv + 1] = "--attended"
+  end
+  if args.item then
+    argv[#argv + 1] = tostring(args.item)
+  end
+  local r, err = rex.exec(argv, { cwd = dir })
+  if r == nil then
+    fail("cannot run " .. hyp .. ": " .. tostring(err))
+  end
+  if not r.ok then
+    local msg = trim(r.stderr)
+    if msg == "" then
+      msg = "hyp claim exited " .. tostring(r.code)
+    end
+    fail(msg)
+  end
+  return decode(r.stdout, "the output of hyp claim")
+end
+
+-- reopen reads the lane record of a worktree that was claimed before.
+local function reopen(worktree)
+  local path = worktree .. "/.hyperion/lane.json"
+  local text, err = read_file(path)
+  if not text then
+    fail("not a lane: " .. tostring(err))
+  end
+  return decode(text, path)
+end
+
+-- command is what to run in the pane. A new lane starts the harness with the argument
+-- vector claim printed. A reopened claude lane resumes its session instead, with the same
+-- model and settings, and no new prompt.
+local function command(info, reopening)
+  local launch = info.launch or {}
+  local argv = launch.argv
+  if type(argv) ~= "table" or #argv == 0 then
+    fail("the lane has no launch command")
+  end
+  if not reopening then
+    return argv
+  end
+  if info.harness ~= "claude" then
+    fail("only a claude lane can be reopened; this one runs " .. tostring(info.harness))
+  end
+  local out = { "claude", "--resume", info.session, "--model", info.model }
+  if info.settings and info.settings ~= "" then
+    out[#out + 1] = "--settings"
+    out[#out + 1] = info.settings
+  end
+  return out
+end
+
+-- environment is what the harness is started with: the variables claim set, and false (which
+-- removes a variable) for every credential claim named.
+local function environment(info)
+  local launch = info.launch or {}
+  local env = {}
+  for k, v in pairs(launch.env or {}) do
+    env[k] = v
+  end
+  for _, k in ipairs(launch.unset or {}) do
+    env[k] = false
+  end
+  return env
+end
+
+local function layout(info, reopening)
+  return rex.layout.block{
+    flavor = TERMINAL,
+    label = "hyp:" .. info.item,
+    options = {
+      command = command(info, reopening),
+      cwd = info.worktree,
+      env = environment(info),
+      exit = { on_completion = false },
+    },
+  }
+end
+
+local reopening = args.worktree ~= nil
+if args.dry ~= nil and truthy(args.dry) and not reopening then
+  fail("dry=true needs worktree=DIR: a claim cannot be tried without making it")
+end
+
+local info
+if reopening then
+  info = reopen(tostring(args.worktree))
+else
+  info = claim()
+end
+
+local result = {
+  item = info.item,
+  ref = info.ref,
+  branch = info.branch,
+  worktree = info.worktree,
+  lane = info.lane,
+  harness = info.harness,
+}
+
+if truthy(args.dry) then
+  result.command = command(info, reopening)
+  result.env = environment(info)
+  return result
+end
+
+local w, err = rex.session.new_window{
+  layout = layout(info, reopening),
+  window_label = info.branch,
+  focus = not (args.focus ~= nil and not truthy(args.focus)),
+}
+if w == nil then
+  -- The lane is claimed and its worktree exists; say how to open it again.
+  fail("could not open the pane: " .. tostring(err) .. "\nthe lane is claimed; reopen it with: rex do rex/lane.lua worktree=" .. tostring(info.worktree))
+end
+result.window_id = w.window_id
+result.block_id = w.block_ids and w.block_ids[1]
+return result
