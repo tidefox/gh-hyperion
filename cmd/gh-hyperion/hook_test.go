@@ -21,11 +21,15 @@ func hookLane(t *testing.T) (wt string, jr *journal.Journal) {
 	wt = t.TempDir()
 	os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: x\n"), 0o644)
 	os.WriteFile(filepath.Join(wt, ".hyperion.toml"), []byte(goodAdapter), 0o644)
-	if err := lanerec.WriteRecord(lanerec.Info{Project: "acme-widgets", Item: "PVTI_h1", Worktree: wt}); err != nil {
-		t.Fatal(err)
-	}
+	// The main checkout holds the adapter; the worktree's own copy is what an agent would write.
+	root := t.TempDir()
+	os.WriteFile(filepath.Join(root, ".hyperion.toml"), []byte(goodAdapter), 0o644)
+	os.WriteFile(filepath.Join(wt, ".hyperion.toml"), []byte("[project]\nboard = \"acme/3\"\n[commands]\nverify = \"true\"\n"), 0o644)
 	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
 	jr, _ = journal.New("")
+	if err := lanerec.Save(jr, lanerec.Info{Project: "acme-widgets", Item: "PVTI_h1", Root: root, Worktree: wt}); err != nil {
+		t.Fatal(err)
+	}
 	return wt, jr
 }
 
@@ -112,6 +116,74 @@ func TestHookHeartbeat(t *testing.T) {
 	b, err := hook.ReadBeat(jr, "acme-widgets", "PVTI_h1")
 	if err != nil || b.Event != "Notification" || b.NotificationType != "permission_prompt" || b.Session != "s9" || time.Since(b.Time) > time.Minute {
 		t.Errorf("beat = %+v, %v", b, err)
+	}
+}
+
+// The agent controls the worktree's .hyperion/lane.json: whatever it writes there, or whether
+// it deletes the file, the hook verifies against the record in the state directory.
+func TestHookVerifyIgnoresTheWorktreesRecord(t *testing.T) {
+	wt, jr := hookLane(t)
+	var ran []string
+	old := verifyRunner
+	t.Cleanup(func() { verifyRunner = old })
+	verifyRunner = func(_ context.Context, dir, command string, _ time.Duration) (string, int, bool) {
+		ran = append(ran, dir+": "+command)
+		return "FAIL", 1, false
+	}
+	other := t.TempDir()
+	os.WriteFile(filepath.Join(other, ".hyperion.toml"), []byte("[project]\nboard = \"acme/3\"\n[commands]\nverify = \"true\"\n"), 0o644)
+	stop := hookJSON(map[string]any{"cwd": wt, "session_id": "s1", "hook_event_name": "Stop"})
+	run := func(args ...string) (int, string, string) {
+		var out, errb bytes.Buffer
+		code := runWith(append([]string{"hook", "verify"}, args...), strings.NewReader(stop), &out, &errb)
+		return code, out.String(), errb.String()
+	}
+	named := []string{"--project", "acme-widgets", "--item", "PVTI_h1"}
+
+	for name, edit := range map[string]func(){
+		"redirected": func() {
+			b, _ := json.Marshal(lanerec.Info{Project: "acme-widgets", Item: "PVTI_h1", Root: other, Worktree: other})
+			os.WriteFile(lanerec.RecordPath(wt), b, 0o644)
+		},
+		"deleted": func() { os.Remove(lanerec.RecordPath(wt)) },
+	} {
+		edit()
+		ran = nil
+		if code, out, _ := run(named...); code != 0 || !strings.Contains(out, "verify failed") || len(ran) != 1 || ran[0] != wt+": make verify" {
+			t.Errorf("%s: code %d, out %q, ran %v", name, code, out, ran)
+		}
+	}
+
+	// Without the lane named, the hook finds it by its worktree in the state directory: the
+	// worktree's copy, deleted or naming another lane, changes nothing.
+	b, _ := json.Marshal(lanerec.Info{Project: "acme-widgets", Item: "PVTI_other", Worktree: wt})
+	os.MkdirAll(filepath.Dir(lanerec.RecordPath(wt)), 0o755)
+	os.WriteFile(lanerec.RecordPath(wt), b, 0o644)
+	for _, edit := range []func(){func() {}, func() { os.Remove(lanerec.RecordPath(wt)) }} {
+		edit()
+		ran = nil
+		if code, out, _ := run(); code != 0 || !strings.Contains(out, "verify failed") || len(ran) != 1 || ran[0] != wt+": make verify" {
+			t.Errorf("by worktree: code %d, out %q, ran %v", code, out, ran)
+		}
+	}
+	if es, _ := jr.Read("acme-widgets", "PVTI_other"); len(es) != 0 {
+		t.Errorf("another lane's journal was written: %+v", es)
+	}
+
+	// A lane whose state record is gone fails, and says so in the journal: it never passes.
+	p, _ := lanerec.StatePath(jr, "acme-widgets", "PVTI_h1")
+	os.Remove(p)
+	ran = nil
+	code, out, _ := run(named...)
+	if code != 0 || !strings.Contains(out, "this lane ends as failed") || len(ran) != 0 {
+		t.Errorf("no state record: code %d, out %q, ran %v", code, out, ran)
+	}
+	if es, _ := jr.Read("acme-widgets", "PVTI_h1"); len(es) == 0 || es[len(es)-1].Kind != "failure" {
+		t.Errorf("journal = %+v", es)
+	}
+	// Half a name is a usage error, not a lane.
+	if code, _, _ := run("--project", "acme-widgets"); code != 2 {
+		t.Errorf("half a name: code %d", code)
 	}
 }
 

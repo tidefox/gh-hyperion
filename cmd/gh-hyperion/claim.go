@@ -17,6 +17,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
 const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--model m] [--repo owner/name] [<item>]
@@ -165,7 +166,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	}
 	info := lane.Info{
 		Project: a.Project.Name, Item: item.ID, Title: item.Title, Lane: plan.Slot, Branch: branch, Base: a.Project.Base,
-		Worktree: wt, Brief: filepath.Join(wt, lane.Dir, "brief.md"), Session: session,
+		Root: root, Worktree: wt, Brief: filepath.Join(wt, lane.Dir, "brief.md"), Session: session,
 	}
 	if lane.WantsSettings(a.Harness.Order) {
 		info.Settings = filepath.Join(wt, lane.Dir, "settings.json")
@@ -189,7 +190,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	fail := func(err error) (lane.Info, error) {
 		return lane.Info{}, undoClaim(ctx, repo, jr, info, err)
 	}
-	if err := writeLaneFiles(ctx, a, info, item, plan.Spec, prior, hyp); err != nil {
+	if err := writeLaneFiles(ctx, a, jr, info, item, plan.Spec, prior, hyp); err != nil {
 		return fail(err)
 	}
 	if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClaim, map[string]any{
@@ -235,9 +236,11 @@ func freeName(ctx context.Context, repo lane.Repo, root, template, typ, title st
 	return "", "", "", fmt.Errorf("branch %s and its numbered variants, or their worktrees, are all taken; remove the old ones", lane.Branch(typ, base))
 }
 
-// writeLaneFiles fills a new worktree's .hyperion directory and installs its hook.
-func writeLaneFiles(ctx context.Context, a *adapter.Adapter, info lane.Info, item board.Item, spec lane.Spec, prior []journal.Entry, hyp string) error {
-	if err := lane.WriteRecord(info); err != nil {
+// writeLaneFiles writes the lane's record to the state directory, where the hooks and the
+// foreman read it from, and fills a new worktree's .hyperion directory (with a copy of the
+// record, for reading) and installs its hook.
+func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal, info lane.Info, item board.Item, spec lane.Spec, prior []journal.Entry, hyp string) error {
+	if err := lane.Save(jr, info); err != nil {
 		return err
 	}
 	if info.Settings != "" {
@@ -263,6 +266,9 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, info lane.Info, ite
 // did. The item stays Ready, and an issue it was converted into stays.
 func undoClaim(ctx context.Context, repo lane.Repo, jr *journal.Journal, info lane.Info, cause error) error {
 	var notes []string
+	if err := lanerec.RemoveState(jr, info.Project, info.Item); err != nil {
+		notes = append(notes, "the lane's record could not be removed: "+err.Error())
+	}
 	if err := repo.RemoveWorktree(ctx, info.Worktree, true); err != nil {
 		notes = append(notes, fmt.Sprintf("the worktree %s could not be removed: %v", info.Worktree, err))
 	} else if err := repo.DeleteBranch(ctx, info.Branch); err != nil {

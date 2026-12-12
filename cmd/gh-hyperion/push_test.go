@@ -280,16 +280,22 @@ func TestPushForceLeasesOnWhatHypPushed(t *testing.T) {
 func TestPushJournalsInALane(t *testing.T) {
 	laneDir, _, api := setup(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	jr, _ := journal.New("")
 	rec := lanerec.Info{Project: "acme-widgets", Item: "PVTI_x", Worktree: laneDir}
-	if err := lanerec.WriteRecord(rec); err != nil {
+	if err := lanerec.Save(jr, rec); err != nil {
 		t.Fatal(err)
 	}
+	// The agent points the worktree's copy at another lane: the push is still journaled as
+	// this lane's, from the state directory's record.
+	os.WriteFile(lanerec.RecordPath(laneDir), []byte(`{"project":"acme-widgets","item":"PVTI_elsewhere","worktree":"`+laneDir+`"}`), 0o644)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d, err %q", code, &errb)
 	}
-	jr, _ := journal.New("")
 	es, err := jr.Read("acme-widgets", "PVTI_x")
+	if other, _ := jr.Read("acme-widgets", "PVTI_elsewhere"); len(other) != 0 {
+		t.Fatalf("a push was journaled in a lane the worktree's copy named: %+v", other)
+	}
 	head := gitIn(t, laneDir, "rev-parse", "HEAD")
 	if err != nil || len(es) != 1 || es[0].Kind != "push" || es[0].Fields["sha"] != head || es[0].Fields["pr"] != float64(5) ||
 		es[0].Fields["branch"] != "feat/x" || !strings.Contains(es[0].Fields["url"].(string), "/pull/5") {

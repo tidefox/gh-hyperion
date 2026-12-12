@@ -15,7 +15,15 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
+
+// private reports whether a file is readable and writable by its owner alone.
+func private(t *testing.T, path string) bool {
+	t.Helper()
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().Perm() == 0o600
+}
 
 const claimAdapter = `[project]
 name = "acme-widgets"
@@ -173,6 +181,15 @@ func TestClaimPicksAndSetsUpALane(t *testing.T) {
 	rec, err := lane.FindRecord(wt)
 	if err != nil || !reflect.DeepEqual(rec, info) {
 		t.Errorf("lane.json = %+v, %v", rec, err)
+	}
+	// The record that decides is in the state directory, and names the project's main checkout.
+	jr, _ := journal.New("")
+	state, err := lane.ReadState(jr, info.Project, info.Item)
+	if err != nil || !reflect.DeepEqual(state, info) || state.Root == "" || state.Root == wt {
+		t.Errorf("state record = %+v, %v; want %+v with the project root", state, err, info)
+	}
+	if p, _ := lanerec.StatePath(jr, info.Project, info.Item); !private(t, p) {
+		t.Errorf("%s is not private to the user", p)
 	}
 	settings, _ := os.ReadFile(info.Settings)
 	if !strings.Contains(string(settings), "'/opt/hyp/hyp' hook no-wait") || !strings.Contains(string(settings), `"timeout": 1920`) {
@@ -355,6 +372,9 @@ func TestClaimStatusFailureFreesTheLane(t *testing.T) {
 	if _, ok := e.s.Last("ClearField"); !ok {
 		t.Error("the lane was not freed after the status failed")
 	}
+	if _, err := lane.ReadState(e.jr, "acme-widgets", "PVTI_claim0102"); !errors.Is(err, lanerec.ErrNoState) {
+		t.Errorf("an undone claim left its record: %v", err)
+	}
 }
 
 func TestClaimConvertFailureLeavesNothing(t *testing.T) {
@@ -473,6 +493,9 @@ func TestLaneDone(t *testing.T) {
 	}
 	if _, open := openClaim(es); open {
 		t.Error("the claim is still open after done")
+	}
+	if _, err := lane.ReadState(e.jr, "acme-widgets", "PVTI_claim0102"); !errors.Is(err, lanerec.ErrNoState) {
+		t.Errorf("the lane's record outlived it: %v", err)
 	}
 
 	// Run again, when the board has cleared the lane: nothing left to do, and it says so.
