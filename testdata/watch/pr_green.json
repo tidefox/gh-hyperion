@@ -1,0 +1,107 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "number": 7,
+        "url": "https://github.com/acme/widgets/pull/7",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergeable": "MERGEABLE",
+        "headRefOid": "abc123",
+        "baseRefName": "main",
+        "createdAt": "2026-12-12T09:00:00Z",
+        "reviewDecision": null,
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "abc123",
+                "committedDate": "2026-12-12T09:30:00Z",
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false,
+                      "endCursor": "c1"
+                    },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "detailsUrl": "https://github.com/acme/widgets/actions/runs/55/job/9001",
+                        "title": "3 tests failed",
+                        "summary": "TestWidget\nTestGadget",
+                        "startedAt": "2026-12-12T09:40:00Z",
+                        "completedAt": "2026-12-12T09:50:00Z",
+                        "databaseId": 9001,
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "lint",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "detailsUrl": "https://github.com/acme/widgets/actions/runs/55/job/9001",
+                        "title": null,
+                        "summary": null,
+                        "startedAt": "2026-12-12T09:40:00Z",
+                        "completedAt": "2026-12-12T09:45:00Z",
+                        "databaseId": 9001,
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "docs",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "detailsUrl": "https://github.com/acme/widgets/actions/runs/55/job/9001",
+                        "title": null,
+                        "summary": null,
+                        "startedAt": "2026-12-12T09:40:00Z",
+                        "completedAt": null,
+                        "databaseId": 9001,
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "e2e",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "detailsUrl": "https://example.com/ext/1",
+                        "title": null,
+                        "summary": null,
+                        "startedAt": "2026-12-12T09:40:00Z",
+                        "completedAt": null,
+                        "databaseId": 77,
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "legacy-ci",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.example.com/b/1",
+                        "description": "build success",
+                        "createdAt": "2026-12-12T09:41:00Z",
+                        "isRequired": true
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "other-ci",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://ci.example.com/b/1",
+                        "description": "build expected",
+                        "createdAt": "2026-12-12T09:41:00Z",
+                        "isRequired": true
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

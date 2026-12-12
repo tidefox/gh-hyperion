@@ -73,7 +73,7 @@ func chokeCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	got, err := detectChoke(jr, a.Project.Name, rest[0], hash, text, time.Duration(frozen)*time.Minute,
-		time.Duration(a.Deadlines.LaneTurnMinutes)*time.Minute+2*time.Minute, time.Now())
+		time.Duration(a.Deadlines.LaneTurnMinutes)*time.Minute+2*time.Minute, clock())
 	if err != nil {
 		fmt.Fprintln(stderr, "choke:", err)
 		return 1
@@ -103,9 +103,11 @@ func detectChoke(jr *journal.Journal, project, item, hash, text string, frozen, 
 	if err != nil {
 		return foreman.Choke{}, err
 	}
-	scr, err := foreman.ObserveScreen(p, hash, now)
-	if err != nil {
-		return foreman.Choke{}, err
+	var scr foreman.Screen
+	if hash != "" { // a pane that could not be read has no hash: it says nothing either way
+		if scr, err = foreman.ObserveScreen(p, hash, now); err != nil {
+			return foreman.Choke{}, err
+		}
 	}
 	return foreman.Detect(foreman.ChokeInput{Beat: beat, Entries: entries, Screen: scr, Text: text, Now: now, Frozen: frozen, TurnLimit: turnLimit}), nil
 }

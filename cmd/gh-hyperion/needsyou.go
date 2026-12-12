@@ -159,7 +159,29 @@ const maxScreen = 4 << 20
 // screenLines is how much of the pane is kept as evidence.
 const screenLines = 100
 
+// handoff is a move of an item to a status a person watches, with one line on its issue and
+// one journal entry.
+type handoff struct {
+	status string         // the board status to move to
+	entry  string         // the journal kind written after
+	line   string         // the one line posted on the issue
+	fields map[string]any // the entry's fields
+	pane   string         // the lane's screen to keep, if any
+}
+
 func doNeedsYou(ctx context.Context, dir, ref, kind, reason, pane string, stderr io.Writer) (needsYouResult, error) {
+	return doHandoff(ctx, dir, ref, func(it board.Item) handoff {
+		return handoff{
+			status: board.NeedsYou, entry: lanerec.KindNeedsYou, line: needsYouLine(kind, reason, it.Lane), pane: pane,
+			fields: map[string]any{"failure_kind": kind, "reason": oneLine(reason, 300)},
+		}
+	}, stderr)
+}
+
+// doHandoff finds the item, moves it, posts the line and journals it. The three are each
+// skipped when already done, so a tick that repeats it changes nothing, and a line that
+// failed to post is posted by the next call without moving the item again.
+func doHandoff(ctx context.Context, dir, ref string, plan func(board.Item) handoff, stderr io.Writer) (needsYouResult, error) {
 	a, _, err := loadProject(dir)
 	if err != nil {
 		return needsYouResult{}, err
@@ -184,26 +206,27 @@ func doNeedsYou(ctx context.Context, dir, ref, kind, reason, pane string, stderr
 	if err != nil {
 		return needsYouResult{}, err
 	}
-	res := needsYouResult{Item: item.ID, Ref: item.Ref(), Line: needsYouLine(kind, reason, item.Lane)}
+	h := plan(item)
+	res := needsYouResult{Item: item.ID, Ref: item.Ref(), Line: h.line}
 
-	// A line already posted for this stay in Needs you is not posted again.
-	if item.Status == board.NeedsYou {
-		if last, ok := lastEntry(entries, lanerec.KindNeedsYou); ok && last.Fields["commented"] == true && last.Time.After(claimTime(entries)) {
+	// A line already posted for this stay in the status is not posted again.
+	if item.Status == h.status {
+		if last, ok := lastEntry(entries, h.entry); ok && last.Fields["commented"] == true && last.Time.After(claimTime(entries)) {
 			res.Commented = true
 			return res, nil
 		}
 	}
-	if item.Status != board.NeedsYou {
-		if _, err := t.Move(ctx, item.ID, board.NeedsYou); err != nil {
+	if item.Status != h.status {
+		if _, err := t.Move(ctx, item.ID, h.status); err != nil {
 			return res, err
 		}
 		res.Moved = true
 	}
-	fields := map[string]any{"failure_kind": kind, "reason": oneLine(reason, 300)}
-	if pane != "" {
+	fields := h.fields
+	if h.pane != "" {
 		p, err := jr.File(a.Project.Name, item.ID, ".screen.txt")
 		if err == nil {
-			err = os.WriteFile(p, []byte(lastLines(pane, screenLines)), 0o600)
+			err = os.WriteFile(p, []byte(lastLines(h.pane, screenLines)), 0o600)
 		}
 		if err != nil {
 			fmt.Fprintln(stderr, "needs-you: the screen was not saved:", err)
@@ -221,17 +244,17 @@ func doNeedsYou(ctx context.Context, dir, ref, kind, reason, pane string, stderr
 		var gh *gitHub
 		if gh, postErr = openGitHub(ctx, owner, name, commentPerms, stderr); postErr == nil {
 			defer gh.Close()
-			if postErr = gh.Comment(ctx, owner, name, item.Number, res.Line); postErr == nil {
+			if postErr = gh.Comment(ctx, owner, name, item.Number, h.line); postErr == nil {
 				res.Commented = true
 			}
 		}
 	}
 	fields["commented"] = res.Commented
-	if _, err := jr.Append(a.Project.Name, item.ID, lanerec.KindNeedsYou, fields); err != nil {
+	if _, err := jr.Append(a.Project.Name, item.ID, h.entry, fields); err != nil {
 		return res, err
 	}
 	if postErr != nil {
-		return res, fmt.Errorf("%s is in Needs you, but its line was not posted (run again to post it): %w", item.ID, postErr)
+		return res, fmt.Errorf("%s is in %s, but its line was not posted (run again to post it): %w", item.ID, h.status, postErr)
 	}
 	return res, nil
 }

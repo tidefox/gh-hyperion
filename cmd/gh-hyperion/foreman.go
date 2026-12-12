@@ -1,0 +1,418 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/hook"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/push"
+	"github.com/tidefox/gh-hyperion/internal/watch"
+)
+
+const foremanUsage = `  gh-hyperion status [-C dir] [--no-checks] [--json]
+      The lanes: every board item whose Lane is set. One tab-separated line each, by slot:
+      item id, issue reference, board status, lane, activity (working, turn-ended,
+      permission-prompt, or other-host for a lane this host did not claim), age of the last
+      heartbeat, pull request, verdict (pending, green, red, no-start, deadline, merged,
+      closed), branch, title; "-" stands for nothing. --no-checks leaves the pull request
+      and verdict out, so nothing but the board is read. --json prints objects.
+  gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-] <item>
+      What the foreman does next for one lane, as JSON: an action (none, push, wake,
+      needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
+      commands, keys and text for the pane, a session reopen, a pane close), stopping at the
+      first that fails. It reads the board, the journal, the heartbeat, the pane's text (--screen,
+      for choke detection) and the pull request's checks; it writes only journal facts
+      (ci_seen, failure). Never merges; an item under a gates.human label is never advanced.
+      rex/foreman.lua runs it once per lane per tick.
+  gh-hyperion in-review [-C dir] [--pr url] [--json] <item>
+      CI is green and no human gate holds the item: moves it to In review and posts one
+      line on its issue (as for needs-you), then journals "review_requested". Repeating it
+      changes nothing.`
+
+// foremanWait bounds one tick's reads.
+const foremanWait = 3 * time.Minute
+
+// clock is the time; tests set it.
+var clock = time.Now
+
+// laneEnv is what the foreman's commands read: the project, its board, its journal.
+type laneEnv struct {
+	a    *adapter.Adapter
+	root string
+	t    board.Tracker
+	jr   *journal.Journal
+	now  time.Time
+}
+
+func openLaneEnv(ctx context.Context, dir string) (*laneEnv, error) {
+	a, p, err := loadProject(dir)
+	if err != nil {
+		return nil, err
+	}
+	t, err := openTracker(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		return nil, err
+	}
+	return &laneEnv{a: a, root: filepath.Dir(p), t: t, jr: jr, now: clock()}, nil
+}
+
+// localLane is what this host knows of a lane it claimed.
+type localLane struct {
+	Entries  []journal.Entry
+	Local    bool
+	Worktree string
+	Branch   string
+	Beat     *hook.Beat
+}
+
+func (e *laneEnv) local(item board.Item) (localLane, error) {
+	l := localLane{}
+	var err error
+	if l.Entries, err = e.jr.Read(e.a.Project.Name, item.ID); err != nil {
+		return l, err
+	}
+	if claim, open := openClaim(l.Entries); open {
+		l.Local = true
+		l.Worktree, _ = claim.Fields["worktree"].(string)
+		l.Branch, _ = claim.Fields["branch"].(string)
+	}
+	switch b, err := hook.ReadBeat(e.jr, e.a.Project.Name, item.ID); {
+	case err == nil:
+		l.Beat = &b
+	case !errors.Is(err, fs.ErrNotExist):
+		return l, err
+	}
+	return l, nil
+}
+
+// pullRequest looks once at the lane's pull request: the one its latest push named, else
+// the newest from its branch. nil with no error means there is none. It starts the clock for
+// a head commit the journal has no push for, from now.
+func (e *laneEnv) pullRequest(ctx context.Context, item board.Item, l localLane, stderr io.Writer) (*watch.Verdict, error) {
+	owner, name, ok := strings.Cut(item.Repo, "/")
+	if !ok {
+		return nil, nil
+	}
+	gh, err := openGitHub(ctx, owner, name, readPerms, stderr)
+	if err != nil {
+		return nil, err
+	}
+	defer gh.Close()
+	number := foreman.PRNumber(l.Entries)
+	if number == 0 && l.Branch != "" {
+		if number, err = watch.ForBranch(ctx, gh.Client, owner, name, l.Branch); err != nil {
+			return nil, err
+		}
+	}
+	if number == 0 {
+		return nil, nil
+	}
+	snap, err := watch.Fetch(ctx, gh.Client, owner, name, number)
+	if err != nil {
+		return nil, err
+	}
+	since, ok := foreman.SinceFor(l.Entries, snap.Head)
+	if !ok && snap.State == "open" {
+		if _, err := e.jr.Append(e.a.Project.Name, item.ID, lanerec.KindCISeen, map[string]any{"sha": snap.Head, "pr": number}); err != nil {
+			return nil, err
+		}
+		since, ok = watch.Since{Time: e.now, Source: "seen"}, true
+	}
+	v := watch.Evaluate(snap, limitsOf(e.a), since, e.now)
+	return &v, nil
+}
+
+// ---- status ----
+
+type statusRow struct {
+	Item     string `json:"item"`
+	Ref      string `json:"ref,omitempty"`
+	Status   string `json:"status"`
+	Lane     string `json:"lane"`
+	Host     string `json:"host"`     // local or other
+	Activity string `json:"activity"` // working, turn-ended, permission-prompt, other-host
+	Beat     string `json:"beat,omitempty"`
+	BeatAge  int    `json:"beat_age_seconds,omitempty"`
+	Branch   string `json:"branch,omitempty"`
+	Worktree string `json:"worktree,omitempty"`
+	PR       int    `json:"pr,omitempty"`
+	Verdict  string `json:"verdict,omitempty"`
+	Reason   string `json:"reason,omitempty"`
+	Title    string `json:"title"`
+	Gated    string `json:"gated,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
+func statusCmd(args []string, stdout, stderr io.Writer) int {
+	var dir string
+	var noChecks, asJSON bool
+	fs := flag.NewFlagSet("status", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.BoolVar(&noChecks, "no-checks", false, "do not look at pull requests")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), foremanWait)
+	defer cancel()
+	rows, err := doStatus(ctx, dir, noChecks, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "status:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "status", rows)
+	}
+	for _, r := range rows {
+		fmt.Fprintln(stdout, statusLine(r))
+	}
+	return 0
+}
+
+func doStatus(ctx context.Context, dir string, noChecks bool, stderr io.Writer) ([]statusRow, error) {
+	e, err := openLaneEnv(ctx, dir)
+	if err != nil {
+		return nil, err
+	}
+	items, err := e.t.List(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	rows := []statusRow{}
+	for _, it := range lane.Running(items) {
+		r := statusRow{Item: it.ID, Ref: it.Ref(), Status: it.Status, Lane: it.Lane, Title: it.Title, Host: "other", Activity: "other-host"}
+		r.Gated = lane.Gated(it, e.a.Gates.Human)
+		l, err := e.local(it)
+		if err != nil {
+			r.Error = err.Error()
+			rows = append(rows, r)
+			continue
+		}
+		if l.Local {
+			r.Host, r.Branch, r.Worktree = "local", l.Branch, l.Worktree
+			r.Activity = foreman.Detect(foreman.ChokeInput{Beat: l.Beat, Entries: l.Entries, Now: e.now}).State
+			if l.Beat != nil {
+				r.Beat, r.BeatAge = l.Beat.Event, int(e.now.Sub(l.Beat.Time)/time.Second)
+			}
+			if !noChecks {
+				v, err := e.pullRequest(ctx, it, l, stderr)
+				switch {
+				case err != nil:
+					r.Error = err.Error()
+				case v != nil:
+					r.PR, r.Verdict, r.Reason = v.PR, v.Verdict, v.Reason
+				}
+			}
+		}
+		rows = append(rows, r)
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return laneRank(rows[i].Lane) < laneRank(rows[j].Lane) })
+	return rows, nil
+}
+
+func laneRank(s string) int {
+	n := 0
+	fmt.Sscanf(s, "%d", &n)
+	return n
+}
+
+// statusLine is a lane as ten tab-separated fields, "-" for an empty one.
+func statusLine(r statusRow) string {
+	age := "-"
+	if r.Beat != "" {
+		base := time.Unix(0, 0)
+		age = foreman.Age(base.Add(time.Duration(r.BeatAge)*time.Second), base)
+	}
+	pr := "-"
+	if r.PR > 0 {
+		pr = fmt.Sprintf("#%d", r.PR)
+	}
+	cols := []string{r.Item, r.Ref, r.Status, r.Lane, r.Activity, age, pr, r.Verdict, r.Branch, r.Title}
+	for i, c := range cols {
+		if c = strings.Join(strings.Fields(c), " "); c == "" {
+			c = "-"
+		}
+		cols[i] = c
+	}
+	return strings.Join(cols, "\t")
+}
+
+// ---- tick ----
+
+func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	var dir, pane, screen string
+	fs := flag.NewFlagSet("tick", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.StringVar(&pane, "pane", "", "alive, exited or missing: the state of the lane's pane")
+	fs.StringVar(&screen, "screen", "", "the lane's pane text: a file, or - for standard input")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 1 || (pane != foreman.PaneAlive && pane != foreman.PaneExited && pane != foreman.PaneMissing) {
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+	var text string
+	if screen != "" {
+		src := stdin
+		if screen != "-" {
+			f, err := os.Open(screen)
+			if err != nil {
+				fmt.Fprintln(stderr, "tick:", err)
+				return 1
+			}
+			defer f.Close()
+			src = f
+		}
+		b, err := io.ReadAll(io.LimitReader(src, maxScreen))
+		if err != nil {
+			fmt.Fprintln(stderr, "tick:", err)
+			return 1
+		}
+		text = string(b)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), foremanWait)
+	defer cancel()
+	step, err := doTick(ctx, dir, rest[0], pane, text, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "tick:", err)
+		return 1
+	}
+	return printJSON(stdout, stderr, "tick", step)
+}
+
+// chokeWindow is how long a lane's heartbeat and screen may both stay still.
+const chokeWindow = foreman.DefaultFrozen
+
+func doTick(ctx context.Context, dir, ref, pane, text string, stderr io.Writer) (foreman.Step, error) {
+	e, err := openLaneEnv(ctx, dir)
+	if err != nil {
+		return foreman.Step{}, err
+	}
+	items, err := e.t.List(ctx, "")
+	if err != nil {
+		return foreman.Step{}, err
+	}
+	item, err := board.Find(items, ref)
+	if err != nil {
+		return foreman.Step{}, err
+	}
+	if item.Lane == "" {
+		return foreman.Step{Item: item.ID, Ref: item.Ref(), Action: foreman.ActNone, Reason: "the item is in no lane"}, nil
+	}
+	l, err := e.local(item)
+	if err != nil {
+		return foreman.Step{}, err
+	}
+	f := foreman.Facts{Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch, Entries: l.Entries, Pane: pane}
+	if !l.Local {
+		return foreman.Plan(f), nil
+	}
+	if f.Head, err = lane.Git(ctx, l.Worktree, "rev-parse", "HEAD"); err != nil {
+		return foreman.Step{}, fmt.Errorf("the lane's worktree %s: %w", l.Worktree, err)
+	}
+	f.Pushed = push.Pushed(ctx, l.Worktree, l.Branch)
+	if n, err := lane.Git(ctx, l.Worktree, "rev-list", "--count", e.a.Project.Base+"..HEAD"); err == nil {
+		fmt.Sscanf(n, "%d", &f.Ahead)
+	}
+
+	hash := ""
+	if text != "" {
+		hash = foreman.HashScreen(text)
+	}
+	turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
+	if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, hash, text, chokeWindow, turnLimit, e.now); err != nil {
+		return foreman.Step{}, err
+	}
+
+	// Look at the pull request only where it can change the plan: a turn that ended, or an
+	// item waiting on a person who may have merged it.
+	waiting := item.Status == board.InReview || item.Status == board.NeedsYou
+	if f.Pushed != "" && (f.Choke.State == foreman.StateTurnEnded || waiting) {
+		if f.PR, err = e.pullRequest(ctx, item, l, stderr); err != nil {
+			return foreman.Step{}, err
+		}
+	}
+	step := foreman.Plan(f)
+	if r := step.Record; r != nil {
+		if err := recordFailure(e, item.ID, *r, l.Entries); err != nil {
+			return foreman.Step{}, err
+		}
+	}
+	return step, nil
+}
+
+// recordFailure journals what CI said, once per head commit and kind, so the brief the wake
+// rewrites carries it.
+func recordFailure(e *laneEnv, item string, r foreman.Failure, entries []journal.Entry) error {
+	if last, ok := lastEntry(entries, lanerec.KindFailure); ok && last.Fields["head"] == r.Head && last.Fields["failure_kind"] == r.Kind && last.Time.After(claimTime(entries)) {
+		return nil
+	}
+	_, err := e.jr.Append(e.a.Project.Name, item, lanerec.KindFailure, map[string]any{
+		"failure_kind": r.Kind, "head": r.Head, "reason": oneLine(r.Reason, 300), "output": r.Output,
+	})
+	return err
+}
+
+// ---- in-review ----
+
+func inReviewCmd(args []string, stdout, stderr io.Writer) int {
+	var dir, pr string
+	var asJSON bool
+	fs := flag.NewFlagSet("in-review", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.StringVar(&pr, "pr", "", "the pull request's URL, for the line")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 1 {
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	res, err := doHandoff(ctx, dir, rest[0], func(it board.Item) handoff {
+		target := oneLine(pr, 200)
+		if target == "" {
+			target = it.Ref()
+		}
+		return handoff{
+			status: board.InReview, entry: lanerec.KindReview,
+			line:   fmt.Sprintf("hyperion: ready for review: %s (CI is green)", strings.NewReplacer("@", "", "`", "'").Replace(target)),
+			fields: map[string]any{"pr": oneLine(pr, 200)},
+		}
+	}, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "in-review:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "in-review", res)
+	}
+	if !res.Moved && res.Commented {
+		fmt.Fprintf(stdout, "%s is already in review\n", res.Item)
+	} else {
+		fmt.Fprintf(stdout, "%s moved to In review: %s\n", res.Item, res.Line)
+	}
+	return 0
+}
