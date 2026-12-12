@@ -22,12 +22,19 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       goes on past a failed cleanup or a lane this host has no record of), appends a
       "close" line to the journal, and clears the item's Lane on the board, which frees
       the slot. The branch is kept. It can be run again: a step already done is skipped.
-      Exit 0 on success, 1 on a refusal or error, 2 on bad usage.`
+      Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
+  gh-hyperion lane record [-C dir] <item>
+      Prints a claimed lane's record as JSON, from the state directory: what rex/lane.lua
+      reopens a lane from (the command, the variables to remove, the settings). <item> is
+      the board item's ID. Never reads the worktree, which the agent controls.`
 
 // cleanupWait bounds the adapter's cleanup command.
 const cleanupWait = 10 * time.Minute
 
 func laneCmd(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "record" {
+		return laneRecordCmd(args[1:], stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "done" {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
 		return 2
@@ -58,6 +65,35 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, s)
 	}
 	return 0
+}
+
+// laneRecordCmd prints a lane's record from the state directory.
+func laneRecordCmd(args []string, stdout, stderr io.Writer) int {
+	var dir string
+	fs := flag.NewFlagSet("lane record", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 1 {
+		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
+		return 2
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane record:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "lane record:", err)
+		return 1
+	}
+	rec, err := lane.ReadState(jr, a.Project.Name, rest[0])
+	if err != nil {
+		fmt.Fprintln(stderr, "lane record:", err)
+		return 1
+	}
+	return printJSON(stdout, stderr, "lane record", rec)
 }
 
 // doneResult says what `lane done` did.
