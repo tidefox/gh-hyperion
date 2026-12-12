@@ -101,6 +101,11 @@ func (j *Journal) Append(project, item, kind string, fields map[string]any) (Ent
 		return Entry{}, fmt.Errorf("journal: %w", err)
 	}
 	defer f.Close()
+	unlock, err := lock(f, true)
+	if err != nil {
+		return Entry{}, fmt.Errorf("journal: %w", err)
+	}
+	defer unlock()
 	// A torn last line (a crash mid-write) must not get another entry glued to it.
 	if st, err := f.Stat(); err == nil && st.Size() > 0 {
 		last := make([]byte, 1)
@@ -138,6 +143,11 @@ func (j *Journal) Read(project, item string) ([]Entry, error) {
 		return nil, fmt.Errorf("journal: %w", err)
 	}
 	defer f.Close()
+	unlock, err := lock(f, false)
+	if err != nil {
+		return nil, fmt.Errorf("journal: %w", err)
+	}
+	defer unlock()
 	var out []Entry
 	r := bufio.NewReader(f)
 	for n := 1; ; n++ {
