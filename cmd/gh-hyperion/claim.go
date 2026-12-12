@@ -1,0 +1,273 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
+)
+
+const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--model m] [--repo owner/name] [<item>]
+      Claims the next item for a lane and prints the lane as JSON, for rex/lane.lua.
+      Picks from the Ready column by priority, then age; passes over human-gated items
+      (gates.human labels, on the issue or in the item's hyperion block) unless
+      --attended; refuses when project.max_lanes lanes run, and passes over an item whose
+      predicted paths overlap a running lane's. With <item> (an ID, or owner/name#12) it
+      claims that Ready item instead of picking one. Then: draft to issue (in --repo, else
+      the remote of project.base), git worktree add -b {type}/{slug} at the adapter's
+      worktree, .hyperion/brief.md, the attribution commit-msg hook, Lane and In progress
+      on the board, and a "claim" line in the journal. Every refusal comes before the first
+      change on GitHub. The model that will run is --model or $HYPERION_MODEL; the
+      attribution trailer names it. Does not fetch: run git fetch first. Exit 0 on a claim,
+      1 on a refusal or API error, 2 on bad usage.
+  gh-hyperion brief [-C dir] [--stdout] [<item>]
+      Writes the lane's .hyperion/brief.md again, from the issue as it is now, the
+      journal and the last failure. Without <item>, the lane that -C is inside.`
+
+// lookPath finds a harness binary, and hypBinary this binary's own path; tests replace them.
+var (
+	lookPath  = exec.LookPath
+	hypBinary = os.Executable
+)
+
+// claimWait bounds a whole claim, and git's work in it.
+const claimWait = 5 * time.Minute
+
+type claimOpts struct {
+	dir, model, repo, item string
+	attended               bool
+}
+
+func claimCmd(args []string, stdout, stderr io.Writer) int {
+	o := claimOpts{}
+	fs := flag.NewFlagSet("claim", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&o.dir, "C", ".", "a directory in the project")
+	fs.BoolVar(&o.attended, "attended", false, "a human is here: claim human-gated items too")
+	fs.StringVar(&o.model, "model", "", "the model the lane will run (default $HYPERION_MODEL)")
+	fs.StringVar(&o.repo, "repo", "", "the repository a draft becomes an issue in, owner/name (default: the remote of project.base)")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) > 1 {
+		fmt.Fprintln(stderr, "usage:\n"+claimUsage)
+		return 2
+	}
+	if len(rest) == 1 {
+		o.item = rest[0]
+	}
+	if o.model == "" {
+		o.model = strings.TrimSpace(os.Getenv("HYPERION_MODEL"))
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), claimWait)
+	defer cancel()
+	info, err := doClaim(ctx, o, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "claim:", err)
+		return 1
+	}
+	return printJSON(stdout, stderr, "claim", info)
+}
+
+func printJSON(stdout, stderr io.Writer, name string, v any) int {
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(v); err != nil {
+		fmt.Fprintln(stderr, name+":", err)
+		return 1
+	}
+	return 0
+}
+
+// doClaim runs a claim. Everything that can refuse comes first; after the first write to
+// the board a failure takes the worktree back, so the item is Ready and claimable again.
+func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, error) {
+	a, adapterPath, err := loadProject(o.dir)
+	if err != nil {
+		return lane.Info{}, err
+	}
+	root := filepath.Dir(adapterPath)
+	repo := lane.Repo{Dir: root}
+	jr, err := journal.New("")
+	if err != nil {
+		return lane.Info{}, err
+	}
+	release, err := lane.Lock(filepath.Join(jr.Root, a.Project.Name, "claim.lock"))
+	if err != nil {
+		return lane.Info{}, err
+	}
+	defer release()
+
+	t, err := openTracker(ctx, a)
+	if err != nil {
+		return lane.Info{}, err
+	}
+	if !t.HasLane() {
+		return lane.Info{}, errors.New("the project has no Lane field; add a text, number or single-select field named Lane to the board")
+	}
+	if err := repo.CheckBase(ctx, a.Project.Base); err != nil {
+		return lane.Info{}, err
+	}
+	items, err := t.List(ctx, "")
+	if err != nil {
+		return lane.Info{}, err
+	}
+	plan, err := lane.Pick(lane.PickInput{Items: items, MaxLanes: a.Project.MaxLanes, Gates: a.Gates.Human, Attended: o.attended, Only: o.item})
+	if err != nil {
+		return lane.Info{}, err
+	}
+	for _, s := range plan.Skipped {
+		fmt.Fprintf(stderr, "claim: passed over %s: %s\n", lane.Describe(s.Item), s.Reason)
+	}
+	item := plan.Item
+	prior, err := jr.Read(a.Project.Name, item.ID) // also checks that the item can be journaled at all
+	if err != nil {
+		return lane.Info{}, err
+	}
+
+	typ := lane.TypeOf(item.Title, plan.Spec)
+	_, branch, wt, err := freeName(ctx, repo, root, a.Project.Worktree, typ, item.Title)
+	if err != nil {
+		return lane.Info{}, err
+	}
+	var target string
+	if item.Kind == board.KindDraft {
+		if target = o.repo; target == "" {
+			rem, err := repo.Remote(ctx, a.Project.Base)
+			if err != nil {
+				return lane.Info{}, err
+			}
+			target = rem.Owner + "/" + rem.Repo
+		}
+	}
+	session, err := lane.NewSession()
+	if err != nil {
+		return lane.Info{}, err
+	}
+	hyp, err := hypBinary()
+	if err != nil {
+		return lane.Info{}, fmt.Errorf("cannot find hyp's own path for the lane's hooks: %w", err)
+	}
+	info := lane.Info{
+		Project: a.Project.Name, Item: item.ID, Title: item.Title, Lane: plan.Slot, Branch: branch, Base: a.Project.Base,
+		Worktree: wt, Brief: filepath.Join(wt, lane.Dir, "brief.md"), Session: session,
+	}
+	if lane.WantsSettings(a.Harness.Order) {
+		info.Settings = filepath.Join(wt, lane.Dir, "settings.json")
+	}
+	if info, err = lane.Harness(a.Harness.Order, o.model, info, hyp, lookPath); err != nil {
+		return lane.Info{}, err
+	}
+
+	// From here on the claim writes. A draft becomes an issue first: it is the one step that
+	// cannot be taken back, so nothing that can fail for local reasons comes after it.
+	if item.Kind == board.KindDraft {
+		if item, err = t.Convert(ctx, item.ID, target); err != nil {
+			return lane.Info{}, err
+		}
+	}
+	info.Ref, info.URL = item.Ref(), item.URL
+	if err := repo.AddWorktree(ctx, branch, wt, a.Project.Base); err != nil {
+		return lane.Info{}, fmt.Errorf("%s is %s on the board, and still Ready: %w", lane.Describe(item), orRef(item), err)
+	}
+	// Past this point, any failure removes the worktree and the branch it made.
+	fail := func(err error) (lane.Info, error) {
+		return lane.Info{}, undoClaim(ctx, repo, jr, info, err)
+	}
+	if err := writeLaneFiles(ctx, a, info, item, plan.Spec, prior, hyp); err != nil {
+		return fail(err)
+	}
+	if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClaim, map[string]any{
+		"lane": info.Lane, "branch": branch, "worktree": wt, "base": a.Project.Base, "ref": info.Ref,
+		"session": session, "harness": info.Harness, "model": info.Model, "attended": o.attended,
+	}); err != nil {
+		return fail(err)
+	}
+	if _, err := t.SetLane(ctx, item.ID, info.Lane); err != nil {
+		return fail(err)
+	}
+	if _, err := t.Move(ctx, item.ID, board.InProgress); err != nil {
+		if _, cerr := t.SetLane(ctx, item.ID, ""); cerr != nil {
+			err = fmt.Errorf("%w; and freeing the lane failed too (clear Lane on %s by hand): %v", err, item.ID, cerr)
+		}
+		return fail(err)
+	}
+	return info, nil
+}
+
+func orRef(it board.Item) string {
+	if r := it.Ref(); r != "" {
+		return r
+	}
+	return it.ID
+}
+
+// freeName finds a slug whose branch and worktree path are both unused, adding -2, -3 and
+// so on to the title's slug.
+func freeName(ctx context.Context, repo lane.Repo, root, template, typ, title string) (slug, branch, wt string, err error) {
+	base := lane.Slug(title)
+	for n := 1; n <= 20; n++ {
+		slug = base
+		if n > 1 {
+			slug = fmt.Sprintf("%s-%d", base, n)
+		}
+		branch, wt = lane.Branch(typ, slug), lane.WorktreePath(root, template, typ, slug)
+		_, statErr := os.Lstat(wt)
+		if !repo.BranchExists(ctx, branch) && errors.Is(statErr, os.ErrNotExist) {
+			return slug, branch, wt, nil
+		}
+	}
+	return "", "", "", fmt.Errorf("branch %s and its numbered variants, or their worktrees, are all taken; remove the old ones", lane.Branch(typ, base))
+}
+
+// writeLaneFiles fills a new worktree's .hyperion directory and installs its hook.
+func writeLaneFiles(ctx context.Context, a *adapter.Adapter, info lane.Info, item board.Item, spec lane.Spec, prior []journal.Entry, hyp string) error {
+	if err := lane.WriteRecord(info); err != nil {
+		return err
+	}
+	if info.Settings != "" {
+		b, err := lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(info.Settings, b, 0o644); err != nil {
+			return err
+		}
+	}
+	if _, err := lane.WriteBrief(info.Worktree, lane.Brief(lane.BriefInput{
+		Item: item, Spec: spec, Lane: info, Verify: a.Commands.Verify, Journal: prior,
+	})); err != nil {
+		return err
+	}
+	return lane.InstallHooks(ctx, info.Worktree, lane.HookOpts{
+		Enabled: a.Attribution.Enabled, Trailer: a.Attribution.Trailer, Bots: a.Attribution.Bots, HumanCoauthor: a.Attribution.HumanCoauthor,
+	})
+}
+
+// undoClaim takes back a claim that failed after its worktree was made, and says what it
+// did. The item stays Ready, and an issue it was converted into stays.
+func undoClaim(ctx context.Context, repo lane.Repo, jr *journal.Journal, info lane.Info, cause error) error {
+	var notes []string
+	if err := repo.RemoveWorktree(ctx, info.Worktree, true); err != nil {
+		notes = append(notes, fmt.Sprintf("the worktree %s could not be removed: %v", info.Worktree, err))
+	} else if err := repo.DeleteBranch(ctx, info.Branch); err != nil {
+		notes = append(notes, fmt.Sprintf("the branch %s could not be deleted: %v", info.Branch, err))
+	}
+	if _, err := jr.Append(info.Project, info.Item, lane.KindClaimAborted, map[string]any{"branch": info.Branch, "worktree": info.Worktree, "reason": cause.Error()}); err != nil {
+		notes = append(notes, "the journal could not record it: "+err.Error())
+	}
+	if len(notes) > 0 {
+		return fmt.Errorf("%w (and %s)", cause, strings.Join(notes, "; "))
+	}
+	return fmt.Errorf("%w (the claim was undone: the worktree and branch are gone)", cause)
+}

@@ -1,0 +1,126 @@
+{
+  "data": {
+    "node": {
+      "items": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        },
+        "nodes": [
+          {
+            "id": "PVTI_claim0101",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-01T09:00:00Z",
+            "content": {
+              "title": "Gated by its block",
+              "body": "Body text.\n\n```hyperion\nlabels = [\"risk:high\"]\npaths = [\"internal/gated\"]\n```\n"
+            },
+            "status": {
+              "name": "Ready"
+            },
+            "priority": {
+              "name": "P0"
+            },
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_claim0102",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-02T09:00:00Z",
+            "content": {
+              "title": "feat(export): Add widget export",
+              "body": "Body text.\n\n```hyperion\npaths = [\"internal/export\", \"docs/export.md\"]\ndone_when = \"acme export prints CSV\"\n```\n"
+            },
+            "status": {
+              "name": "Ready"
+            },
+            "priority": {
+              "name": "P1"
+            },
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_claim0103",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-03T09:00:00Z",
+            "content": {
+              "title": "Newer docs item",
+              "body": "Body text.\n\n```hyperion\npaths = [\"docs\"]\n```\n"
+            },
+            "status": {
+              "name": "Ready"
+            },
+            "priority": {
+              "name": "P1"
+            },
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_claim0104",
+            "type": "ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-11-01T09:00:00Z",
+            "content": {
+              "title": "Running board work",
+              "body": "Body text.\n\n```hyperion\npaths = [\"internal/board\"]\n```\n",
+              "number": 12,
+              "url": "https://github.com/acme/widgets/issues/12",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              },
+              "labels": {
+                "nodes": []
+              }
+            },
+            "status": {
+              "name": "In progress"
+            },
+            "priority": {
+              "name": "P1"
+            },
+            "size": null,
+            "lane": {
+              "text": "1"
+            }
+          },
+          {
+            "id": "PVTI_claim0105",
+            "type": "ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-01T10:00:00Z",
+            "content": {
+              "title": "Gated by its label",
+              "body": "Needs a human.\n\n```hyperion\npaths = [\"internal/other\"]\n```\n",
+              "number": 40,
+              "url": "https://github.com/acme/widgets/issues/40",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              },
+              "labels": {
+                "nodes": [
+                  {
+                    "name": "needs:human"
+                  }
+                ]
+              }
+            },
+            "status": {
+              "name": "Ready"
+            },
+            "priority": {
+              "name": "P0"
+            },
+            "size": null,
+            "lane": null
+          }
+        ]
+      }
+    }
+  }
+}

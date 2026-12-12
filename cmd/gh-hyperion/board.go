@@ -160,16 +160,30 @@ func boardConvert(ctx context.Context, t board.Tracker, o *boardOpts, args []str
 	return t.Convert(ctx, args[0], o.repo)
 }
 
-// openBoard opens the board the adapter at dir names.
-func openBoard(ctx context.Context, dir string) (board.Tracker, error) {
-	a, _, err := adapter.Load(dir)
+// loadProject loads the adapter at or above dir, naming every bad key if it is not valid.
+func loadProject(dir string) (*adapter.Adapter, string, error) {
+	a, path, err := adapter.Load(dir)
 	var bad *adapter.Errors
 	switch {
 	case errors.As(err, &bad):
-		return nil, fmt.Errorf("the adapter is not valid (hyp adapter check):\n%v", bad)
+		return nil, path, fmt.Errorf("the adapter is not valid (hyp adapter check):\n%v", bad)
 	case err != nil:
+		return nil, path, err
+	}
+	return a, path, nil
+}
+
+// openBoard opens the board the adapter at dir names.
+func openBoard(ctx context.Context, dir string) (board.Tracker, error) {
+	a, _, err := loadProject(dir)
+	if err != nil {
 		return nil, err
 	}
+	return openTracker(ctx, a)
+}
+
+// openTracker opens the board an adapter names.
+func openTracker(ctx context.Context, a *adapter.Adapter) (board.Tracker, error) {
 	spec, err := board.ParseSpec(a.Project.Board)
 	if err != nil {
 		return nil, err

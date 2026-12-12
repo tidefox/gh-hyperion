@@ -409,3 +409,12 @@ func TestBoardWithoutLaneFieldStillOpens(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestHasLane(t *testing.T) {
+	for file, want := range map[string]bool{"project.json": true, "project-lane-select.json": true, "project-no-lane.json": false} {
+		g := open(t, boardtest.New(t).On("Project", file), acme)
+		if g.HasLane() != want {
+			t.Errorf("%s: HasLane = %v", file, g.HasLane())
+		}
+	}
+}

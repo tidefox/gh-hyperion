@@ -1,0 +1,427 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
+)
+
+const claimAdapter = `[project]
+name = "acme-widgets"
+board = "acme/3"
+max_lanes = 2
+
+[commands]
+verify = "make verify"
+cleanup = "make clean"
+
+[gates]
+human = ["risk:high", "needs:human"]
+
+[attribution]
+bots = ["acme-bot@users.noreply.github.com"]
+human_coauthor = "Dana <dana@example.com>"
+`
+
+// claimEnv is a real git project (origin/main exists, origin looks like GitHub), a fake
+// board, a private state directory and a harness that is always installed.
+type claimEnv struct {
+	s    *boardtest.Server
+	root string
+	wd   string // where worktrees go
+	jr   *journal.Journal
+}
+
+func newClaimEnv(t *testing.T, adapterToml, items string, ops ...func(*boardtest.Server)) *claimEnv {
+	return newClaimEnvOn(t, adapterToml, "project.json", items, ops...)
+}
+
+func newClaimEnvOn(t *testing.T, adapterToml, project, items string, ops ...func(*boardtest.Server)) *claimEnv {
+	t.Helper()
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	s := boardtest.New(t).On("Project", project).On("Items", items)
+	for _, op := range ops {
+		op(s)
+	}
+	oldAPI, oldGh, oldLook, oldHyp := boardAPI, ghToken, lookPath, hypBinary
+	boardAPI = s.URL
+	ghToken = func(context.Context) (string, error) { return "", errors.New("gh must not run") }
+	lookPath = func(n string) (string, error) { return "/usr/bin/" + n, nil }
+	hypBinary = func() (string, error) { return "/opt/hyp/hyp", nil }
+	t.Cleanup(func() { boardAPI, ghToken, lookPath, hypBinary = oldAPI, oldGh, oldLook, oldHyp })
+	t.Setenv(board.TokenEnv, boardtest.Token)
+	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
+	t.Setenv("HYPERION_MODEL", "claude-sonnet-5-5")
+	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
+	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
+
+	wd := t.TempDir()
+	root := filepath.Join(wd, "acme-widgets")
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".hyperion.toml"), []byte(adapterToml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	g := func(args ...string) {
+		t.Helper()
+		if _, err := lane.Git(context.Background(), root, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	g("init", "-q", "-b", "main")
+	g("config", "user.name", "Test")
+	g("config", "user.email", "acme-bot@users.noreply.github.com")
+	g("remote", "add", "origin", "git@github.com:acme/widgets.git")
+	g("add", ".")
+	g("-c", "commit.gpgsign=false", "commit", "-q", "-m", "chore: start")
+	g("update-ref", "refs/remotes/origin/main", "HEAD")
+	jr, _ := journal.New("")
+	return &claimEnv{s: s, root: root, wd: wd, jr: jr}
+}
+
+func writeOps(s *boardtest.Server) {
+	s.On("Repo", "repo.json").On("Convert", "claim-convert.json").
+		On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json").On("ClearField", "clear-lane.json")
+}
+
+func (e *claimEnv) writes() []string {
+	var w []string
+	for _, op := range e.s.Ops() {
+		switch op {
+		case "Convert", "SetField", "SetStatus", "ClearField", "AddDraft":
+			w = append(w, op)
+		}
+	}
+	return w
+}
+
+func TestClaimPicksAndSetsUpALane(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	code, out, errb := hyp("claim", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatalf("%v in %q", err, out)
+	}
+	wt := filepath.Join(e.wd, "acme-widgets-add-widget-export")
+	if info.Item != "PVTI_claim0102" || info.Branch != "feat/add-widget-export" || info.Worktree != wt || info.Lane != "2" ||
+		info.Ref != "acme/widgets#31" || info.Project != "acme-widgets" || info.Harness != "claude" || info.Model != "claude-sonnet-5-5" ||
+		info.Brief != filepath.Join(wt, ".hyperion", "brief.md") || info.Base != "origin/main" {
+		t.Fatalf("info = %+v", info)
+	}
+	for _, want := range []string{"claude", "--session-id", info.Session, "--model", "claude-sonnet-5-5", "--settings", info.Settings} {
+		if !contains(info.Launch.Argv, want) {
+			t.Errorf("argv %v lacks %q", info.Launch.Argv, want)
+		}
+	}
+	if info.Launch.Env["HYPERION_HARNESS"] != "claude-code" || !contains(info.Launch.Drop, "GH_TOKEN") {
+		t.Errorf("launch = %+v", info.Launch)
+	}
+	// Gated items and the running lane's neighbours were passed over, and said so.
+	for _, want := range []string{"Gated by its block", "human-gated", "Gated by its label"} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("stderr lacks %q: %s", want, errb)
+		}
+	}
+
+	// The board: converted first, then lane, then status. Nothing before.
+	if got, want := e.writes(), []string{"Convert", "SetField", "SetStatus"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("writes = %v, want %v", got, want)
+	}
+	conv, _ := e.s.Last("Convert")
+	if conv.Vars["item"] != "PVTI_claim0102" {
+		t.Errorf("Convert vars = %v", conv.Vars)
+	}
+	if repo, _ := e.s.Last("Repo"); repo.Vars["owner"] != "acme" || repo.Vars["name"] != "widgets" {
+		t.Errorf("repository = %v", repo.Vars)
+	}
+	if set, _ := e.s.Last("SetField"); !reflect.DeepEqual(set.Vars["value"], map[string]any{"text": "2"}) {
+		t.Errorf("SetField vars = %v", set.Vars)
+	}
+	if st, _ := e.s.Last("SetStatus"); st.Vars["option"] != "opt_in_progress" {
+		t.Errorf("SetStatus vars = %v", st.Vars)
+	}
+
+	// The worktree and its files.
+	if b, _ := lane.Git(context.Background(), wt, "branch", "--show-current"); b != "feat/add-widget-export" {
+		t.Errorf("branch = %q", b)
+	}
+	if st, _ := lane.Git(context.Background(), wt, "status", "--porcelain"); st != "" {
+		t.Errorf("a fresh lane is not clean: %q", st)
+	}
+	brief, err := os.ReadFile(info.Brief)
+	if err != nil || !strings.Contains(string(brief), "# feat(export): Add widget export") || !strings.Contains(string(brief), "acme export prints CSV") ||
+		!strings.Contains(string(brief), "make verify") {
+		t.Errorf("brief = %q, %v", brief, err)
+	}
+	rec, err := lane.FindRecord(wt)
+	if err != nil || !reflect.DeepEqual(rec, info) {
+		t.Errorf("lane.json = %+v, %v", rec, err)
+	}
+	settings, _ := os.ReadFile(info.Settings)
+	if !strings.Contains(string(settings), "'/opt/hyp/hyp' hook no-wait") || !strings.Contains(string(settings), `"timeout": 1800`) {
+		t.Errorf("settings = %s", settings)
+	}
+	// The hook stamps a commit made in the lane.
+	cmd := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "feat: x")
+	cmd.Dir = wt
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=acme-bot@users.noreply.github.com", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=acme-bot@users.noreply.github.com",
+		"HYPERION_HARNESS=claude-code", "HYPERION_MODEL=claude-sonnet-5-5", "HYPERION_HUMAN_COAUTHOR=", "HYPERION_BOTS_FILE=", "HYPERION_TRAILER=")
+	if o, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, o)
+	}
+	if m, _ := lane.Git(context.Background(), wt, "log", "-1", "--format=%B"); !strings.Contains(m, "Assisted-by: claude-code:claude-sonnet-5-5") || !strings.Contains(m, "Co-authored-by: Dana <dana@example.com>") {
+		t.Errorf("commit message %q", m)
+	}
+
+	// The journal.
+	entries, err := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	if err != nil || len(entries) != 1 || entries[0].Kind != "claim" || entries[0].Fields["worktree"] != wt ||
+		entries[0].Fields["session"] != info.Session || entries[0].Fields["lane"] != "2" {
+		t.Errorf("journal = %+v, %v", entries, err)
+	}
+}
+
+func contains(l []string, s string) bool {
+	for _, x := range l {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func TestClaimRefusesBeforeWriting(t *testing.T) {
+	for name, tc := range map[string]struct {
+		adapter string
+		project string
+		items   string
+		args    []string
+		model   string
+		want    string
+	}{
+		"lanes full":         {adapter: strings.Replace(claimAdapter, "max_lanes = 2", "max_lanes = 1", 1), want: "1 of 1 lanes are running"},
+		"no lane field":      {project: "project-no-lane.json", want: "no Lane field"},
+		"no model":           {model: "-", want: "no model"},
+		"unknown base":       {adapter: strings.Replace(claimAdapter, "board =", "base = \"origin/nope\"\nboard =", 1), want: "project.base"},
+		"item not ready":     {args: []string{"PVTI_claim0104"}, want: "not Ready"},
+		"gated item":         {args: []string{"PVTI_claim0101"}, want: "human-gated"},
+		"overlapping lane":   {adapter: claimAdapter, items: "claim-items-overlap.json", want: "overlap"},
+		"nothing is ready":   {items: "claim-items-none.json", want: "nothing to claim"},
+		"bad adapter":        {adapter: "[project]\n", want: "project.board"},
+		"too many arguments": {args: []string{"a", "b"}, want: ""},
+	} {
+		items := tc.items
+		if items == "" {
+			items = "claim-items.json"
+		}
+		adapterToml := tc.adapter
+		if adapterToml == "" {
+			adapterToml = claimAdapter
+		}
+		project := tc.project
+		if project == "" {
+			project = "project.json"
+		}
+		e := newClaimEnvOn(t, adapterToml, project, items, writeOps)
+		if tc.model != "" {
+			t.Setenv("HYPERION_MODEL", "")
+		}
+		args := append([]string{"claim", "-C", e.root}, tc.args...)
+		code, _, errb := hyp(args...)
+		wantCode := 1
+		if tc.want == "" {
+			wantCode = 2
+		}
+		if code != wantCode || !strings.Contains(errb, tc.want) {
+			t.Errorf("%s: code %d, stderr %q, want %d and %q", name, code, errb, wantCode, tc.want)
+		}
+		if w := e.writes(); len(w) > 0 {
+			t.Errorf("%s: a refused claim wrote to the board: %v", name, w)
+		}
+		if ents, _ := os.ReadDir(e.wd); len(ents) != 1 {
+			t.Errorf("%s: a refused claim made files: %v", name, ents)
+		}
+	}
+}
+
+func TestClaimAttendedTakesAGatedItem(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("Repo", "repo.json").On("Convert", "claim-convert-gated.json").On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json")
+	})
+	code, out, errb := hyp("claim", "--attended", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	json.Unmarshal([]byte(out), &info)
+	// P0 and oldest: the item gated by its block, taken because a human is here.
+	if info.Item != "PVTI_claim0101" || info.Branch != "feat/gated-by-its-block" {
+		t.Errorf("info = %+v", info)
+	}
+	entries, _ := e.jr.Read("acme-widgets", "PVTI_claim0101")
+	if len(entries) != 1 || entries[0].Fields["attended"] != true {
+		t.Errorf("journal = %+v", entries)
+	}
+}
+
+func TestClaimNamedItemAndAnIssueIsNotConverted(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json")
+	})
+	code, out, errb := hyp("claim", "--attended", "acme/widgets#40", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	json.Unmarshal([]byte(out), &info)
+	if info.Item != "PVTI_claim0105" || info.Ref != "acme/widgets#40" || info.Branch != "feat/gated-by-its-label" {
+		t.Errorf("info = %+v", info)
+	}
+	if got, want := e.writes(), []string{"SetField", "SetStatus"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("writes = %v: an issue must not be converted again", got)
+	}
+}
+
+func TestClaimNumbersATakenName(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	if _, err := lane.Git(context.Background(), e.root, "branch", "feat/add-widget-export"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(e.wd, "acme-widgets-add-widget-export-2"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	code, out, errb := hyp("claim", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	json.Unmarshal([]byte(out), &info)
+	if info.Branch != "feat/add-widget-export-3" || filepath.Base(info.Worktree) != "acme-widgets-add-widget-export-3" {
+		t.Errorf("branch %q, worktree %q", info.Branch, info.Worktree)
+	}
+}
+
+func TestClaimFailureTakesTheWorktreeBack(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("Repo", "repo.json").On("Convert", "claim-convert.json").OnRaw("SetField", 502, `{"message":"Bad gateway"}`)
+	})
+	code, _, errb := hyp("claim", "-C", e.root)
+	if code != 1 || !strings.Contains(errb, "502") || !strings.Contains(errb, "the claim was undone") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	wt := filepath.Join(e.wd, "acme-widgets-add-widget-export")
+	if _, err := os.Stat(wt); err == nil {
+		t.Error("the worktree is still there")
+	}
+	if (lane.Repo{Dir: e.root}).BranchExists(context.Background(), "feat/add-widget-export") {
+		t.Error("the branch is still there")
+	}
+	entries, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	if len(entries) != 2 || entries[0].Kind != "claim" || entries[1].Kind != "claim_aborted" || !strings.Contains(entries[1].Fields["reason"].(string), "502") {
+		t.Errorf("journal = %+v", entries)
+	}
+	// The same item can be claimed again: the open claim was closed by the abort.
+	if _, ok := openClaim(entries); ok {
+		t.Error("an aborted claim is still open")
+	}
+}
+
+func TestClaimStatusFailureFreesTheLane(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("Repo", "repo.json").On("Convert", "claim-convert.json").On("SetField", "claim-set-lane.json").
+			OnRaw("SetStatus", 502, `{"message":"Bad gateway"}`).On("ClearField", "clear-lane.json")
+	})
+	code, _, errb := hyp("claim", "-C", e.root)
+	if code != 1 || !strings.Contains(errb, "undone") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	if _, ok := e.s.Last("ClearField"); !ok {
+		t.Error("the lane was not freed after the status failed")
+	}
+}
+
+func TestClaimConvertFailureLeavesNothing(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("Repo", "repo-missing.json")
+	})
+	code, _, errb := hyp("claim", "-C", e.root)
+	if code != 1 || !strings.Contains(errb, "Could not resolve to a Repository") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	if ents, _ := os.ReadDir(e.wd); len(ents) != 1 {
+		t.Errorf("files were made: %v", ents)
+	}
+	if got := e.writes(); len(got) != 0 {
+		t.Errorf("writes = %v", got)
+	}
+}
+
+func TestClaimTakesTheLock(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	release, err := lane.Lock(filepath.Join(e.jr.Root, "acme-widgets", "claim.lock"))
+	if err != nil {
+		t.Skip("no file locks here:", err)
+	}
+	code, _, errb := hyp("claim", "-C", e.root)
+	release()
+	if code != 1 || !strings.Contains(errb, "another claim is running") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	if len(e.s.Ops()) != 0 {
+		t.Errorf("a locked-out claim talked to the board: %v", e.s.Ops())
+	}
+}
+
+func TestBriefRegeneratesFromTheJournal(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	code, out, errb := hyp("claim", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	json.Unmarshal([]byte(out), &info)
+	if _, err := e.jr.Append("acme-widgets", "PVTI_claim0102", "failure", map[string]any{"reason": "verify failed twice", "output": "FAIL: TestExport"}); err != nil {
+		t.Fatal(err)
+	}
+	// By item, from the project; by lane, from inside the worktree. The board now shows the
+	// issue, which Items still lists as a draft here; the brief reads the claim's issue.
+	code, out, errb = hyp("brief", "-C", e.root, "PVTI_claim0102")
+	if code != 0 || strings.TrimSpace(out) != info.Brief {
+		t.Fatalf("code %d, out %q, stderr %q", code, out, errb)
+	}
+	b, _ := os.ReadFile(info.Brief)
+	for _, want := range []string{"## Last failure", "FAIL: TestExport", "claim: ", "## History"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("brief lacks %q:\n%s", want, b)
+		}
+	}
+	code, out, _ = hyp("brief", "--stdout", "-C", filepath.Join(info.Worktree, ".hyperion"))
+	if code != 0 || out != string(b) {
+		t.Errorf("brief from inside the lane: code %d\n%s", code, out)
+	}
+	// An item with no open claim has no brief.
+	code, _, errb = hyp("brief", "-C", e.root, "PVTI_claim0103")
+	if code != 1 || !strings.Contains(errb, "no open claim") {
+		t.Errorf("code %d, stderr %q", code, errb)
+	}
+	if code, _, _ = hyp("brief", "-C", e.root); code != 1 {
+		t.Errorf("no item outside a lane: code %d", code)
+	}
+}
