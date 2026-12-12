@@ -99,10 +99,20 @@ func Brief(in BriefInput) string {
 }
 
 // WriteBrief writes the brief to the lane's .hyperion/brief.md and returns its path.
+//
+// The worktree is the agent's, and `hyp brief` runs as the foreman's user: it refuses to write
+// through a symlink at .hyperion or brief.md, so the agent cannot aim the write at another file.
+// (A symlink swapped in between the check and the write is not stopped; the sandbox is.)
 func WriteBrief(worktree, text string) (string, error) {
-	p := filepath.Join(worktree, Dir, "brief.md")
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	d := filepath.Join(worktree, Dir)
+	p := filepath.Join(d, "brief.md")
+	if err := os.MkdirAll(d, 0o755); err != nil {
 		return "", err
+	}
+	for _, path := range []string{d, p} {
+		if st, err := os.Lstat(path); err == nil && st.Mode()&os.ModeSymlink != 0 {
+			return "", fmt.Errorf("%s is a symlink; not writing the brief through it", path)
+		}
 	}
 	return p, os.WriteFile(p, []byte(text), 0o644)
 }
