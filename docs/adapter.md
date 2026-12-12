@@ -441,6 +441,13 @@ journal is `hyp plan`'s own (`plan`, `plan_fallback`, `shaped`, `plan_held`). A 
 is down is a fallback, not an error, and is asked again after ten minutes at the earliest. Its
 time limit is 8 minutes, over the planner's own timeout and the board writes.
 
+**The base.** Before a claim, the foreman runs `hyp fetch -C DIR` (the App, a read-only token),
+so `project.base` is the default branch as it is now and a lane does not start from a `main`
+that has moved. `hyp claim` itself still does not fetch. A fetch that fails (no network, no
+App) is logged as `fetch failed, claiming from the checkout as it is` and the claim goes ahead;
+a stale base costs a rebase, a skipped claim costs a lane. A `dry=true` foreman only says it
+would fetch. Its time limit is 330 seconds, over fetch's own 5 minutes.
+
 ### Looking at CI: `hyp watch <pr>`
 
 One pass, never a wait. `<pr>` is `12`, `#12`, `owner/name#12` or the pull request's URL. It

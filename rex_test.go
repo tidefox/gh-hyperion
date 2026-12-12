@@ -46,6 +46,34 @@ func TestRexScriptsStayWithinRex(t *testing.T) {
 	}
 }
 
+// The Lua here cannot be run without Rex, so this holds the one ordering that matters: a claim
+// fetches the default branch first, and a failed fetch is only logged (the claim function never
+// returns on it). `hyp fetch` itself is tested against fake responses in cmd/gh-hyperion.
+func TestForemanFetchesBeforeClaim(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("rex", "foreman.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	start := strings.Index(src, "local function claim_one()")
+	if start < 0 {
+		t.Fatal("no claim_one in rex/foreman.lua")
+	}
+	body := src[start:]
+	fetch, claim := strings.Index(body, "fetch_base()"), strings.Index(body, `"rex", "do", lane_script`)
+	if fetch < 0 || claim < 0 || fetch > claim {
+		t.Fatal("claim_one must call fetch_base() before it starts the claim")
+	}
+	i := strings.Index(src, "local function fetch_base()")
+	j := strings.Index(src, "local function claim_one()")
+	if i < 0 || j < i {
+		t.Fatal("no fetch_base before claim_one")
+	}
+	if strings.Contains(src[i:j], "return false") || strings.Contains(src[i:j], "error(") {
+		t.Fatal("fetch_base must log a failed fetch and go on, not stop the claim")
+	}
+}
+
 // Rex runs Lua 5.1, so its own interpreter is the syntax check. It needs a running Rex
 // server; without one the test skips, and the static check above still ran.
 func TestRexScriptsParse(t *testing.T) {

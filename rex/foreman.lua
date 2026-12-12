@@ -35,6 +35,11 @@
 -- next tick tries again). It journals what it did (`plan`, `plan_fallback`, `shaped`). A
 -- planner that is down gives a fallback and costs no tick: this script only logs the result.
 --
+-- Before a claim it fetches the default branch with `hyp fetch` (the App, a read-only token), so
+-- a lane starts from a `project.base` that is current. A fetch that fails is logged and the
+-- claim goes ahead from what the checkout has: a stale base costs a rebase, a skipped claim
+-- costs a lane.
+--
 -- What it never does: merge (no op can), advance an item under a gates.human label, or wait
 -- on anything: every command it starts has a timeout, and a tick that is still running makes
 -- the next one skip. Panes are found by their label, "hyp:<item id>", which lane.lua sets.
@@ -307,12 +312,35 @@ local function run_ops(step, ctx)
   return true
 end
 
+-- fetch_base runs `hyp fetch` so the claim that follows starts from the default branch as it is
+-- on GitHub. It decides nothing and stops nothing: a failure is logged, and the claim goes
+-- ahead from the checkout as it is. The time limit is over fetch's own 5 minutes.
+local FETCH_TIMEOUT = 330
+
+local function fetch_base()
+  if dry then
+    log("  would run: " .. hyp .. " fetch (a dry run of the foreman fetches nothing)")
+    return
+  end
+  local r, err = run({ hyp, "fetch", "-C", project }, { timeout = FETCH_TIMEOUT })
+  if r == nil then
+    log("fetch failed, claiming from the checkout as it is: " .. tostring(err))
+  elseif not r.ok then
+    local msg = trim(r.stderr)
+    if msg == "" then
+      msg = hyp .. " fetch exited " .. tostring(r.code)
+    end
+    log("fetch failed, claiming from the checkout as it is: " .. msg:gsub("\n", " "))
+  end
+end
+
 -- claim_next opens the next lane: lane.lua runs `hyp claim` and opens its pane.
 local function claim_one()
   if model == "" then
     log("not claiming the next item: no model (pass model=MODEL or set HYPERION_MODEL)")
     return
   end
+  fetch_base()
   local argv = { "rex", "do", lane_script, "project=" .. project, "model=" .. model, "hyp=" .. hyp, "--json" }
   if attended then
     argv[#argv + 1] = "attended=true"
