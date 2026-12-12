@@ -29,6 +29,11 @@ const (
 	ActClose    = "close"     // the pull request merged: finish the lane
 )
 
+// ClaimGrace is how long after a claim a lane is not judged for want of a pane or a stalled
+// harness: about three ticks of the foreman's default minute. A tick can land between the
+// claim and the pane that carries the lane's label, and the first harness is then starting.
+const ClaimGrace = 3 * time.Minute
+
 // Facts is everything the plan knows about one lane, gathered by the caller. The plan is a
 // pure function of it.
 type Facts struct {
@@ -41,6 +46,7 @@ type Facts struct {
 	Entries  []journal.Entry
 	Pane     string
 	Choke    Choke
+	Now      time.Time // when this tick looks: the claim's grace is measured to it
 
 	Ahead  int    // commits on the lane's branch that the base has not
 	Head   string // the lane's HEAD
@@ -124,6 +130,11 @@ func Plan(f Facts) Step {
 	}
 	// wake answers a failure the lane can fix: a wake while the budget lasts, else a human.
 	wake := func(kind, reason string, prep ...Op) Step {
+		// A reopen starts a second harness on the lane's session and worktree. Whatever the
+		// pane says, one that beat a moment ago is running: leave it be.
+		if f.Pane != PaneAlive && harnessBeating(f.Choke) {
+			return none("the pane is %s, but the harness beat %ds ago: not reopening a session that runs", f.Pane, f.Choke.BeatAgeSecs)
+		}
 		d, err := Decide(f.Entries, kind)
 		if err != nil || d.Action != Wake {
 			why := reason
@@ -172,6 +183,11 @@ func Plan(f Facts) Step {
 
 	state := f.Choke.State
 	if state != StateTurnEnded && state != StatePermissionPrompt && f.Pane != PaneAlive {
+		// A lane claimed a moment ago has its first harness starting, and its pane may not
+		// carry the label yet: it is neither missing nor choked.
+		if i := LastClaim(f.Entries); i >= 0 && f.Now.Sub(f.Entries[i].Time) < ClaimGrace {
+			return none("claimed %s ago: waiting for its pane (pane %s)", Age(f.Now, f.Entries[i].Time), f.Pane)
+		}
 		// A pane that is gone, or whose harness exited, cannot finish a turn. Treat it as a
 		// stall: the session is resumed, within the same budget.
 		state = StateChoked
@@ -234,6 +250,13 @@ func Plan(f Facts) Step {
 		return n
 	}
 	return none("pull request verdict %s", v.Verdict)
+}
+
+// harnessBeating says whether the lane's hooks fired within ClaimGrace, in this run: a sign
+// that a harness runs for its session, whatever the pane says. A Stop is the end of a turn,
+// not a sign that the harness is still there.
+func harnessBeating(c Choke) bool {
+	return c.BeatEvent != "" && c.BeatEvent != "Stop" && time.Duration(c.BeatAgeSecs)*time.Second < ClaimGrace
 }
 
 // failureOutput is what a failing check says, for the brief: names, conclusions, and where

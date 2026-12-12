@@ -16,6 +16,7 @@ func facts(mods ...func(*Facts)) Facts {
 		Local: true, Dir: "/src/acme-widgets", Worktree: "/src/acme-widgets-x", Branch: "feat/x",
 		Entries: []journal.Entry{entry(0, "claim")}, Pane: PaneAlive,
 		Choke: Choke{State: StateTurnEnded}, Ahead: 1, Head: "abc", Pushed: "abc",
+		Now: at.Add(time.Hour), // long after the claim at `at`: no grace
 	}
 	for _, m := range mods {
 		m(&f)
@@ -47,8 +48,12 @@ func ops(s Step) string {
 func TestPlan(t *testing.T) {
 	used := func(kind string) func(*Facts) {
 		return func(f *Facts) {
-			f.Entries = append(f.Entries, entry(1, "wake", "failure_kind", kind), entry(2, "wake", "failure_kind", kind))
+			f.Entries = append(f.Entries, entry(10, "wake", "failure_kind", kind), entry(11, "wake", "failure_kind", kind))
 		}
+	}
+	justClaimed := func(f *Facts) { f.Now = at.Add(10 * time.Second) }
+	beat := func(event string, age int) func(*Facts) {
+		return func(f *Facts) { f.Choke.BeatEvent, f.Choke.BeatAgeSecs = event, age }
 	}
 	for _, tc := range []struct {
 		name   string
@@ -69,6 +74,21 @@ func TestPlan(t *testing.T) {
 		{"choked, budget used: kill and ask", facts(used("choked"), func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActNeedsYou, "choked", "hyp:needs-you close_pane"},
 		{"harness exited mid-turn: resume", facts(func(f *Facts) { f.Pane = PaneExited; f.Choke = Choke{State: StateWorking} }), ActWake, "choked", "hyp:brief hyp:wake-decision reopen"},
 		{"pane gone mid-turn, budget used", facts(used("choked"), func(f *Facts) { f.Pane = PaneMissing; f.Choke = Choke{State: StateWorking} }), ActNeedsYou, "choked", "hyp:needs-you"},
+		// A foreman tick between a claim and its pane's label sees no pane: the first harness is
+		// starting, and a reopen would run a second one on the same session.
+		{"just claimed, pane missing: wait", facts(justClaimed, func(f *Facts) { f.Pane = PaneMissing; f.Choke = Choke{State: StateWorking} }), ActNone, "", ""},
+		{"just claimed, pane exited: wait", facts(justClaimed, func(f *Facts) { f.Pane = PaneExited; f.Choke = Choke{State: StateWorking} }), ActNone, "", ""},
+		{"just claimed, pane missing, choked: still wait", facts(justClaimed, func(f *Facts) { f.Pane = PaneMissing; f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActNone, "", ""},
+		{"just claimed, pane alive and choked: nudge", facts(justClaimed, func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActWake, "choked", "hyp:brief hyp:wake-decision key:escape send key:enter"},
+		{"just claimed, turn ended, pane gone: carry on", facts(justClaimed, func(f *Facts) { f.Pane = PaneMissing }), ActNone, "", ""},
+		{"just claimed, a merged pull request still closes", facts(justClaimed, func(f *Facts) { f.Pane = PaneMissing; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
+		{"grace over, pane missing: resume", facts(func(f *Facts) { f.Now = at.Add(ClaimGrace); f.Pane = PaneMissing; f.Choke = Choke{State: StateWorking} }), ActWake, "choked", "hyp:brief hyp:wake-decision reopen"},
+		// A harness that beat a moment ago is alive, whatever the pane says.
+		{"pane missing, harness beat a moment ago: no reopen", facts(beat("PostToolUse", 20), func(f *Facts) { f.Pane = PaneMissing; f.Choke.State = StateWorking }), ActNone, "", ""},
+		{"pane exited, harness beat a moment ago: no reopen", facts(beat("verify_start", 20), func(f *Facts) { f.Pane = PaneExited; f.Choke.State = StateWorking }), ActNone, "", ""},
+		{"pane missing, last beat long ago: resume", facts(beat("PostToolUse", int(ClaimGrace/time.Second)), func(f *Facts) { f.Pane = PaneMissing; f.Choke.State = StateWorking }), ActWake, "choked", "hyp:brief hyp:wake-decision reopen"},
+		{"CI red, harness beat a moment ago, pane gone: no reopen", facts(beat("StopBlocked", 5), func(f *Facts) { f.Pane = PaneMissing; f.PR = verdict(watch.Red, "ci_failed") }), ActNone, "", ""},
+		{"CI red, turn ended, pane gone: resume", facts(beat("Stop", 5), func(f *Facts) { f.Pane = PaneMissing; f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision reopen"},
 		{"verify failed twice", facts(func(f *Facts) { f.Choke.TurnFailed = true }), ActWake, "verify_failed", "hyp:brief hyp:wake-decision send key:enter"},
 		{"verify failed, budget used", facts(used("verify_failed"), func(f *Facts) { f.Choke.TurnFailed = true }), ActNeedsYou, "verify_failed", "hyp:needs-you"},
 		{"ended with unpushed work", facts(func(f *Facts) { f.Pushed = "" }), ActPush, "", "hyp:push"},

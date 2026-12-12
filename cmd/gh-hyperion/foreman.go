@@ -326,7 +326,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, stderr io.Writer) 
 	if err != nil {
 		return foreman.Step{}, err
 	}
-	f := foreman.Facts{Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch, Entries: l.Entries, Pane: pane}
+	f := foreman.Facts{Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch, Entries: l.Entries, Pane: pane, Now: e.now}
 	if !l.Local {
 		return foreman.Plan(f), nil
 	}
