@@ -222,6 +222,40 @@ func TestStateRecordDecides(t *testing.T) {
 	}
 }
 
+// `hyp brief` rewrites the brief in a worktree the agent controls, as the foreman's user. A
+// brief.md or .hyperion that the agent made a symlink must not send that write elsewhere.
+func TestWriteBriefDoesNotFollowSymlinks(t *testing.T) {
+	victim := filepath.Join(t.TempDir(), "victim")
+	os.WriteFile(victim, []byte("precious"), 0o644)
+
+	wt := t.TempDir()
+	os.MkdirAll(filepath.Join(wt, Dir), 0o755)
+	os.Symlink(victim, filepath.Join(wt, Dir, "brief.md"))
+	if _, err := WriteBrief(wt, "new brief"); err == nil {
+		t.Error("wrote through a symlinked brief.md")
+	}
+
+	wt2, elsewhere := t.TempDir(), t.TempDir()
+	os.Symlink(elsewhere, filepath.Join(wt2, Dir))
+	if _, err := WriteBrief(wt2, "new brief"); err == nil {
+		t.Error("wrote through a symlinked .hyperion")
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "precious" {
+		t.Errorf("victim = %q", b)
+	}
+	if ents, _ := os.ReadDir(elsewhere); len(ents) != 0 {
+		t.Errorf("wrote into the symlink's target: %v", ents)
+	}
+
+	// An ordinary worktree still works, and again.
+	wt3 := t.TempDir()
+	for i := 0; i < 2; i++ {
+		if p, err := WriteBrief(wt3, "ok"); err != nil || p != filepath.Join(wt3, Dir, "brief.md") {
+			t.Fatalf("WriteBrief = %q, %v", p, err)
+		}
+	}
+}
+
 func TestNewSession(t *testing.T) {
 	a, _ := NewSession()
 	b, _ := NewSession()
