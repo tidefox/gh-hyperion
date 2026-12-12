@@ -1,0 +1,443 @@
+-- foreman.lua: the one long-running piece of Hyperion. Lua 5.1, run with `rex do`.
+--
+--   rex do rex/foreman.lua project=DIR lane=PATH/TO/lane.lua [interval=60] [claim=true]
+--                          [attended=false] [model=MODEL] [hyp=hyp] [once=true] [dry=true]
+--                          --for 12h
+--
+-- Every `interval` seconds, and whenever a harness exits, it looks at each lane this host
+-- runs and carries out what `hyp tick` says. It decides nothing itself: `hyp tick` returns
+-- an action and the ops that carry it out (hyp commands, keys and text for the pane, a
+-- session reopen, a pane close), and this script runs them in order, stopping at the first
+-- that fails. The decisions are Go code with tests (internal/foreman); a Lua `if` here
+-- could only be syntax-checked.
+--
+-- It holds no state. Which lanes exist comes from the board (a lane is an item whose Lane is
+-- set), which of them this host runs from the journal, how each is doing from the heartbeat
+-- and the pane, and what the pull request says from GitHub, all read again on every tick, so
+-- the script may be stopped and started at any time and picks up where things stand.
+--
+--   project   the project directory (default: where `rex do` was run)
+--   lane      path of rex/lane.lua, which opens a pane. Needed to resume a lane whose
+--             harness has exited, and to claim the next item
+--   interval  seconds between ticks (default 60)
+--   claim     claim the next item after a lane's pull request merges (default true)
+--   attended  let that claim take a human-gated item (default false)
+--   model     the model for a claim (default $HYPERION_MODEL)
+--   once      run one tick and stop
+--   dry       print what each tick would do and run nothing
+--
+-- What it never does: merge (no op can), advance an item under a gates.human label, or wait
+-- on anything: every command it starts has a timeout, and a tick that is still running makes
+-- the next one skip. Panes are found by their label, "hyp:<item id>", which lane.lua sets.
+--
+-- Rex notes this relies on: rex.on handlers register at top level; a misspelled event name
+-- fails silently, so the script starts by opening and closing a throwaway pane and waiting
+-- for the exit event, and refuses to run if it never arrives; commands go through rex.exec,
+-- because io.popen and os.execute are blocked.
+
+local TERMINAL = "com.superlogical.terminal.shell"
+local args = rex.args or {}
+
+local function truthy(v)
+  return v == true or v == "true" or v == "1" or v == 1
+end
+
+local function falsy(v)
+  return v == false or v == "false" or v == "0" or v == 0
+end
+
+local function trim(s)
+  return (tostring(s or ""):gsub("^%s+", ""):gsub("%s+$", ""))
+end
+
+local project = args.project or os.getenv("PWD")
+local hyp = args.hyp or "hyp"
+local interval = tonumber(args.interval) or 60
+local claim_next = not falsy(args.claim)
+local attended = truthy(args.attended)
+local model = trim(args.model or os.getenv("HYPERION_MODEL"))
+local lane_script = args.lane
+local dry = truthy(args.dry)
+local once = truthy(args.once)
+
+local function log(...)
+  local parts = {}
+  for i = 1, select("#", ...) do
+    parts[#parts + 1] = tostring((select(i, ...)))
+  end
+  print(os.date("!%Y-%m-%dT%H:%M:%SZ") .. " foreman: " .. table.concat(parts, " "))
+end
+
+local function die(msg)
+  log("error: " .. msg)
+  rex.stop(2)
+  error(msg, 0)
+end
+
+if not project or project == "" then
+  die("no project directory: pass project=DIR")
+end
+if interval < 5 then
+  die("interval must be at least 5 seconds")
+end
+if claim_next and not lane_script then
+  die("claim=true needs lane=PATH (the path of rex/lane.lua); pass claim=false to only watch")
+end
+
+-- run starts a command with a time limit and returns its result, or nil and why.
+local function run(argv, opts)
+  opts = opts or {}
+  local r, err = rex.exec(argv, { cwd = project, stdin = opts.stdin, timeout = opts.timeout or 120 })
+  if r == nil then
+    return nil, tostring(err)
+  end
+  return r
+end
+
+local function decode(text)
+  local value, err = rex.json.decode(text)
+  if value == nil then
+    return nil, tostring(err)
+  end
+  return value
+end
+
+-- hyp_json runs `hyp <args>` and returns what it printed, decoded.
+local function hyp_json(hargs, opts)
+  local argv = { hyp }
+  for _, a in ipairs(hargs) do
+    argv[#argv + 1] = a
+  end
+  local r, err = run(argv, opts)
+  if r == nil then
+    return nil, "cannot run " .. hyp .. ": " .. err
+  end
+  if not r.ok then
+    local msg = trim(r.stderr)
+    if msg == "" then
+      msg = hyp .. " " .. tostring(hargs[1]) .. " exited " .. tostring(r.code)
+    end
+    return nil, msg
+  end
+  local v, derr = decode(r.stdout)
+  if v == nil then
+    return nil, hyp .. " " .. tostring(hargs[1]) .. " printed no JSON: " .. derr
+  end
+  return v
+end
+
+-- ---- the panes ----
+
+-- panes maps each lane pane's label to its block id.
+local function panes()
+  local r = run({ "rex", "block", "ls", "--json" }, { timeout = 20 })
+  if r == nil or not r.ok then
+    return nil, "rex block ls failed: " .. (r and trim(r.stderr) or "no rex")
+  end
+  local v = decode(r.stdout)
+  local map = {}
+  for _, b in ipairs((v and v.blocks) or {}) do
+    if b.label and b.label:sub(1, 4) == "hyp:" then
+      map[b.label] = b.block_id
+    end
+  end
+  return map
+end
+
+-- pane_state is alive (its program runs), exited (the pane is still there, its harness is
+-- not) or missing (no pane carries the lane's label).
+local function pane_state(block)
+  if not block then
+    return "missing"
+  end
+  local r = run({ "rex", "block", "call", "-b", block, "process" }, { timeout = 20 })
+  if r == nil or not r.ok then
+    return "missing"
+  end
+  local v = decode(r.stdout)
+  if v and v.child then
+    return "alive"
+  end
+  return "exited"
+end
+
+-- tail keeps the last n lines of text: a pane holds its whole scrollback and the end is what
+-- shows how the lane is doing.
+local function tail(text, n)
+  local lines = {}
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    lines[#lines + 1] = line
+  end
+  if #lines <= n then
+    return text
+  end
+  return table.concat(lines, "\n", #lines - n + 1, #lines)
+end
+
+local function capture(block)
+  local r = run({ "rex", "capture", "-b", block, "--trim", "--unwrap" }, { timeout = 30 })
+  if r == nil or not r.ok then
+    return ""
+  end
+  return tail(r.stdout, 300)
+end
+
+-- ---- ops ----
+
+-- Only these hyp commands may be run from a plan; anything else is refused, as is anything
+-- naming a merge. The plan comes from hyp, but this script does not take its word for it.
+local ALLOWED = {
+  brief = true, ["wake-decision"] = true, ["needs-you"] = true, ["in-review"] = true,
+  board = true, lane = true, push = true,
+}
+
+local function op_allowed(op)
+  if op.op ~= "hyp" then
+    return true
+  end
+  local argv = op.argv or {}
+  if not ALLOWED[argv[1] or ""] then
+    return false, "not a command the foreman runs: " .. tostring(argv[1])
+  end
+  for _, a in ipairs(argv) do
+    if tostring(a):lower() == "merge" then
+      return false, "the foreman never merges"
+    end
+  end
+  return true
+end
+
+-- reopen starts the lane's harness again in its worktree, resuming its session with the
+-- prompt, through lane.lua.
+local function reopen(worktree, prompt)
+  if not lane_script then
+    return false, "no lane=PATH: cannot reopen a harness"
+  end
+  local r, err = run({ "rex", "do", lane_script, "worktree=" .. worktree, "prompt=" .. prompt, "--json" }, { timeout = 60 })
+  if r == nil or not r.ok then
+    return false, "lane.lua failed: " .. (r and trim(r.stderr .. r.stdout) or tostring(err))
+  end
+  return true
+end
+
+-- run_ops carries out a plan's ops in order and stops at the first that fails.
+local function run_ops(step, ctx)
+  for i, op in ipairs(step.ops or {}) do
+    local ok, why = op_allowed(op)
+    if not ok then
+      return false, why
+    end
+    local line = "  op " .. i .. ": " .. tostring(op.op)
+    if op.op == "hyp" then
+      line = line .. " " .. table.concat(op.argv or {}, " ")
+    elseif op.op == "key" then
+      line = line .. " " .. tostring(op.key)
+    end
+    log(line)
+    if not dry then
+      local good, err = true, nil
+      if op.op == "hyp" then
+        local argv = { hyp }
+        for _, a in ipairs(op.argv or {}) do
+          argv[#argv + 1] = a
+        end
+        local stdin = nil
+        if op.stdin == "screen" then
+          stdin = ctx.screen or ""
+        end
+        local r, rerr = run(argv, { stdin = stdin, timeout = 600 })
+        if r == nil then
+          good, err = false, rerr
+        elseif not r.ok then
+          good, err = false, trim(r.stderr)
+          if err == "" then
+            err = hyp .. " " .. tostring(op.argv[1]) .. " exited " .. tostring(r.code)
+          end
+        end
+      elseif op.op == "send" then
+        if not ctx.block then
+          good, err = false, "no pane to type into"
+        else
+          local r, rerr = run({ "rex", "send", "-b", ctx.block }, { stdin = op.text or "", timeout = 20 })
+          good, err = r ~= nil and r.ok, rerr or (r and trim(r.stderr))
+        end
+      elseif op.op == "key" then
+        if not ctx.block then
+          good, err = false, "no pane to press a key in"
+        else
+          local r, rerr = run({ "rex", "send-key", "-b", ctx.block, tostring(op.key) }, { timeout = 20 })
+          good, err = r ~= nil and r.ok, rerr or (r and trim(r.stderr))
+        end
+      elseif op.op == "close_pane" then
+        if ctx.block then
+          local r, rerr = run({ "rex", "block", "close", ctx.block }, { timeout = 20 })
+          good, err = r ~= nil and r.ok, rerr or (r and trim(r.stderr))
+          ctx.block = nil
+        end
+      elseif op.op == "reopen" then
+        if ctx.block then
+          run({ "rex", "block", "close", ctx.block }, { timeout = 20 }) -- the exited pane
+          ctx.block = nil
+        end
+        good, err = reopen(ctx.worktree or "", op.prompt or "")
+      else
+        good, err = false, "unknown op " .. tostring(op.op)
+      end
+      if not good then
+        return false, "op " .. i .. " (" .. tostring(op.op) .. ") failed: " .. tostring(err)
+      end
+    end
+  end
+  return true
+end
+
+-- claim_next opens the next lane: lane.lua runs `hyp claim` and opens its pane.
+local function claim_one()
+  if model == "" then
+    log("not claiming the next item: no model (pass model=MODEL or set HYPERION_MODEL)")
+    return
+  end
+  local argv = { "rex", "do", lane_script, "project=" .. project, "model=" .. model, "hyp=" .. hyp, "--json" }
+  if attended then
+    argv[#argv + 1] = "attended=true"
+  end
+  if dry then
+    log("  would claim the next item: " .. table.concat(argv, " "))
+    return
+  end
+  local r, err = run(argv, { timeout = 300 })
+  if r == nil then
+    log("claim failed: " .. tostring(err))
+  elseif not r.ok then
+    -- Nothing Ready, or every Ready item passed over, is a normal answer.
+    log("nothing claimed: " .. trim(r.stderr .. " " .. r.stdout):gsub("\n", " "))
+  else
+    log("claimed: " .. trim(r.stdout):gsub("%s+", " "))
+  end
+end
+
+-- ---- one tick ----
+
+local busy = false
+
+local function tick()
+  if busy then
+    log("a tick is still running; skipping this one")
+    return
+  end
+  busy = true
+  local ok, err = pcall(function()
+    local rows, serr = hyp_json({ "status", "-C", project, "--no-checks", "--json" })
+    if rows == nil then
+      log("status failed: " .. tostring(serr))
+      return
+    end
+    local map, perr = panes()
+    if map == nil then
+      log(perr)
+      return
+    end
+    local claim_after = false
+    for _, row in ipairs(rows) do
+      if row.host == "local" then
+        local block = map["hyp:" .. row.item]
+        local state = pane_state(block)
+        local screen = ""
+        if state == "alive" then
+          screen = capture(block)
+        end
+        local step, terr = hyp_json({ "tick", "-C", project, "--pane", state, "--screen", "-", row.item },
+          { stdin = screen, timeout = 180 })
+        if step == nil then
+          log(row.item, "tick failed: " .. tostring(terr))
+        else
+          if step.action ~= "none" then
+            log(row.item, row.ref or "", step.action, step.kind or "", "-", step.reason or "")
+          end
+          local ctx = { block = (state ~= "missing") and block or nil, screen = screen, worktree = row.worktree }
+          local good, why = run_ops(step, ctx)
+          if not good then
+            log(row.item, "stopped: " .. tostring(why))
+          elseif step.claim_next then
+            claim_after = true
+          end
+        end
+      end
+    end
+    if claim_after and claim_next then
+      claim_one()
+    end
+  end)
+  busy = false
+  if not ok then
+    log("tick error: " .. tostring(err))
+  end
+end
+
+-- ---- start ----
+
+-- A lane's harness exiting is news: look at once instead of at the next interval.
+local started = false
+local selftest = { block = nil, seen = false }
+local pending = false
+
+rex.on("terminal.child_exited", function(ev)
+  if selftest.block and ev and ev.block_id == selftest.block then
+    selftest.seen = true
+    return
+  end
+  if started and not pending and not once then
+    pending = true
+    rex.after(3, function()
+      pending = false
+      tick()
+    end)
+  end
+end)
+
+local window = rex.session.new_window{
+  layout = rex.layout.block{
+    flavor = TERMINAL,
+    label = "hyp:selftest",
+    options = { command = { "true" }, exit = { on_completion = false } },
+  },
+  window_label = "hyp-selftest",
+  focus = false,
+}
+if window == nil then
+  die("cannot open the throwaway pane that tests the exit event")
+end
+selftest.block = window.block_ids and window.block_ids[1]
+
+local waited = 0
+local probe
+probe = rex.every(0.5, function()
+  waited = waited + 0.5
+  if not selftest.seen and waited < 15 then
+    return
+  end
+  probe:cancel()
+  rex.session.close_window{ window_id = window.window_id }
+  if not selftest.seen then
+    die("the terminal.child_exited event never arrived: the foreman cannot tell when a harness exits, so it will not run")
+  end
+  local rows, serr = hyp_json({ "status", "-C", project, "--no-checks", "--json" })
+  if rows == nil then
+    die("cannot read the lanes: " .. tostring(serr))
+  end
+  local mine = 0
+  for _, r in ipairs(rows) do
+    if r.host == "local" then
+      mine = mine + 1
+    end
+  end
+  log("started: " .. #rows .. " lanes on the board, " .. mine .. " claimed on this host; interval " .. interval .. "s" ..
+    (dry and ", dry run" or "") .. (claim_next and "" or ", not claiming"))
+  started = true
+  tick()
+  if once then
+    rex.stop(0)
+    return
+  end
+  rex.every(interval, tick)
+end)
