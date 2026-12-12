@@ -199,6 +199,12 @@ interface later.
 | Work state: queue, owner, blocked, handoffs | GitHub: board fields, issue and PR bodies |
 | Lane journal: attempts, wakes, timeouts, session ids | `~/.local/state/hyperion/<project>/<item>.jsonl` |
 
+The journal is `internal/journal`: one JSON object per line, `{"time": <UTC, RFC 3339>, "kind":
+<lowercase word>, "fields": {...}}`, in `$XDG_STATE_HOME/hyperion/<project>/<item>.jsonl` (default
+`~/.local/state`; `<project>` is the adapter's `project.name`). It is only appended to. A
+damaged line makes a read fail, naming the line; an append refuses a file cut mid-entry, so
+a crash can't be papered over. No command writes it yet: the foreman and lanes will.
+
 The brief is plain markdown built from the issue, the journal and the last failure, so any
 harness or human resumes from the same text. A failure seen twice drafts a "lesson" item for the
 project's board; it lands in the project by PR, never in hidden memory.
