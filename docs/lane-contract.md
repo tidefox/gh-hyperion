@@ -192,6 +192,10 @@ what is done. For a lane another host holds, `--force` frees the slot and touche
 worktree. Uncommitted work in a worktree that `lane done` removes is gone, so a lane
 commits what it wants kept.
 
+`lane done` never moves the item: it also ends a lane that is abandoned, and it reads no
+pull request. The foreman's close step moves a merged item to Done first. By hand, after a
+merge, run `hyp board move <item> done` as well, or the item stays In review.
+
 ## What a lane must not rely on
 
 - Anything it writes in `.hyperion/`, `.hyperion.toml` or `.claude/settings.json` changing

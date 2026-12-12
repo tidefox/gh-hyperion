@@ -26,7 +26,7 @@ gh-hyperion board move <item> "In progress"
 gh-hyperion board convert <item> --repo acme/widgets
 HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion claim   # pick from Ready, make a worktree, print the lane as JSON
 gh-hyperion brief <item>                       # write the lane's brief again
-gh-hyperion lane done <item>                   # cleanup, remove the worktree, free the lane
+gh-hyperion lane done <item>                   # cleanup, remove the worktree, free the lane (the item stays where it is)
 rex do rex/lane.lua model=claude-sonnet-5-5    # claim, then open the lane in a Rex tab
 gh-hyperion watch 12                           # one look at a pull request's checks: a JSON verdict
 gh-hyperion status                             # the lanes, their pull request and verdict
