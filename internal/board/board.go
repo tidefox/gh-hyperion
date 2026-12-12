@@ -93,6 +93,9 @@ type Tracker interface {
 	// SetLane writes the item's Lane field, or clears it when lane is empty. A set Lane
 	// is what marks an item as running in a lane. The project must have a Lane field.
 	SetLane(ctx context.Context, item, lane string) (Item, error)
+	// HasLane reports whether the board has a Lane field SetLane can write, so a claim can
+	// refuse before it changes anything.
+	HasLane() bool
 }
 
 // minPrefix is the shortest abbreviation of an item ID Find accepts; node IDs share their

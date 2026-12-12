@@ -1,0 +1,32 @@
+{
+  "data": {
+    "node": {
+      "items": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        },
+        "nodes": [
+          {
+            "id": "PVTI_claim0102",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-02T09:00:00Z",
+            "content": {
+              "title": "feat(export): Add widget export",
+              "body": "Body text.\n\n```hyperion\npaths = [\"internal/export\", \"docs/export.md\"]\ndone_when = \"acme export prints CSV\"\n```\n"
+            },
+            "status": {
+              "name": "Inbox"
+            },
+            "priority": {
+              "name": "P1"
+            },
+            "size": null,
+            "lane": null
+          }
+        ]
+      }
+    }
+  }
+}

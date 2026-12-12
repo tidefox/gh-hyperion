@@ -474,6 +474,9 @@ func (g *GitHub) setStatus(ctx context.Context, id, status string) (Item, error)
 	return out.Update.Item.item(), nil
 }
 
+// HasLane implements Tracker.
+func (g *GitHub) HasLane() bool { return g.lane != nil }
+
 // SetLane implements Tracker. The value is written the way the Lane field holds it: as text,
 // as a number, or as the single-select option of that name.
 func (g *GitHub) SetLane(ctx context.Context, item, lane string) (Item, error) {

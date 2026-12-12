@@ -43,6 +43,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return appCheck(args[2:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "board":
 		return boardCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "claim":
+		return claimCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "brief":
+		return briefCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "push":
 		return pushCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "fetch":

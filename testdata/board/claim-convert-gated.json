@@ -1,0 +1,32 @@
+{
+  "data": {
+    "convertProjectV2DraftIssueItemToIssue": {
+      "item": {
+        "id": "PVTI_claim0101",
+        "type": "ISSUE",
+        "isArchived": false,
+        "createdAt": "2026-12-01T09:00:00Z",
+        "content": {
+          "title": "Gated by its block",
+          "body": "Body text.\n\n```hyperion\nlabels = [\"risk:high\"]\npaths = [\"internal/gated\"]\n```\n",
+          "number": 32,
+          "url": "https://github.com/acme/widgets/issues/32",
+          "repository": {
+            "nameWithOwner": "acme/widgets"
+          },
+          "labels": {
+            "nodes": []
+          }
+        },
+        "status": {
+          "name": "Ready"
+        },
+        "priority": {
+          "name": "P0"
+        },
+        "size": null,
+        "lane": null
+      }
+    }
+  }
+}
