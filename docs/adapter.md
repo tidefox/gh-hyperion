@@ -74,8 +74,8 @@ calls them; it does not parse them.
 | Key | Default | Meaning |
 |---|---|---|
 | `verify` | **required** | Must pass before a lane's turn ends as done |
-| `pre_pr` | none | Runs before a pull request is opened |
-| `deliver` | none | Hands a finished lane over |
+| `pre_pr` | none | Reserved for a check before a pull request is opened. It is validated, and **Hyperion does not run it yet**: `hyp push` opens the pull request without it |
+| `deliver` | none | Reserved for handing a finished lane over. It is validated, and Hyperion does not run it yet |
 | `cleanup` | none | Removes what a finished lane left behind |
 
 A key that is present must not be empty; leave it out instead.
@@ -268,8 +268,8 @@ Everything that can refuse comes first, before anything changes on GitHub.
 4. A draft becomes an issue, in `--repo`, else the repository of `project.base`'s remote.
    An item that is already an issue is not converted again.
 5. `git worktree add --no-track -b {type}/{slug} <path> <base>`.
-6. Write the lane's record and harness settings to the state directory, `.hyperion/` in the
-   worktree (below), and install the attribution hook.
+6. Write the lane's record and harness settings to the state directory, and the brief, a
+   copy of the record and the attribution hook into the worktree's `.hyperion/` (below).
 7. Set Lane to the slot and Status to In progress, and append a `claim` line to the journal.
 
 If anything after step 5 fails, the worktree and branch are removed, the lane is freed and a
@@ -336,7 +336,8 @@ installed.
 Three subcommands are what a harness calls. They read the harness's hook JSON on standard
 input and answer on standard output, in Claude Code's contract. Each takes `--project` and
 `--item`, which the lane's settings file supplies; without them the hook finds its lane by the
-harness's directory, and outside a lane does nothing and exits 0. They never touch the board
+harness's directory among the records in the state directory, and outside a lane does nothing
+and exits 0. They never touch the board
 or the App.
 
 | Command | Event | What it does |

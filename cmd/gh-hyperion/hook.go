@@ -26,8 +26,9 @@ const hookUsage = `  gh-hyperion hook heartbeat [--project p --item i]
       no-wait (PreToolUse) refuses sleep loops, CI watch commands and scheduling tools:
       "end your turn; the foreman will wake you". verify (Stop) runs the adapter's
       commands.verify; the first failure blocks the stop and hands the agent the output,
-      the second ends the turn as failed. Outside a lane (no .hyperion/lane.json above
-      the harness's directory) each does nothing and exits 0. They never touch the board.`
+      the second ends the turn as failed. Without --project and --item, a hook finds its
+      lane by the harness's directory among the records in the state directory; outside a
+      lane each does nothing and exits 0. They never touch the board.`
 
 // verifyRunner runs the verify command; tests replace it.
 var verifyRunner hook.Runner = hook.ShellRunner
