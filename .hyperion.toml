@@ -1,0 +1,27 @@
+[project]
+name      = "gh-hyperion"
+board     = "tidefox/4"
+base      = "origin/main"
+worktree  = "../gh-hyperion-{slug}"
+max_lanes = 1
+
+[commands]
+verify  = "go vet ./... && go test ./..."
+pre_pr  = "scripts/scrub.sh"
+
+[gates]
+human = ["needs:human"]
+
+[harness]
+order = ["claude"]
+
+[deadlines]
+ci_minutes        = 15
+ci_start_minutes  = 5
+lane_turn_minutes = 30
+
+[attribution]
+enabled        = true
+trailer        = "Assisted-by"
+bots           = ["367915257+tidefox-hyperion[bot]@users.noreply.github.com"]
+human_coauthor = "Tides <156657646+tidefox@users.noreply.github.com>"
