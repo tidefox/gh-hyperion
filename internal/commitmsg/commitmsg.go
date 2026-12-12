@@ -62,6 +62,18 @@ func Message(msg string) error {
 	return nil
 }
 
+// Strip is a message as git will record it from the file an editor leaves: comment lines
+// (starting with #) removed, and blank lines before the subject.
+func Strip(msg string) string {
+	var keep []string
+	for _, l := range strings.Split(strings.ReplaceAll(msg, "\r\n", "\n"), "\n") {
+		if !strings.HasPrefix(l, "#") {
+			keep = append(keep, l)
+		}
+	}
+	return strings.TrimLeft(strings.Join(keep, "\n"), "\n")
+}
+
 // hasEmoji reports whether s holds a pictographic emoji or an emoji presentation selector.
 // Arrows, math, currency and other plain symbols are not emoji.
 func hasEmoji(s string) bool {

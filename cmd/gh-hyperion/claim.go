@@ -264,6 +264,7 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal
 	}
 	return lane.InstallHooks(ctx, info.Worktree, lane.HookOpts{
 		Enabled: a.Attribution.Enabled, Trailer: a.Attribution.Trailer, Bots: a.Attribution.Bots, HumanCoauthor: a.Attribution.HumanCoauthor,
+		Hyp: hyp,
 	})
 }
 

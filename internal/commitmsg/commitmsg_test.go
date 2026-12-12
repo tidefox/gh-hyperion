@@ -69,3 +69,10 @@ func TestMessage(t *testing.T) {
 		t.Errorf("plain unicode: %v", err)
 	}
 }
+
+func TestStrip(t *testing.T) {
+	got := Strip("\n\nfeat: add\r\n\nBody.\n# Please enter a message\n#\tmore\n")
+	if want := "feat: add\n\nBody.\n"; got != want {
+		t.Errorf("Strip = %q, want %q", got, want)
+	}
+}
