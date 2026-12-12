@@ -1,0 +1,40 @@
+{
+  "data": {
+    "node": {
+      "items": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": "c"
+        },
+        "nodes": [
+          {
+            "id": "PVTI_lADOacme0002",
+            "type": "ISSUE",
+            "isArchived": false,
+            "content": {
+              "title": "Fix gizmo crash",
+              "body": "It crashes.",
+              "number": 12,
+              "url": "https://github.com/acme/widgets/issues/12",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              }
+            },
+            "status": {
+              "name": "In Progress"
+            },
+            "priority": {
+              "name": "P0"
+            },
+            "size": {
+              "name": "S"
+            },
+            "lane": {
+              "text": "1"
+            }
+          }
+        ]
+      }
+    }
+  }
+}

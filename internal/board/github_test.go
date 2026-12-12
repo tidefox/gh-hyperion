@@ -301,3 +301,32 @@ func TestTokenIsNotLeaked(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusIsCanonical(t *testing.T) {
+	// GitHub's own Status field spells the option "In Progress"; the board reports "In progress".
+	s := boardtest.New(t).On("Project", "project-caps.json").On("Items", "items-caps.json").On("SetStatus", "set-status-in-progress.json")
+	g := open(t, s, acme)
+	items, err := g.List(context.Background(), "")
+	if err != nil || len(items) != 1 || items[0].Status != board.InProgress {
+		t.Fatalf("items = %+v, %v", items, err)
+	}
+	if items, err = g.List(context.Background(), "in progress"); err != nil || len(items) != 1 {
+		t.Fatalf("filtered items = %+v, %v", items, err)
+	}
+	// The option written is the project's own.
+	if _, err := g.Move(context.Background(), "acme/widgets#12", "In progress"); err != nil {
+		t.Fatal(err)
+	}
+	if set, _ := s.Last("SetStatus"); set.Vars["option"] != "opt_in_progress" {
+		t.Errorf("SetStatus vars = %v", set.Vars)
+	}
+}
+
+func TestStatusFieldMustBeNamedStatus(t *testing.T) {
+	// The items are read by the exact name "Status", so another spelling must not pass.
+	s := boardtest.New(t).On("Project", "project-lower-status.json")
+	_, err := board.Open(context.Background(), board.Config{Board: acme, Token: boardtest.Token, API: s.URL})
+	if err == nil || !strings.Contains(err.Error(), "named Status") {
+		t.Fatalf("error = %v", err)
+	}
+}
