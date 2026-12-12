@@ -1,0 +1,26 @@
+{
+  "data": {
+    "repositoryOwner": {
+      "projectV2": {
+        "id": "PVT_kwDOacmeOrg3",
+        "title": "acme-widgets",
+        "fields": {
+          "nodes": [
+            { "id": "PVTF_title", "name": "Title", "dataType": "TITLE" },
+            {
+              "id": "PVTSSF_status",
+              "name": "Status",
+              "dataType": "SINGLE_SELECT",
+              "options": [
+                { "id": "opt_todo", "name": "Todo", "color": "GREEN", "description": "This item hasn't been started" },
+                { "id": "opt_ip", "name": "In Progress", "color": "YELLOW", "description": "This is actively being worked on" },
+                { "id": "opt_backlog", "name": "Backlog", "color": "GRAY", "description": "" },
+                { "id": "opt_done", "name": "Done", "color": "PURPLE", "description": "This has been completed" }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  }
+}

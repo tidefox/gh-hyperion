@@ -81,7 +81,8 @@ Go types and the examples in step.
 - The tracker is a Go interface (`internal/board`); GitHub Projects (v2, over GraphQL) is the
   first implementation, for a user's or an organization's project (`project.board = "owner/N"`).
   The project's Status field must offer all six statuses; `hyp board` fails, naming the missing
-  ones, if it does not.
+  ones, if it does not. `hyp board setup` fixes a new project (docs/adapter.md, "Setting a board
+  up").
 - `hyp board list [--status s]`, `add --title t [--body-file f]` (a draft, in Inbox),
   `move <item> <status>` and `convert <item> --repo owner/name` (draft to issue, at claim). Each
   takes `--json`; the plain output is one tab-separated line per item, for scripts. An item is

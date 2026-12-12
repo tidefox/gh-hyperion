@@ -268,7 +268,7 @@ func TestBoardMissingStatusOption(t *testing.T) {
 
 func TestBoardUsageListsCommands(t *testing.T) {
 	_, _, errb := hyp()
-	for _, c := range []string{"board list", "board add", "board move", "board convert"} {
+	for _, c := range []string{"board list", "board add", "board move", "board convert", "board setup"} {
 		if !strings.Contains(errb, c) {
 			t.Errorf("usage lacks %q", c)
 		}
@@ -294,5 +294,47 @@ func TestParseInterspersed(t *testing.T) {
 		if err != nil || !reflect.DeepEqual(pos, tc.pos) || *j != tc.json {
 			t.Errorf("%v: pos %v json %v err %v; want %v %v", tc.args, pos, *j, err, tc.pos, tc.json)
 		}
+	}
+}
+
+func TestBoardSetup(t *testing.T) {
+	_, sub := boardEnv(t)
+	s := boardtest.New(t).On("Project", "project-new.json").On("StatusUse", "setup-items.json").
+		On("UpdateField", "setup-update-field.json").On("CreateField", "setup-create-field.json")
+	boardAPI = s.URL
+	code, out, errb := hyp("board", "setup", "-C", sub)
+	if code != 0 || errb != "" {
+		t.Fatalf("code %d, err %q", code, errb)
+	}
+	for _, w := range []string{`Status: renamed option "In Progress" to "In progress"`, "Lane: created (text)", `kept option "Backlog"`} {
+		if !strings.Contains(out, w) {
+			t.Errorf("output lacks %q:\n%s", w, out)
+		}
+	}
+	if strings.Contains(out, "nothing to change") {
+		t.Errorf("output says nothing changed:\n%s", out)
+	}
+
+	// A second run, on the board as the first left it, changes nothing.
+	boardAPI = boardtest.New(t).On("Project", "project.json").URL
+	code, out, errb = hyp("board", "setup", "-C", sub)
+	if code != 0 || errb != "" || out != "board acme/3: nothing to change\n" {
+		t.Errorf("second run: code %d, out %q, err %q", code, out, errb)
+	}
+}
+
+func TestBoardSetupFailures(t *testing.T) {
+	_, sub := boardEnv(t)
+	boardAPI = boardtest.New(t).On("Project", "project-lane-date.json").URL
+	if code, out, errb := hyp("board", "setup", "-C", sub); code != 1 || out != "" || !strings.Contains(errb, "Lane") {
+		t.Errorf("wrong type: code %d, out %q, err %q", code, out, errb)
+	}
+	if code, _, errb := hyp("board", "setup", "-C", sub, "extra"); code != 2 || !strings.Contains(errb, "board setup") {
+		t.Errorf("extra argument: code %d, err %q", code, errb)
+	}
+	t.Setenv(board.TokenEnv, "")
+	ghToken = func(context.Context) (string, error) { return "", errors.New("no gh login") }
+	if code, _, errb := hyp("board", "setup", "-C", sub); code != 1 || !strings.Contains(errb, "board setup:") {
+		t.Errorf("no token: code %d, err %q", code, errb)
 	}
 }
