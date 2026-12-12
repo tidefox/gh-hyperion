@@ -604,6 +604,11 @@ carries it). The plan, in order:
 3. An item in **Needs you** waits. A pull request **closed** unmerged goes to Needs you.
 4. A permission prompt goes to Needs you at once. A **choked** lane, or one whose pane or
    harness is gone mid-turn, is nudged or resumed within its budget, then goes to Needs you.
+   Two things hold back a resume. A lane **claimed less than 3 minutes ago** (about three ticks) is
+   never judged for want of a pane: its first harness is starting, and a tick can land before the
+   pane carries its label. And a session is never reopened while its hooks beat within the last 3
+   minutes (a `Stop` does not count: the turn ended), whatever the pane says; the tick waits. A
+   `choked` wake journaled within 3 minutes of a claim does not count against the two wakes.
 5. A turn that ended with verify failed twice is woken (`verify_failed`), within its budget.
 6. A turn that ended with commits not pushed gets **`hyp push`** from Hyperion: a lane holds no
    credential. No commits at all, or two failed pushes (`push_failed` entries `hyp push`

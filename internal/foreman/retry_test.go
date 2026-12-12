@@ -85,3 +85,23 @@ func TestDecideAfterAHandback(t *testing.T) {
 		t.Fatalf("after a hand-back: %+v", d)
 	}
 }
+
+// A wake sent in the moments after a claim was spent on a lane whose harness was only
+// starting: it is no failure, and it does not use up the budget.
+func TestDecideIgnoresAWakeRightAfterAClaim(t *testing.T) {
+	es := []journal.Entry{entry(0, "claim")}
+	es = append(es, journal.Entry{Time: at.Add(3 * time.Second), Kind: "wake", Fields: map[string]any{"failure_kind": "choked", "n": 1.0}})
+	if d, _ := Decide(es, "choked"); d.Action != Wake || d.Wakes != 0 {
+		t.Fatalf("a choked wake 3s after the claim: %+v", d)
+	}
+	// Another kind, or a wake after the grace, counts as before.
+	es = append(es,
+		journal.Entry{Time: at.Add(4 * time.Second), Kind: "wake", Fields: map[string]any{"failure_kind": "ci_failed"}},
+		journal.Entry{Time: at.Add(ClaimGrace), Kind: "wake", Fields: map[string]any{"failure_kind": "choked"}})
+	if d, _ := Decide(es, "choked"); d.Wakes != 1 {
+		t.Errorf("choked after the grace: %+v", d)
+	}
+	if d, _ := Decide(es, "ci_failed"); d.Wakes != 1 {
+		t.Errorf("ci_failed: %+v", d)
+	}
+}

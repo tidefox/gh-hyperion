@@ -205,6 +205,28 @@ func countKind(es []journal.Entry, kind string) int {
 	return n
 }
 
+// A tick between a claim and its pane's label sees no pane. The first harness is starting, so
+// the lane is not judged missing, no wake is journaled, and a later tick, past the grace, is
+// not short of budget.
+func TestTickGivesANewClaimGraceBeforeJudgingItsPaneMissing(t *testing.T) {
+	e := newLaneEnv(t)
+	for _, pane := range []string{"missing", "exited"} {
+		if s := e.tick(t, pane, ""); s.Action != "none" || len(s.Ops) != 0 || !strings.Contains(s.Reason, "waiting for its pane") {
+			t.Fatalf("pane %s just after the claim: %+v", pane, s)
+		}
+	}
+	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	if d, _ := foreman.Decide(es, foreman.KindChoked); d.Wakes != 0 {
+		t.Fatalf("wakes spent: %+v", d)
+	}
+	now := time.Now()
+	clock = func() time.Time { return now.Add(foreman.ClaimGrace + time.Minute) }
+	t.Cleanup(func() { clock = time.Now })
+	if s := e.tick(t, "missing", ""); s.Action != "wake" || opNames(s) != "hyp:brief hyp:wake-decision reopen" {
+		t.Fatalf("past the grace: %+v (%s)", s, opNames(s))
+	}
+}
+
 func TestTickChokeAndPrompt(t *testing.T) {
 	e := newLaneEnv(t)
 	// Half an hour on: a screen unchanged for twenty minutes, and a heartbeat as old: choked.

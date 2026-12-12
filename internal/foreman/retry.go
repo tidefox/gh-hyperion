@@ -3,6 +3,7 @@ package foreman
 import (
 	"fmt"
 	"regexp"
+	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -82,10 +83,20 @@ func Decide(entries []journal.Entry, kind string) (Decision, error) {
 		return Decision{}, err
 	}
 	d := Decision{Kind: kind, Budget: MaxWakes}
+	var claimed time.Time
+	if i := LastClaim(entries); i >= 0 {
+		claimed = entries[i].Time
+	}
 	for _, e := range sinceHandback(entries) {
-		if e.Kind == lanerec.KindWake && str(e, "failure_kind") == kind {
-			d.Wakes++
+		if e.Kind != lanerec.KindWake || str(e, "failure_kind") != kind {
+			continue
 		}
+		// A stall named in the moments after a claim was the first harness starting, not a
+		// failure (see ClaimGrace): that wake was spent in error, and is not counted.
+		if kind == KindChoked && !claimed.IsZero() && e.Time.Sub(claimed) < ClaimGrace {
+			continue
+		}
+		d.Wakes++
 	}
 	switch {
 	case !wakeable[kind]:
