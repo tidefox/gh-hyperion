@@ -22,7 +22,7 @@ const usage = `usage:
       Checks the form of every non-merge commit message in base..head: a
       conventional-commit subject of at most 72 characters, a blank line after
       it, and no emoji.
-` + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + planUsage
+` + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + planUsage
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -58,6 +58,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return briefCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "push":
 		return pushCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "rebase":
+		return rebaseCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "fetch":
 		return fetchCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "wake-decision":

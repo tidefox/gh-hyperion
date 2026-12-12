@@ -268,11 +268,13 @@ const (
 	KindClose        = "close"         // `lane done` finished: the lane is free
 
 	// The foreman's own entries (docs/adapter.md, "The foreman").
-	KindPush       = "push"             // hyp push put a head commit on GitHub: sha, pr, url
-	KindPushFailed = "push_failed"      // hyp push failed in a lane: error
-	KindCISeen     = "ci_seen"          // the foreman first saw a head commit it has no push for: sha
-	KindNeedsYou   = "needs_you"        // the item went to Needs you: failure kind, reason, whether the issue got its line
-	KindReview     = "review_requested" // CI is green and the item went to In review: pr
+	KindPush         = "push"             // hyp push put a head commit on GitHub: sha, pr, url
+	KindPushFailed   = "push_failed"      // hyp push failed in a lane: error
+	KindRebase       = "rebase"           // hyp rebase moved the branch onto the default branch and pushed it: onto, from, sha
+	KindRebaseFailed = "rebase_failed"    // hyp rebase did not finish and the branch is as it was: failure_kind, reason, output, files
+	KindCISeen       = "ci_seen"          // the foreman first saw a head commit it has no push for: sha
+	KindNeedsYou     = "needs_you"        // the item went to Needs you: failure kind, reason, whether the issue got its line
+	KindReview       = "review_requested" // CI is green and the item went to In review: pr
 )
 
 // MaxVerifyTries is how many times the Stop hook runs the verify command before a turn
