@@ -27,7 +27,11 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       $XDG_CONFIG_HOME/hyperion/app.pem. Never pushes the default branch. In a lane, with
       a pull request to open, it first runs commands.pre_pr (read from the project's main
       checkout, run in the worktree, within deadlines.lane_turn_minutes); if that fails,
-      nothing is pushed and the failure is journaled as pre_pr_failed.`
+      nothing is pushed and the failure is journaled as pre_pr_failed. In a lane, a pull
+      request opened with no body gets "Closes owner/name#N" for the lane's issue (same
+      repository only) and a line naming the lane; a --body-file body is kept, with that
+      line added only if it does not already close the issue. An open pull request is
+      not rewritten.`
 
 // pushURL is where a push goes, and apiBase the REST API; tests point them at fakes. Neither
 // comes from the environment: the API base receives the App's JWT, which can mint any token
@@ -86,6 +90,13 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 			return err
 		}
 		body = string(b)
+	}
+	// What the pull request says is settled before anything leaves this machine, so a lane
+	// record that cannot be read stops the push and not just its description.
+	if !noPR {
+		if body, err = laneBody(dir, remote, body); err != nil {
+			return err
+		}
 	}
 
 	// The project's own check, before anything leaves this machine and before any token
