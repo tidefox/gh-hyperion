@@ -240,8 +240,10 @@ every write is code.
    the Inbox items being shaped, or puts an item before what it depends on; a split with
    fewer than two parts; an item both shaped and held. The schema has no status and no label,
    so a proposal that asks for one is not valid.
-3. **Write,** unless `--dry-run`, under the claim lock (so a claim and a plan do not
-   interleave; a plan refuses while a claim runs). For each item to shape: its `hyperion`
+3. **Write,** unless `--dry-run`, under the claim lock, which a plan takes before it reads the
+   board and keeps until its writes are done (so a claim and a plan do not interleave, and two
+   plans do not both call the planner for one queue: a plan refuses while a claim or another
+   plan runs). For each item to shape: its `hyperion`
    block (the keys it lacks: `type`, `paths`, `done_when`, `depends_on`, `conflicts_with`;
    keys a person wrote stay, `labels` is never touched, the text around the block is kept),
    then its Size if empty, then Inbox to Ready; an item whose write fails stays where it is.
@@ -426,6 +428,18 @@ what `tick` prints, and only `hyp` commands from a short list (`brief`, `wake-de
 opens and closes a throwaway pane and waits for the exit event, because a misspelled event name
 fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
 the panes again on every tick, so it may be stopped and started at any time.
+
+**The queue.** After the lanes and before a claim, each tick runs `hyp plan -C DIR --json`
+(`plan=false` turns it off; a `dry=true` foreman only says it would). The script does not decide
+whether the queue changed: `hyp plan` does, by the hash of the queue (see "Planning"), so a tick
+on a queue it has planned makes no call, writes nothing and journals nothing, and a changed
+queue gets one call. Because a plan holds the claim lock from before the planner is asked until
+its writes are done, a tick never plans while a claim or another plan is running: `hyp plan`
+fails and the next tick tries again. The foreman logs one line per plan that did something (its
+source, whether it called the planner, the writes and how many failed) and a failed run; the
+journal is `hyp plan`'s own (`plan`, `plan_fallback`, `shaped`, `plan_held`). A planner that
+is down is a fallback, not an error, and is asked again after ten minutes at the earliest. Its
+time limit is 8 minutes, over the planner's own timeout and the board writes.
 
 ### Looking at CI: `hyp watch <pr>`
 
