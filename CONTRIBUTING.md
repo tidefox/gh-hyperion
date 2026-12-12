@@ -9,7 +9,7 @@ You need Go (the version in `go.mod`), git, and [gitleaks](https://github.com/gi
 for the pre-push check.
 
 ```sh
-ln -s ../../scripts/commit-msg .git/hooks/commit-msg   # stamps Assisted-by for agents
+ln -s ../../scripts/commit-msg .git/hooks/commit-msg   # stamps Assisted-by for agents; with HYPERION_HYP=<path to hyp> it also refuses a bad message
 ln -s ../../scripts/scrub.sh   .git/hooks/pre-push     # secrets, deny list, commit checks
 go vet ./... && go test ./...
 ```
