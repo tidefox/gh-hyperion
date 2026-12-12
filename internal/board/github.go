@@ -194,7 +194,7 @@ func Open(ctx context.Context, cfg Config) (*GitHub, error) {
 	var have []string
 	byName := map[string]string{}
 	for _, f := range p.Fields.Nodes {
-		if !strings.EqualFold(f.Name, "Status") || f.DataType != "SINGLE_SELECT" {
+		if f.Name != "Status" || f.DataType != "SINGLE_SELECT" {
 			continue
 		}
 		g.statusID = f.ID
@@ -264,10 +264,21 @@ func (v *wireValue) String() string {
 	return ""
 }
 
+// canonicalStatus spells a status the way Statuses does when it names one, whatever the
+// project's option says ("In Progress" in GitHub's own template); anything else stays as is.
+func canonicalStatus(s string) string {
+	for _, st := range Statuses {
+		if strings.EqualFold(st, s) {
+			return st
+		}
+	}
+	return s
+}
+
 func (w *wireItem) item() Item {
 	it := Item{
 		ID:       w.ID,
-		Status:   w.Status.String(),
+		Status:   canonicalStatus(w.Status.String()),
 		Priority: w.Priority.String(),
 		Size:     w.Size.String(),
 		Lane:     w.Lane.String(),
