@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"reflect"
 	"regexp"
 	"strings"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
 
@@ -28,20 +30,27 @@ const FenceInfo = "hyperion"
 //	paths     = ["internal/export/", "docs/export.md"]
 //	labels    = ["risk:high"]
 //	done_when = "acme export prints a CSV"
+//	depends_on = ["PVTI_xxx"]
 //	```
 //
 // Every key is optional, and a body with no block is a Spec with no keys.
 type Spec struct {
-	Type     string   `toml:"type" json:"type,omitempty"`           // commit type, and so branch type
-	Paths    []string `toml:"paths" json:"paths,omitempty"`         // predicted paths, repository-relative
-	Labels   []string `toml:"labels" json:"labels,omitempty"`       // labels a draft will carry; gates read them
-	DoneWhen string   `toml:"done_when" json:"done_when,omitempty"` // the check that says the work is done
+	Type     string   `toml:"type,omitempty" json:"type,omitempty"`           // commit type, and so branch type
+	Paths    []string `toml:"paths,omitempty" json:"paths,omitempty"`         // predicted paths, repository-relative
+	Labels   []string `toml:"labels,omitempty" json:"labels,omitempty"`       // labels a draft will carry; gates read them
+	DoneWhen string   `toml:"done_when,omitempty" json:"done_when,omitempty"` // the check that says the work is done
+	// DependsOn names board items, by item ID, that must be Done before this one is claimed.
+	DependsOn []string `toml:"depends_on,omitempty" json:"depends_on,omitempty"`
+	// ConflictsWith names board items, by item ID, that this one must never run beside,
+	// whatever their paths say. The relation holds from either side.
+	ConflictsWith []string `toml:"conflicts_with,omitempty" json:"conflicts_with,omitempty"`
 }
 
 const (
 	maxPaths    = 200
 	maxLabels   = 50
 	maxDoneWhen = 1000
+	maxRefs     = 50
 )
 
 var (
@@ -54,7 +63,40 @@ var (
 // A second block, an unterminated one, an unknown key or a bad value is an error: a claim
 // that cannot read the item's block refuses it rather than guess.
 func ParseSpec(body string) (s Spec, found bool, err error) {
-	var blocks []string
+	blocks, _, err := findBlocks(body)
+	if err != nil {
+		return Spec{}, false, err
+	}
+	switch len(blocks) {
+	case 0:
+		return Spec{}, false, nil
+	case 1:
+	default:
+		return Spec{}, true, fmt.Errorf("the body has %d hyperion blocks; it may have one", len(blocks))
+	}
+	md, err := toml.Decode(blocks[0].content, &s)
+	if err != nil {
+		return Spec{}, true, fmt.Errorf("hyperion block: %w", err)
+	}
+	if u := md.Undecoded(); len(u) > 0 {
+		return Spec{}, true, fmt.Errorf("hyperion block: unknown key %s", u[0])
+	}
+	if err := s.validate(); err != nil {
+		return Spec{}, true, fmt.Errorf("hyperion block: %w", err)
+	}
+	return s, true, nil
+}
+
+// fenced is one hyperion block in a body: the lines of its fences and its content.
+type fenced struct {
+	open, close int // indexes of the opening and the closing fence line
+	content     string
+}
+
+// findBlocks splits a body into lines (CRLF read as LF) and finds its hyperion blocks. Fenced
+// code of any other kind is skipped whole. A hyperion block that is never closed is an error.
+func findBlocks(body string) ([]fenced, []string, error) {
+	var blocks []fenced
 	lines := strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
 	for i := 0; i < len(lines); i++ {
 		m := openFence.FindStringSubmatch(lines[i])
@@ -68,30 +110,85 @@ func ParseSpec(body string) (s Spec, found bool, err error) {
 		}
 		if info == FenceInfo {
 			if j == len(lines) {
-				return Spec{}, false, errors.New("the hyperion block is never closed")
+				return nil, nil, errors.New("the hyperion block is never closed")
 			}
-			blocks = append(blocks, strings.Join(lines[i+1:j], "\n"))
+			blocks = append(blocks, fenced{open: i, close: j, content: strings.Join(lines[i+1:j], "\n")})
 		}
 		i = j // fenced code of any other kind is skipped whole
 	}
-	switch len(blocks) {
-	case 0:
-		return Spec{}, false, nil
-	case 1:
-	default:
-		return Spec{}, true, fmt.Errorf("the body has %d hyperion blocks; it may have one", len(blocks))
-	}
-	md, err := toml.Decode(blocks[0], &s)
+	return blocks, lines, nil
+}
+
+// SetSpec returns body with its hyperion block replaced by one that says s, or with such a
+// block added at the end if it has none. The rest of the body is kept as it is, apart from
+// line endings, which become LF. The result is read back with ParseSpec and must say
+// exactly s: a block that would not is an error, and nothing is returned.
+func SetSpec(body string, s Spec) (string, error) {
+	blocks, lines, err := findBlocks(body)
 	if err != nil {
-		return Spec{}, true, fmt.Errorf("hyperion block: %w", err)
+		return "", err
 	}
-	if u := md.Undecoded(); len(u) > 0 {
-		return Spec{}, true, fmt.Errorf("hyperion block: unknown key %s", u[0])
+	if len(blocks) > 1 {
+		return "", fmt.Errorf("the body has %d hyperion blocks; it may have one", len(blocks))
 	}
 	if err := s.validate(); err != nil {
-		return Spec{}, true, fmt.Errorf("hyperion block: %w", err)
+		return "", fmt.Errorf("hyperion block: %w", err)
 	}
-	return s, true, nil
+	var enc strings.Builder
+	if err := toml.NewEncoder(&enc).Encode(s); err != nil {
+		return "", fmt.Errorf("hyperion block: %w", err)
+	}
+	fresh := []string{"```" + FenceInfo}
+	fresh = append(fresh, strings.Split(strings.TrimRight(enc.String(), "\n"), "\n")...)
+	fresh = append(fresh, "```")
+	if enc.Len() == 0 {
+		fresh = []string{"```" + FenceInfo, "```"}
+	}
+	var out []string
+	if len(blocks) == 1 {
+		out = append(append(append(out, lines[:blocks[0].open]...), fresh...), lines[blocks[0].close+1:]...)
+	} else {
+		out = strings.Split(strings.TrimRight(strings.Join(lines, "\n"), "\n"), "\n")
+		if strings.TrimSpace(strings.Join(out, "")) != "" {
+			out = append(out, "")
+		} else {
+			out = nil
+		}
+		out = append(append(out, fresh...), "")
+	}
+	res := strings.Join(out, "\n")
+	back, found, err := ParseSpec(res)
+	if err != nil || !found || !reflect.DeepEqual(normalize(back), normalize(s)) {
+		return "", fmt.Errorf("hyperion block: the block written does not read back as the one asked for (%v)", err)
+	}
+	return res, nil
+}
+
+// normalize makes nil and empty lists equal, for comparing two specs.
+func normalize(s Spec) Spec {
+	for _, l := range []*[]string{&s.Paths, &s.Labels, &s.DependsOn, &s.ConflictsWith} {
+		if len(*l) == 0 {
+			*l = nil
+		}
+	}
+	return s
+}
+
+// WithoutSpec returns body with its hyperion block removed, which is the part of an item a
+// person wrote; a body that cannot be read is returned as it is.
+func WithoutSpec(body string) string {
+	blocks, lines, err := findBlocks(body)
+	if err != nil || len(blocks) == 0 {
+		return body
+	}
+	var out []string
+	last := 0
+	for _, b := range blocks {
+		out = append(out, lines[last:b.open]...)
+		last = b.close + 1
+	}
+	out = append(out, lines[last:]...)
+	return strings.Join(out, "\n")
 }
 
 func (s *Spec) validate() error {
@@ -125,8 +222,23 @@ func (s *Spec) validate() error {
 	if len(s.DoneWhen) > maxDoneWhen {
 		return fmt.Errorf("done_when is %d bytes, at most %d", len(s.DoneWhen), maxDoneWhen)
 	}
+	for key, refs := range map[string][]string{"depends_on": s.DependsOn, "conflicts_with": s.ConflictsWith} {
+		if len(refs) > maxRefs {
+			return fmt.Errorf("%s has %d entries, at most %d", key, len(refs), maxRefs)
+		}
+		for i, r := range refs {
+			if r == "" || len(r) > 200 || strings.ContainsFunc(r, unicode.IsSpace) || strings.ContainsAny(r, "\x00\"`") {
+				return fmt.Errorf("%s[%d]: %q must be a board item ID", key, i, r)
+			}
+		}
+	}
 	return nil
 }
+
+// CleanPath checks a predicted path by the rules a claim reads it by, and returns it as a
+// clean, slash-separated path with no trailing slash; "." is the whole repository. Anything
+// that proposes paths (the planner) checks them here.
+func CleanPath(p string) (string, error) { return cleanPath(p) }
 
 // cleanPath checks a predicted path and returns it as a clean, slash-separated path with no
 // trailing slash. "." is the whole repository.

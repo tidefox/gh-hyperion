@@ -92,8 +92,20 @@ func PriorityRank(p string) int {
 	return 500
 }
 
-// Pick chooses the item to claim: the Ready item with the best priority, then the oldest,
-// then the lowest ID, that is not human-gated (unless attended), whose predicted paths do
+// Less is the order a board is put in when nobody has planned it: best priority first, then
+// the oldest item, then the lowest ID. `hyp plan` falls back to it.
+func Less(a, b board.Item) bool {
+	if ra, rb := PriorityRank(a.Priority), PriorityRank(b.Priority); ra != rb {
+		return ra < rb
+	}
+	if ta, tb := created(a), created(b); !ta.Equal(tb) {
+		return ta.Before(tb)
+	}
+	return a.ID < b.ID
+}
+
+// Pick chooses the item to claim: the Ready item with the best priority, then the first on
+// the board, that is not human-gated (unless attended), whose predicted paths do
 // not overlap a running lane's, and a free lane slot to put it in. It refuses when
 // max_lanes lanes are running. Passed-over items come back in the plan or in the NoneError.
 func Pick(in PickInput) (Plan, error) {
@@ -133,15 +145,11 @@ func Pick(in PickInput) (Plan, error) {
 			}
 		}
 	}
+	// Priority first, then the order of the board: cands are in board order and the sort is
+	// stable. `hyp plan` writes that order; a board nobody planned keeps the order its items
+	// were added in, and a person may drag an item up.
 	sort.SliceStable(cands, func(i, j int) bool {
-		a, b := cands[i], cands[j]
-		if ra, rb := PriorityRank(a.Priority), PriorityRank(b.Priority); ra != rb {
-			return ra < rb
-		}
-		if ta, tb := created(a), created(b); !ta.Equal(tb) {
-			return ta.Before(tb)
-		}
-		return a.ID < b.ID
+		return PriorityRank(cands[i].Priority) < PriorityRank(cands[j].Priority)
 	})
 
 	var skipped []Skip
@@ -178,7 +186,18 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 			return Spec{}, fmt.Sprintf("human-gated by %q; claim it attended", l)
 		}
 	}
+	for _, dep := range spec.DependsOn {
+		// An item that is not on the board any more (archived once done) is not waited for.
+		for _, d := range in.Items {
+			if d.ID == dep && d.Status != board.Done {
+				return Spec{}, fmt.Sprintf("it depends on %s, which is %s", Describe(d), orDash(d.Status))
+			}
+		}
+	}
 	for i, r := range running {
+		if conflicts(it.ID, spec, r.ID, runSpecs[i]) {
+			return Spec{}, fmt.Sprintf("it conflicts with lane %s (%s)", r.Lane, Describe(r))
+		}
 		if Overlap(spec.Paths, runSpecs[i].Paths) {
 			why := "its paths overlap"
 			if len(spec.Paths) == 0 {
@@ -249,4 +268,19 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+// conflicts reports whether either item names the other in its conflicts_with.
+func conflicts(aID string, a Spec, bID string, b Spec) bool {
+	for _, x := range a.ConflictsWith {
+		if x == bID {
+			return true
+		}
+	}
+	for _, x := range b.ConflictsWith {
+		if x == aID {
+			return true
+		}
+	}
+	return false
 }

@@ -101,3 +101,7 @@ func ClaudeSettings(hyp string, stopSeconds int) ([]byte, error) {
 	b, err := json.MarshalIndent(settings, "", "  ")
 	return append(b, '\n'), err
 }
+
+// CredentialVars lists the environment variables that hold a GitHub credential, which
+// nothing that runs a model may inherit.
+func CredentialVars() []string { return append([]string(nil), credentialVars...) }
