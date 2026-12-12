@@ -50,6 +50,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return boardCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "claim":
 		return claimCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "lane":
+		return laneCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "hook":
 		return hookCmd(args[1:], stdin, stdout, stderr)
 	case len(args) >= 1 && args[0] == "brief":

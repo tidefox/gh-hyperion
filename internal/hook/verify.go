@@ -29,10 +29,21 @@ type Runner func(ctx context.Context, dir, command string, timeout time.Duration
 
 // ShellRunner runs the command with sh -c, standard input closed.
 func ShellRunner(ctx context.Context, dir, command string, timeout time.Duration) (string, int, bool) {
+	return Shell(ctx, dir, command, nil, timeout)
+}
+
+// Shell is ShellRunner with extra environment variables ("NAME=value") added to hyp's own.
+// It returns the end of the combined output, the exit code (-1 when the command did not
+// run to an exit), and whether the time ran out, in which case its whole process group is
+// killed.
+func Shell(ctx context.Context, dir, command string, env []string, timeout time.Duration) (string, int, bool) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = dir
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	out := &tailBuffer{max: captureLimit}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second
