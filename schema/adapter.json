@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": ".hyperion.toml",
+  "description": "A project's Hyperion adapter. docs/adapter.md is the contract; internal/adapter checks the file and has rules this schema cannot state (see each description).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["project", "commands"],
+  "properties": {
+    "project": {
+      "description": "Where work is kept and where lanes run.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["board"],
+      "properties": {
+        "name": {
+          "description": "Name for the journal and for display. Default: the name of the directory holding the adapter.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$",
+          "maxLength": 100
+        },
+        "board": {
+          "description": "The GitHub Project, as owner/number.",
+          "type": "string",
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9-]*/[1-9][0-9]*$"
+        },
+        "base": {
+          "description": "The ref a lane's branch starts from.",
+          "type": "string",
+          "pattern": "^[^\\s]+$",
+          "default": "origin/main"
+        },
+        "worktree": {
+          "description": "A lane's worktree path, relative to the adapter's directory. {slug} is required; {type} is allowed. Default: ../<name>-{slug}.",
+          "type": "string",
+          "pattern": "^(?:[^{}]|\\{type\\})*\\{slug\\}(?:[^{}]|\\{slug\\}|\\{type\\})*$"
+        },
+        "max_lanes": {
+          "description": "Lanes that may run at once.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16,
+          "default": 1
+        }
+      }
+    },
+    "commands": {
+      "description": "The project's own entry points. Hyperion only calls them. Each is one line, a shell command or a harness command.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["verify"],
+      "properties": {
+        "verify": {
+          "description": "Must pass before a lane's turn ends as done.",
+          "type": "string",
+          "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
+        },
+        "pre_pr": {
+          "description": "Runs before a pull request is opened.",
+          "type": "string",
+          "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
+        },
+        "deliver": {
+          "description": "Hands a finished lane over: a harness command or a shell command.",
+          "type": "string",
+          "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
+        },
+        "cleanup": {
+          "description": "Removes what a finished lane left behind.",
+          "type": "string",
+          "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
+        }
+      }
+    },
+    "gates": {
+      "description": "Where a human decides.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "human": {
+          "description": "Labels the foreman never advances by itself.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[^\\n,]*[^\\s,][^\\n,]*$" },
+          "default": []
+        }
+      }
+    },
+    "harness": {
+      "description": "Which agent harness runs a lane.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "order": {
+          "description": "First available wins.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "type": "string", "enum": ["claude", "agy"] },
+          "default": ["claude"]
+        }
+      }
+    },
+    "deadlines": {
+      "description": "Every wait ends at one of these. Whole minutes, 1 to 1440.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ci_minutes": {
+          "description": "CI must reach a terminal state within this long of the push.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 45
+        },
+        "ci_start_minutes": {
+          "description": "A required check still queued after this long counts as CI not starting. Must not exceed ci_minutes.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 10
+        },
+        "lane_turn_minutes": {
+          "description": "A lane's turn may run this long without a sign of life.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1440,
+          "default": 30
+        }
+      }
+    },
+    "attribution": {
+      "description": "The project's policy for AI-assisted commits (docs/adr/0001-ai-attribution.md).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "description": "Stamp and check the trailer.",
+          "type": "boolean",
+          "default": true
+        },
+        "trailer": {
+          "description": "The trailer key; its value is <harness>:<model>, one line per tool.",
+          "type": "string",
+          "pattern": "^[A-Za-z][A-Za-z0-9-]*$",
+          "default": "Assisted-by"
+        },
+        "bots": {
+          "description": "Author emails whose commits need the trailer.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+$" },
+          "default": []
+        },
+        "human_coauthor": {
+          "description": "The supervising human, as \"Name <email>\"; added as Co-authored-by. Empty: none.",
+          "type": "string",
+          "pattern": "^$|^[^<>\\n]+ <[^\\s<>@]+@[^\\s<>@]+\\.[^\\s<>@]+>$",
+          "default": ""
+        }
+      }
+    }
+  }
+}

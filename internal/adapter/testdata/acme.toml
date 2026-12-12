@@ -1,0 +1,5 @@
+[project]
+board = "acme/3"
+
+[commands]
+verify = "make verify"
