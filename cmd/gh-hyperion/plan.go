@@ -111,6 +111,17 @@ func doPlan(ctx context.Context, o planOpts, stderr io.Writer) (planReport, erro
 	if err != nil {
 		return planReport{}, err
 	}
+	if !o.dry {
+		// A plan that writes holds the claim's lock from before it reads the board until it
+		// is done: a reorder must not land between a claim's read of the board and its pick,
+		// and a second plan (the foreman's and one run by hand) must not ask the planner
+		// about a queue the first is about to carry out.
+		release, err := lane.Lock(filepath.Join(jr.Root, a.Project.Name, "claim.lock"))
+		if err != nil {
+			return planReport{}, fmt.Errorf("%w; try again in a moment", err)
+		}
+		defer release()
+	}
 	t, err := openTracker(ctx, a)
 	if err != nil {
 		return planReport{}, err
@@ -147,15 +158,6 @@ func doPlan(ctx context.Context, o planOpts, stderr io.Writer) (planReport, erro
 		}
 	}
 
-	if !o.dry {
-		// The writes and the claim take the same lock: a reorder must not land between a
-		// claim's read of the board and its pick.
-		release, err := lane.Lock(filepath.Join(jr.Root, a.Project.Name, "claim.lock"))
-		if err != nil {
-			return planReport{}, fmt.Errorf("%w; try again in a moment", err)
-		}
-		defer release()
-	}
 	acts, err := planner.Apply(ctx, t, a.Gates.Human, out.Plan, o.dry)
 	if err != nil {
 		return planReport{}, err

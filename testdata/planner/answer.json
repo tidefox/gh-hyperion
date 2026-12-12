@@ -1,0 +1,4 @@
+{"order":["I4","I2","I1"],
+ "items":[{"id":"I1","size":"m","type":"feat","paths":["internal/export/","docs/export.md"],"done_when":"acme export prints CSV","depends_on":["I5"],"conflicts_with":[]}],
+ "splits":[{"id":"I3","reason":"touches every service","parts":[{"title":"Rotate the API keys","summary":"a"},{"title":"Rotate the CI keys","summary":"b"}]}],
+ "questions":[]}
