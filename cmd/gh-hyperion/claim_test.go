@@ -410,7 +410,7 @@ func TestClaimTakesTheLock(t *testing.T) {
 	}
 	code, _, errb := hyp("claim", "-C", e.root)
 	release()
-	if code != 1 || !strings.Contains(errb, "another claim is running") {
+	if code != 1 || !strings.Contains(errb, "another claim or plan is running") {
 		t.Fatalf("code %d, stderr %q", code, errb)
 	}
 	if len(e.s.Ops()) != 0 {

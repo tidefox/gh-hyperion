@@ -23,7 +23,7 @@ func Lock(path string) (release func(), err error) {
 	}
 	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		f.Close()
-		return nil, fmt.Errorf("another claim is running for this project (lock %s)", path)
+		return nil, fmt.Errorf("another claim or plan is running for this project (lock %s)", path)
 	}
 	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
 }

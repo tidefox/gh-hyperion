@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -44,10 +45,16 @@ type planEnv struct {
 
 // The queue of plan-cmd-items.json, as the model sees it: I1 is an Inbox draft, I2 and I4 are
 // Ready, I3 is an Inbox draft under a gate (in its block), I5 is running.
-const planAnswer = `{"order":["I4","I2","I1"],
- "items":[{"id":"I1","size":"m","type":"feat","paths":["internal/export/","docs/export.md"],"done_when":"acme export prints CSV","depends_on":["I5"],"conflicts_with":[]}],
- "splits":[{"id":"I3","reason":"touches every service","parts":[{"title":"Rotate the API keys","summary":"a"},{"title":"Rotate the CI keys","summary":"b"}]}],
- "questions":[]}`
+var planAnswer = readPlannerAnswer("answer.json")
+
+// readPlannerAnswer reads a fake planner reply from testdata/planner.
+func readPlannerAnswer(file string) string {
+	b, err := os.ReadFile(filepath.Join("..", "..", "testdata", "planner", file))
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
 
 func newPlanEnv(t *testing.T, reply any, ops ...func(*boardtest.Server)) *planEnv {
 	t.Helper()
@@ -176,6 +183,45 @@ func TestPlanShapesReadiesAndOrders(t *testing.T) {
 	}
 }
 
+// The foreman runs hyp plan on every tick; what keeps that to one call per change of the
+// queue is the cache, so a change of the queue (here a retitled item) is the one thing that
+// calls the planner again, and exactly once.
+func TestPlanCallsOncePerChangeOfTheQueue(t *testing.T) {
+	e := newPlanEnv(t, planAnswer, writeAll)
+	for i := 1; i <= 3; i++ {
+		if code, out, errb := hyp("plan", "-C", e.sub); code != 0 || e.run.calls != 1 {
+			t.Fatalf("run %d: code %d, %d calls, out %q, err %q", i, code, e.run.calls, out, errb)
+		}
+	}
+	writes, entries := len(e.writes()), len(e.journal(t, "planner"))
+	e.s.Reset("Items").On("Items", "plan-cmd-items-retitled.json")
+	for i := 1; i <= 3; i++ {
+		code, out, errb := hyp("plan", "-C", e.sub, "--json")
+		if code != 0 || e.run.calls != 2 {
+			t.Fatalf("after the change, run %d: code %d, %d calls, out %q, err %q", i, code, e.run.calls, out, errb)
+		}
+		var rep planReport
+		if err := json.Unmarshal([]byte(out), &rep); err != nil {
+			t.Fatal(err)
+		}
+		if (i == 1) != rep.Called || (i > 1) != rep.UpToDate {
+			t.Errorf("run %d: called %v, up to date %v", i, rep.Called, rep.UpToDate)
+		}
+	}
+	// The change was planned and journaled once; the runs that found nothing to do wrote nothing.
+	if n := len(e.journal(t, "planner")); n != entries+1 {
+		t.Errorf("planner journal has %d entries, want %d", n, entries+1)
+	}
+	if len(e.writes()) <= writes {
+		t.Error("the changed queue was not carried out")
+	}
+	after := len(e.writes())
+	hyp("plan", "-C", e.sub)
+	if len(e.writes()) != after {
+		t.Error("a run on a planned queue wrote to the board")
+	}
+}
+
 func TestPlanDryRunWritesNothing(t *testing.T) {
 	e := newPlanEnv(t, planAnswer) // no write is scripted: one would fail the test
 	code, out, errb := hyp("plan", "-C", e.sub, "--dry-run")
@@ -261,8 +307,13 @@ func TestPlanRefusesWhileAClaimHoldsTheLock(t *testing.T) {
 	}
 	defer release()
 	code, _, errb := hyp("plan", "-C", e.sub)
-	if code != 1 || !strings.Contains(errb, "another claim is running") || len(e.writes()) != 0 {
+	if code != 1 || !strings.Contains(errb, "another claim or plan is running") || len(e.writes()) != 0 {
 		t.Errorf("code %d, err %q, writes %v", code, errb, e.writes())
+	}
+	// The lock is taken before the planner is asked, not after: a second run at the same
+	// moment must not spend a call on a queue the first is about to plan.
+	if e.run.calls != 0 {
+		t.Errorf("the planner was called %d times while the lock was held", e.run.calls)
 	}
 	// A dry run takes no lock.
 	if code, _, _ = hyp("plan", "-C", e.sub, "--dry-run"); code != 0 {
