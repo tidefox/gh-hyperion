@@ -268,25 +268,53 @@ Everything that can refuse comes first, before anything changes on GitHub.
 4. A draft becomes an issue, in `--repo`, else the repository of `project.base`'s remote.
    An item that is already an issue is not converted again.
 5. `git worktree add --no-track -b {type}/{slug} <path> <base>`.
-6. Write `.hyperion/` in the worktree (below), and install the attribution hook.
+6. Write the lane's record and harness settings to the state directory, `.hyperion/` in the
+   worktree (below), and install the attribution hook.
 7. Set Lane to the slot and Status to In progress, and append a `claim` line to the journal.
 
 If anything after step 5 fails, the worktree and branch are removed, the lane is freed and a
 `claim_aborted` line is journaled; the item is Ready again, as an issue if step 4 ran. The
 command prints the lane as JSON (`hyp claim` is what `rex/lane.lua` runs): item, ref, lane,
-branch, worktree, brief, session, harness, model, and `launch` (the argument vector, the
-environment to set, and the variables to remove).
+branch, worktree, root (the project's main checkout, where the adapter is read from), brief,
+session, settings, harness, model, and `launch` (the argument vector, the environment to set,
+and the variables to remove).
 
 ### The lane's files
+
+**The rule: nothing that constrains a lane is read from its worktree.** The agent can edit
+every file in its worktree, `.hyperion.toml` and `.hyperion/` included, so a hook, the
+foreman or a reopen that took a command, a path, an environment or a limit from there would
+be taking it from the agent. What constrains a lane lives in the state directory,
+`$XDG_STATE_HOME/hyperion/<project>/` (the journal's own), which holds, per item:
+
+| File | What |
+|---|---|
+| `<item>.lane.json` | The lane's record, as `hyp claim` printed it, with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
+| `<item>.settings.json` | The hook settings Claude Code loads with `--settings` (below). Mode 0600; removed by `hyp lane done` |
+
+The adapter the Stop hook runs `commands.verify` from is `root`'s, not the worktree's: a
+branch that edits `.hyperion.toml` is verified by the adapter on the project's main checkout
+until that change is merged there. The command itself runs in the worktree. A hook finds its
+lane by the project and item on its command line (in the settings file, which is outside
+the worktree) or, without them, by the worktree among the records in the state directory;
+a verify that cannot read its record fails the lane, with a `failure` in the journal, and
+never passes it. A lane claimed before records moved has none: claim it again.
+
+What stays in the worktree is for the agent to read, or is checked elsewhere:
 
 A worktree's `.hyperion/` directory ignores itself (`.gitignore` holds `*`):
 
 | File | What |
 |---|---|
-| `brief.md` | What the lane starts from (below). `hyp brief` writes it again |
-| `lane.json` | The lane as `hyp claim` printed it. The hooks find their project and item here |
-| `settings.json` | The hook settings Claude Code loads with `--settings` (below) |
+| `brief.md` | What the lane starts from (below). `hyp brief` writes it again, and refuses to write through a symlink at `brief.md` or `.hyperion` |
+| `lane.json` | A copy of the record, for people and tools to read. Nothing reads it to decide anything |
 | `hooks/`, `bots.txt` | The attribution `commit-msg` hook and the authors it stamps |
+
+The attribution hook stays in the worktree on purpose: it is a convenience, not a guard. An
+agent that edits it or points `core.hooksPath` elsewhere produces a commit without the
+trailer, and CI's `attribution` check fails that pull request. The state directory is
+the same user's, so keeping an agent out of it, and out of the project's main checkout, is the
+sandbox's job (ADR 0003); what this rule removes is the in-band way, an edit inside the worktree.
 
 **The brief** is plain markdown built from facts, never from a session's account of itself:
 the issue's text, its `done_when` and `paths`, the rules of a lane (no credential, never wait,
@@ -306,9 +334,10 @@ installed.
 ## Lane hooks
 
 Three subcommands are what a harness calls. They read the harness's hook JSON on standard
-input and answer on standard output, in Claude Code's contract. Outside a lane (no
-`.hyperion/lane.json` above the harness's directory) each does nothing and exits 0. They never
-touch the board or the App.
+input and answer on standard output, in Claude Code's contract. Each takes `--project` and
+`--item`, which the lane's settings file supplies; without them the hook finds its lane by the
+harness's directory, and outside a lane does nothing and exits 0. They never touch the board
+or the App.
 
 | Command | Event | What it does |
 |---|---|---|
@@ -316,9 +345,12 @@ touch the board or the App.
 | `hyp hook no-wait` | PreToolUse | Denies waiting: a `sleep` of 30 seconds or more or one in a `while`/`until`/`for` loop, `watch`, `gh run watch`, any `gh ... --watch`, and the ScheduleWakeup, Monitor and Cron* tools. The agent is told "end your turn; the foreman will wake you". Commands are read as shell words, so text that only mentions these (a commit message, a grep) passes, and `sh -c '...'` is looked into |
 | `hyp hook verify` | Stop | Runs `commands.verify` in the worktree, within `deadlines.lane_turn_minutes`. A pass lets the turn end. The first failure blocks the stop and gives the agent the output; the second ends the turn as failed (`failure` in the journal, `failed` in the heartbeat). Tries are counted from the journal and start again at a claim or a `wake` |
 
-`hyp claim` writes this to `.hyperion/settings.json`, and `rex/lane.lua` starts
-`claude --settings` with it. A project that wants the same hooks without Hyperion's launcher
-can put the same under `hooks` in `.claude/settings.json`, with `hyp` on the PATH:
+`hyp claim` writes this to `<state>/hyperion/<project>/<item>.settings.json`, outside every
+worktree, and `rex/lane.lua` starts `claude --settings` with it, and again on a resume, so an
+agent cannot take its hooks out. Each command carries `--project P --item I`. A project that
+wants the same hooks without Hyperion's launcher can put the same under `hooks` in
+`.claude/settings.json`, with `hyp` on the PATH and no flags (that file is in the checkout, so
+it is not protected from the agent):
 
 ```json
 {
@@ -336,7 +368,8 @@ can put the same under `hooks` in `.claude/settings.json`, with `hyp` on the PAT
 so the trailer the commit-msg hook adds is not doubled. The Stop hook's `timeout` is
 `deadlines.lane_turn_minutes` in seconds plus 120: verify's own limit is the shorter one, so
 `hyp` ends a slow verify and records it before the harness would kill it. A hook that cannot read its input, its
-journal or its record never blocks the agent: it says so on standard error and exits 0.
+journal or its record never blocks the agent: it says so on standard error and exits 0. The
+exception is a verify whose record is gone: that cannot pass.
 The `agy` harness is started without hook settings; its hook contract is not known here, so
 its heartbeat falls back to the screen (`docs/plan.md`, "Harnesses").
 
@@ -344,11 +377,14 @@ its heartbeat falls back to the screen (`docs/plan.md`, "Harnesses").
 
 `hyp lane done [--force] <item>` runs `commands.cleanup` in the lane's worktree (with
 `HYPERION_PROJECT`, `HYPERION_ITEM`, `HYPERION_BRANCH` and `HYPERION_WORKTREE` set), removes
-the worktree, appends a `close` line to the journal and clears the item's Lane, which frees
-the slot. A failing cleanup, or a worktree with uncommitted work, stops it with nothing
+the worktree, appends a `close` line to the journal, removes the lane's record and settings
+from the state directory, and clears the item's Lane, which frees the slot. A failing cleanup, or a worktree with uncommitted work, stops it with nothing
 removed; `--force` goes past both. The branch is kept: it holds the pushed work. It can be
 run again, and skips what is done. A lane this host has no record of claiming is refused
 without `--force`, which only frees the slot.
+
+`hyp lane record <item>` prints a claimed lane's record from the state directory, as JSON; it
+is what `rex/lane.lua` reopens a lane from.
 
 ## The foreman
 
@@ -493,8 +529,10 @@ never moved to In review: when its CI is green it goes to Needs you with kind `g
 person decides. No other item is advanced past In review either. There is no merge code: the
 human merges, and the foreman then closes the lane.
 
-The wake is typed into the pane, or, when the harness has exited, `rex/lane.lua worktree=DIR
-prompt=TEXT` resumes its session (`claude --resume`). Its text is fixed ("read
+The wake is typed into the pane, or, when the harness has exited, `rex/lane.lua reopen=ITEM
+project=DIR prompt=TEXT` resumes its session (`claude --resume`), from `hyp lane record`: the
+launch command, the variables to remove and the settings come from the state directory, never
+from the worktree. Its text is fixed ("read
 `.hyperion/brief.md`, fix what failed, commit, end your turn"); CI output is never typed into a
 pane.
 

@@ -278,8 +278,8 @@ internal/
   attribution/ trailer check (pre-push, CI) and the lane's commit-msg stamp
   hook/      `hyp hook <event>`: heartbeat, wait-blocker, verify
 rex/         lane.lua, foreman.lua (built)
-harness/     (not yet: the Claude hooks are `claude --settings .hyperion/settings.json`, which claim
-              writes, so no plugin directory is needed; a lane skill would go here)
+harness/     (not yet: the Claude hooks are `claude --settings <state>/<project>/<item>.settings.json`,
+              which claim writes outside the worktree, so no plugin directory is needed; a lane skill would go here)
 schema/      adapter, planner output, brief, journal
 docs/        plan.md, adapter.md, lane-contract.md
 testdata/    fake gh responses
