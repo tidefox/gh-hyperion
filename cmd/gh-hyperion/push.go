@@ -8,8 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+	"unicode/utf8"
 
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
@@ -47,7 +50,9 @@ func pushCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func doPush(ctx context.Context, dir string, force bool, title, bodyFile string, noPR bool, stdout, stderr io.Writer) error {
+func doPush(ctx context.Context, dir string, force bool, title, bodyFile string, noPR bool, stdout, stderr io.Writer) (err error) {
+	var pushed pushRecord
+	defer func() { journalPush(dir, &pushed, err, stderr) }()
 	branch, err := push.Branch(ctx, dir)
 	if err != nil {
 		return err
@@ -86,10 +91,11 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 		return fmt.Errorf("%w\n%s", err, app.Explain(ctx))
 	}
 
-	base, err := pushBranch(ctx, app, inst, remote, dir, branch, stage, force, stderr)
+	base, head, err := pushBranch(ctx, app, inst, remote, dir, branch, stage, force, stderr)
 	if err != nil {
 		return err
 	}
+	pushed.sha, pushed.branch = head, branch
 	fmt.Fprintf(stdout, "push: %s -> %s/%s\n", branch, remote.Owner, remote.Repo)
 	if noPR {
 		return nil
@@ -110,57 +116,59 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 		if open, err = pr.CreatePR(ctx, remote.Owner, remote.Repo, branch, base, title, body); err != nil {
 			return err
 		}
+		pushed.pr, pushed.url = open.Number, open.URL
 		fmt.Fprintf(stdout, "push: opened #%d %s\n", open.Number, open.URL)
 		return nil
 	}
+	pushed.pr, pushed.url = open.Number, open.URL
 	fmt.Fprintf(stdout, "push: updated #%d %s\n", open.Number, open.URL)
 	return nil
 }
 
 // pushBranch pushes the staged branch with a token that can only write contents, revoked as
-// soon as the push is done, and returns the repository's default branch. With force, the
+// soon as the push is done, and returns the repository's default branch and the commit pushed. With force, the
 // lease is the commit hyp last pushed from this branch, so a commit someone else added to
 // the pull request since is never dropped.
-func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force bool, stderr io.Writer) (string, error) {
+func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force bool, stderr io.Writer) (defaultBranch, head string, err error) {
 	gh, err := app.Mint(ctx, inst, remote.Repo, map[string]string{"contents": "write", "metadata": "read"})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	defer revoke(gh, "push", stderr)
 	repo, err := gh.Repo(ctx, remote.Owner, remote.Repo)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if branch == repo.DefaultBranch {
-		return "", fmt.Errorf("refusing to push %s, the default branch: a lane pushes only its own branch", branch)
+		return "", "", fmt.Errorf("refusing to push %s, the default branch: a lane pushes only its own branch", branch)
 	}
 	url := pushURL(remote)
 	var lease string
 	if force {
 		at, err := stage.RemoteHead(ctx, url, gh.GitAuthHeader())
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		if at != "" {
 			if lease = push.Pushed(ctx, dir, branch); lease == "" {
-				return "", fmt.Errorf("%s exists on GitHub but hyp has no record of pushing it: fetch it and check before forcing", branch)
+				return "", "", fmt.Errorf("%s exists on GitHub but hyp has no record of pushing it: fetch it and check before forcing", branch)
 			}
 		}
 	}
 	if err := stage.Push(ctx, url, gh.GitAuthHeader(), lease); err != nil {
 		if lease != "" {
-			return "", fmt.Errorf("%w\n(the branch moved on GitHub since hyp last pushed it: someone added a commit; fetch it before forcing)", err)
+			return "", "", fmt.Errorf("%w\n(the branch moved on GitHub since hyp last pushed it: someone added a commit; fetch it before forcing)", err)
 		}
-		return "", err
+		return "", "", err
 	}
-	head, err := stage.Head(ctx)
+	head, err = stage.Head(ctx)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if err := push.RecordPushed(ctx, dir, branch, head); err != nil {
-		return "", err
+		return "", "", err
 	}
-	return repo.DefaultBranch, nil
+	return repo.DefaultBranch, head, nil
 }
 
 func loadApp() (*ghapp.App, error) {
@@ -195,4 +203,44 @@ func revoke(c *ghapp.Client, cmd string, stderr io.Writer) {
 	if err := c.Revoke(ctx); err != nil {
 		fmt.Fprintln(stderr, cmd+": warning:", err)
 	}
+}
+
+// pushRecord is what a push did, for the journal.
+type pushRecord struct {
+	sha, branch, url string
+	pr               int
+}
+
+// journalPush records a push in the lane's journal when dir is a lane: the commit pushed and
+// its pull request (the foreman starts the deadlines from it and finds the pull request by
+// it), or the failure, which the foreman counts. Outside a lane it does nothing, and a
+// journal that cannot be written is a warning: the push itself is done.
+func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
+	rec, err := lanerec.FindRecord(dir)
+	if err != nil {
+		return
+	}
+	jr, err := journal.New("")
+	if err == nil {
+		if p.sha != "" {
+			_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPush, map[string]any{"sha": p.sha, "branch": p.branch, "pr": p.pr, "url": p.url})
+		}
+		if err == nil && pushErr != nil {
+			_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPushFailed, map[string]any{"reason": "push failed", "output": clipText(pushErr.Error(), 1500)})
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "push: warning: the journal was not written:", err)
+	}
+}
+
+// clipText keeps the first n bytes of s, cut at a rune boundary.
+func clipText(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
 }

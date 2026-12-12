@@ -1,0 +1,52 @@
+// Package foreman holds what the foreman decides, as code that can be tested: the clock a
+// pull request's deadlines run on, the retry budget, choke detection and the next step for
+// a lane. rex/foreman.lua only carries the decisions out (docs/plan.md, "Agents never
+// wait"); nothing here touches GitHub, the board or a pane.
+package foreman
+
+import (
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/watch"
+)
+
+// SinceFor is when the clock for a head commit began: the latest push of that commit that
+// hyp recorded, else the first time the foreman saw it. Both are journal entries, so the clock
+// survives a restart, and a new push after a red wake starts it again. ok is false when
+// neither exists yet.
+func SinceFor(entries []journal.Entry, head string) (since watch.Since, ok bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if e := entries[i]; e.Kind == lanerec.KindPush && str(e, "sha") == head {
+			return watch.Since{Time: e.Time, Source: "push"}, true
+		}
+	}
+	var first time.Time
+	for _, e := range entries {
+		if e.Kind == lanerec.KindCISeen && str(e, "sha") == head {
+			first = e.Time
+			break
+		}
+	}
+	if first.IsZero() {
+		return watch.Since{}, false
+	}
+	return watch.Since{Time: first, Source: "seen"}, true
+}
+
+func str(e journal.Entry, key string) string {
+	s, _ := e.Fields[key].(string)
+	return s
+}
+
+// LastClaim is the index of the latest claim in the journal, or -1: what happened since is
+// this run of the lane.
+func LastClaim(entries []journal.Entry) int {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Kind == lanerec.KindClaim {
+			return i
+		}
+	}
+	return -1
+}
