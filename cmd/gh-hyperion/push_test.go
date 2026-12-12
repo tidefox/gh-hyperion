@@ -19,6 +19,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
@@ -270,5 +272,52 @@ func TestPushForceLeasesOnWhatHypPushed(t *testing.T) {
 	gitIn(t, lane, "update-ref", "-d", "refs/remotes/origin/feat/x")
 	if code := pushForce(); code != 1 || !strings.Contains(errb.String(), "no record") {
 		t.Fatalf("force without a record: code %d, err %q", code, &errb)
+	}
+}
+
+// In a lane, a push is journaled with its commit and pull request: the foreman starts its
+// deadlines from it and finds the pull request by it. A failed push is journaled too.
+func TestPushJournalsInALane(t *testing.T) {
+	laneDir, _, api := setup(t)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	rec := lanerec.Info{Project: "acme-widgets", Item: "PVTI_x", Worktree: laneDir}
+	if err := lanerec.WriteRecord(rec); err != nil {
+		t.Fatal(err)
+	}
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
+		t.Fatalf("code %d, err %q", code, &errb)
+	}
+	jr, _ := journal.New("")
+	es, err := jr.Read("acme-widgets", "PVTI_x")
+	head := gitIn(t, laneDir, "rev-parse", "HEAD")
+	if err != nil || len(es) != 1 || es[0].Kind != "push" || es[0].Fields["sha"] != head || es[0].Fields["pr"] != float64(5) ||
+		es[0].Fields["branch"] != "feat/x" || !strings.Contains(es[0].Fields["url"].(string), "/pull/5") {
+		t.Fatalf("journal %+v, %v", es, err)
+	}
+
+	// The default branch is refused after the token was minted: a failure, journaled.
+	exec.Command("git", "-C", laneDir, "switch", "-q", "main").Run()
+	out.Reset()
+	if code := run([]string{"push", "-C", laneDir, "--no-pr"}, &out, &errb); code != 1 {
+		t.Fatalf("code %d", code)
+	}
+	es, _ = jr.Read("acme-widgets", "PVTI_x")
+	if len(es) != 2 || es[1].Kind != "push_failed" || !strings.Contains(es[1].Fields["output"].(string), "default branch") {
+		t.Fatalf("journal %+v", es)
+	}
+	_ = api
+}
+
+func TestPushOutsideALaneWritesNoJournal(t *testing.T) {
+	laneDir, _, _ := setup(t)
+	state := t.TempDir()
+	t.Setenv("XDG_STATE_HOME", state)
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
+		t.Fatalf("code %d, err %q", code, &errb)
+	}
+	if entries, _ := os.ReadDir(state); len(entries) != 0 {
+		t.Errorf("state dir holds %v", entries)
 	}
 }
