@@ -1,0 +1,5 @@
+{"by":"heartbeat","input":{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Edit"}}
+{"by":"heartbeat","input":{"session_id":"s1","hook_event_name":"PostToolUse","tool_name":"Bash"}}
+{"by":"verify","beat":{"event":"verify_start","session":"s1"}}
+{"by":"verify","beat":{"event":"Stop","session":"s1"}}
+{"by":"heartbeat","input":{"session_id":"s1","hook_event_name":"Notification","message":"Claude is waiting for your input","notification_type":"idle_prompt"}}

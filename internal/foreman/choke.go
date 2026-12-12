@@ -125,7 +125,9 @@ func Detect(in ChokeInput) Choke {
 	baseline := baseline(in.Entries)
 	var beat hook.Beat
 	fresh := false // the beat belongs to this run of the lane, after the latest claim or wake
-	if in.Beat != nil {
+	// An idle_prompt notification is the harness waiting, not working: a file one left (the
+	// hook no longer writes it) says nothing about the lane.
+	if in.Beat != nil && !in.Beat.IsIdlePrompt() {
 		beat = *in.Beat
 		fresh = baseline.IsZero() || !beat.Time.Before(baseline)
 	}
