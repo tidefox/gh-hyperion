@@ -75,12 +75,12 @@ type Op struct {
 
 // Step is the plan for one lane on this tick.
 type Step struct {
-	Item      string `json:"item"`
-	Ref       string `json:"ref,omitempty"`
-	Action    string `json:"action"`
-	Kind      string `json:"kind,omitempty"`
-	Reason    string `json:"reason"`
-	Ops       []Op   `json:"ops,omitempty"`
+	Item          string `json:"item"`
+	Ref           string `json:"ref,omitempty"`
+	Action        string `json:"action"`
+	Kind          string `json:"kind,omitempty"`
+	Reason        string `json:"reason"`
+	Ops           []Op   `json:"ops,omitempty"`
 	ClaimNext     bool   `json:"claim_next,omitempty"`      // after the ops succeed, the lane's slot is free: claim again
 	ClaimBlocked  string `json:"claim_blocked,omitempty"`   // why claim_next was withheld: paused, max_claims, until
 	NoClaimReason string `json:"no_claim_reason,omitempty"` // human-readable reason claim_next was withheld
