@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/attribution"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -37,7 +38,9 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       An open pull request is not rewritten. With review.reviewers or review.teams in the
       adapter (read like pre_pr), push asks them to review when it opens a pull request and
       again each time it updates one, forced or not, never the App or the author; a request
-      that fails is a warning and the push stands.`
+      that fails is a warning and the push stands. Before any token, every commit the push
+      adds (on HEAD, on no ref of origin) must pass the attribution check with the policy
+      of that same adapter (attribution.bots, trailer, human_coauthor), or nothing is pushed.`
 
 // pushURL is where a push goes, and apiBase the REST API; tests point them at fakes. Neither
 // comes from the environment: the API base receives the App's JWT, which can mint any token
@@ -122,6 +125,11 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 			return err
 		}
 	}
+	// The project's attribution policy holds for every commit this push adds, in a lane or
+	// not, before any token exists.
+	if err := checkAttribution(dir); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()
 
@@ -177,6 +185,37 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 	// a new push by GitHub unless asked.
 	requestReview(ctx, pr, dir, remote, open, inst.AppSlug, &pushed, stdout, stderr)
 	return nil
+}
+
+// checkAttribution runs the attribution check (ADR 0001) on the commits HEAD holds that no
+// ref of origin does, with the policy of the adapter that governs dir: its bots, trailer and
+// human_coauthor. No adapter, attribution turned off or no bots: nothing to check.
+func checkAttribution(dir string) error {
+	a, _, err := governingAdapter(dir)
+	if err != nil {
+		return fmt.Errorf("the attribution policy cannot be read: %w", err)
+	}
+	if a == nil || !a.Attribution.Enabled || len(a.Attribution.Bots) == 0 {
+		return nil
+	}
+	p := attribution.Policy{BotEmails: a.Attribution.Bots, Trailer: a.Attribution.Trailer}
+	if a.Attribution.HumanCoauthor != "" {
+		p.Coauthors = []string{attribution.EmailOf(a.Attribution.HumanCoauthor)}
+	}
+	commits, err := attribution.Unpushed(dir, "HEAD", "origin")
+	if err != nil {
+		return err
+	}
+	bad := attribution.Check(p, commits)
+	if len(bad) == 0 {
+		return nil
+	}
+	var b strings.Builder
+	b.WriteString("refusing to push: commits break the project's attribution policy (amend them; the commit-msg hook writes the trailers):")
+	for _, v := range bad {
+		b.WriteString("\n  " + v.String())
+	}
+	return errors.New(b.String())
 }
 
 // reviewTargets are the users and teams to ask: the adapter's review.reviewers and

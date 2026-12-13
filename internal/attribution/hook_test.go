@@ -76,6 +76,43 @@ func TestHookAddsHumanCoauthor(t *testing.T) {
 	}
 }
 
+func TestHookDropsOtherCoauthors(t *testing.T) {
+	dir := hookRepo(t)
+	env := append(append(as("Acme Bot", bot), noLane...), lane("HYPERION_HUMAN_COAUTHOR=Dana <dana@example.com>")...)
+	git(t, dir, env, "commit", "-q", "--allow-empty", "-m",
+		"feat: add widget\n\nBody.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nco-authored-by: Dana <DANA@example.com>")
+	want := "feat: add widget\n\nBody.\n\nAssisted-by: claude-code:claude-opus-5-5\nCo-authored-by: Dana <dana@example.com>"
+	got := lastMessage(t, dir)
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if v := Check(Policy{BotEmails: []string{bot}, Coauthors: []string{"dana@example.com"}}, []Commit{{SHA: "x", AuthorEmail: bot, Message: got}}); len(v) != 0 {
+		t.Fatalf("hooked commit fails the check: %+v", v)
+	}
+}
+
+func TestHookDropsCoauthorsOutsideALane(t *testing.T) {
+	// A bot commit made outside a lane (no harness in the environment) is not stamped, but
+	// still loses a co-author line that is not the supervising human's.
+	dir := hookRepo(t)
+	env := append(append(as("Acme Bot", bot), noLane...), "HYPERION_HUMAN_COAUTHOR=Dana <dana@example.com>")
+	git(t, dir, env, "commit", "-q", "--allow-empty", "-m",
+		"fix: typo\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Dana <dana@example.com>")
+	if got := lastMessage(t, dir); got != "fix: typo\n\nCo-authored-by: Dana <dana@example.com>" {
+		t.Fatalf("got:\n%s", got)
+	}
+}
+
+func TestHookLeavesHumanCoauthorsAlone(t *testing.T) {
+	dir := hookRepo(t)
+	env := append(append(as("Dana", "dana@example.com"), noLane...), lane()...)
+	msg := "fix: typo\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>"
+	git(t, dir, env, "commit", "-q", "--allow-empty", "-m", msg)
+	if got := lastMessage(t, dir); got != msg {
+		t.Fatalf("a human's commit changed:\n%s", got)
+	}
+}
+
 func TestHookLeavesOthersAlone(t *testing.T) {
 	for name, env := range map[string][]string{
 		"human in a lane":    append(append(as("Dana", "dana@example.com"), noLane...), lane()...),

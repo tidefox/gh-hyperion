@@ -2,12 +2,17 @@
 # commit-msg hook: stamp the AI attribution trailer from the lane's launch environment.
 #   ln -s ../../scripts/commit-msg .git/hooks/commit-msg
 #
-# Stamps only when HYPERION_HARNESS and HYPERION_MODEL are both set (the lane sets them when
-# it starts the harness) and the commit's author is listed in the bots file
-# (HYPERION_BOTS_FILE, default .github/hyperion-bots.txt). Otherwise it leaves the message
-# alone. HYPERION_TRAILER names the trailer (default Assisted-by). HYPERION_HUMAN_COAUTHOR, when
-# set, adds the supervising human as Co-authored-by.
+# It changes only a commit whose author is listed in the bots file (HYPERION_BOTS_FILE,
+# default .github/hyperion-bots.txt), and stamps the trailer only when HYPERION_HARNESS and
+# HYPERION_MODEL are both set (the lane sets them when it starts the harness).
+# HYPERION_TRAILER names the trailer (default Assisted-by). HYPERION_HUMAN_COAUTHOR, when set,
+# adds the supervising human as Co-authored-by.
 # Existing identical lines are not repeated, so an amend does not double them.
+#
+# A bot's commit names no co-author but the supervising human: an AI tool is named in the
+# trailer, never as Co-authored-by (a harness adds such a line by default). So, for a bot's
+# commit, every Co-authored-by line is removed first and the human's, if set, is added back,
+# also outside a lane; `hyp attribution check` and `hyp push` refuse what is left over.
 #
 # Before stamping, when HYPERION_HYP names the hyp binary (the lane's hook sets it), the hook
 # runs the form check `hyp commits check` holds on the message being written (conventional
@@ -33,22 +38,32 @@ if [ -n "${HYPERION_HYP:-}" ] && ! git rev-parse -q --verify MERGE_HEAD >/dev/nu
 	esac
 fi
 
-[ -n "${HYPERION_HARNESS:-}" ] && [ -n "${HYPERION_MODEL:-}" ] || exit 0
-
-case "$HYPERION_HARNESS:$HYPERION_MODEL" in
-*[[:space:]]* | *:*:* | :* | *:)
-	echo "commit-msg: bad HYPERION_HARNESS or HYPERION_MODEL: '$HYPERION_HARNESS:$HYPERION_MODEL'" >&2
-	exit 1
-	;;
-esac
+lane=
+if [ -n "${HYPERION_HARNESS:-}" ] && [ -n "${HYPERION_MODEL:-}" ]; then
+	case "$HYPERION_HARNESS:$HYPERION_MODEL" in
+	*[[:space:]]* | *:*:* | :* | *:)
+		echo "commit-msg: bad HYPERION_HARNESS or HYPERION_MODEL: '$HYPERION_HARNESS:$HYPERION_MODEL'" >&2
+		exit 1
+		;;
+	esac
+	lane=1
+fi
 
 bots=${HYPERION_BOTS_FILE:-$(git rev-parse --show-toplevel)/.github/hyperion-bots.txt}
 [ -f "$bots" ] || exit 0
 email=$(git var GIT_AUTHOR_IDENT | sed -n 's/.*<\([^>]*\)>.*/\1/p')
 sed 's/#.*//' "$bots" | tr -d ' \t' | grep -qixF -- "$email" || exit 0
 
-set -- --trailer "${HYPERION_TRAILER:-Assisted-by}: $HYPERION_HARNESS:$HYPERION_MODEL"
+# Drop every Co-authored-by line (any case); the human's is added back below.
+kept=$(grep -iv '^co-authored-by:' "$msg" || true)
+printf '%s\n' "$kept" >"$msg"
+
+set --
+if [ -n "$lane" ]; then
+	set -- --trailer "${HYPERION_TRAILER:-Assisted-by}: $HYPERION_HARNESS:$HYPERION_MODEL"
+fi
 if [ -n "${HYPERION_HUMAN_COAUTHOR:-}" ]; then
 	set -- "$@" --trailer "Co-authored-by: $HYPERION_HUMAN_COAUTHOR"
 fi
+[ $# -gt 0 ] || exit 0
 git interpret-trailers --in-place --if-exists addIfDifferent "$@" "$msg"

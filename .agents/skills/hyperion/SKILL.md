@@ -66,7 +66,9 @@ in `cmd/gh-hyperion/gh.go` with a test; never widen to write.
 1. `hyp fetch`, then branch from the fresh default branch. One branch per change.
 2. Commit with the project's form (`hyp commits check` holds it). The `commit-msg` hook adds
    `Assisted-by` and `Co-authored-by` from `HYPERION_HARNESS`, `HYPERION_MODEL` and
-   `HYPERION_HUMAN_COAUTHOR`; a session launched without them makes commits CI rejects.
+   `HYPERION_HUMAN_COAUTHOR`; a session launched without them makes commits CI rejects. It
+   removes any other `Co-authored-by` line (an AI tool is never a co-author), and `hyp push`
+   refuses commits that still carry one.
 3. Before every push run what CI runs: the project's verify (here `go vet ./... && go test
    ./...`), `hyp commits check -C . <base> HEAD`, `hyp attribution check --bots-file
    .github/hyperion-bots.txt <base> HEAD`, and `scripts/scrub.sh <base>`.

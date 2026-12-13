@@ -29,12 +29,18 @@ type Policy struct {
 	BotEmails []string
 	// Trailer is the trailer key a bot commit must carry. Empty means DefaultTrailer.
 	Trailer string
+	// Coauthors are the emails a bot commit may name in Co-authored-by: the supervising
+	// human's. Matched without case. Empty means a bot commit names no co-author.
+	Coauthors []string
 }
 
 // DefaultTrailer names the assisting tool as "<harness>:<model>".
 const DefaultTrailer = "Assisted-by"
 
-const signOff = "Signed-off-by"
+const (
+	signOff  = "Signed-off-by"
+	coAuthor = "Co-authored-by"
+)
 
 // Violation is one broken rule on one commit.
 type Violation struct {
@@ -80,6 +86,15 @@ func Trailers(msg string) []Trailer {
 	return out
 }
 
+// EmailOf returns the address in "Name <email>", or s itself, trimmed, when it has no angle
+// brackets.
+func EmailOf(s string) string {
+	if m := emailInText.FindStringSubmatch(s); m != nil {
+		return m[1]
+	}
+	return strings.TrimSpace(s)
+}
+
 // Check returns every violation in commits, in commit order.
 func Check(p Policy, commits []Commit) []Violation {
 	key := p.Trailer
@@ -90,6 +105,10 @@ func Check(p Policy, commits []Commit) []Violation {
 	for _, e := range p.BotEmails {
 		bots[strings.ToLower(strings.TrimSpace(e))] = true
 	}
+	humans := map[string]bool{}
+	for _, e := range p.Coauthors {
+		humans[strings.ToLower(strings.TrimSpace(e))] = true
+	}
 	var out []Violation
 	add := func(c Commit, format string, args ...any) {
 		out = append(out, Violation{SHA: c.SHA, Reason: fmt.Sprintf(format, args...)})
@@ -97,6 +116,7 @@ func Check(p Policy, commits []Commit) []Violation {
 	for _, c := range commits {
 		byBot := bots[strings.ToLower(c.AuthorEmail)]
 		tools, malformed, signedByBot, signed := 0, false, false, false
+		var others []string
 		for _, t := range Trailers(c.Message) {
 			switch {
 			case strings.EqualFold(t.Key, key):
@@ -110,6 +130,10 @@ func Check(p Policy, commits []Commit) []Violation {
 				if m := emailInText.FindStringSubmatch(t.Value); m != nil && bots[strings.ToLower(m[1])] {
 					signedByBot = true
 				}
+			case strings.EqualFold(t.Key, coAuthor):
+				if m := emailInText.FindStringSubmatch(t.Value); m == nil || !humans[strings.ToLower(m[1])] {
+					others = append(others, t.Value)
+				}
 			}
 		}
 		switch {
@@ -117,6 +141,9 @@ func Check(p Policy, commits []Commit) []Violation {
 			add(c, "malformed %s: want %q", key, key+": <harness>:<model>")
 		case byBot && tools == 0:
 			add(c, "bot-authored commit has no %s trailer", key)
+		}
+		if byBot && len(others) > 0 {
+			add(c, "%s names someone other than the supervising human: %s (name an AI tool in %s)", coAuthor, strings.Join(others, ", "), key)
 		}
 		switch {
 		case signedByBot:

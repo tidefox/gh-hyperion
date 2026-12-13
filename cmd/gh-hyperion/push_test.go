@@ -507,3 +507,42 @@ func TestPushPrePRTimesOut(t *testing.T) {
 		t.Fatalf("journal %+v", es)
 	}
 }
+
+func TestPushRefusesCommitsThatBreakAttribution(t *testing.T) {
+	lane, _, api := setup(t)
+	toml := "[project]\nboard = \"acme/3\"\n[commands]\nverify = \"true\"\n[attribution]\n" +
+		"bots = [\"bot@example.com\"]\nhuman_coauthor = \"Dana <dana@example.com>\"\n"
+	if err := os.WriteFile(filepath.Join(lane, ".hyperion.toml"), []byte(toml), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	amend := func(msg string) {
+		t.Helper()
+		cmd := exec.Command("git", "commit", "-q", "--amend", "--allow-empty", "-m", msg)
+		cmd.Dir = lane
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null",
+			"GIT_AUTHOR_NAME=Acme Bot", "GIT_AUTHOR_EMAIL=bot@example.com",
+			"GIT_COMMITTER_NAME=Acme Bot", "GIT_COMMITTER_EMAIL=bot@example.com")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("amend: %v\n%s", err, out)
+		}
+	}
+	// origin's main is known, so only the branch's own commit is what the push adds.
+	gitIn(t, lane, "update-ref", "refs/remotes/origin/main", "main")
+
+	amend("feat: add a widget\n\nAssisted-by: claude-code:claude-opus-5-5\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>")
+	var out, errb bytes.Buffer
+	code := run([]string{"push", "-C", lane}, &out, &errb)
+	if code != 1 || !strings.Contains(errb.String(), "attribution policy") || !strings.Contains(errb.String(), "Claude Opus 5.5") {
+		t.Fatalf("AI co-author: code %d\nout: %s\nerr: %s", code, &out, &errb)
+	}
+	if len(api.perms) != 0 {
+		t.Fatalf("a token was minted before the refusal: %v", api.perms)
+	}
+
+	amend("feat: add a widget\n\nAssisted-by: claude-code:claude-opus-5-5\nCo-authored-by: Dana <dana@example.com>")
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"push", "-C", lane}, &out, &errb); code != 0 {
+		t.Fatalf("good commit: code %d\nout: %s\nerr: %s", code, &out, &errb)
+	}
+}

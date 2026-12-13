@@ -170,7 +170,7 @@ The project's policy for AI-assisted commits; see
 | `enabled` | boolean | `true` | Stamp and check the trailer |
 | `trailer` | string | `Assisted-by` | The trailer key (letters, digits, `-`); its value is `<harness>:<model>` |
 | `bots` | list of emails | `[]` | Author emails whose commits need the trailer; none repeats |
-| `human_coauthor` | string | none | The supervising human as `Name <email>`, added as `Co-authored-by` |
+| `human_coauthor` | string | none | The supervising human as `Name <email>`, added as `Co-authored-by`. The only co-author a bot's commit may name: an AI tool is named in the trailer, never as `Co-authored-by` ([`adr/0009-no-ai-coauthor.md`](adr/0009-no-ai-coauthor.md)) |
 
 ## Rules for the whole file
 
@@ -407,7 +407,11 @@ it cannot close the fence.
 
 **The commit-msg hook** stamps `<attribution.trailer>: <harness>:<model>` from
 `HYPERION_HARNESS` and `HYPERION_MODEL` (set when the harness starts: `claude-code` or `agy`)
-on commits whose author is in `attribution.bots`, and adds `human_coauthor`. It chains to the
+on commits whose author is in `attribution.bots`, and adds `human_coauthor`. On those commits it
+first removes every `Co-authored-by` line (a harness adds its own by default) and adds back only
+`human_coauthor`; it does that outside a lane too, where it stamps no trailer. `hyp push`
+then refuses, before any token, a commit it would add that breaks the policy: no trailer, a
+co-author other than `human_coauthor`, or a sign-off by a bot. It chains to the
 project's own `commit-msg`. Git hooks are shared by every worktree of a repository, so the
 lane's hooks are installed for the worktree alone: `core.hooksPath` is set in the worktree's
 own config (this turns on `extensions.worktreeConfig` for the repository), and each of the

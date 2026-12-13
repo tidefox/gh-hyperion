@@ -7,7 +7,9 @@ import (
 
 const bot = "acme-bot@example.com"
 
-func policy() Policy { return Policy{BotEmails: []string{bot}} }
+func policy() Policy {
+	return Policy{BotEmails: []string{bot}, Coauthors: []string{"dana@example.com"}}
+}
 
 func TestCheck(t *testing.T) {
 	cases := []struct {
@@ -56,7 +58,22 @@ func TestCheck(t *testing.T) {
 			"fix: typo\n\nSigned-off-by: Dana <dana@example.com>\n",
 			""},
 		{"other trailers alongside", bot,
-			"feat: add widget\n\nAssisted-by: claude-code:claude-opus-5-5\nCo-authored-by: Dana <dana@example.com>\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n",
+			"feat: add widget\n\nAssisted-by: claude-code:claude-opus-5-5\nCo-authored-by: Dana <dana@example.com>\nReviewed-by: Lee <lee@example.com>\n",
+			""},
+		{"supervising human matched without case", bot,
+			"feat: add widget\n\nAssisted-by: claude-code:claude-opus-5-5\nco-authored-by: Dana <Dana@Example.com>\n",
+			""},
+		{"AI tool as co-author of a bot commit", bot,
+			"feat: add widget\n\nAssisted-by: claude-code:claude-opus-5-5\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nCo-authored-by: Dana <dana@example.com>\n",
+			"Co-authored-by names someone other than the supervising human: Claude Opus 5.5 <noreply@anthropic.com>"},
+		{"two others named in one violation", bot,
+			"feat: add widget\n\nAssisted-by: claude-code:claude-opus-5-5\nCo-authored-by: Tool A <a@example.com>\nCo-authored-by: Tool B <b@example.com>\n",
+			"Tool A <a@example.com>, Tool B <b@example.com>"},
+		{"co-author without an email", bot,
+			"feat: add widget\n\nAssisted-by: claude-code:claude-opus-5-5\nCo-authored-by: Claude\n",
+			"Co-authored-by names someone other than the supervising human: Claude"},
+		{"human commit may name any co-author", "dana@example.com",
+			"fix: typo\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\n",
 			""},
 		{"blank lines with spaces before trailers", bot,
 			"feat: add widget\n \nBody.\n\t\nAssisted-by: claude-code:claude-opus-5-5\n",
@@ -81,6 +98,14 @@ func TestCheck(t *testing.T) {
 				t.Fatalf("want violation on abc123 containing %q, got %+v", c.reason, got[0])
 			}
 		})
+	}
+}
+
+func TestNoSupervisingHuman(t *testing.T) {
+	p := Policy{BotEmails: []string{bot}}
+	c := Commit{SHA: "a", AuthorEmail: bot, Message: "x\n\nAssisted-by: tool:model\nCo-authored-by: Dana <dana@example.com>\n"}
+	if got := Check(p, []Commit{c}); len(got) != 1 || !strings.Contains(got[0].Reason, "Co-authored-by") {
+		t.Fatalf("with no supervising human, any co-author of a bot commit is a violation; got %+v", got)
 	}
 }
 

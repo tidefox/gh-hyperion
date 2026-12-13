@@ -13,13 +13,24 @@ const logFormat = "%H%n%an%n%ae%n%B"
 
 // Log reads the non-merge commits in base..head from the git repository in dir.
 func Log(dir, base, head string) ([]Commit, error) {
-	cmd := exec.Command("git", "log", "-z", "--no-merges", "--format="+logFormat, base+".."+head, "--")
+	return logRevs(dir, base+".."+head)
+}
+
+// Unpushed reads the non-merge commits of head that no ref of the named remote holds, as far
+// as the repository in dir knows: what a push of head would add.
+func Unpushed(dir, head, remote string) ([]Commit, error) {
+	return logRevs(dir, head, "--not", "--remotes="+remote)
+}
+
+func logRevs(dir string, revs ...string) ([]Commit, error) {
+	args := append([]string{"log", "-z", "--no-merges", "--format=" + logFormat}, revs...)
+	cmd := exec.Command("git", append(args, "--")...)
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("git log %s..%s: %v: %s", base, head, err, strings.TrimSpace(stderr.String()))
+		return nil, fmt.Errorf("git log %s: %v: %s", strings.Join(revs, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	var commits []Commit
 	for _, rec := range strings.Split(string(out), "\x00") {
