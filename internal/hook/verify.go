@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"strings"
@@ -47,11 +48,17 @@ func Shell(ctx context.Context, dir, command string, env []string, timeout time.
 // ShellEnv is Shell with the command's whole environment given: env is exactly what it sees
 // (nil inherits hyp's), so a caller can leave variables out.
 func ShellEnv(ctx context.Context, dir, command string, env []string, timeout time.Duration) (string, int, bool) {
+	return ShellIn(ctx, dir, command, env, timeout, nil)
+}
+
+// ShellIn is ShellEnv with standard input: stdin is what the command reads, nil for none.
+func ShellIn(ctx context.Context, dir, command string, env []string, timeout time.Duration, stdin io.Reader) (string, int, bool) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
 	cmd.Dir = dir
 	cmd.Env = env
+	cmd.Stdin = stdin
 	out := &tailBuffer{max: captureLimit}
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second
