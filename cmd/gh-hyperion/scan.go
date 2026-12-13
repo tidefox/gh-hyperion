@@ -60,14 +60,14 @@ func scanText(ctx context.Context, root string, a *adapter.Adapter, kind, text s
 		kind, why, tailText(strings.TrimRight(out, "\n"), scanErrorOutput))
 }
 
-// scanAdapter finds the adapter that governs text sent from dir, and the root its command
-// runs in. In a lane, it is the adapter at the lane record's project root, as runPrePR reads
-// it, and never the worktree's copy, which the agent can edit. Elsewhere it is the adapter
-// of the repository at dir, which the caller chose with -C: outside a lane the filter is the
-// caller's own, not a boundary against the caller. No adapter at all is not an error: there
-// is no filter then. An
-// adapter that cannot be read is, because whether a filter is set is then unknown.
-func scanAdapter(dir string) (*adapter.Adapter, string, error) {
+// governingAdapter finds the adapter that governs an act done from dir, and the root its
+// commands run in. In a lane, it is the adapter at the lane record's project root, as
+// runPrePR reads it, and never the worktree's copy, which the agent can edit. Elsewhere it
+// is the adapter of the repository at dir, which the caller chose with -C: outside a lane
+// the adapter is the caller's own, not a boundary against the caller. No adapter at all is
+// not an error: the adapter returned is nil. An adapter that cannot be read is, because
+// what it allows is then unknown.
+func governingAdapter(dir string) (*adapter.Adapter, string, error) {
 	jr, err := journal.New("")
 	if err != nil {
 		return nil, "", err
@@ -76,11 +76,11 @@ func scanAdapter(dir string) (*adapter.Adapter, string, error) {
 	switch {
 	case err == nil:
 		if rec.Root == "" {
-			return nil, "", errors.New("the lane record has no project root, so commands.scan cannot be read; claim the lane again")
+			return nil, "", errors.New("the lane record has no project root, so the adapter cannot be read; claim the lane again")
 		}
 		a, _, err := loadProject(rec.Root)
 		if err != nil {
-			return nil, "", fmt.Errorf("commands.scan cannot be read: %w", err)
+			return nil, "", err
 		}
 		return a, rec.Root, nil
 	case !errors.Is(err, lanerec.ErrNoLane):
@@ -92,7 +92,7 @@ func scanAdapter(dir string) (*adapter.Adapter, string, error) {
 		return nil, "", nil
 	}
 	if err != nil {
-		return nil, "", fmt.Errorf("commands.scan cannot be read: %w", err)
+		return nil, "", err
 	}
 	return a, filepath.Dir(path), nil
 }
@@ -100,9 +100,9 @@ func scanAdapter(dir string) (*adapter.Adapter, string, error) {
 // scanTexts scans each text in turn for the adapter that governs dir: kinds[i] is the kind
 // of texts[i]. It stops at the first that fails.
 func scanTexts(ctx context.Context, dir string, kinds, texts []string) error {
-	a, root, err := scanAdapter(dir)
+	a, root, err := governingAdapter(dir)
 	if err != nil {
-		return err
+		return fmt.Errorf("commands.scan cannot be read: %w", err)
 	}
 	for i, text := range texts {
 		if err := scanText(ctx, root, a, kinds[i], text); err != nil {
