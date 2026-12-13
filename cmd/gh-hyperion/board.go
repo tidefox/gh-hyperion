@@ -34,6 +34,8 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
       options (an option that differs only in case is renamed; any other is removed unless an
       item holds it, and then it is kept and named) and creates the Lane, Priority and Size
       fields when missing. It says what it changed and changes nothing on a second run.
+      add and convert (and claim, which converts a draft) send a draft's title and body
+      through the adapter's commands.scan first; a text it stops is not sent.
       Exit 0 on success, 1 on a refusal or API error, 2 on bad usage.`
 
 // boardAPI is the GraphQL endpoint and ghToken what runs "gh auth token"; tests point them at
@@ -90,6 +92,18 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 	if name == "setup" {
 		return boardSetup(ctx, o.dir, stdout, stderr)
 	}
+	if name == "add" {
+		// A draft's title and body are text someone wrote, on its way to GitHub: the project's
+		// filter sees them before the board is opened.
+		if err := o.readBody(); err != nil {
+			fmt.Fprintln(stderr, "board add:", err)
+			return 1
+		}
+		if err := scanTexts(ctx, o.dir, []string{scanIssueTitle, scanIssueBody}, []string{o.title, o.body}); err != nil {
+			fmt.Fprintln(stderr, "board add:", err)
+			return 1
+		}
+	}
 	t, err := openBoard(ctx, o.dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "board "+name+":", err)
@@ -109,7 +123,24 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 
 type boardOpts struct {
 	dir, status, title, bodyFile, repo string
+	body                               string // the text of bodyFile, read by readBody
 	json                               bool
+}
+
+// readBody reads the draft's body from --body-file, if there is one.
+func (o *boardOpts) readBody() error {
+	if o.bodyFile == "" {
+		return nil
+	}
+	b, err := os.ReadFile(o.bodyFile)
+	if err != nil {
+		return err
+	}
+	if len(b) > board.MaxBody {
+		return fmt.Errorf("%s is %d bytes; a body is at most %d", o.bodyFile, len(b), board.MaxBody)
+	}
+	o.body = string(b)
+	return nil
 }
 
 // check reports a missing or bad flag before anything is sent.
@@ -145,18 +176,7 @@ func boardList(ctx context.Context, t board.Tracker, o *boardOpts, _ []string) (
 }
 
 func boardAdd(ctx context.Context, t board.Tracker, o *boardOpts, _ []string) (any, error) {
-	var body string
-	if o.bodyFile != "" {
-		b, err := os.ReadFile(o.bodyFile)
-		if err != nil {
-			return nil, err
-		}
-		if len(b) > board.MaxBody {
-			return nil, fmt.Errorf("%s is %d bytes; a body is at most %d", o.bodyFile, len(b), board.MaxBody)
-		}
-		body = string(b)
-	}
-	return t.Add(ctx, o.title, body)
+	return t.Add(ctx, o.title, o.body)
 }
 
 func boardMove(ctx context.Context, t board.Tracker, _ *boardOpts, args []string) (any, error) {
@@ -164,6 +184,17 @@ func boardMove(ctx context.Context, t board.Tracker, _ *boardOpts, args []string
 }
 
 func boardConvert(ctx context.Context, t board.Tracker, o *boardOpts, args []string) (any, error) {
+	// A draft becomes an issue: its title and body, which a person may have written on the
+	// board, go to a repository, so the project's filter sees them first.
+	items, err := t.List(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	if item, err := board.Find(items, args[0]); err == nil && item.Kind == board.KindDraft {
+		if err := scanTexts(ctx, o.dir, []string{scanIssueTitle, scanIssueBody}, []string{item.Title, item.Body}); err != nil {
+			return nil, err
+		}
+	}
 	return t.Convert(ctx, args[0], o.repo)
 }
 

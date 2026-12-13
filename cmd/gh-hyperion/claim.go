@@ -183,6 +183,12 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	// From here on the claim writes. A draft becomes an issue first: it is the one step that
 	// cannot be taken back, so nothing that can fail for local reasons comes after it.
 	if item.Kind == board.KindDraft {
+		// The draft's text is about to become an issue's: the project's filter sees it first.
+		for _, s := range []struct{ kind, text string }{{scanIssueTitle, item.Title}, {scanIssueBody, item.Body}} {
+			if err := scanText(ctx, root, a, s.kind, s.text); err != nil {
+				return lane.Info{}, fmt.Errorf("%s is still Ready: %w", lane.Describe(item), err)
+			}
+		}
 		if item, err = t.Convert(ctx, item.ID, target); err != nil {
 			return lane.Info{}, err
 		}
