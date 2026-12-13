@@ -303,3 +303,100 @@ func TestClientFromToken(t *testing.T) {
 		t.Fatalf("comment went to %s with %v", gotPath, gotBody)
 	}
 }
+
+// fakeMergeAPI answers the two GraphQL calls auto-merge makes, for one pull request.
+type fakeMergeAPI struct {
+	pr    string // the pullRequest object the query answers with; "null" for none
+	vars  []map[string]any
+	query []string
+	auth  []string
+}
+
+func (f *fakeMergeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Query     string         `json:"query"`
+		Variables map[string]any `json:"variables"`
+	}
+	json.NewDecoder(r.Body).Decode(&body)
+	f.query, f.vars, f.auth = append(f.query, body.Query), append(f.vars, body.Variables), append(f.auth, r.Header.Get("Authorization"))
+	switch {
+	case r.URL.Path != "/graphql":
+		w.WriteHeader(404)
+	case strings.Contains(body.Query, "enablePullRequestAutoMerge"):
+		if body.Variables["method"] == "REBASE" {
+			fmt.Fprint(w, `{"data": null, "errors": [{"message": "Auto merge is not allowed for this repository"}]}`)
+			return
+		}
+		fmt.Fprint(w, `{"data": {"enablePullRequestAutoMerge": {"pullRequest": {"autoMergeRequest": {"enabledAt": "2026-12-13T00:00:00Z"}}}}}`)
+	default:
+		fmt.Fprintf(w, `{"data": {"repository": {"pullRequest": %s}}}`, f.pr)
+	}
+}
+
+func TestMergeState(t *testing.T) {
+	f := &fakeMergeAPI{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := NewClient(srv.URL, secret, nil)
+	ctx := context.Background()
+
+	f.pr = `{"id": "PR_kwDOabc", "state": "OPEN", "author": {"login": "acme-hyperion", "__typename": "Bot"},
+		"headRepository": {"nameWithOwner": "acme/widgets"}, "autoMergeRequest": null}`
+	got, err := c.MergeState(ctx, "acme", "widgets", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := MergeState{ID: "PR_kwDOabc", State: "OPEN", Author: "acme-hyperion", AuthorIsBot: true, HeadRepo: "acme/widgets"}
+	if got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	v := f.vars[0]
+	if v["owner"] != "acme" || v["name"] != "widgets" || v["number"] != float64(5) || f.auth[0] != "Bearer "+secret {
+		t.Fatalf("variables %v, auth %q", v, f.auth[0])
+	}
+	for _, field := range []string{"id", "state", "author{login", "headRepository{nameWithOwner}", "autoMergeRequest{enabledAt}"} {
+		if !strings.Contains(f.query[0], field) {
+			t.Errorf("the query does not ask for %s", field)
+		}
+	}
+
+	// A deleted fork, an author who is gone, auto-merge already on.
+	f.pr = `{"id": "PR_2", "state": "MERGED", "author": null, "headRepository": null, "autoMergeRequest": {"enabledAt": "2026-12-13T00:00:00Z"}}`
+	got, err = c.MergeState(ctx, "acme", "widgets", 6)
+	if err != nil || got != (MergeState{ID: "PR_2", State: "MERGED", AutoMerge: true}) {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+
+	f.pr = "null"
+	if _, err = c.MergeState(ctx, "acme", "widgets", 7); err == nil || !strings.Contains(err.Error(), "#7 not found in acme/widgets") {
+		t.Fatalf("a missing pull request: %v", err)
+	}
+}
+
+func TestEnableAutoMerge(t *testing.T) {
+	f := &fakeMergeAPI{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := NewClient(srv.URL, secret, nil)
+	ctx := context.Background()
+
+	for method, want := range map[string]string{"squash": "SQUASH", "merge": "MERGE"} {
+		f.vars = nil
+		if err := c.EnableAutoMerge(ctx, "PR_kwDOabc", method); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+		if v := f.vars[0]; v["id"] != "PR_kwDOabc" || v["method"] != want {
+			t.Errorf("%s: variables %v", method, v)
+		}
+	}
+	// GitHub's refusal is the error, and the token is not in it.
+	err := c.EnableAutoMerge(ctx, "PR_kwDOabc", "rebase")
+	if err == nil || !strings.Contains(err.Error(), "Auto merge is not allowed for this repository") || strings.Contains(err.Error(), secret) {
+		t.Fatalf("error %v", err)
+	}
+	// An unknown method is refused before any request.
+	n := len(f.vars)
+	if err := c.EnableAutoMerge(ctx, "PR_kwDOabc", "ff"); err == nil || len(f.vars) != n {
+		t.Fatalf("an unknown method: %v, %d requests", err, len(f.vars)-n)
+	}
+}
