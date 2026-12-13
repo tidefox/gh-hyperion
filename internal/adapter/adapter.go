@@ -54,6 +54,7 @@ type Project struct {
 type Commands struct {
 	Verify  string `toml:"verify" json:"verify"`
 	PrePR   string `toml:"pre_pr" json:"pre_pr"`
+	Scan    string `toml:"scan" json:"scan"`
 	Deliver string `toml:"deliver" json:"deliver"`
 	Cleanup string `toml:"cleanup" json:"cleanup"`
 }
@@ -247,7 +248,7 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 		bad("commands.verify", "is required: the command that must pass before a lane's turn ends as done")
 	}
 	for _, f := range []struct{ key, val string }{
-		{"commands.verify", c.Verify}, {"commands.pre_pr", c.PrePR},
+		{"commands.verify", c.Verify}, {"commands.pre_pr", c.PrePR}, {"commands.scan", c.Scan},
 		{"commands.deliver", c.Deliver}, {"commands.cleanup", c.Cleanup},
 	} {
 		if strings.ContainsAny(f.val, "\n\r") {

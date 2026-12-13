@@ -65,6 +65,7 @@ max_lanes = 2
 [commands]
 verify  = "make verify"
 pre_pr  = "make pre-pr"
+scan    = "make scan-text"
 deliver = "/deliver"
 cleanup = "make clean"
 
@@ -101,6 +102,8 @@ func TestParseErrors(t *testing.T) {
 		{"name", `"widgets"`, `"a b"`, "project.name", "letters"},
 		{"multiline cmd", `"make pre-pr"`, `"a\nb"`, "commands.pre_pr", "one line"},
 		{"empty cmd", `"make clean"`, `" "`, "commands.cleanup", "empty"},
+		{"multiline scan", `"make scan-text"`, `"a\nb"`, "commands.scan", "one line"},
+		{"empty scan", `"make scan-text"`, `""`, "commands.scan", "set but empty"},
 		{"gate empty", `["needs:human", "risk:high"]`, `[""]`, "gates.human[0]", "label"},
 		{"gate dup", `["needs:human", "risk:high"]`, `["a", "a"]`, "gates.human[1]", "duplicate"},
 		{"harness unknown", `["claude", "agy"]`, `["clod"]`, "harness.order[0]", `"clod"`},
