@@ -17,8 +17,11 @@ GitHub's act, made under the project's rules, not Hyperion's.
 
 - **Opt-in, per project, in the adapter.** `[merge] auto = "squash" | "merge" | "rebase"`
   names the method; absent or empty is off, and `hyp automerge` refuses and names the key. A
-  lane, a worktree or an agent cannot turn it on: the key is read from the project's main
-  checkout, as `commands.pre_pr` is (ADR 0005).
+  lane, a worktree or an agent cannot turn it on: the key is read from GitHub, from
+  `.hyperion.toml` on the repository's default branch through the contents API, and never
+  from a directory the caller names with `-C`, a worktree or the project's checkout, all of
+  which an agent can write. To turn it on, a change must land on the default branch, past
+  the project's own review. A default branch with no adapter means off.
 - **Hyperion arms, GitHub merges.** `hyp automerge <pr>` calls `enablePullRequestAutoMerge`
   as the App with a token for that repository (contents and pull requests write, metadata
   read), revoked at once. Hyperion never calls a merge itself, never approves, and never
