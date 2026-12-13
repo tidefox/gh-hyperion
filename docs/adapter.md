@@ -676,3 +676,27 @@ stopped before pushing, and the brief shows it as the last failure), `rebase`
 (`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back), `ci_seen`,
 `failure` (`failure_kind`, `head`, `reason`, `output`), `wake` (`failure_kind`, `n`, `reason`),
 `needs_you` and `review_requested`. Names are in `internal/lanerec`.
+
+## Arming auto-merge: `hyp automerge`
+
+`hyp automerge [-C dir] <pr-number>` turns on GitHub's auto-merge for a pull request, as the
+App, using the method `[merge] auto` names. GitHub merges the pull request once its branch
+rules are met; Hyperion never merges, and the rules (required reviews, code owners, required
+checks) are what keep a person in the loop (`adr/0008-auto-merge.md`). The adapter is read as
+`hyp push` reads `commands.pre_pr`: in a lane, from the project's main checkout, never the
+worktree.
+
+It refuses, exit 1, and says why, when:
+
+- `merge.auto` is not set, or there is no adapter or it cannot be read. Nothing is minted;
+- the pull request is not open;
+- its head is in another repository (a fork), or the head repository is gone;
+- its author is not the App: the installation's `app_slug`, as `<slug>[bot]` or as a Bot
+  named `<slug>`. A person's pull request is not Hyperion's to arm.
+
+When auto-merge is already on it says so and exits 0. Otherwise it reads the pull request's
+node ID and arms it with `enablePullRequestAutoMerge` (`squash`, `merge` or `rebase` as
+GitHub's `SQUASH`, `MERGE`, `REBASE`). GitHub's own refusal, such as auto-merge not being
+allowed on the repository or the branch having nothing left to wait for, is shown as it is
+said. The token is for the one repository and holds contents write, pull requests write and
+metadata read, and is revoked when the command ends.
