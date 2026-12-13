@@ -1,0 +1,49 @@
+{
+  "name": "hyperion",
+  "version": "0.1.1",
+  "author": {
+    "name": "tidefox"
+  },
+  "description": "A live sidebar for Hyperion (hyp): the foreman, each lane's run from claim to merge, open pull requests and their CI, the board's columns, and the lane journal as it happens",
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "project": {
+      "type": "string",
+      "title": "Project directory",
+      "description": "A checkout holding .hyperion.toml; empty: the session's folder. /hyperion <dir> sets it for this session",
+      "default": ""
+    },
+    "hyp": {
+      "type": "string",
+      "title": "hyp binary",
+      "description": "The hyp (gh-hyperion) binary to run: a name on PATH or a full path",
+      "default": "hyp"
+    },
+    "appId": {
+      "type": "string",
+      "title": "GitHub App ID",
+      "description": "HYPERION_APP_ID for the reads hyp makes as the App (lanes' checks, pull requests). Empty: the board token reads alone",
+      "default": ""
+    },
+    "boardTokenFile": {
+      "type": "string",
+      "title": "Board token file",
+      "description": "A file holding the board token. Read by a shell into hyp's environment only, never by this mod",
+      "default": "~/.config/hyperion/board-token"
+    },
+    "pollSeconds": {
+      "type": "number",
+      "title": "Poll interval (seconds)",
+      "description": "How often the board, lanes and pull requests are asked while the pane is open; the journal and the foreman are read every few seconds",
+      "default": 30
+    },
+    "blockBackground": {
+      "type": "string",
+      "title": "Block background",
+      "description": "auto: a shade dimmer than the terminal, by theme. none: no fill. Or any color, e.g. #1e1e2e",
+      "default": "auto"
+    }
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/tidefox/gh-hyperion"
+}

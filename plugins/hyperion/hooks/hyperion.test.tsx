@@ -1,0 +1,152 @@
+import { expect, test } from 'claude-code/testing'
+
+import type { Snapshot } from '../types'
+import { bar, checkLetters, ciOf, comet, flow, heart, parseBoard, parseFeed, parseForeman, parsePrs, parseStatus, projectName, stageOf } from './data'
+import { ago, cellWidth, clip, oneLine } from './text'
+
+test('hyp status --json becomes lanes', async () => {
+  const lanes = parseStatus(
+    JSON.stringify([
+      { item: 'PVTI_1', ref: 'acme/widgets#7', status: 'In progress', lane: '1', host: 'local', activity: 'working', beat_age_seconds: 12, branch: 'feat/x', pr: 9, verdict: 'pending', title: 'feat: x' },
+    ]),
+  )
+  expect(lanes.length).toBe(1)
+  expect(lanes[0]?.beatAge).toBe(12)
+  expect(lanes[0]?.pr).toBe(9)
+  expect(parseStatus('not json').length).toBe(0)
+})
+
+test('the board counts each column, in order, and keeps the titles', async () => {
+  const b = parseBoard(
+    JSON.stringify([
+      { id: 'a', status: 'Inbox', title: 'one' },
+      { id: 'b', status: 'Ready', title: 'two' },
+      { id: 'c', status: 'Inbox', title: 'three' },
+      { id: 'd', status: 'Parked', title: 'four' },
+    ]),
+  )
+  expect(b.columns.map(c => `${c.status}=${c.count}`).join(',')).toBe('Inbox=2,Ready=1,In progress=0,In review=0,Needs you=0,Done=0,Parked=1')
+  expect(b.ready[0]).toBe('two')
+  expect(b.titles.c).toBe('three')
+})
+
+test('checks fold to letters, and the letters to one word', async () => {
+  const letters = checkLetters([{ conclusion: 'SUCCESS' }, { status: 'IN_PROGRESS' }, { conclusion: 'FAILURE' }, { conclusion: 'SKIPPED' }, { state: 'SUCCESS' }])
+  expect(letters).toBe('prfsp')
+  expect(ciOf(letters)).toBe('fail')
+  expect(ciOf('prp')).toBe('run')
+  expect(ciOf('pps')).toBe('pass')
+  expect(ciOf('')).toBe('none')
+  const prs = parsePrs(JSON.stringify([{ number: 49, title: 't', headRefName: 'b', isDraft: false, reviewDecision: 'APPROVED', mergeable: 'MERGEABLE', statusCheckRollup: [{ conclusion: 'SUCCESS' }] }]))
+  expect(prs[0]?.checks).toBe('p')
+  expect(prs[0]?.review).toBe('APPROVED')
+})
+
+test('the feed reads journal tails newest first and names the pull request', async () => {
+  const text = [
+    'A\t{"time":"2026-12-12T19:08:32Z","kind":"claim","fields":{"ref":"acme/widgets#42","branch":"feat/x"}}',
+    'A\t{"time":"2026-12-12T19:11:04Z","kind":"push","fields":{"pr":43,"branch":"feat/x"}}',
+    'B\t{"time":"2026-12-12T19:12:04Z","kind":"review_requested","fields":{"pr":"https://github.com/acme/widgets/pull/44"}}',
+    'B\t{"time":"2026-12-12T19:12:05Z","event":"Stop"}',
+    'garbage',
+  ].join('\n')
+  const feed = parseFeed(text, 10)
+  expect(feed.map(f => `${f.item}:${f.kind}:${f.detail}`).join(' ')).toBe('B:review_requested:#44 A:push:#43 A:claim:#42')
+  expect(parseFeed(text, 1).length).toBe(1)
+})
+
+test('the foreman is found by its script, preferring the project', async () => {
+  const ps = '10\t1700000000\trex do rex/foreman.lua project=/x/other\n11\t1700000100\trex do rex/foreman.lua project=/x/mine\n12\t1\tvim notes'
+  expect(parseForeman(ps, '/x/mine')?.pid).toBe(11)
+  expect(parseForeman(ps, '/x/none')?.pid).toBe(10)
+  expect(parseForeman('12\t1\tvim notes', '/x')).toBe(null)
+})
+
+test("the adapter's project name is read from its [project] table only", async () => {
+  expect(projectName('[project]\nname = "acme-widgets"\nbase = "origin/main"\n[gates]\n')).toBe('acme-widgets')
+  expect(projectName('[gates]\nname = "nope"\n')).toBe(null)
+  expect(projectName('[project]\nbase = "origin/main"\n[other]\nname = "nope"\n')).toBe(null)
+})
+
+test('a lane is placed on the road from claim to merge', async () => {
+  const lane = { item: 'i', ref: '', status: 'In progress', lane: '1', activity: 'working', beatAge: 1, branch: 'b', pr: null as number | null, verdict: '', title: '', gated: '', error: '' }
+  expect(stageOf(lane)).toEqual({ at: 1, trouble: false })
+  expect(stageOf({ ...lane, pr: 3, verdict: 'pending' })).toEqual({ at: 3, trouble: false })
+  expect(stageOf({ ...lane, pr: 3, verdict: 'red' })).toEqual({ at: 3, trouble: true })
+  expect(stageOf({ ...lane, pr: 3, verdict: 'green' })).toEqual({ at: 4, trouble: false })
+  expect(stageOf({ ...lane, pr: 3, verdict: 'merged' })).toEqual({ at: 5, trouble: false })
+  expect(stageOf({ ...lane, activity: 'permission-prompt' })).toEqual({ at: 1, trouble: true })
+})
+
+test('the frames stay inside their cells', async () => {
+  for (let f = 0; f < 80; f++) {
+    for (const c of comet(f, 20).cells) expect(c.col >= 0 && c.col < 20).toBe(true)
+    expect(flow(f, 7).length).toBe(7)
+  }
+  expect(bar(1, 10)).toBe('██████████')
+  expect(bar(0, 10)).toBe('')
+  expect(bar(0.5, 3)).toBe('█▌')
+  expect(heart(0, null).dim).toBe(true)
+  expect(heart(0, 5).glyph).toBe('♥')
+  expect(clip('abcdef', 4)).toBe('abc…')
+})
+
+const SNAP: Snapshot = {
+  project: { name: 'acme-widgets', dir: '/src/acme-widgets' },
+  lanes: [{ item: 'PVTI_1', ref: 'acme/widgets#7', status: 'In progress', lane: '1', activity: 'working', beatAge: 10, branch: 'feat/spin-the-widgets', pr: 9, verdict: 'pending', title: 'feat: spin the widgets', gated: '', error: '' }],
+  columns: [
+    { status: 'Inbox', count: 4 },
+    { status: 'Ready', count: 2 },
+    { status: 'In progress', count: 1 },
+    { status: 'In review', count: 0 },
+    { status: 'Needs you', count: 0 },
+    { status: 'Done', count: 12 },
+  ],
+  ready: ['docs: write the guide'],
+  titles: { PVTI_1: 'feat: spin the widgets' },
+  prs: [{ number: 9, title: 'feat: spin the widgets', branch: 'feat/spin-the-widgets', isDraft: false, review: 'REVIEW_REQUIRED', mergeable: 'MERGEABLE', checks: 'ppr' }],
+  feed: [{ at: Date.parse('2026-12-12T19:11:04Z'), item: 'PVTI_1', kind: 'push', detail: '#9' }],
+  foreman: { pid: 42, since: 0 },
+  polledAt: 1,
+  errors: [],
+}
+
+const PANE = {
+  plugin: 'hyperion',
+  component: 'Pane',
+  requestId: 'hyperion',
+  props: { title: 'hyperion', isFocused: false, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 40 }, view: {} },
+} as const
+
+test('the pane draws the foreman, a lane, its pull request, the board and the journal, on every surface', async ($, on) => {
+  on('clock.now', () => ({ value: Date.parse('2026-12-12T19:11:10Z') }))
+  on('config.list', () => ({ value: [] }))
+  on('state.get', (_, e) => (e.key === 'snapshot' ? { value: { value: SNAP, version: 1 } } : { value: { value: undefined, version: 0 } }))
+  for (const surface of ['terminal', 'desktop'] as const) {
+    const ui = await $.ui.mount({ ...PANE, surface })
+    expect((await ui.find({ type: 'Text', text: /FOREMAN/ }))?.text).toMatch(/FOREMAN/)
+    expect((await ui.find({ type: 'Text', text: /feat\/spin-the-widgets/ }))?.text).toMatch(/L1/)
+    expect((await ui.find({ type: 'Text', text: /claim/ }))?.text).toMatch(/merge/)
+    expect((await ui.find({ type: 'Text', text: /#9 feat: spin/ }))?.text).toMatch(/#9/)
+    expect((await ui.find({ type: 'Text', text: /Done/ }))?.text).toMatch(/Done/)
+    expect((await ui.find({ type: 'Text', text: /push/ }))?.text).toMatch(/push/)
+    await ui.unmount()
+  }
+})
+
+test('with no project it says how to point it at one', async ($, on) => {
+  on('clock.now', () => ({ value: 0 }))
+  on('config.list', () => ({ value: [] }))
+  const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /hyp <dir>/ }))?.text).toMatch(/\.hyperion\.toml/)
+  expect((await ui.find({ type: 'Text', text: /IDLE/ }))?.text).toMatch(/IDLE/)
+  await ui.unmount()
+})
+
+test('text: one line, short ages, cut to cells', () => {
+  expect(oneLine('  fix\n\tthe   lane ')).toBe('fix the lane')
+  expect([ago(5000), ago(125000), ago(7300000), ago(200000000)]).toEqual(['5s', '2m', '2h', '2d'])
+  expect(cellWidth('ab漢✅')).toBe(6)
+  expect(clip('漢字漢字', 5)).toBe('漢字…')
+  expect(clip('short', 9)).toBe('short')
+})
