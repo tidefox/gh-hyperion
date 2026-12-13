@@ -4,12 +4,14 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/attribution"
 	"github.com/tidefox/gh-hyperion/internal/commitmsg"
 )
@@ -17,7 +19,9 @@ import (
 const usage = `usage:
   gh-hyperion attribution check [flags] <base> <head>
       Checks the non-merge commits in base..head: a bot-authored commit needs an
-      Assisted-by: <harness>:<model> trailer, and no bot signs off.
+      Assisted-by: <harness>:<model> trailer, names no co-author but the supervising
+      human (--coauthor, repeatable; else the adapter's attribution.human_coauthor, if
+      the repository has an adapter), and no bot signs off.
   gh-hyperion commits check [-C dir] <base> <head>
       Checks the form of every non-merge commit message in base..head: a
       conventional-commit subject of at most 72 characters, a blank line after
@@ -149,9 +153,26 @@ func attributionCheck(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&bots, "bot-email", "author email of a bot account (repeatable)")
 	botsFile := fs.String("bots-file", "", "file of bot emails, one per line; # starts a comment")
 	trailer := fs.String("trailer", attribution.DefaultTrailer, "trailer key a bot commit must carry")
+	var coauthors list
+	fs.Var(&coauthors, "coauthor", "the supervising human a bot commit may name as co-author, \"Name <email>\" or an email (repeatable; default: the adapter's attribution.human_coauthor)")
 	dir := fs.String("C", ".", "git repository")
 	if err := fs.Parse(args); err != nil {
 		return 2
+	}
+	if len(coauthors) == 0 {
+		a, _, err := adapter.Load(*dir)
+		var none *adapter.NotFoundError
+		switch {
+		case errors.As(err, &none):
+		case err != nil:
+			fmt.Fprintln(stderr, err)
+			return 2
+		case a.Attribution.HumanCoauthor != "":
+			coauthors = append(coauthors, a.Attribution.HumanCoauthor)
+		}
+	}
+	for i, c := range coauthors {
+		coauthors[i] = attribution.EmailOf(c)
 	}
 	if fs.NArg() != 2 {
 		fmt.Fprintln(stderr, usage)
@@ -174,7 +195,7 @@ func attributionCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, err)
 		return 2
 	}
-	bad := attribution.Check(attribution.Policy{BotEmails: bots, Trailer: *trailer}, commits)
+	bad := attribution.Check(attribution.Policy{BotEmails: bots, Trailer: *trailer, Coauthors: coauthors}, commits)
 	for _, v := range bad {
 		fmt.Fprintln(stdout, v)
 	}

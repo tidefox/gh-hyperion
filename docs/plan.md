@@ -188,7 +188,8 @@ Assisted-by: claude-code:claude-opus-5-5
 Co-authored-by: Dana <dana@example.com>
 ```
 
-The author is the bot (the GitHub App, ADR 0003); the supervising human is `Co-authored-by`. An agent never
+The author is the bot (the GitHub App, ADR 0003); the supervising human is `Co-authored-by`, and
+the only co-author: an AI tool is named in `Assisted-by`, never as a co-author (ADR 0009). An agent never
 writes `Signed-off-by`: a sign-off certifies origin, and only a human can give it.
 
 Hyperion supplies the mechanism; the project supplies the policy and the enforcement.
