@@ -83,6 +83,10 @@ lane_turn_minutes = 20
 [merge]
 auto = "squash"
 
+[review]
+reviewers = ["dana", "lee"]
+teams     = ["maintainers"]
+
 [attribution]
 enabled        = false
 trailer        = "Co-Assisted-By"
@@ -105,6 +109,9 @@ func TestParseErrors(t *testing.T) {
 		{"name", `"widgets"`, `"a b"`, "project.name", "letters"},
 		{"multiline cmd", `"make pre-pr"`, `"a\nb"`, "commands.pre_pr", "one line"},
 		{"merge method", `auto = "squash"`, `auto = "ff"`, "merge.auto", "squash, merge, rebase"},
+		{"reviewer login", `["dana", "lee"]`, `["dana", "-lee"]`, "review.reviewers[1]", "GitHub user login"},
+		{"reviewer dup", `["dana", "lee"]`, `["dana", "Dana"]`, "review.reviewers[1]", "duplicate"},
+		{"team slug", `["maintainers"]`, `["org/maintainers"]`, "review.teams[0]", "team slug"},
 		{"empty cmd", `"make clean"`, `" "`, "commands.cleanup", "empty"},
 		{"multiline scan", `"make scan-text"`, `"a\nb"`, "commands.scan", "one line"},
 		{"empty scan", `"make scan-text"`, `""`, "commands.scan", "set but empty"},

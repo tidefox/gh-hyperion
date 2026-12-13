@@ -51,6 +51,10 @@ lane_turn_minutes = 30
 [merge]
 auto = "squash"                          # let hyp automerge arm GitHub's auto-merge; absent: off
 
+[review]
+reviewers = ["dana"]                     # users hyp push asks to review; absent or empty: nobody
+teams     = ["maintainers"]              # team slugs in the repository's organization
+
 [attribution]
 enabled        = true
 trailer        = "Assisted-by"           # value "<harness>:<model>", one line per tool
@@ -142,6 +146,20 @@ must also dismiss stale approvals when new commits are pushed, or require approv
 recent push: Hyperion may push to the branch after arming it, and without that rule an earlier
 approval could carry commits nobody reviewed. Hyperion cannot check these rules.
 
+### `[review]`
+
+Who `hyp push` asks to review a lane's pull request.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `reviewers` | list of logins | `[]` | GitHub users to request. Each is a login: letters, digits and single `-`, at most 39; none repeats (case aside) |
+| `teams` | list of slugs | `[]` | Teams in the repository's organization to request, by slug |
+
+With neither, `hyp push` requests nobody, as before. Otherwise it requests them each time it
+opens a pull request and each time it updates one, forced or not: a reviewer who already
+reviewed is asked again, so a rebase or a new commit reaches them (see "Asking for a review"
+below). The App and the pull request's author are never asked.
+
 ### `[attribution]`
 
 The project's policy for AI-assisted commits; see
@@ -163,7 +181,8 @@ The project's policy for AI-assisted commits; see
   first and gives its line.
 - **Defaults are filled in after reading**, so a missing table is the same as an empty one.
 - The schema cannot state two rules, which only the Go check holds: `ci_start_minutes` must
-  not exceed `ci_minutes`, and `bots` addresses are compared without regard to case.
+  not exceed `ci_minutes`, and the addresses of `bots`, the logins of `review.reviewers` and
+  the slugs of `review.teams` are compared without regard to case.
 - This document, the schema and the Go types change together; `internal/adapter`'s tests fail
   if they drift: the example here must parse, every schema property must be a field, and the
   schema and the Go check must agree on a table of valid and invalid files.

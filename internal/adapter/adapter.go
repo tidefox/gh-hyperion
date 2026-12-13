@@ -40,6 +40,7 @@ type Adapter struct {
 	Deadlines   Deadlines   `toml:"deadlines" json:"deadlines"`
 	Attribution Attribution `toml:"attribution" json:"attribution"`
 	Merge       Merge       `toml:"merge" json:"merge"`
+	Review      Review      `toml:"review" json:"review"`
 }
 
 // Project says where work is kept and where lanes run.
@@ -94,6 +95,13 @@ type Merge struct {
 	Auto string `toml:"auto" json:"auto"` // "squash", "merge" or "rebase"; empty: off
 }
 
+// Review names who hyp push asks to review a lane's pull request, each time it opens one
+// and each time it updates one.
+type Review struct {
+	Reviewers []string `toml:"reviewers" json:"reviewers"` // GitHub user logins
+	Teams     []string `toml:"teams" json:"teams"`         // team slugs in the repository's organization
+}
+
 // Defaults are the values of the keys a file may leave out. Name and Worktree depend on the
 // project's directory and are filled in by Parse.
 func Defaults() Adapter {
@@ -103,6 +111,7 @@ func Defaults() Adapter {
 		Harness:     Harness{Order: []string{"claude"}},
 		Deadlines:   Deadlines{CIMinutes: 45, CIStartMinutes: 10, LaneTurnMinutes: 30},
 		Attribution: Attribution{Enabled: true, Trailer: "Assisted-by", Bots: []string{}},
+		Review:      Review{Reviewers: []string{}, Teams: []string{}},
 	}
 }
 
@@ -213,6 +222,8 @@ var (
 	trailerPat = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
 	emailPat   = regexp.MustCompile(`^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$`)
 	coauthPat  = regexp.MustCompile(`^[^<>\n]+ <[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>$`)
+	loginPat   = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$`)
+	teamPat    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 	typeErr    = regexp.MustCompile(`^toml: line (\d+) \(last key "([^"]+)"\): (.*)$`)
 	holderPat  = regexp.MustCompile(`\{([^{}]*)\}`)
 )
@@ -312,6 +323,27 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 
 	if m := a.Merge.Auto; m != "" && !slices.Contains(MergeMethods, m) {
 		bad("merge.auto", "must be one of %s, or left out to turn auto-merge off, got %q", strings.Join(MergeMethods, ", "), m)
+	}
+
+	seen = map[string]bool{}
+	for i, r := range a.Review.Reviewers {
+		switch {
+		case !loginPat.MatchString(r):
+			bad(fmt.Sprintf("review.reviewers[%d]", i), "must be a GitHub user login (letters, digits and single '-', at most 39), got %q", r)
+		case seen[strings.ToLower(r)]:
+			bad(fmt.Sprintf("review.reviewers[%d]", i), "duplicate login %q", r)
+		}
+		seen[strings.ToLower(r)] = true
+	}
+	seen = map[string]bool{}
+	for i, r := range a.Review.Teams {
+		switch {
+		case !teamPat.MatchString(r):
+			bad(fmt.Sprintf("review.teams[%d]", i), "must be a team slug (letters, digits, '-', '_', '.'), got %q", r)
+		case seen[strings.ToLower(r)]:
+			bad(fmt.Sprintf("review.teams[%d]", i), "duplicate team %q", r)
+		}
+		seen[strings.ToLower(r)] = true
 	}
 
 	t := a.Attribution
