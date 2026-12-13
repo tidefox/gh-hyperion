@@ -5,14 +5,16 @@ one agent lane per item in its own git worktree, watches CI from outside the age
 human only at the gates the project names. A project opts in with one adapter file,
 `.hyperion.toml`.
 
-**Status:** early. The commit checks, `push`, `app check`, `adapter check`, `board` (list, add,
-move, convert), `claim`, `brief`, `lane done`, the three lane `hook`s, `rex/lane.lua`, and now
-the foreman (`watch`, `status`, `tick`, `wake-decision`, `needs-you`, `in-review`, `choke` and
-`rex/foreman.lua`) and the planner (`plan`) work so far; nothing here is stable yet. The
-board, claim, lane, foreman and planner code has run only against fake responses and a
-throwaway git repository, not a live project (the planner's `claude -p` call was also run once
-for real, on a made-up queue). `hyp watch`'s GraphQL query, and the planner's board writes, are checked
-against GitHub's published schema, not a live repository.
+**Status:** early; nothing here is stable yet. What has run live, against GitHub:
+
+- As the GitHub App, with no `gh` login on the host: `push` (branch and pull request, with a
+  review request), `fetch`, `app check`, `issue comment`, and `gh` (the read door).
+- The board, claim, lanes and the foreman built this repository through lanes: items claimed
+  from the board, worked in worktrees, pushed and opened by the App, and merged by the owner.
+
+Not yet run live: `automerge` (whether an installation token may arm auto-merge is
+unverified) and the `issue` acts other than `comment`; they are tested against fake responses.
+Open work is on the project board and in the issues.
 
 ```sh
 go install github.com/tidefox/gh-hyperion/cmd/gh-hyperion@latest
@@ -24,6 +26,14 @@ gh-hyperion board list --status ready          # the project's board (HYPERION_B
 gh-hyperion board add --title "Write the docs" --body-file notes.md
 gh-hyperion board move <item> "In progress"
 gh-hyperion board convert <item> --repo acme/widgets
+gh-hyperion board setup                        # the board's Status options and fields
+gh-hyperion app check -C path/to/project       # the App's installation: selected repos, no workflows
+gh-hyperion fetch                              # the default branch, as the App (read-only token)
+gh-hyperion push --title t --body-file f       # push this branch and open its PR, as the App
+gh-hyperion rebase                             # bring a lane's branch up to date and push it
+gh-hyperion gh -- pr checks 12                 # run gh once with a read-only token (reads only)
+gh-hyperion issue comment 12 --body-file -     # issue create|edit|close|reopen|comment, as the App
+gh-hyperion automerge 12                       # arm auto-merge, if the adapter opts in ([merge] auto)
 HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion claim   # pick from Ready, make a worktree, print the lane as JSON
 gh-hyperion brief <item>                       # write the lane's brief again
 gh-hyperion lane done <item>                   # cleanup, remove the worktree, free the lane (the item stays where it is)
@@ -40,12 +50,23 @@ gh-hyperion plan                               # one planner call per queue chan
 rex do rex/foreman.lua project=. lane=rex/lane.lua model=claude-sonnet-5-5 --for 12h
 ```
 
+Every act on GitHub is the App's, with a token minted for that one act and repository and
+revoked after it (`docs/adr/0003-agent-credentials.md`); the App ID comes from
+`HYPERION_APP_ID` and its key from `HYPERION_APP_KEY`, else
+`$XDG_CONFIG_HOME/hyperion/app.pem`. Text that leaves for GitHub first passes the project's
+own filter, `commands.scan`. Auto-merge is GitHub's, armed only for a project that opts in
+(`docs/adr/0008-auto-merge.md`).
+
 A lane's harness runs three hooks, `gh-hyperion hook heartbeat|no-wait|verify` (see
 `docs/adapter.md`).
 
 - The adapter file a project holds: [`docs/adapter.md`](docs/adapter.md), [`schema/adapter.json`](schema/adapter.json)
 - Design and build order: [`docs/plan.md`](docs/plan.md)
+- What a lane may rely on: [`docs/lane-contract.md`](docs/lane-contract.md)
 - Decisions: [`docs/adr/`](docs/adr/)
+- Operating a project with `hyp` from an agent session: the skill
+  [`.claude/skills/hyperion/SKILL.md`](.claude/skills/hyperion/SKILL.md) (Claude Code loads it
+  in this repository; copy the directory to `~/.claude/skills/` to use it elsewhere)
 - Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md); security: [`SECURITY.md`](SECURITY.md)
 
 MIT licensed.
