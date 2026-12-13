@@ -632,7 +632,7 @@ In order:
    sandboxed or as another user (ADR 0003), which it does not provide.
 7. Pushes as `hyp push --force` does: first `commands.pre_pr`, if the project sets one, on the
    rebased branch (a failure puts the branch back, is journaled as `pre_pr_failed`, and is an
-   error, exit 1); then the App, a token that can only write contents, leased on
+   error, exit 1); then the App, a token that writes contents and reads pull requests, leased on
    what hyp last pushed, so a commit someone added to the pull request since is never dropped;
    it journals `push` (so the CI clock starts again) and updates the pull request.
 
@@ -821,6 +821,21 @@ hyp issue comment [-C dir] <n> --body-file f
   posted. `--reason` is `completed` or `not_planned`; left out, GitHub's default applies.
 - Exit 0 on success, 1 on a refusal or an error, 2 on bad usage (including a flag that belongs
   to another act, and an `edit` that changes nothing).
+
+## Pushing a branch: `hyp push`
+
+`hyp push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr]` pushes the
+checked-out branch as the GitHub App and opens a pull request if none is open. Before pushing,
+the push token (contents write, pull requests read, metadata read) looks up every pull request
+whose head is this branch, open or not, and refuses with nothing pushed when:
+
+- **the branch is the repository's default branch**;
+- **any pull request for the branch already merged** — always, even with `--force`, `--no-pr`
+  or `--reopen-pr`: the work is merged, so start a new branch from a fresh base;
+- **a pull request closed without merging** (and none is currently open), unless `--reopen-pr`
+  is passed;
+- **the branch adds no commits to the default branch** (when opening a pull request, i.e.
+  without `--no-pr`), because the pull request would be empty.
 
 ## Asking for a review
 
