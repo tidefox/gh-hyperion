@@ -315,6 +315,78 @@ func (c *Client) CreatePR(ctx context.Context, owner, repo, branch, base, title,
 	return &pr, nil
 }
 
+// MergeState is what arming auto-merge needs to know about a pull request.
+type MergeState struct {
+	ID          string // the GraphQL node ID
+	State       string // OPEN, CLOSED or MERGED
+	Author      string // the author's login, as GraphQL gives it: a bot has no "[bot]" suffix
+	AuthorIsBot bool
+	HeadRepo    string // owner/name of the head's repository; empty when it was deleted
+	AutoMerge   bool   // auto-merge is already on
+}
+
+const mergeStateQuery = `query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){ id state author{login __typename} headRepository{nameWithOwner} autoMergeRequest{enabledAt} }
+  }
+}`
+
+// MergeState reads a pull request's node ID, state, author, head repository and whether
+// auto-merge is on, for the one repository the token is for.
+func (c *Client) MergeState(ctx context.Context, owner, repo string, number int) (MergeState, error) {
+	var out struct {
+		Repository struct {
+			PullRequest *struct {
+				ID     string `json:"id"`
+				State  string `json:"state"`
+				Author *struct {
+					Login    string `json:"login"`
+					Typename string `json:"__typename"`
+				} `json:"author"`
+				HeadRepository *struct {
+					NameWithOwner string `json:"nameWithOwner"`
+				} `json:"headRepository"`
+				AutoMergeRequest *struct {
+					EnabledAt string `json:"enabledAt"`
+				} `json:"autoMergeRequest"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	vars := map[string]any{"owner": owner, "name": repo, "number": number}
+	if err := c.GraphQL(ctx, mergeStateQuery, vars, &out); err != nil {
+		return MergeState{}, err
+	}
+	pr := out.Repository.PullRequest
+	if pr == nil || pr.ID == "" {
+		return MergeState{}, fmt.Errorf("pull request #%d not found in %s/%s", number, owner, repo)
+	}
+	s := MergeState{ID: pr.ID, State: pr.State, AutoMerge: pr.AutoMergeRequest != nil}
+	if pr.Author != nil {
+		s.Author, s.AuthorIsBot = pr.Author.Login, pr.Author.Typename == "Bot"
+	}
+	if pr.HeadRepository != nil {
+		s.HeadRepo = pr.HeadRepository.NameWithOwner
+	}
+	return s, nil
+}
+
+// mergeMethods maps the adapter's merge methods to GitHub's enum.
+var mergeMethods = map[string]string{"squash": "SQUASH", "merge": "MERGE", "rebase": "REBASE"}
+
+const enableAutoMergeMutation = `mutation($id:ID!,$method:PullRequestMergeMethod!){
+  enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method}){ pullRequest{ autoMergeRequest{ enabledAt mergeMethod } } }
+}`
+
+// EnableAutoMerge asks GitHub to merge a pull request (by node ID) with method, squash,
+// merge or rebase, once its branch rules are met. The merge is GitHub's; this only asks.
+func (c *Client) EnableAutoMerge(ctx context.Context, id, method string) error {
+	m, ok := mergeMethods[method]
+	if !ok {
+		return fmt.Errorf("auto-merge: unknown merge method %q", method)
+	}
+	return c.GraphQL(ctx, enableAutoMergeMutation, map[string]any{"id": id, "method": m}, nil)
+}
+
 func esc(s string) string { return url.PathEscape(s) }
 
 // apiError is GitHub's message for a failed request, with the details a 422 carries: each
