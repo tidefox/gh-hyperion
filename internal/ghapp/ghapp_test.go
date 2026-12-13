@@ -566,3 +566,54 @@ func TestOpenMilestonesReadsEveryPage(t *testing.T) {
 		t.Errorf("no milestones: %v, %v", got, err)
 	}
 }
+
+func TestRequestReviewersAndPRAuthor(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod, gotPath, gotBody = r.Method, r.URL.Path, nil
+		json.NewDecoder(r.Body).Decode(&gotBody)
+		switch {
+		case r.Method == "GET":
+			fmt.Fprint(w, `[{"number": 5, "html_url": "https://github.com/acme/widgets/pull/5", "user": {"login": "acme-hyperion[bot]"}}]`)
+		case gotBody["reviewers"] != nil && gotBody["reviewers"].([]any)[0] == "author":
+			w.WriteHeader(422)
+			fmt.Fprint(w, `{"message": "Review cannot be requested from pull request author."}`)
+		default:
+			w.WriteHeader(201)
+			fmt.Fprint(w, `{}`)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, secret, nil)
+	ctx := context.Background()
+
+	pr, err := c.OpenPR(ctx, "acme", "widgets", "feat/x")
+	if err != nil || pr.Number != 5 || pr.Author() != "acme-hyperion[bot]" {
+		t.Fatalf("pr %+v, %v", pr, err)
+	}
+	if err := c.RequestReviewers(ctx, "acme", "widgets", 5, []string{"dana", "lee"}, []string{"maintainers"}); err != nil {
+		t.Fatal(err)
+	}
+	if gotMethod != "POST" || gotPath != "/repos/acme/widgets/pulls/5/requested_reviewers" ||
+		!reflect.DeepEqual(gotBody, map[string]any{"reviewers": []any{"dana", "lee"}, "team_reviewers": []any{"maintainers"}}) {
+		t.Errorf("%s %s %v", gotMethod, gotPath, gotBody)
+	}
+	// Users alone, teams alone: the other key is not sent.
+	c.RequestReviewers(ctx, "acme", "widgets", 5, []string{"dana"}, nil)
+	if !reflect.DeepEqual(gotBody, map[string]any{"reviewers": []any{"dana"}}) {
+		t.Errorf("users only: %v", gotBody)
+	}
+	c.RequestReviewers(ctx, "acme", "widgets", 5, nil, []string{"maintainers"})
+	if !reflect.DeepEqual(gotBody, map[string]any{"team_reviewers": []any{"maintainers"}}) {
+		t.Errorf("teams only: %v", gotBody)
+	}
+	// GitHub's refusal is the error; nobody named is refused before a request.
+	if err := c.RequestReviewers(ctx, "acme", "widgets", 5, []string{"author"}, nil); err == nil || !strings.Contains(err.Error(), "cannot be requested from pull request author") || strings.Contains(err.Error(), secret) {
+		t.Errorf("a refused request: %v", err)
+	}
+	gotMethod = ""
+	if err := c.RequestReviewers(ctx, "acme", "widgets", 5, nil, nil); err == nil || gotMethod != "" {
+		t.Errorf("nobody named: %v, method %q", err, gotMethod)
+	}
+}

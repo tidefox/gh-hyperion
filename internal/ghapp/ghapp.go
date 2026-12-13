@@ -333,7 +333,14 @@ func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]b
 type PR struct {
 	Number int    `json:"number"`
 	URL    string `json:"html_url"`
+	User   struct {
+		Login string `json:"login"`
+	} `json:"user"`
 }
+
+// Author is the login of the pull request's author, as REST gives it: a bot has the
+// "[bot]" suffix. Empty when the response did not say.
+func (p PR) Author() string { return p.User.Login }
 
 // OpenPR returns the open pull request from branch in owner/repo, or nil if there is none.
 func (c *Client) OpenPR(ctx context.Context, owner, repo, branch string) (*PR, error) {
@@ -346,6 +353,24 @@ func (c *Client) OpenPR(ctx context.Context, owner, repo, branch string) (*PR, e
 		return nil, nil
 	}
 	return &prs[0], nil
+}
+
+// RequestReviewers asks users (by login) and teams (by slug) to review a pull request. One
+// who already reviewed is asked again. GitHub refuses the pull request's author and anyone
+// who cannot be asked, and says so in the error.
+func (c *Client) RequestReviewers(ctx context.Context, owner, repo string, number int, users, teams []string) error {
+	in := map[string][]string{}
+	if len(users) > 0 {
+		in["reviewers"] = users
+	}
+	if len(teams) > 0 {
+		in["team_reviewers"] = teams
+	}
+	if len(in) == 0 {
+		return errors.New("request reviewers: name a user or a team")
+	}
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d/requested_reviewers", esc(owner), esc(repo), number)
+	return c.do(ctx, http.MethodPost, path, in, nil)
 }
 
 // CreatePR opens a pull request from branch into base.
