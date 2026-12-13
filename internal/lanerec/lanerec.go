@@ -268,7 +268,7 @@ const (
 	KindClose        = "close"         // `lane done` finished: the lane is free
 
 	// The foreman's own entries (docs/adapter.md, "The foreman").
-	KindPush         = "push"             // hyp push put a head commit on GitHub: sha, pr, url
+	KindPush         = "push"             // hyp push put a head commit on GitHub: sha, pr, url, and reviewers or review_error when review was wanted
 	KindPushFailed   = "push_failed"      // hyp push failed in a lane: error
 	KindPrePRFailed  = "pre_pr_failed"    // commands.pre_pr failed in hyp push, so nothing was pushed: sha, branch, command, exit, timed_out, reason, output
 	KindRebase       = "rebase"           // hyp rebase moved the branch onto the default branch and pushed it: onto, from, sha

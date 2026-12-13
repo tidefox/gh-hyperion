@@ -38,6 +38,19 @@ type fakeAPI struct {
 	created map[string]any
 	failPRs bool   // answer the pull request lookup with a server error
 	inst    string // the installation response; a default when empty, "404" for none
+
+	author     string           // the login of the pull request's author, when set
+	reviews    []map[string]any // each review request received
+	failReview bool             // refuse review requests as GitHub refuses a non-collaborator
+}
+
+// prJSON is the pull request as the API answers with it.
+func (f *fakeAPI) prJSON() string {
+	user := ""
+	if f.author != "" {
+		user = fmt.Sprintf(`, "user": {"login": %q}`, f.author)
+	}
+	return fmt.Sprintf(`{"number": 5, "html_url": "https://github.com/acme/widgets/pull/5"%s}`, user)
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -99,7 +112,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("pulls?head=%s", got)
 		}
 		if f.openPR {
-			fmt.Fprint(w, `[{"number": 5, "html_url": "https://github.com/acme/widgets/pull/5"}]`)
+			fmt.Fprint(w, "["+f.prJSON()+"]")
 			return
 		}
 		fmt.Fprint(w, `[]`)
@@ -111,7 +124,21 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(b, &f.created)
 		f.openPR = true
 		w.WriteHeader(201)
-		fmt.Fprint(w, `{"number": 5, "html_url": "https://github.com/acme/widgets/pull/5"}`)
+		fmt.Fprint(w, f.prJSON())
+	case "POST /repos/acme/widgets/pulls/5/requested_reviewers":
+		if !tokenOnly() {
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		if f.failReview {
+			w.WriteHeader(422)
+			fmt.Fprint(w, `{"message": "Reviews may only be requested from collaborators."}`)
+			return
+		}
+		f.reviews = append(f.reviews, body)
+		w.WriteHeader(201)
+		fmt.Fprint(w, `{}`)
 	default:
 		f.t.Errorf("unexpected %s", p)
 		w.WriteHeader(500)

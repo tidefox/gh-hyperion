@@ -817,3 +817,26 @@ hyp issue comment [-C dir] <n> --body-file f
   posted. `--reason` is `completed` or `not_planned`; left out, GitHub's default applies.
 - Exit 0 on success, 1 on a refusal or an error, 2 on bad usage (including a flag that belongs
   to another act, and an `edit` that changes nothing).
+
+## Asking for a review
+
+With `[review]` set (`reviewers`, `teams`), `hyp push` asks those people to review a lane's
+pull request, with the token it already mints for the pull request (pull requests write), so
+no new permission and no new token:
+
+- **When it opens a pull request**, it requests them right after.
+- **When it updates an open pull request**, any push to the branch, forced or not and so also
+  the push `hyp rebase` makes, it requests them again. GitHub does not tell a reviewer who has
+  already reviewed about new commits unless they are asked again, so after a rebase or a fix
+  the reviewer is back in the pull request's requested list.
+- **Never the App, and never the pull request's author**, whom GitHub refuses; a login is
+  compared without regard to case. With no one left to ask, nothing is sent.
+- **`--no-pr` pushes ask nobody**, since they leave the pull request alone.
+- The adapter is read as `commands.pre_pr` is: in a lane from the project root the lane record
+  names, never the worktree's copy; outside a lane, from the adapter at `-C`. No adapter, or
+  neither key, asks nobody, as before.
+- **A request that fails is not a failed push.** The commits are already up, so the failure
+  (a login that is not a collaborator, say) is a warning on standard error
+  (`push: warning: review was not requested: ...`) and a `review_error` field on the lane's
+  `push` journal entry, and the exit code is 0. A request that succeeds adds `reviewers` to
+  that entry and prints `push: requested review from ...`.

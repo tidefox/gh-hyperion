@@ -34,7 +34,10 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       project sets one, reads the title and the body (before any token exists); if it
       fails, nothing is pushed. In a lane the scan is the project root's; outside one it
       is the adapter at -C, or none, so there it is the caller's choice, not a boundary.
-      An open pull request is not rewritten.`
+      An open pull request is not rewritten. With review.reviewers or review.teams in the
+      adapter (read like pre_pr), push asks them to review when it opens a pull request and
+      again each time it updates one, forced or not, never the App or the author; a request
+      that fails is a warning and the push stands.`
 
 // pushURL is where a push goes, and apiBase the REST API; tests point them at fakes. Neither
 // comes from the environment: the API base receives the App's JWT, which can mint any token
@@ -133,12 +136,12 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 	if err != nil {
 		return err
 	}
-	inst, err := app.Installation(ctx, remote.Owner, remote.Repo)
+	inst, err := app.InstallationOn(ctx, remote.Owner, remote.Repo)
 	if err != nil {
 		return fmt.Errorf("%w\n%s", err, app.Explain(ctx))
 	}
 
-	base, head, err := pushBranch(ctx, app, inst, remote, dir, branch, stage, force, stderr)
+	base, head, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, force, stderr)
 	if err != nil {
 		return err
 	}
@@ -150,7 +153,7 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 
 	// Opening a pull request reads both branches: without contents read, GitHub answers
 	// "not all refs are readable". Read only: this token cannot push.
-	pr, err := app.Mint(ctx, inst, remote.Repo, map[string]string{"pull_requests": "write", "contents": "read", "metadata": "read"})
+	pr, err := app.Mint(ctx, inst.ID, remote.Repo, map[string]string{"pull_requests": "write", "contents": "read", "metadata": "read"})
 	if err != nil {
 		return err
 	}
@@ -165,11 +168,62 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 		}
 		pushed.pr, pushed.url = open.Number, open.URL
 		fmt.Fprintf(stdout, "push: opened #%d %s\n", open.Number, open.URL)
+		requestReview(ctx, pr, dir, remote, open, inst.AppSlug, &pushed, stdout, stderr)
 		return nil
 	}
 	pushed.pr, pushed.url = open.Number, open.URL
 	fmt.Fprintf(stdout, "push: updated #%d %s\n", open.Number, open.URL)
+	// The commits are up, so the reviewers are asked again: one who has reviewed is not told of
+	// a new push by GitHub unless asked.
+	requestReview(ctx, pr, dir, remote, open, inst.AppSlug, &pushed, stdout, stderr)
 	return nil
+}
+
+// reviewTargets are the users and teams to ask: the adapter's review.reviewers and
+// review.teams, without the App itself and without the pull request's author, whom GitHub
+// refuses to ask. A login is compared without regard to case and without a "[bot]" suffix.
+func reviewTargets(a *adapter.Adapter, appSlug, author string) (users, teams []string) {
+	if a == nil {
+		return nil, nil
+	}
+	bare := func(s string) string { return strings.TrimSuffix(strings.ToLower(s), "[bot]") }
+	for _, r := range a.Review.Reviewers {
+		if (appSlug != "" && bare(r) == bare(appSlug)) || (author != "" && bare(r) == bare(author)) {
+			continue
+		}
+		users = append(users, r)
+	}
+	return users, a.Review.Teams
+}
+
+// requestReview asks the adapter's reviewers to review pull request pr, which push has just
+// opened or updated, with the token push already holds for the pull request. The adapter is
+// read as pre_pr is: in a lane from the project root the lane record names, else from -C. A
+// project with no review.reviewers or review.teams, and no adapter, asks nobody. A request
+// that fails is a warning, on stderr and in the journal: the commits are already up.
+func requestReview(ctx context.Context, gh *ghapp.Client, dir string, remote push.Remote, pr *ghapp.PR, appSlug string, p *pushRecord, stdout, stderr io.Writer) {
+	warn := func(err error) {
+		p.reviewErr = err.Error()
+		fmt.Fprintln(stderr, "push: warning: review was not requested:", err)
+	}
+	a, _, err := governingAdapter(dir)
+	if err != nil {
+		warn(fmt.Errorf("the adapter cannot be read: %w", err))
+		return
+	}
+	users, teams := reviewTargets(a, appSlug, pr.Author())
+	if len(users) == 0 && len(teams) == 0 {
+		return
+	}
+	if err := gh.RequestReviewers(ctx, remote.Owner, remote.Repo, pr.Number, users, teams); err != nil {
+		warn(err)
+		return
+	}
+	for _, t := range teams {
+		users = append(users, "team "+t)
+	}
+	p.reviewers = users
+	fmt.Fprintf(stdout, "push: requested review from %s\n", strings.Join(users, ", "))
 }
 
 // prePRFailure is a commands.pre_pr that did not pass, for the journal and the error.
@@ -327,6 +381,8 @@ type pushRecord struct {
 	sha, branch, url string
 	pr               int
 	prePR            *prePRFailure // commands.pre_pr stopped the push
+	reviewers        []string      // who review was requested from, users and "team <slug>"
+	reviewErr        string        // why review was not requested, when it was wanted and failed
 }
 
 // journalPush records a push in the lane's journal when dir is a lane: the commit pushed and
@@ -346,7 +402,14 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 		return
 	}
 	if err == nil && p.sha != "" {
-		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPush, map[string]any{"sha": p.sha, "branch": p.branch, "pr": p.pr, "url": p.url})
+		fields := map[string]any{"sha": p.sha, "branch": p.branch, "pr": p.pr, "url": p.url}
+		if len(p.reviewers) > 0 {
+			fields["reviewers"] = p.reviewers
+		}
+		if p.reviewErr != "" {
+			fields["review_error"] = clipText(p.reviewErr, 500)
+		}
+		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPush, fields)
 	}
 	switch f := p.prePR; {
 	case err == nil && f != nil:
