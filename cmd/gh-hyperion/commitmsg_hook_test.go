@@ -82,6 +82,8 @@ func TestCommitMsgHookChecksTheForm(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
+	// The hook stamps a Co-authored-by from the caller's environment; this test expects none.
+	t.Setenv("HYPERION_HUMAN_COAUTHOR", "")
 	hyp := filepath.Join(t.TempDir(), "hyp")
 	if out, err := exec.Command("go", "build", "-o", hyp, ".").CombinedOutput(); err != nil {
 		t.Fatalf("go build: %v\n%s", err, out)
