@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -398,5 +399,51 @@ func TestEnableAutoMerge(t *testing.T) {
 	n := len(f.vars)
 	if err := c.EnableAutoMerge(ctx, "PR_kwDOabc", "ff"); err == nil || len(f.vars) != n {
 		t.Fatalf("an unknown method: %v, %d requests", err, len(f.vars)-n)
+	}
+}
+
+func TestFileAt(t *testing.T) {
+	var gotAccept, gotAuth, gotURI string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAccept, gotAuth, gotURI = r.Header.Get("Accept"), r.Header.Get("Authorization"), r.URL.RequestURI()
+		switch r.URL.Path {
+		case "/repos/acme/widgets/contents/.hyperion.toml":
+			if r.URL.Query().Get("ref") == "gone" {
+				w.WriteHeader(404)
+				fmt.Fprint(w, `{"message": "Not Found"}`)
+				return
+			}
+			fmt.Fprint(w, "[merge]\nauto = \"squash\"\n")
+		case "/repos/acme/widgets/contents/docs/a b.md":
+			fmt.Fprint(w, "spaced")
+		case "/repos/acme/widgets/contents/big":
+			w.Write(make([]byte, 1<<20+5))
+		default:
+			w.WriteHeader(500)
+			fmt.Fprint(w, `{"message": "boom"}`)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, secret, nil)
+	ctx := context.Background()
+
+	got, err := c.FileAt(ctx, "acme", "widgets", ".hyperion.toml", "release/1.x")
+	if err != nil || string(got) != "[merge]\nauto = \"squash\"\n" {
+		t.Fatalf("got %q, %v", got, err)
+	}
+	if gotAccept != "application/vnd.github.raw+json" || gotAuth != "Bearer "+secret || gotURI != "/repos/acme/widgets/contents/.hyperion.toml?ref=release%2F1.x" {
+		t.Errorf("accept %q, auth %q, uri %q", gotAccept, gotAuth, gotURI)
+	}
+	if got, err := c.FileAt(ctx, "acme", "widgets", "docs/a b.md", "main"); err != nil || string(got) != "spaced" {
+		t.Errorf("a path with a space: %q, %v", got, err)
+	}
+	if _, err := c.FileAt(ctx, "acme", "widgets", ".hyperion.toml", "gone"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("a missing file: %v", err)
+	}
+	if _, err := c.FileAt(ctx, "acme", "widgets", "big", "main"); err == nil || !strings.Contains(err.Error(), "over 1 MiB") {
+		t.Errorf("a big file: %v", err)
+	}
+	if _, err := c.FileAt(ctx, "acme", "widgets", "other", "main"); err == nil || errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "boom") || strings.Contains(err.Error(), secret) {
+		t.Errorf("a server error: %v", err)
 	}
 }

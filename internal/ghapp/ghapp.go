@@ -286,6 +286,45 @@ func (c *Client) Repo(ctx context.Context, owner, repo string) (Repo, error) {
 	return r, err
 }
 
+// ErrNotFound is what a read of something that is not there (HTTP 404) wraps.
+var ErrNotFound = errors.New("not found")
+
+// FileAt reads one file of a repository as it is at ref (a branch, tag or commit), from the
+// contents API: contents read, which a token for the repository may hold. A file that is not
+// there is an error that wraps ErrNotFound. The file is read whole up to 1 MiB.
+func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]byte, error) {
+	segs := strings.Split(path, "/")
+	for i, s := range segs {
+		segs[i] = esc(s)
+	}
+	where := "/repos/" + esc(owner) + "/" + esc(repo) + "/contents/" + strings.Join(segs, "/")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.api+where+"?ref="+url.QueryEscape(ref), nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github.raw+json")
+	req.Header.Set("X-GitHub-Api-Version", apiVersion)
+	req.Header.Set("Authorization", "Bearer "+c.bearer)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", where, err)
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
+	if err != nil {
+		return nil, err
+	}
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, fmt.Errorf("GET %s at %s: %w", where, ref, ErrNotFound)
+	case resp.StatusCode/100 != 2:
+		return nil, fmt.Errorf("GET %s: %s: %s", where, resp.Status, apiError(data))
+	case len(data) > 1<<20:
+		return nil, fmt.Errorf("GET %s: the file is over 1 MiB", where)
+	}
+	return data, nil
+}
+
 // PR is the part of a pull request Hyperion needs.
 type PR struct {
 	Number int    `json:"number"`
