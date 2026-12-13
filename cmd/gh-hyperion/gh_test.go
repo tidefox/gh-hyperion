@@ -103,7 +103,7 @@ func TestGhRunsWithAReadOnlyTokenForOneProcess(t *testing.T) {
 		t.Errorf("gh ran in %q, want %q", got, lane)
 	}
 
-	want := []map[string]any{{"pull_requests": "read", "checks": "read", "statuses": "read", "contents": "read", "metadata": "read"}}
+	want := []map[string]any{{"pull_requests": "read", "checks": "read", "statuses": "read", "contents": "read", "metadata": "read", "actions": "read"}}
 	if !reflect.DeepEqual(api.perms, want) {
 		t.Fatalf("tokens minted with %v, want %v", api.perms, want)
 	}
@@ -235,7 +235,7 @@ func TestGhUsage(t *testing.T) {
 
 func TestGhCheckPermissions(t *testing.T) {
 	repo := push.Remote{Owner: "acme", Repo: "widgets"}
-	pr := read("pull_requests", "checks", "statuses", "contents", "metadata")
+	pr := read("pull_requests", "checks", "statuses", "contents", "actions", "metadata")
 	issues := read("issues", "metadata")
 	actions := read("actions", "metadata")
 	contents := read("contents", "metadata")

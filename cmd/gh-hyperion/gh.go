@@ -37,11 +37,13 @@ var ghBin = "gh"
 // ghAllowed lists the read-only gh commands, by group, and the installation permissions
 // each group needs (every one at "read"). The token holds these and nothing more, so the
 // allowlist and the token agree: a gh command that wrote would find the token refused.
+// pr reads actions too: gh's checks and status queries ask each check for its workflow run,
+// and GitHub refuses the whole query ("Resource not accessible by integration") without it.
 var ghAllowed = map[string]struct {
 	subs  []string
 	perms []string
 }{
-	"pr":       {[]string{"view", "list", "checks", "diff", "status"}, []string{"pull_requests", "checks", "statuses", "contents", "metadata"}},
+	"pr":       {[]string{"view", "list", "checks", "diff", "status"}, []string{"pull_requests", "checks", "statuses", "contents", "actions", "metadata"}},
 	"issue":    {[]string{"view", "list", "status"}, []string{"issues", "metadata"}},
 	"label":    {[]string{"list"}, []string{"issues", "metadata"}},
 	"run":      {[]string{"list", "view", "download"}, []string{"actions", "metadata"}},

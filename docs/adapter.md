@@ -644,7 +644,7 @@ Only these commands run; anything else exits 2 with a message, before a token is
 
 | gh command | permissions (all read) |
 | --- | --- |
-| `pr view\|list\|checks\|diff\|status` | pull_requests, checks, statuses, contents, metadata |
+| `pr view\|list\|checks\|diff\|status` | pull_requests, checks, statuses, contents, actions (a check's workflow run), metadata |
 | `issue view\|list\|status`, `label list` | issues, metadata |
 | `run list\|view\|download` | actions, metadata (`run view` also checks, for annotations) |
 | `workflow list\|view` | actions, metadata (`workflow view --yaml` also contents) |
