@@ -354,6 +354,118 @@ func (c *Client) CreatePR(ctx context.Context, owner, repo, branch, base, title,
 	return &pr, nil
 }
 
+// Issue is the part of an issue Hyperion reports back.
+type Issue struct {
+	Number int    `json:"number"`
+	URL    string `json:"html_url"`
+}
+
+// NewIssue is an issue to open. Labels are names (GitHub makes one that does not exist);
+// Milestone is a milestone number, 0 for none.
+type NewIssue struct {
+	Title     string
+	Body      string
+	Labels    []string
+	Milestone int
+}
+
+// CreateIssue opens an issue.
+func (c *Client) CreateIssue(ctx context.Context, owner, repo string, n NewIssue) (*Issue, error) {
+	in := map[string]any{"title": n.Title}
+	if n.Body != "" {
+		in["body"] = n.Body
+	}
+	if len(n.Labels) > 0 {
+		in["labels"] = n.Labels
+	}
+	if n.Milestone > 0 {
+		in["milestone"] = n.Milestone
+	}
+	var out Issue
+	if err := c.do(ctx, http.MethodPost, "/repos/"+esc(owner)+"/"+esc(repo)+"/issues", in, &out); err != nil {
+		return nil, err
+	}
+	return &out, nil
+}
+
+// IssuePatch is a change to an issue; a field left zero is left alone. Labels are changed
+// with AddLabels and RemoveLabel, so the ones already there are never replaced.
+type IssuePatch struct {
+	Title       *string
+	Body        *string
+	State       string // "open" or "closed"
+	StateReason string // "completed", "not_planned" or "reopened"
+	Milestone   int    // a milestone number
+	NoMilestone bool   // take the milestone off
+}
+
+func (p IssuePatch) payload() map[string]any {
+	in := map[string]any{}
+	if p.Title != nil {
+		in["title"] = *p.Title
+	}
+	if p.Body != nil {
+		in["body"] = *p.Body
+	}
+	if p.State != "" {
+		in["state"] = p.State
+	}
+	if p.StateReason != "" {
+		in["state_reason"] = p.StateReason
+	}
+	switch {
+	case p.NoMilestone:
+		in["milestone"] = nil
+	case p.Milestone > 0:
+		in["milestone"] = p.Milestone
+	}
+	return in
+}
+
+// EditIssue changes an issue, or a pull request, by its number.
+func (c *Client) EditIssue(ctx context.Context, owner, repo string, number int, p IssuePatch) error {
+	in := p.payload()
+	if len(in) == 0 {
+		return errors.New("edit issue: nothing to change")
+	}
+	return c.do(ctx, http.MethodPatch, fmt.Sprintf("/repos/%s/%s/issues/%d", esc(owner), esc(repo), number), in, nil)
+}
+
+// AddLabels adds labels to an issue; the ones it has stay.
+func (c *Client) AddLabels(ctx context.Context, owner, repo string, number int, labels []string) error {
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d/labels", esc(owner), esc(repo), number)
+	return c.do(ctx, http.MethodPost, path, map[string][]string{"labels": labels}, nil)
+}
+
+// RemoveLabel takes one label off an issue. A label the issue does not have is GitHub's 404.
+func (c *Client) RemoveLabel(ctx context.Context, owner, repo string, number int, label string) error {
+	path := fmt.Sprintf("/repos/%s/%s/issues/%d/labels/%s", esc(owner), esc(repo), number, esc(label))
+	return c.do(ctx, http.MethodDelete, path, nil, nil)
+}
+
+// Milestone is a milestone's number and title.
+type Milestone struct {
+	Number int    `json:"number"`
+	Title  string `json:"title"`
+}
+
+// OpenMilestones lists the repository's open milestones, all pages.
+func (c *Client) OpenMilestones(ctx context.Context, owner, repo string) ([]Milestone, error) {
+	var all []Milestone
+	for page := 1; page <= 10; page++ {
+		var got []Milestone
+		path := fmt.Sprintf("/repos/%s/%s/milestones?state=open&per_page=100&page=%d", esc(owner), esc(repo), page)
+		if err := c.do(ctx, http.MethodGet, path, nil, &got); err != nil {
+			return nil, err
+		}
+		all = append(all, got...)
+		if len(got) < 100 {
+			return all, nil
+		}
+	}
+	return nil, fmt.Errorf("%s/%s has more than 1000 open milestones; give the milestone's number", owner, repo)
+}
+
 // MergeState is what arming auto-merge needs to know about a pull request.
 type MergeState struct {
 	ID          string // the GraphQL node ID

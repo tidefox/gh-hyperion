@@ -447,3 +447,122 @@ func TestFileAt(t *testing.T) {
 		t.Errorf("a server error: %v", err)
 	}
 }
+
+// fakeIssues records each request and answers the issue calls.
+type fakeIssues struct {
+	reqs       []string // "METHOD path?query"
+	bodies     []map[string]any
+	milestones int // how many open milestones the list holds
+}
+
+func (f *fakeIssues) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	var body map[string]any
+	json.NewDecoder(r.Body).Decode(&body)
+	f.reqs = append(f.reqs, r.Method+" "+r.URL.RequestURI())
+	f.bodies = append(f.bodies, body)
+	if r.Header.Get("Authorization") != "Bearer "+secret {
+		w.WriteHeader(401)
+		return
+	}
+	switch {
+	case r.Method == "POST" && r.URL.Path == "/repos/acme/widgets/issues":
+		w.WriteHeader(201)
+		fmt.Fprint(w, `{"number": 12, "html_url": "https://github.com/acme/widgets/issues/12"}`)
+	case r.Method == "GET" && r.URL.Path == "/repos/acme/widgets/milestones":
+		page := r.URL.Query().Get("page")
+		var out []Milestone
+		for i := (map[string]int{"1": 0, "2": 100, "3": 200}[page]); i < f.milestones && i < (map[string]int{"1": 100, "2": 200, "3": 300}[page]); i++ {
+			out = append(out, Milestone{Number: i + 1, Title: fmt.Sprintf("v%d", i+1)})
+		}
+		json.NewEncoder(w).Encode(out)
+	case strings.HasSuffix(r.URL.Path, "/labels/gone"):
+		w.WriteHeader(404)
+		fmt.Fprint(w, `{"message": "Label does not exist"}`)
+	default:
+		fmt.Fprint(w, `{}`)
+	}
+}
+
+func TestIssueCalls(t *testing.T) {
+	f := &fakeIssues{}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := NewClient(srv.URL, secret, nil)
+	ctx := context.Background()
+	str := func(s string) *string { return &s }
+
+	issue, err := c.CreateIssue(ctx, "acme", "widgets", NewIssue{Title: "Widgets crash", Body: "Steps", Labels: []string{"bug", "needs triage"}, Milestone: 3})
+	if err != nil || issue.Number != 12 || issue.URL != "https://github.com/acme/widgets/issues/12" {
+		t.Fatalf("create: %+v, %v", issue, err)
+	}
+	if got := f.bodies[0]; !reflect.DeepEqual(got, map[string]any{"title": "Widgets crash", "body": "Steps", "labels": []any{"bug", "needs triage"}, "milestone": float64(3)}) {
+		t.Errorf("create body %v", got)
+	}
+
+	f.bodies = nil
+	f.reqs = nil
+	for _, p := range []IssuePatch{
+		{Title: str("New title"), Body: str("")},
+		{State: "closed", StateReason: "not_planned"},
+		{State: "open", StateReason: "reopened"},
+		{Milestone: 4},
+		{NoMilestone: true},
+	} {
+		if err := c.EditIssue(ctx, "acme", "widgets", 12, p); err != nil {
+			t.Fatalf("%+v: %v", p, err)
+		}
+	}
+	wantBodies := []map[string]any{
+		{"title": "New title", "body": ""},
+		{"state": "closed", "state_reason": "not_planned"},
+		{"state": "open", "state_reason": "reopened"},
+		{"milestone": float64(4)},
+		{"milestone": nil},
+	}
+	if !reflect.DeepEqual(f.bodies, wantBodies) {
+		t.Errorf("edit bodies %v, want %v", f.bodies, wantBodies)
+	}
+	for _, r := range f.reqs {
+		if r != "PATCH /repos/acme/widgets/issues/12" {
+			t.Errorf("edit went to %q", r)
+		}
+	}
+	if err := c.EditIssue(ctx, "acme", "widgets", 12, IssuePatch{}); err == nil || len(f.reqs) != 5 {
+		t.Errorf("an empty patch: %v, %d requests", err, len(f.reqs))
+	}
+
+	f.reqs, f.bodies = nil, nil
+	if err := c.AddLabels(ctx, "acme", "widgets", 12, []string{"a b", "c"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveLabel(ctx, "acme", "widgets", 12, "needs triage/x"); err != nil {
+		t.Fatal(err)
+	}
+	wantReqs := []string{"POST /repos/acme/widgets/issues/12/labels", "DELETE /repos/acme/widgets/issues/12/labels/needs%20triage%2Fx"}
+	if !reflect.DeepEqual(f.reqs, wantReqs) || !reflect.DeepEqual(f.bodies[0], map[string]any{"labels": []any{"a b", "c"}}) {
+		t.Errorf("label requests %q, bodies %v", f.reqs, f.bodies)
+	}
+	if err := c.RemoveLabel(ctx, "acme", "widgets", 12, "gone"); err == nil || !strings.Contains(err.Error(), "Label does not exist") || strings.Contains(err.Error(), secret) {
+		t.Errorf("a label the issue lacks: %v", err)
+	}
+}
+
+func TestOpenMilestonesReadsEveryPage(t *testing.T) {
+	f := &fakeIssues{milestones: 250}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := NewClient(srv.URL, secret, nil)
+	got, err := c.OpenMilestones(context.Background(), "acme", "widgets")
+	if err != nil || len(got) != 250 || got[0] != (Milestone{1, "v1"}) || got[249] != (Milestone{250, "v250"}) {
+		t.Fatalf("%d milestones, %v", len(got), err)
+	}
+	if len(f.reqs) != 3 || !strings.Contains(f.reqs[0], "state=open") {
+		t.Errorf("requests %q", f.reqs)
+	}
+	f = &fakeIssues{}
+	srv2 := httptest.NewServer(f)
+	defer srv2.Close()
+	if got, err := NewClient(srv2.URL, secret, nil).OpenMilestones(context.Background(), "acme", "widgets"); err != nil || len(got) != 0 {
+		t.Errorf("no milestones: %v, %v", got, err)
+	}
+}
