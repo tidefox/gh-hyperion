@@ -33,8 +33,9 @@ const needsYouUsage = `  gh-hyperion needs-you [-C dir] --kind k --reason text [
       pane beside the journal as <item>.screen.txt. An item already in Needs you whose line
       was posted is left alone, so the foreman may call it on every tick. If the line cannot
       be posted the item still moves, the journal says so, and the exit code is 1; run again
-      to post it. The line first goes through commands.scan, if the project sets one; a line
-      it stops is not posted, and is treated like one that could not be. Exit 0 on success, 1 on a refusal or error, 2 on bad usage.`
+      to post it. The line first goes through commands.scan, if the project sets one; a
+      line it stops is not posted, and is treated like one that could not be. Exit 0 on
+      success, 1 on a refusal or error, 2 on bad usage.`
 
 func wakeDecisionCmd(args []string, stdout, stderr io.Writer) int {
 	var dir, reason string
