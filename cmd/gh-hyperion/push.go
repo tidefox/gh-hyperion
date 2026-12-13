@@ -110,6 +110,11 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 			pushed.prePR, pushed.branch = fail, branch
 			return errors.New(fail.message())
 		}
+		// The title and the body are what GitHub will show, so the project's filter sees
+		// them, once, as they will be sent: the project's command, before any token.
+		if err := scanTexts(ctx, dir, []string{scanPRTitle, scanPRBody}, []string{title, body}); err != nil {
+			return err
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, pushTimeout)
 	defer cancel()

@@ -242,6 +242,12 @@ func doHandoff(ctx context.Context, dir, ref string, plan func(board.Item) hando
 	default:
 		owner, name, _ := strings.Cut(item.Repo, "/")
 		var gh *gitHub
+		// The project's filter sees the line before a token exists; a line it stops is
+		// handled as one that could not be posted: the item has moved, and a later call
+		// tries the line again.
+		if postErr = scanTexts(ctx, dir, []string{scanComment}, []string{h.line}); postErr != nil {
+			break
+		}
 		if gh, postErr = openGitHub(ctx, owner, name, commentPerms, stderr); postErr == nil {
 			defer gh.Close()
 			if postErr = gh.Comment(ctx, owner, name, item.Number, h.line); postErr == nil {
