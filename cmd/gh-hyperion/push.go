@@ -30,8 +30,9 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       nothing is pushed and the failure is journaled as pre_pr_failed. In a lane, a pull
       request opened with no body gets "Closes owner/name#N" for the lane's issue (same
       repository only) and a line naming the lane; a --body-file body is kept, with that
-      line added only if it does not already close the issue. An open pull request is
-      not rewritten.`
+      line added only if it does not already close the issue. Then commands.scan, if the
+      project sets one, reads the title and the body (before any token exists); if it
+      fails, nothing is pushed. An open pull request is not rewritten.`
 
 // pushURL is where a push goes, and apiBase the REST API; tests point them at fakes. Neither
 // comes from the environment: the API base receives the App's JWT, which can mint any token
