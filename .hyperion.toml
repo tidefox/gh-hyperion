@@ -25,3 +25,6 @@ enabled        = true
 trailer        = "Assisted-by"
 bots           = ["367915257+tidefox-hyperion[bot]@users.noreply.github.com"]
 human_coauthor = "Tides <156657646+tidefox@users.noreply.github.com>"
+
+[review]
+reviewers = ["tidefox"]
