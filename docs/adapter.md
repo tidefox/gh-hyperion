@@ -116,7 +116,9 @@ Whether Hyperion may arm GitHub's auto-merge on its own pull requests; see
 |---|---|---|---|
 | `auto` | string | none (off) | `squash`, `merge` or `rebase`: the method `hyp automerge` asks GitHub to merge with once the branch rules are met. Absent or empty, `hyp automerge` refuses and names this key |
 
-Hyperion never merges: it only asks GitHub to. A project that sets `auto` must have branch
+The key is read from the adapter on the repository's default branch, never from a local file
+(see "Arming auto-merge" below). Hyperion never merges: it only asks GitHub to. A project that
+sets `auto` must have branch
 rules that keep a human in the loop (required reviews, code owners), because those are what
 stop the merge until a person has looked.
 
@@ -682,13 +684,20 @@ stopped before pushing, and the brief shows it as the last failure), `rebase`
 `hyp automerge [-C dir] <pr-number>` turns on GitHub's auto-merge for a pull request, as the
 App, using the method `[merge] auto` names. GitHub merges the pull request once its branch
 rules are met; Hyperion never merges, and the rules (required reviews, code owners, required
-checks) are what keep a person in the loop (`adr/0008-auto-merge.md`). The adapter is read as
-`hyp push` reads `commands.pre_pr`: in a lane, from the project's main checkout, never the
-worktree.
+checks) are what keep a person in the loop (`adr/0008-auto-merge.md`).
+
+**Where `merge.auto` is read.** From GitHub: `.hyperion.toml` on the repository's default
+branch, through the contents API with the token this command mints, parsed and checked as any
+adapter is. It is never read from `-C`, a lane's worktree or the project's checkout, none of
+which is the project's decision: an agent can write any of them. Turning auto-merge on is
+therefore a change that landed on the default branch, past the project's own review. The
+order is: mint the token, read that adapter and refuse if `merge.auto` is not set, and only
+then ask GitHub about the pull request.
 
 It refuses, exit 1, and says why, when:
 
-- `merge.auto` is not set, or there is no adapter or it cannot be read. Nothing is minted;
+- `merge.auto` is not set in the adapter on the default branch, that branch has no
+  `.hyperion.toml`, or its adapter is not valid. GitHub is not asked about the pull request;
 - the pull request is not open;
 - its head is in another repository (a fork), or the head repository is gone;
 - its author is not the App: the installation's `app_slug`, as `<slug>[bot]` or as a Bot

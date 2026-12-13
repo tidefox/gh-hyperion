@@ -10,16 +10,18 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
 const automergeUsage = `  gh-hyperion automerge [-C dir] <pr-number>
       Turns on GitHub's auto-merge for a pull request, as the GitHub App, with the method
-      the adapter's [merge] auto names (squash, merge or rebase). Without that key it
-      refuses. GitHub merges the pull request once the branch rules are met; hyp never
-      merges. Only a pull request that is open, whose head is in this repository (not a
-      fork) and whose author is the App; a person's pull request is not ours to arm.
+      [merge] auto names in the adapter on the repository's default branch (squash, merge
+      or rebase). That adapter is read from GitHub, never from -C, so a local file cannot
+      switch it on; without the key the command refuses. GitHub merges the pull request
+      once the branch rules are met; hyp never merges. Only a pull request that is open,
+      whose head is in this repository (not a fork) and whose author is the App is armed.
       Auto-merge already on is said and is not an error. Needs what push needs. Exit 0
       when it is on, 1 on a refusal or an error, 2 on bad usage.`
 
@@ -46,22 +48,15 @@ func automergeCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// doAutomerge arms auto-merge on pull request n of dir's origin repository. Everything the
-// adapter and the arguments can refuse is refused before a token exists; what only GitHub
-// knows (the head, the author, the state) is read with the token, and refused before the
+// doAutomerge arms auto-merge on pull request n of dir's origin repository. Whether the
+// project allows it is read from the repository on GitHub, never from a directory the
+// caller names: merge.auto is the adapter's on the default branch, which a pull request
+// must get past the project's own review to change. The local adapter is not consulted at
+// all, or an agent could arm a project that never opted in. So the order is: mint the
+// token, read the default branch's adapter and refuse without the key, and only then ask
+// GitHub about the pull request, and refuse one that is not Hyperion's to arm, before the
 // request that arms anything.
 func doAutomerge(ctx context.Context, dir string, n int, stdout, stderr io.Writer) error {
-	a, _, err := governingAdapter(dir)
-	if err != nil {
-		return fmt.Errorf("the adapter cannot be read, so merge.auto is unknown: %w", err)
-	}
-	if a == nil {
-		return errors.New("there is no adapter, so merge.auto is not set and auto-merge is off")
-	}
-	method := a.Merge.Auto
-	if method == "" {
-		return errors.New(`merge.auto is not set in the adapter, so auto-merge is off for this project; set [merge] auto = "squash", "merge" or "rebase" to allow it`)
-	}
 	remote, err := push.Origin(ctx, dir)
 	if err != nil {
 		return err
@@ -80,6 +75,10 @@ func doAutomerge(ctx context.Context, dir string, n int, stdout, stderr io.Write
 	}
 	defer revoke(gh, "automerge", stderr)
 
+	method, err := mergeMethod(ctx, gh, remote)
+	if err != nil {
+		return err
+	}
 	st, err := gh.MergeState(ctx, remote.Owner, remote.Repo, n)
 	if err != nil {
 		return err
@@ -97,6 +96,33 @@ func doAutomerge(ctx context.Context, dir string, n int, stdout, stderr io.Write
 	}
 	fmt.Fprintf(stdout, "automerge: %s: auto-merge is on (%s); GitHub merges it once the branch rules are met\n", where, method)
 	return nil
+}
+
+// mergeMethod reads merge.auto from the adapter on the repository's default branch. A
+// default branch with no adapter, an adapter without the key, and an adapter that is not
+// valid all mean auto-merge is off, and each says which.
+func mergeMethod(ctx context.Context, gh *ghapp.Client, remote push.Remote) (string, error) {
+	repo, err := gh.Repo(ctx, remote.Owner, remote.Repo)
+	if err != nil {
+		return "", err
+	}
+	where := fmt.Sprintf("the default branch (%s) of %s/%s", repo.DefaultBranch, remote.Owner, remote.Repo)
+	data, err := gh.FileAt(ctx, remote.Owner, remote.Repo, adapter.FileName, repo.DefaultBranch)
+	if errors.Is(err, ghapp.ErrNotFound) {
+		return "", fmt.Errorf("%s has no %s, so merge.auto is not set and auto-merge is off", where, adapter.FileName)
+	}
+	if err != nil {
+		return "", err
+	}
+	// The name is only for the messages; the checks are those of adapter.Load.
+	a, err := adapter.Parse(data, "/"+remote.Repo+"/"+adapter.FileName)
+	if err != nil {
+		return "", fmt.Errorf("the adapter on %s is not valid, so merge.auto is unknown: %w", where, err)
+	}
+	if a.Merge.Auto == "" {
+		return "", fmt.Errorf(`merge.auto is not set in the adapter on %s, so auto-merge is off for this project; set [merge] auto = "squash", "merge" or "rebase" there to allow it`, where)
+	}
+	return a.Merge.Auto, nil
 }
 
 // armable says why a pull request is not Hyperion's to arm: it is not open, its head is

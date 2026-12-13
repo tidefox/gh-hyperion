@@ -18,10 +18,25 @@ import (
 // fake of setup: it answers the merge-state query with pr and records each auto-merge
 // request.
 type fakeMerge struct {
-	mu     sync.Mutex
-	pr     string // the pullRequest object; "null" for none
-	armed  []map[string]any
-	reject string // GitHub's refusal of the mutation, when set
+	mu      sync.Mutex
+	pr      string // the pullRequest object; "null" for none
+	armed   []map[string]any
+	reject  string // GitHub's refusal of the mutation, when set
+	queries int    // GraphQL requests of any kind
+
+	adapter string   // the adapter on the default branch; noAdapter for none
+	refs    []string // the ref and Accept of each read of it
+}
+
+// noAdapter makes the default branch hold no adapter file.
+const noAdapter = "\x00none"
+
+// defaultAdapter is an adapter text whose [merge] table is merge, none when merge is empty.
+func defaultAdapter(merge string) string {
+	if merge == "" {
+		return scanAdapterFile("")
+	}
+	return scanAdapterFile("") + "\n[merge]\n" + merge + "\n"
 }
 
 // mergePR is a pull request object as the query answers it.
@@ -48,6 +63,17 @@ func (f *fakeMerge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(401)
 		return
 	}
+	if r.URL.Path == "/repos/acme/widgets/contents/.hyperion.toml" {
+		f.refs = append(f.refs, r.URL.Query().Get("ref")+" "+r.Header.Get("Accept"))
+		if f.adapter == noAdapter {
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"message": "Not Found"}`)
+			return
+		}
+		fmt.Fprint(w, f.adapter)
+		return
+	}
+	f.queries++
 	var body struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables"`
@@ -72,29 +98,37 @@ func (f *fakeMerge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// automergeProject is setup's lane repository with an adapter (merge is its [merge] table
-// body, empty for none) and a GraphQL fake on the REST fake's server.
+// automergeProject is setup's repository with a GraphQL fake and the default branch's
+// adapter (merge is the body of its [merge] table, noAdapter for no file) on the REST fake's
+// server. The repository's own adapter, the one -C names, says auto = "rebase": a decoy
+// that must never be what arms anything.
 func automergeProject(t *testing.T, merge string) (dir string, api *fakeAPI, gql *fakeMerge) {
 	t.Helper()
 	dir, _, api = setup(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
-	adapterText := "[project]\nname = \"acme-widgets\"\nboard = \"acme/3\"\n\n[commands]\nverify = \"true\"\n"
-	if merge != "" {
-		adapterText += "\n[merge]\n" + merge + "\n"
-	}
-	if err := os.WriteFile(filepath.Join(dir, ".hyperion.toml"), []byte(adapterText), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, ".hyperion.toml"), []byte(defaultAdapter(`auto = "rebase"`)), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	gql = &fakeMerge{pr: mergePR("OPEN", botPR, "Bot", "acme/widgets", false)}
+	gql = &fakeMerge{pr: mergePR("OPEN", botPR, "Bot", "acme/widgets", false), adapter: defaultAdapter(merge)}
+	if merge == noAdapter {
+		gql.adapter = noAdapter
+	}
+	serveMerge(t, api, gql)
+	return dir, api, gql
+}
+
+// serveMerge puts the GraphQL fake and the adapter reads beside the REST fake.
+func serveMerge(t *testing.T, api *fakeAPI, gql *fakeMerge) {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.Handle("/graphql", gql)
+	mux.Handle("/repos/acme/widgets/contents/", gql)
 	mux.Handle("/", api)
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 	old := apiBase
 	apiBase = srv.URL
 	t.Cleanup(func() { apiBase = old })
-	return dir, api, gql
 }
 
 var automergePerms = []map[string]any{{"contents": "write", "pull_requests": "write", "metadata": "read"}}
@@ -179,61 +213,72 @@ func TestAutomergeAlreadyOn(t *testing.T) {
 	}
 }
 
-// Without the key the command refuses and names it, before any token exists.
-func TestAutomergeIsOffWithoutTheKey(t *testing.T) {
-	for _, merge := range []string{"", `auto = ""`} {
-		dir, api, gql := automergeProject(t, merge)
-		var out, errb bytes.Buffer
-		if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "merge.auto is not set") {
-			t.Fatalf("%q: code %d, err %q", merge, code, &errb)
-		}
-		if len(api.perms) != 0 || len(gql.armed) != 0 {
-			t.Errorf("%q: tokens %v, armed %v", merge, api.perms, gql.armed)
-		}
-	}
-
-	// No adapter at all, and an adapter that cannot be read.
-	dir, api, _ := automergeProject(t, "")
-	os.Remove(filepath.Join(dir, ".hyperion.toml"))
-	var out, errb bytes.Buffer
-	if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "no adapter") {
-		t.Fatalf("no adapter: code %d, err %q", code, &errb)
-	}
-	os.WriteFile(filepath.Join(dir, ".hyperion.toml"), []byte("not toml ["), 0o644)
-	errb.Reset()
-	if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "cannot be read") {
-		t.Fatalf("bad adapter: code %d, err %q", code, &errb)
-	}
-	if len(api.perms) != 0 {
-		t.Errorf("tokens %v", api.perms)
+// Whether a project allows auto-merge is what its default branch says. Without the key, with
+// no adapter there, or with one that is not valid, the command refuses and says which,
+// before GitHub is asked about the pull request, though the repository's own adapter (the
+// one -C names) says auto = "rebase".
+func TestAutomergeIsOffWithoutTheKeyOnTheDefaultBranch(t *testing.T) {
+	for _, c := range []struct{ name, merge, adapter, msg string }{
+		{"no merge table", "", "", "merge.auto is not set"},
+		{"empty key", `auto = ""`, "", "merge.auto is not set"},
+		{"no adapter", noAdapter, "", "has no .hyperion.toml"},
+		{"not valid", "", "not toml [", "is not valid"},
+		{"unknown method", `auto = "ff"`, "", "merge.auto"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dir, api, gql := automergeProject(t, c.merge)
+			if c.adapter != "" {
+				gql.adapter = c.adapter
+			}
+			var out, errb bytes.Buffer
+			if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), c.msg) ||
+				!strings.Contains(errb.String(), "default branch (main) of acme/widgets") {
+				t.Fatalf("code %d, err %q, want %q", code, &errb, c.msg)
+			}
+			if gql.queries != 0 || len(gql.armed) != 0 {
+				t.Errorf("GitHub was asked about the pull request (%d queries) or armed %v", gql.queries, gql.armed)
+			}
+			if len(api.perms) != 1 || api.revoked != 1 {
+				t.Errorf("tokens %v revoked %d", api.perms, api.revoked)
+			}
+		})
 	}
 }
 
-// In a lane the key is the project's, read from the main checkout; the worktree's own copy
-// cannot switch auto-merge on.
-func TestAutomergeReadsTheProjectsAdapterNotTheWorktrees(t *testing.T) {
+// The method is the default branch's, read at that branch as raw text; the repository at -C
+// says what it likes.
+func TestAutomergeReadsTheDefaultBranchNotTheLocalAdapter(t *testing.T) {
+	dir, _, gql := automergeProject(t, `auto = "squash"`)
+	var out, errb bytes.Buffer
+	if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 0 {
+		t.Fatalf("code %d, err %q", code, &errb)
+	}
+	if len(gql.armed) != 1 || gql.armed[0]["method"] != "SQUASH" {
+		t.Fatalf("armed %v: the local adapter's rebase was used", gql.armed)
+	}
+	if want := []string{"main application/vnd.github.raw+json"}; !reflect.DeepEqual(gql.refs, want) {
+		t.Errorf("reads %q, want %q", gql.refs, want)
+	}
+}
+
+// In a lane too: neither the worktree's adapter nor the project root's decides.
+func TestAutomergeInALaneReadsTheDefaultBranch(t *testing.T) {
 	laneDir, root, api := scanLane(t, "")
-	os.WriteFile(filepath.Join(laneDir, ".hyperion.toml"), []byte(scanAdapterFile("")+"\n[merge]\nauto = \"squash\"\n"), 0o644)
-	gql := &fakeMerge{pr: mergePR("OPEN", botPR, "Bot", "acme/widgets", false)}
-	mux := http.NewServeMux()
-	mux.Handle("/graphql", gql)
-	mux.Handle("/", api)
-	srv := httptest.NewServer(mux)
-	defer srv.Close()
-	old := apiBase
-	apiBase = srv.URL
-	defer func() { apiBase = old }()
+	os.WriteFile(filepath.Join(laneDir, ".hyperion.toml"), []byte(defaultAdapter(`auto = "squash"`)), 0o644)
+	os.WriteFile(filepath.Join(root, ".hyperion.toml"), []byte(defaultAdapter(`auto = "merge"`)), 0o644)
+	gql := &fakeMerge{pr: mergePR("OPEN", botPR, "Bot", "acme/widgets", false), adapter: defaultAdapter("")}
+	serveMerge(t, api, gql)
 
 	var out, errb bytes.Buffer
-	if code := run([]string{"automerge", "-C", laneDir, "5"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "merge.auto is not set") {
-		t.Fatalf("code %d, err %q: the worktree's adapter turned auto-merge on", code, &errb)
+	if code := run([]string{"automerge", "-C", laneDir, "5"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "merge.auto is not set") || gql.queries != 0 {
+		t.Fatalf("code %d, err %q: a local adapter turned auto-merge on", code, &errb)
 	}
-	os.WriteFile(filepath.Join(root, ".hyperion.toml"), []byte(scanAdapterFile("")+"\n[merge]\nauto = \"merge\"\n"), 0o644)
+	gql.adapter = defaultAdapter(`auto = "rebase"`)
 	errb.Reset()
 	if code := run([]string{"automerge", "5", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d, err %q", code, &errb)
 	}
-	if len(gql.armed) != 1 || gql.armed[0]["method"] != "MERGE" {
+	if len(gql.armed) != 1 || gql.armed[0]["method"] != "REBASE" {
 		t.Fatalf("armed %v", gql.armed)
 	}
 }
