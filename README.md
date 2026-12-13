@@ -65,8 +65,13 @@ A lane's harness runs three hooks, `gh-hyperion hook heartbeat|no-wait|verify` (
 - What a lane may rely on: [`docs/lane-contract.md`](docs/lane-contract.md)
 - Decisions: [`docs/adr/`](docs/adr/)
 - Operating a project with `hyp` from an agent session: the skill
-  [`.claude/skills/hyperion/SKILL.md`](.claude/skills/hyperion/SKILL.md) (Claude Code loads it
-  in this repository; copy the directory to `~/.claude/skills/` to use it elsewhere)
+  [`.agents/skills/hyperion/SKILL.md`](.agents/skills/hyperion/SKILL.md), in the Agent Skills
+  format. Codex, Antigravity and Claude Code (through `.claude/skills`, a link) load it in this
+  repository; `scripts/install-skills.sh` links it for every project on the machine
+  (`~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills.json`).
+- A live Claude Code sidebar of the foreman, lanes, pull requests, board and journal:
+  [`plugins/hyperion`](plugins/hyperion/README.md). This repository is its marketplace:
+  `/plugin marketplace add tidefox/gh-hyperion`, then `/plugin install hyperion@gh-hyperion`.
 - Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md); security: [`SECURITY.md`](SECURITY.md)
 
 MIT licensed.
