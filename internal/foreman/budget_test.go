@@ -141,9 +141,9 @@ func TestCheckClaim(t *testing.T) {
 			stoppedBy: StopMaxClaims,
 		},
 		{
-			name:    "before end time allows",
-			in:      ClaimGateInput{Until: now.Add(time.Minute), Now: now},
-			allow:   true,
+			name:  "before end time allows",
+			in:    ClaimGateInput{Until: now.Add(time.Minute), Now: now},
+			allow: true,
 		},
 		{
 			name:      "at end time blocks",
