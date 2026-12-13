@@ -629,6 +629,36 @@ pushed and is an error (exit 1). Exit 0 when the
 branch is up to date or was rebased and pushed, 3 when it could not be, 1 on an error (a
 refusal, a fetch or push that failed), 2 on bad usage.
 
+### Reading GitHub without a login: `hyp gh`
+
+`hyp gh [-C dir] [-R owner/repo] -- <gh args...>` runs the `gh` CLI once with a short-lived,
+read-only installation token of the App, for scripts on a host with no `gh` login. The
+repository is `-R`, else origin of `-C`. The token is narrowed to that repository and to the
+read permissions the command needs, exists for one process, and is revoked when `gh` exits,
+whether `gh` succeeded, failed or was interrupted. The exit code is `gh`'s. On a host where the
+agent shares the user, a concurrent process of that user could read the token from `gh`'s
+environment while it runs; that is why the token is read-only and why this door has no write
+form (writes are `hyp push`, `hyp needs-you` and the other acts).
+
+Only these commands run; anything else exits 2 with a message, before a token is minted:
+
+| gh command | permissions (all read) |
+| --- | --- |
+| `pr view\|list\|checks\|diff\|status` | pull_requests, checks, statuses, contents, metadata |
+| `issue view\|list\|status`, `label list` | issues, metadata |
+| `run list\|view\|download` | actions, metadata (`run view` also checks, for annotations) |
+| `workflow list\|view` | actions, metadata (`workflow view --yaml` also contents) |
+| `release list\|view`, `repo view` | contents, metadata |
+| `api <endpoint>` | all of the above |
+
+`api` is a GET of one path: `-X`/`--method` may only say GET, `-f`, `-F`, `--field`,
+`--raw-field` and `--input` (which make a request a POST), a header that overrides the method,
+a URL for an endpoint and the `graphql` endpoint are refused. Everywhere, `--hostname` is
+refused, and so is `-R`/`--repo` or a URL naming another repository than the token's. gh runs
+with the lane's environment (no credential, no git redirection) minus every `GH_*`,
+`GITHUB_*` and `DEBUG` variable, plus `GH_TOKEN`, `GH_HOST=github.com`, `GH_REPO`,
+`GH_PROMPT_DISABLED=1` and `GH_NO_UPDATE_NOTIFIER=1`.
+
 ### The lanes: `hyp status`
 
 One tab-separated line per lane (an item whose Lane is set), by slot: item id, issue
