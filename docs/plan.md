@@ -248,7 +248,7 @@ a headless JSON mode for the planner.
 | Order | Harness | Fit |
 |---|---|---|
 | 1 | Claude Code | Full: `--settings` (the lane's hooks, without touching the project's settings; a plugin dir stays an option for a lane skill), `--session-id`/`--resume`, `-p --json-schema` |
-| 2 | Antigravity CLI (`agy`) | `-p`, `--json-schema`, model and effort flags; `--prompt-interactive` starts a lane. Started without hooks (its contract is unverified), so the heartbeat falls back to the screen hash |
+| 2 | Antigravity CLI (`agy`) | `-p`, `--json-schema`, model and effort flags; `--mode auto --prompt-interactive` starts a lane (auto mode: nobody answers a permission prompt). Started without hooks (its contract is unverified), so the heartbeat falls back to the screen hash |
 | later | OpenCode, Codex CLI | Adapter slot kept. Use each model vendor's own harness where one exists |
 
 ## Rex as the driver
