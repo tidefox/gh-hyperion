@@ -200,8 +200,10 @@ func hasFlag(args []string, long string, short byte) bool {
 // ghEnv is the environment of the gh child: the lane's own (no credential, no git
 // redirection) without any GH_*, GITHUB_* or DEBUG variable, which could aim gh at another
 // host or make it log the token, and then the token and the settings that keep gh quiet and
-// on this one repository.
-func ghEnv(environ []string, token, repo string) []string {
+// on this one repository. config is an empty directory of hyp's own for GH_CONFIG_DIR: the
+// user's gh config is the agent's to write, and a setting there (http_unix_socket, a host
+// entry) could send gh's requests, and the token in them, somewhere else.
+func ghEnv(environ []string, token, repo, config string) []string {
 	var out []string
 	for _, e := range lane.LaneEnv(environ) {
 		k, _, _ := strings.Cut(e, "=")
@@ -211,7 +213,7 @@ func ghEnv(environ []string, token, repo string) []string {
 		out = append(out, e)
 	}
 	return append(out, "GH_TOKEN="+token, "GH_HOST=github.com", "GH_REPO="+repo,
-		"GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1")
+		"GH_PROMPT_DISABLED=1", "GH_NO_UPDATE_NOTIFIER=1", "GH_CONFIG_DIR="+config)
 }
 
 // ghCmd is `hyp gh`: the read door. It runs gh once with an installation token that is
@@ -292,6 +294,13 @@ func ghCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	}()
 
+	config, err := os.MkdirTemp("", "hyp-gh-")
+	if err != nil {
+		fmt.Fprintln(stderr, "gh:", err)
+		return 1
+	}
+	defer os.RemoveAll(config)
+
 	app, err := loadApp()
 	if err != nil {
 		fmt.Fprintln(stderr, "gh:", err)
@@ -311,7 +320,7 @@ func ghCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	cmd := exec.Command(ghBin, ghArgs...)
 	cmd.Dir = *dir
-	cmd.Env = ghEnv(os.Environ(), tok.Token(), remote.Owner+"/"+remote.Repo)
+	cmd.Env = ghEnv(os.Environ(), tok.Token(), remote.Owner+"/"+remote.Repo, config)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = stdin, stdout, stderr
 	mu.Lock()
 	if got != nil { // interrupted while minting
