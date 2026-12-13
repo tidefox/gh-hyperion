@@ -51,9 +51,10 @@ func Harness(order []string, model string, i Info, hyp string, lookPath func(str
 			i.Launch.Argv = []string{"claude", "--session-id", i.Session, "--model", model, "--settings", i.Settings, Prompt}
 		case "agy":
 			// No hook settings: agy's hook contract is not known here, so its heartbeat falls
-			// back to the screen (docs/plan.md, "Harnesses").
+			// back to the screen (docs/plan.md, "Harnesses"). Auto mode: a lane has nobody to
+			// answer a tool-permission prompt, which would otherwise stop it at every tool.
 			i.Settings = ""
-			i.Launch.Argv = []string{"agy", "--model", model, "--prompt-interactive", Prompt}
+			i.Launch.Argv = []string{"agy", "--model", model, "--mode", "auto", "--prompt-interactive", Prompt}
 		}
 		return i, nil
 	}

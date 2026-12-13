@@ -442,6 +442,10 @@ func TestHarnessLaunch(t *testing.T) {
 	if err != nil || got.Harness != "agy" || got.Settings != "" || got.Launch.Argv[0] != "agy" {
 		t.Errorf("agy launch = %+v, %v", got, err)
 	}
+	// agy is started in auto mode: a lane has nobody to answer a tool-permission prompt.
+	if want := []string{"agy", "--model", "m", "--mode", "auto", "--prompt-interactive", Prompt}; !reflect.DeepEqual(got.Launch.Argv, want) {
+		t.Fatalf("agy argv %q, want %q", got.Launch.Argv, want)
+	}
 	for name, tc := range map[string]struct {
 		order []string
 		model string
