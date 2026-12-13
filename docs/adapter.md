@@ -79,7 +79,7 @@ calls them; it does not parse them.
 |---|---|---|
 | `verify` | **required** | Must pass before a lane's turn ends as done |
 | `pre_pr` | none | A check `hyp push` runs before it pushes a lane's branch and opens its pull request. It runs in the lane's worktree, but from Hyperion and not the lane: the command is read from the adapter at the project's main checkout, never the worktree (ADR 0005), with no GitHub credential in its environment, and must finish within `deadlines.lane_turn_minutes`. A non-zero exit or a timeout stops the push: nothing is pushed and no pull request is opened or updated. It is journaled as `pre_pr_failed` with the end of the output, and the foreman wakes the lane to fix it (below). A project that leaves it out sees no change, and a push with `--no-pr`, or outside a lane, does not run it |
-| `scan` | none | A filter for every text Hyperion sends to GitHub as the App: a pull request's title and body, an issue's, a comment (`hyp push`, `hyp needs-you`, `hyp in-review`). The text arrives on standard input, whole and unchanged. `HYPERION_SCAN_KIND` says which text it is: `pr_title`, `pr_body`, `issue_title`, `issue_body` or `comment`. It runs in the project's main checkout, never a lane's worktree, so it is the project's own code and not the lane's, with no GitHub credential in its environment (the lane's environment, as `pre_pr` has it), and must finish within 60 seconds. A non-zero exit or a timeout means the text is not posted; the end of its output is shown. It runs before any token is minted. A project that leaves it out sees no change. **Whose filter it is:** in a lane, the adapter is the project root's, named by the lane record, so the lane cannot change it. Outside a lane, it is the adapter of the repository at `-C`, and a directory with no adapter has no filter; so outside a lane the filter is the caller's own choice, the operator's tool, and not a boundary against the caller |
+| `scan` | none | A filter for every text Hyperion sends to GitHub as the App: a pull request's title and body, an issue's, a comment (`hyp push`, `hyp needs-you`, `hyp in-review`, `hyp issue`). The text arrives on standard input, whole and unchanged. `HYPERION_SCAN_KIND` says which text it is: `pr_title`, `pr_body`, `issue_title`, `issue_body` or `comment`. It runs in the project's main checkout, never a lane's worktree, so it is the project's own code and not the lane's, with no GitHub credential in its environment (the lane's environment, as `pre_pr` has it), and must finish within 60 seconds. A non-zero exit or a timeout means the text is not posted; the end of its output is shown. It runs before any token is minted. A project that leaves it out sees no change. **Whose filter it is:** in a lane, the adapter is the project root's, named by the lane record, so the lane cannot change it. Outside a lane, it is the adapter of the repository at `-C`, and a directory with no adapter has no filter; so outside a lane the filter is the caller's own choice, the operator's tool, and not a boundary against the caller |
 | `deliver` | none | Reserved, and **not run**: it is validated so a project may name it, but nothing in Hyperion hands a finished lane over, and what that would mean (which harness, what it may touch) is not decided. A decision to run it is its own change |
 | `cleanup` | none | Removes what a finished lane left behind |
 
@@ -712,3 +712,39 @@ allowed on the repository or the branch having nothing left to wait for, is show
 said. The token is for the one repository and holds contents write, pull requests write and
 metadata read, and is revoked when the command ends. Contents write is also what a direct
 merge needs, so the token could merge; Hyperion's code never calls a merge.
+
+## Issue acts: `hyp issue`
+
+`hyp issue create|edit|close|reopen|comment` does one act on an issue as the App. Each takes
+`-C dir` (the repository is origin of `dir`) and mints a token for that one repository, revoked
+when the command ends: issues write and metadata read, and for `comment` also pull requests
+write, so a comment can go on a pull request.
+
+```
+hyp issue create  [-C dir] --title t [--body-file f] [--label l]... [--milestone m]
+hyp issue edit    [-C dir] <n> [--title t] [--body-file f] [--add-label l]... [--remove-label l]...
+                  [--milestone m | --no-milestone]
+hyp issue close   [-C dir] <n> [--reason completed|not_planned] [--comment-file f]
+hyp issue reopen  [-C dir] <n> [--comment-file f]
+hyp issue comment [-C dir] <n> --body-file f
+```
+
+- **Every text goes through `commands.scan` first**, before a token exists: the title as
+  `issue_title`, a body as `issue_body`, a comment as `comment`. A text it stops is not sent,
+  nothing is minted and nothing is changed, and the end of its output is shown. Labels and
+  milestones are not text and are not scanned.
+- `--body-file -` and `--comment-file -` read standard input. A text over 1 MiB, and an empty
+  comment, are refused. `edit --body-file` with an empty file clears the body.
+- `create` prints `issue: created #N URL`.
+- `edit` changes the fields in one request, then adds labels, then removes them, and says how
+  far it got if a step fails. Labels are added and removed one by one, so the others stay.
+  GitHub makes a label that does not exist when it is added; removing a label the issue does
+  not have is an error.
+- **A milestone** is a number, or the title of an open milestone, found by listing the open
+  milestones; a title that is only digits is read as a number. A title that matches no open
+  milestone, or two, is an error and nothing is changed: a milestone is never created.
+- `close` and `reopen` with `--comment-file` post the comment first. If the comment fails the
+  issue is left as it was; if the state change then fails, the error says the comment was
+  posted. `--reason` is `completed` or `not_planned`; left out, GitHub's default applies.
+- Exit 0 on success, 1 on a refusal or an error, 2 on bad usage (including a flag that belongs
+  to another act, and an `edit` that changes nothing).
