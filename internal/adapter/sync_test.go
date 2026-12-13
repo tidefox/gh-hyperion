@@ -410,6 +410,7 @@ func TestSchemaAndCheckAgree(t *testing.T) {
 		{"project.worktree", "../{slug}-{branch}", false}, {"project.worktree", "../{slug", false},
 		{"commands.verify", "make verify", true}, {"commands.verify", "", false}, {"commands.verify", "  ", false},
 		{"commands.verify", "a\nb", false}, {"commands.pre_pr", "a\nb", false}, {"commands.pre_pr", "", false},
+		{"commands.scan", "make scan", true}, {"commands.scan", "", false}, {"commands.scan", "a\nb", false}, {"commands.scan", " ", false},
 		{"commands.deliver", "/deliver", true}, {"commands.cleanup", " ", false},
 		{"gates.human", strs(), true}, {"gates.human", strs("a:b"), true}, {"gates.human", strs(""), false},
 		{"gates.human", strs("a,b"), false}, {"gates.human", strs("a", "a"), false}, {"gates.human", strs(" "), false},

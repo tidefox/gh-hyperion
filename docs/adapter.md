@@ -33,6 +33,7 @@ max_lanes = 2
 [commands]                               # the project's own entry points; Hyperion only calls them
 verify  = "make verify"
 pre_pr  = "make pre-pr"
+scan    = "make scan-text"               # a filter for every text sent to GitHub
 deliver = "/deliver"                     # a harness command or a shell command
 cleanup = "make clean-worktrees"
 
@@ -75,6 +76,7 @@ calls them; it does not parse them.
 |---|---|---|
 | `verify` | **required** | Must pass before a lane's turn ends as done |
 | `pre_pr` | none | A check `hyp push` runs before it pushes a lane's branch and opens its pull request. It runs in the lane's worktree, but from Hyperion and not the lane: the command is read from the adapter at the project's main checkout, never the worktree (ADR 0005), with no GitHub credential in its environment, and must finish within `deadlines.lane_turn_minutes`. A non-zero exit or a timeout stops the push: nothing is pushed and no pull request is opened or updated. It is journaled as `pre_pr_failed` with the end of the output, and the foreman wakes the lane to fix it (below). A project that leaves it out sees no change, and a push with `--no-pr`, or outside a lane, does not run it |
+| `scan` | none | A filter for every text Hyperion sends to GitHub as the App: a pull request's title and body, an issue's, a comment (`hyp push`, `hyp needs-you`, `hyp in-review`). The text arrives on standard input, whole and unchanged. `HYPERION_SCAN_KIND` says which text it is: `pr_title`, `pr_body`, `issue_title`, `issue_body` or `comment`. It runs in the project's main checkout, never a lane's worktree, so it is the project's own code and not the lane's, with no GitHub credential in its environment (the lane's environment, as `pre_pr` has it), and must finish within 60 seconds. A non-zero exit or a timeout means the text is not posted; the end of its output is shown. It runs before any token is minted. A project that leaves it out sees no change. A repository with no adapter has no filter |
 | `deliver` | none | Reserved, and **not run**: it is validated so a project may name it, but nothing in Hyperion hands a finished lane over, and what that would mean (which harness, what it may touch) is not decided. A decision to run it is its own change |
 | `cleanup` | none | Removes what a finished lane left behind |
 

@@ -59,6 +59,11 @@
           "type": "string",
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
         },
+        "scan": {
+          "description": "A filter for every text hyp sends to GitHub as the App (a pull request's title and body, an issue's, a comment). The text arrives on standard input and HYPERION_SCAN_KIND names it; it runs in the project's main checkout with no GitHub credential. A non-zero exit or a timeout means the text is not posted.",
+          "type": "string",
+          "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
+        },
         "deliver": {
           "description": "Reserved for handing a finished lane over: a harness command or a shell command. Validated, and not run by Hyperion.",
           "type": "string",
