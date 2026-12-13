@@ -133,6 +133,19 @@
         }
       }
     },
+    "merge": {
+      "description": "Whether hyp automerge may turn on GitHub's auto-merge for a pull request the App opened (docs/adr/0008-auto-merge.md). The merge is GitHub's, after the project's own required checks and reviews.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto": {
+          "description": "The merge method to arm: squash, merge or rebase. Empty or absent: off.",
+          "type": "string",
+          "enum": ["", "squash", "merge", "rebase"],
+          "default": ""
+        }
+      }
+    },
     "attribution": {
       "description": "The project's policy for AI-assisted commits (docs/adr/0001-ai-attribution.md).",
       "type": "object",

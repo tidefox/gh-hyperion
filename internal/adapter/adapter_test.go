@@ -80,6 +80,9 @@ ci_minutes        = 60
 ci_start_minutes  = 5
 lane_turn_minutes = 20
 
+[merge]
+auto = "squash"
+
 [attribution]
 enabled        = false
 trailer        = "Co-Assisted-By"
@@ -101,6 +104,7 @@ func TestParseErrors(t *testing.T) {
 		{"worktree holder", `{type}-{slug}`, `{branch}-{slug}`, "project.worktree", "{branch}"},
 		{"name", `"widgets"`, `"a b"`, "project.name", "letters"},
 		{"multiline cmd", `"make pre-pr"`, `"a\nb"`, "commands.pre_pr", "one line"},
+		{"merge method", `auto = "squash"`, `auto = "ff"`, "merge.auto", "squash, merge, rebase"},
 		{"empty cmd", `"make clean"`, `" "`, "commands.cleanup", "empty"},
 		{"multiline scan", `"make scan-text"`, `"a\nb"`, "commands.scan", "one line"},
 		{"empty scan", `"make scan-text"`, `""`, "commands.scan", "set but empty"},

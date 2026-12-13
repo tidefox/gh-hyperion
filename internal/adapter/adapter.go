@@ -39,6 +39,7 @@ type Adapter struct {
 	Harness     Harness     `toml:"harness" json:"harness"`
 	Deadlines   Deadlines   `toml:"deadlines" json:"deadlines"`
 	Attribution Attribution `toml:"attribution" json:"attribution"`
+	Merge       Merge       `toml:"merge" json:"merge"`
 }
 
 // Project says where work is kept and where lanes run.
@@ -82,6 +83,15 @@ type Attribution struct {
 	Trailer       string   `toml:"trailer" json:"trailer"`
 	Bots          []string `toml:"bots" json:"bots"`
 	HumanCoauthor string   `toml:"human_coauthor" json:"human_coauthor"`
+}
+
+// MergeMethods are the methods merge.auto may name, as GitHub calls them.
+var MergeMethods = []string{"squash", "merge", "rebase"}
+
+// Merge says whether Hyperion may arm GitHub's auto-merge on its own pull requests
+// (docs/adr/0008-auto-merge.md). The merge itself is GitHub's.
+type Merge struct {
+	Auto string `toml:"auto" json:"auto"` // "squash", "merge" or "rebase"; empty: off
 }
 
 // Defaults are the values of the keys a file may leave out. Name and Worktree depend on the
@@ -298,6 +308,10 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	}
 	if d.CIStartMinutes >= 1 && d.CIMinutes >= 1 && d.CIStartMinutes > d.CIMinutes {
 		bad("deadlines.ci_start_minutes", "must not exceed deadlines.ci_minutes (%d), got %d", d.CIMinutes, d.CIStartMinutes)
+	}
+
+	if m := a.Merge.Auto; m != "" && !slices.Contains(MergeMethods, m) {
+		bad("merge.auto", "must be one of %s, or left out to turn auto-merge off, got %q", strings.Join(MergeMethods, ", "), m)
 	}
 
 	t := a.Attribution
