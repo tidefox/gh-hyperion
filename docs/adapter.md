@@ -118,9 +118,11 @@ Whether Hyperion may arm GitHub's auto-merge on its own pull requests; see
 
 The key is read from the adapter on the repository's default branch, never from a local file
 (see "Arming auto-merge" below). Hyperion never merges: it only asks GitHub to. A project that
-sets `auto` must have branch
-rules that keep a human in the loop (required reviews, code owners), because those are what
-stop the merge until a person has looked.
+sets `auto` must have branch rules that keep a human in the loop (required reviews, code
+owners, required checks), because those are what stop the merge until a person has looked. It
+must also dismiss stale approvals when new commits are pushed, or require approval of the most
+recent push: Hyperion may push to the branch after arming it, and without that rule an earlier
+approval could carry commits nobody reviewed. Hyperion cannot check these rules.
 
 ### `[attribution]`
 
@@ -708,4 +710,5 @@ node ID and arms it with `enablePullRequestAutoMerge` (`squash`, `merge` or `reb
 GitHub's `SQUASH`, `MERGE`, `REBASE`). GitHub's own refusal, such as auto-merge not being
 allowed on the repository or the branch having nothing left to wait for, is shown as it is
 said. The token is for the one repository and holds contents write, pull requests write and
-metadata read, and is revoked when the command ends.
+metadata read, and is revoked when the command ends. Contents write is also what a direct
+merge needs, so the token could merge; Hyperion's code never calls a merge.
