@@ -416,6 +416,8 @@ func TestSchemaAndCheckAgree(t *testing.T) {
 		{"gates.human", strs("a,b"), false}, {"gates.human", strs("a", "a"), false}, {"gates.human", strs(" "), false},
 		{"harness.order", strs("agy", "claude"), true}, {"harness.order", strs(), false},
 		{"harness.order", strs("claude", "claude"), false}, {"harness.order", strs("codex"), false},
+		{"merge.auto", "squash", true}, {"merge.auto", "merge", true}, {"merge.auto", "rebase", true}, {"merge.auto", "", true},
+		{"merge.auto", "ff", false}, {"merge.auto", "Squash", false}, {"merge.auto", true, false}, {"merge.unknown", "squash", false},
 		{"attribution.enabled", false, true}, {"attribution.enabled", "yes", false},
 		{"attribution.trailer", "Assisted-by", true}, {"attribution.trailer", "Assisted by", false},
 		{"attribution.trailer", "", false}, {"attribution.trailer", "1x", false},
@@ -493,5 +495,18 @@ func TestHarnessesMatchSchema(t *testing.T) {
 	}
 	if !slices.Equal(got, Harnesses) {
 		t.Fatalf("schema enum %v, Go Harnesses %v", got, Harnesses)
+	}
+}
+
+// The Go list of merge methods and the schema's enum are one list; the schema also allows
+// the empty string, which means off.
+func TestMergeMethodsMatchSchema(t *testing.T) {
+	node := schemaNode(loadSchema(t), "merge.auto")["enum"].([]any)
+	var got []string
+	for _, e := range node {
+		got = append(got, e.(string))
+	}
+	if !slices.Equal(got, append([]string{""}, MergeMethods...)) {
+		t.Fatalf("schema enum %q, Go MergeMethods %q", got, MergeMethods)
 	}
 }

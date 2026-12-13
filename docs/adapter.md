@@ -48,6 +48,9 @@ ci_minutes        = 45
 ci_start_minutes  = 10
 lane_turn_minutes = 30
 
+[merge]
+auto = "squash"                          # let hyp automerge arm GitHub's auto-merge; absent: off
+
 [attribution]
 enabled        = true
 trailer        = "Assisted-by"           # value "<harness>:<model>", one line per tool
@@ -103,6 +106,19 @@ Whole minutes, 1 to 1440. Every wait the foreman keeps ends at one of these.
 | `ci_minutes` | `45` | CI must reach a terminal state within this long of the push |
 | `ci_start_minutes` | `10` | A required check still queued after this long counts as "CI did not start". Must not exceed `ci_minutes` |
 | `lane_turn_minutes` | `30` | A lane's turn may run this long without a sign of life |
+
+### `[merge]`
+
+Whether Hyperion may arm GitHub's auto-merge on its own pull requests; see
+[`adr/0008-auto-merge.md`](adr/0008-auto-merge.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto` | string | none (off) | `squash`, `merge` or `rebase`: the method `hyp automerge` asks GitHub to merge with once the branch rules are met. Absent or empty, `hyp automerge` refuses and names this key |
+
+Hyperion never merges: it only asks GitHub to. A project that sets `auto` must have branch
+rules that keep a human in the loop (required reviews, code owners), because those are what
+stop the merge until a person has looked.
 
 ### `[attribution]`
 
