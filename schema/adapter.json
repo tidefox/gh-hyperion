@@ -146,6 +146,27 @@
         }
       }
     },
+    "review": {
+      "description": "Who hyp push asks to review a lane's pull request, when it opens one and each time it updates one. The App and the pull request's author are never asked.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "reviewers": {
+          "description": "GitHub user logins.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$" },
+          "default": []
+        },
+        "teams": {
+          "description": "Team slugs in the repository's organization.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$" },
+          "default": []
+        }
+      }
+    },
     "attribution": {
       "description": "The project's policy for AI-assisted commits (docs/adr/0001-ai-attribution.md).",
       "type": "object",
