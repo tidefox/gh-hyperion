@@ -63,7 +63,9 @@ func scanText(ctx context.Context, root string, a *adapter.Adapter, kind, text s
 // scanAdapter finds the adapter that governs text sent from dir, and the root its command
 // runs in. In a lane, it is the adapter at the lane record's project root, as runPrePR reads
 // it, and never the worktree's copy, which the agent can edit. Elsewhere it is the adapter
-// of the repository at dir. No adapter at all is not an error: there is no filter then. An
+// of the repository at dir, which the caller chose with -C: outside a lane the filter is the
+// caller's own, not a boundary against the caller. No adapter at all is not an error: there
+// is no filter then. An
 // adapter that cannot be read is, because whether a filter is set is then unknown.
 func scanAdapter(dir string) (*adapter.Adapter, string, error) {
 	jr, err := journal.New("")

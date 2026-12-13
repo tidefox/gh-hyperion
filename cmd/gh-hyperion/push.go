@@ -32,7 +32,9 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       repository only) and a line naming the lane; a --body-file body is kept, with that
       line added only if it does not already close the issue. Then commands.scan, if the
       project sets one, reads the title and the body (before any token exists); if it
-      fails, nothing is pushed. An open pull request is not rewritten.`
+      fails, nothing is pushed. In a lane the scan is the project root's; outside one it
+      is the adapter at -C, or none, so there it is the caller's choice, not a boundary.
+      An open pull request is not rewritten.`
 
 // pushURL is where a push goes, and apiBase the REST API; tests point them at fakes. Neither
 // comes from the environment: the API base receives the App's JWT, which can mint any token
