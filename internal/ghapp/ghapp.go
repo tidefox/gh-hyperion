@@ -266,6 +266,10 @@ func (c *Client) GitAuthHeader() string {
 	return "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+c.bearer))
 }
 
+// Token is the token's value, for the one caller that hands it to a child process (`hyp gh`).
+// Anything else uses the Client's methods; never print the value or put it in an argument list.
+func (c *Client) Token() string { return c.bearer }
+
 // Revoke ends the token now instead of at its expiry.
 func (c *Client) Revoke(ctx context.Context) error {
 	if err := c.do(ctx, http.MethodDelete, "/installation/token", nil, nil); err != nil {
