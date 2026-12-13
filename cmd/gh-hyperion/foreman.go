@@ -28,21 +28,35 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--no-checks] [--json]
       item id, issue reference, board status, lane, activity (working, turn-ended,
       permission-prompt, or other-host for a lane this host did not claim), age of the last
       heartbeat, pull request, verdict (pending, green, red, no-start, deadline, merged,
-      closed), branch, title; "-" stands for nothing. --no-checks leaves the pull request
-      and verdict out, so nothing but the board is read. --json prints objects. It writes
-      nothing.
-  gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-] <item>
+      closed), branch, title; "-" stands for nothing. When the foreman is paused, a leading
+      line shows the pause. --no-checks leaves the pull request and verdict out, so nothing
+      but the board is read. --json prints lane objects. It writes nothing.
+  gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-]
+                   [--claims n] [--max-claims n] [--until time] <item>
       What the foreman does next for one lane, as JSON: an action (none, push, wake,
       needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
       commands, keys and text for the pane, a session reopen, a pane close), stopping at the
       first that fails. It reads the board, the journal, the heartbeat, the pane's text (--screen,
-      for choke detection) and the pull request's checks; it writes only journal facts
-      (ci_seen, failure). Never merges; an item under a gates.human label is never advanced.
-      rex/foreman.lua runs it once per lane per tick.
+      for choke detection), the project's pause file and the pull request's checks; it writes
+      only journal facts (ci_seen, failure). Never merges; an item under a gates.human label
+      is never advanced; never kills a lane to enforce a pause or budget. rex/foreman.lua runs
+      it once per lane per tick.
   gh-hyperion in-review [-C dir] [--pr url] [--json] <item>
       CI is green and no human gate holds the item: moves it to In review and posts one
       line on its issue (as for needs-you), then journals "review_requested". Repeating it
-      changes nothing.`
+      changes nothing.
+  gh-hyperion foreman pause [-C dir] [--reason text] [--json]
+      Pauses new claims for this project by writing foreman.pause in the project's state
+      directory. Running lanes are untouched and go on; hyp status shows the pause.
+  gh-hyperion foreman resume [-C dir] [--json]
+      Clears the project's pause so the foreman may claim again. Repeatable.
+  gh-hyperion foreman can-claim [-C dir] [--claims n] [--max-claims n]
+                                [--until time | --for dur] [--json]
+      Whether the foreman may claim another item now ("allow" or "stop: <reason>"): checks
+      the project's pause file, then --claims against --max-claims (0 means no limit), then
+      now against --until (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM) or --for (a positive Go
+      duration resolved from now). --json prints the decision and the resolved RFC 3339 end
+      time. Writes nothing.`
 
 // foremanWait bounds one tick's reads.
 const foremanWait = 3 * time.Minute
@@ -178,28 +192,41 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), foremanWait)
 	defer cancel()
-	rows, err := doStatus(ctx, dir, noChecks, stderr)
+	rep, err := doStatus(ctx, dir, noChecks, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "status:", err)
 		return 1
 	}
 	if asJSON {
-		return printJSON(stdout, stderr, "status", rows)
+		return printJSON(stdout, stderr, "status", rep.rows)
 	}
-	for _, r := range rows {
+	if rep.paused != nil {
+		fmt.Fprintf(stdout, "foreman: %s (no new claims; running lanes go on)\n", foreman.FormatPause(*rep.paused, rep.now))
+	}
+	for _, r := range rep.rows {
 		fmt.Fprintln(stdout, statusLine(r))
 	}
 	return 0
 }
 
-func doStatus(ctx context.Context, dir string, noChecks bool, stderr io.Writer) ([]statusRow, error) {
+type statusReport struct {
+	rows   []statusRow
+	paused *foreman.Pause
+	now    time.Time
+}
+
+func doStatus(ctx context.Context, dir string, noChecks bool, stderr io.Writer) (statusReport, error) {
 	e, err := openLaneEnv(ctx, dir)
 	if err != nil {
-		return nil, err
+		return statusReport{}, err
+	}
+	paused, err := foreman.ReadPause(e.jr, e.a.Project.Name)
+	if err != nil {
+		return statusReport{}, err
 	}
 	items, err := e.t.List(ctx, "")
 	if err != nil {
-		return nil, err
+		return statusReport{}, err
 	}
 	rows := []statusRow{}
 	for _, it := range lane.Running(items) {
@@ -230,7 +257,7 @@ func doStatus(ctx context.Context, dir string, noChecks bool, stderr io.Writer) 
 		rows = append(rows, r)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return laneRank(rows[i].Lane) < laneRank(rows[j].Lane) })
-	return rows, nil
+	return statusReport{rows: rows, paused: paused, now: e.now}, nil
 }
 
 func laneRank(s string) int {
@@ -263,16 +290,27 @@ func statusLine(r statusRow) string {
 // ---- tick ----
 
 func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	var dir, pane, screen string
+	var dir, pane, screen, untilStr string
+	var claims, maxClaims int
 	fs := flag.NewFlagSet("tick", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
 	fs.StringVar(&pane, "pane", "", "alive, exited or missing: the state of the lane's pane")
 	fs.StringVar(&screen, "screen", "", "the lane's pane text: a file, or - for standard input")
+	fs.IntVar(&claims, "claims", 0, "claims already made in this foreman run")
+	fs.IntVar(&maxClaims, "max-claims", 0, "at most this many claims in this run (0: no limit)")
+	fs.StringVar(&untilStr, "until", "", "end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM)")
 	rest, err := parseInterspersed(fs, args)
-	if err != nil || len(rest) != 1 || (pane != foreman.PaneAlive && pane != foreman.PaneExited && pane != foreman.PaneMissing) {
+	if err != nil || len(rest) != 1 || (pane != foreman.PaneAlive && pane != foreman.PaneExited && pane != foreman.PaneMissing) || claims < 0 || maxClaims < 0 {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
 		return 2
+	}
+	var until time.Time
+	if untilStr != "" {
+		if until, err = foreman.ParseUntil(untilStr, clock()); err != nil {
+			fmt.Fprintln(stderr, "tick:", err)
+			return 2
+		}
 	}
 	var text string
 	if screen != "" {
@@ -295,7 +333,8 @@ func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), foremanWait)
 	defer cancel()
-	step, err := doTick(ctx, dir, rest[0], pane, text, stderr)
+	budget := foreman.ClaimGateInput{Claims: claims, MaxClaims: maxClaims, Until: until}
+	step, err := doTick(ctx, dir, rest[0], pane, text, budget, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "tick:", err)
 		return 1
@@ -306,11 +345,17 @@ func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 // chokeWindow is how long a lane's heartbeat and screen may both stay still.
 const chokeWindow = foreman.DefaultFrozen
 
-func doTick(ctx context.Context, dir, ref, pane, text string, stderr io.Writer) (foreman.Step, error) {
+func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.ClaimGateInput, stderr io.Writer) (foreman.Step, error) {
 	e, err := openLaneEnv(ctx, dir)
 	if err != nil {
 		return foreman.Step{}, err
 	}
+	paused, err := foreman.ReadPause(e.jr, e.a.Project.Name)
+	if err != nil {
+		return foreman.Step{}, err
+	}
+	budget.Paused = paused
+	budget.Now = e.now
 	items, err := e.t.List(ctx, "")
 	if err != nil {
 		return foreman.Step{}, err
@@ -326,7 +371,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, stderr io.Writer) 
 	if err != nil {
 		return foreman.Step{}, err
 	}
-	f := foreman.Facts{Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch, Entries: l.Entries, Pane: pane, Now: e.now}
+	f := foreman.Facts{Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch, Entries: l.Entries, Pane: pane, Now: e.now, ClaimGate: budget}
 	if !l.Local {
 		return foreman.Plan(f), nil
 	}
@@ -415,6 +460,160 @@ func inReviewCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s is already in review\n", res.Item)
 	} else {
 		fmt.Fprintf(stdout, "%s moved to In review: %s\n", res.Item, res.Line)
+	}
+	return 0
+}
+
+// ---- foreman pause / resume / can-claim ----
+
+func foremanCmd(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+	switch args[0] {
+	case "pause":
+		return foremanPauseCmd(args[1:], stdout, stderr)
+	case "resume":
+		return foremanResumeCmd(args[1:], stdout, stderr)
+	case "can-claim":
+		return foremanCanClaimCmd(args[1:], stdout, stderr)
+	default:
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+}
+
+func foremanPauseCmd(args []string, stdout, stderr io.Writer) int {
+	var dir, reason string
+	var asJSON bool
+	fs := flag.NewFlagSet("foreman pause", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.StringVar(&reason, "reason", "", "why claiming is paused")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman pause:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman pause:", err)
+		return 1
+	}
+	now := clock()
+	p, err := foreman.SetPause(jr, a.Project.Name, reason, now)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman pause:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "foreman pause", p)
+	}
+	fmt.Fprintf(stdout, "foreman: %s (no new claims; running lanes go on)\n", foreman.FormatPause(p, time.Time{}))
+	return 0
+}
+
+func foremanResumeCmd(args []string, stdout, stderr io.Writer) int {
+	var dir string
+	var asJSON bool
+	fs := flag.NewFlagSet("foreman resume", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman resume:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman resume:", err)
+		return 1
+	}
+	cleared, err := foreman.ClearPause(jr, a.Project.Name)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman resume:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "foreman resume", struct {
+			Resumed bool `json:"resumed"`
+			Paused  bool `json:"paused"`
+		}{Resumed: cleared, Paused: false})
+	}
+	if cleared {
+		fmt.Fprintln(stdout, "foreman: resumed")
+	} else {
+		fmt.Fprintln(stdout, "foreman: not paused")
+	}
+	return 0
+}
+
+func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
+	var dir, untilStr, forStr string
+	var claims, maxClaims int
+	var asJSON bool
+	fs := flag.NewFlagSet("foreman can-claim", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.IntVar(&claims, "claims", 0, "claims already made in this foreman run")
+	fs.IntVar(&maxClaims, "max-claims", 0, "at most this many claims in this run (0: no limit)")
+	fs.StringVar(&untilStr, "until", "", "end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM)")
+	fs.StringVar(&forStr, "for", "", "claiming window duration from now (for example 4h); mutually exclusive with --until")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || claims < 0 || maxClaims < 0 || (untilStr != "" && forStr != "") {
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+	now := clock()
+	var until time.Time
+	var err error
+	if untilStr != "" {
+		if until, err = foreman.ParseUntil(untilStr, now); err != nil {
+			fmt.Fprintln(stderr, "foreman can-claim:", err)
+			return 2
+		}
+	} else if forStr != "" {
+		if until, err = foreman.ParseFor(forStr, now); err != nil {
+			fmt.Fprintln(stderr, "foreman can-claim:", err)
+			return 2
+		}
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman can-claim:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman can-claim:", err)
+		return 1
+	}
+	paused, err := foreman.ReadPause(jr, a.Project.Name)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman can-claim:", err)
+		return 1
+	}
+	d := foreman.CheckClaim(foreman.ClaimGateInput{
+		Paused: paused, Claims: claims, MaxClaims: maxClaims, Until: until, Now: now,
+	})
+	if asJSON {
+		return printJSON(stdout, stderr, "foreman can-claim", d)
+	}
+	if d.Allow {
+		fmt.Fprintln(stdout, "allow")
+	} else {
+		fmt.Fprintf(stdout, "stop: %s\n", d.Reason)
 	}
 	return 0
 }

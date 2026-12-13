@@ -83,6 +83,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return tickCmd(args[1:], stdin, stdout, stderr)
 	case len(args) >= 1 && args[0] == "in-review":
 		return inReviewCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "foreman":
+		return foremanCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "plan":
 		return planCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "watch":

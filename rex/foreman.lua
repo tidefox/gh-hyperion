@@ -1,6 +1,7 @@
 -- foreman.lua: the one long-running piece of Hyperion. Lua 5.1, run with `rex do`.
 --
 --   rex do rex/foreman.lua project=DIR lane=PATH/TO/lane.lua [interval=60] [claim=true]
+--                          [max_claims=N] [until=TIME | hours=H]
 --                          [attended=false] [plan=true] [model=MODEL] [hyp=hyp] [once=true] [dry=true]
 --                          --for 12h
 --
@@ -20,8 +21,11 @@
 --   lane      path of rex/lane.lua, which opens a pane. Needed to resume a lane whose
 --             harness has exited, and to claim the next item
 --   interval  seconds between ticks (default 60)
---   claim     claim the next item after a lane's pull request merges (default true)
---   attended  let that claim take a human-gated item (default false)
+--   claim      claim the next item after a lane's pull request merges (default true)
+--   max_claims at most N claims in this run; past it, running lanes go on and nothing more is claimed
+--   until      end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM local time)
+--   hours      claiming window in hours from startup (mutually exclusive with until)
+--   attended   let that claim take a human-gated item (default false)
 --   plan      run `hyp plan` on every tick, before a claim (default true); see below
 --   model     the model for a claim (default $HYPERION_MODEL)
 --   once      run one tick and stop
@@ -74,6 +78,9 @@ local model = trim(args.model or os.getenv("HYPERION_MODEL"))
 local lane_script = args.lane
 local dry = truthy(args.dry)
 local once = truthy(args.once)
+local max_claims = nil
+local until_arg = trim(args["until"])
+local hours_arg = trim(args.hours)
 
 local function log(...)
   local parts = {}
@@ -97,6 +104,16 @@ if interval < 5 then
 end
 if claim_next and not lane_script then
   die("claim=true needs lane=PATH (the path of rex/lane.lua); pass claim=false to only watch")
+end
+if args.max_claims ~= nil and trim(args.max_claims) ~= "" then
+  local n = tonumber(args.max_claims)
+  if not n or n < 1 or math.floor(n) ~= n then
+    die("max_claims must be a positive integer (pass claim=false to never claim)")
+  end
+  max_claims = n
+end
+if until_arg ~= "" and hours_arg ~= "" then
+  die("pass either until or hours, not both")
 end
 
 -- run starts a command with a time limit and returns its result, or nil and why.
@@ -320,6 +337,69 @@ local function run_ops(step, ctx)
   return true
 end
 
+-- Per-run claim budget state. Pause is stored in the project's state directory and read by
+-- Go (`hyp foreman can-claim` and `hyp tick`) before every claim; running lanes are never
+-- killed to enforce either.
+local claims = 0
+local budget_until = ""
+local want_claim = false
+local announced_stop = nil
+local announced_pause = nil
+
+local function can_claim_args(initial)
+  local hargs = { "foreman", "can-claim", "-C", project, "--claims", tostring(claims), "--json" }
+  if max_claims then
+    hargs[#hargs + 1] = "--max-claims"
+    hargs[#hargs + 1] = tostring(max_claims)
+  end
+  if initial then
+    if until_arg ~= "" then
+      hargs[#hargs + 1] = "--until"
+      hargs[#hargs + 1] = until_arg
+    elseif hours_arg ~= "" then
+      local dur = hours_arg
+      if tonumber(dur) then
+        dur = dur .. "h"
+      end
+      hargs[#hargs + 1] = "--for"
+      hargs[#hargs + 1] = dur
+    end
+  elseif budget_until ~= "" then
+    hargs[#hargs + 1] = "--until"
+    hargs[#hargs + 1] = budget_until
+  end
+  return hargs
+end
+
+-- check_claim_gate asks Go whether claiming is allowed right now (project pause, max_claims,
+-- end time). Errors fail closed so a broken state file never causes a claim.
+local function check_claim_gate()
+  local gate, err = hyp_json(can_claim_args(false), { timeout = 30 })
+  if gate == nil then
+    log("not claiming: cannot check pause or budget: " .. tostring(err))
+    return false, "error"
+  end
+  if gate.allow then
+    if announced_pause ~= nil then
+      log("pause cleared; claiming resumed")
+      announced_pause = nil
+    end
+    return true, nil
+  end
+  local why = tostring(gate.reason or gate.stopped_by or "blocked")
+  if gate.stopped_by == "paused" then
+    local pkey = (gate.paused and (tostring(gate.paused.since or "") .. "|" .. tostring(gate.paused.reason or ""))) or why
+    if announced_pause ~= pkey then
+      log("not claiming: " .. why .. " (running lanes go on)")
+      announced_pause = pkey
+    end
+  elseif announced_stop ~= gate.stopped_by then
+    log("not claiming: " .. why .. "; claiming nothing more in this run (running lanes go on)")
+    announced_stop = gate.stopped_by
+  end
+  return false, gate.stopped_by
+end
+
 -- fetch_base runs `hyp fetch` so the claim that follows starts from the default branch as it is
 -- on GitHub. It decides nothing and stops nothing: a failure is logged, and the claim goes
 -- ahead from the checkout as it is. The time limit is over fetch's own 5 minutes.
@@ -342,10 +422,21 @@ local function fetch_base()
   end
 end
 
--- claim_next opens the next lane: lane.lua runs `hyp claim` and opens its pane.
+-- claim_one checks pause and budget, fetches the base, then runs lane.lua (`hyp claim` and
+-- pane open). Never kills a running lane.
 local function claim_one()
   if model == "" then
     log("not claiming the next item: no model (pass model=MODEL or set HYPERION_MODEL)")
+    want_claim = false
+    return
+  end
+  local allowed, stopped_by = check_claim_gate()
+  if not allowed then
+    -- While paused, keep want_claim so the next tick claims after the pause is cleared.
+    -- Past a per-run budget, this run claims nothing more.
+    if stopped_by == "max_claims" or stopped_by == "until" then
+      want_claim = false
+    end
     return
   end
   fetch_base()
@@ -355,16 +446,24 @@ local function claim_one()
   end
   if dry then
     log("  would claim the next item: " .. table.concat(argv, " "))
+    want_claim = false
     return
   end
   local r, err = run(argv, { timeout = 300 })
+  want_claim = false
   if r == nil then
     log("claim failed: " .. tostring(err))
   elseif not r.ok then
     -- Nothing Ready, or every Ready item passed over, is a normal answer.
     log("nothing claimed: " .. trim(r.stderr .. " " .. r.stdout):gsub("\n", " "))
   else
-    log("claimed: " .. trim(r.stdout):gsub("%s+", " "))
+    claims = claims + 1
+    local count = max_claims and (" (" .. claims .. " of " .. max_claims .. " claims used)") or ""
+    log("claimed: " .. trim(r.stdout):gsub("%s+", " ") .. count)
+    if max_claims and claims >= max_claims and announced_stop ~= "max_claims" then
+      log("claim budget reached (" .. claims .. " of " .. max_claims .. " claims used); claiming nothing more in this run (running lanes go on)")
+      announced_stop = "max_claims"
+    end
   end
 end
 
@@ -421,7 +520,6 @@ local function tick()
       log(perr)
       return
     end
-    local claim_after = false
     for _, row in ipairs(rows) do
       if row.host == "local" then
         local block = map["hyp:" .. row.item]
@@ -430,8 +528,17 @@ local function tick()
         if state == "alive" then
           screen = capture(block)
         end
-        local step, terr = hyp_json({ "tick", "-C", project, "--pane", state, "--screen", "-", row.item },
-          { stdin = screen, timeout = 180 })
+        local targs = { "tick", "-C", project, "--pane", state, "--screen", "-", "--claims", tostring(claims) }
+        if max_claims then
+          targs[#targs + 1] = "--max-claims"
+          targs[#targs + 1] = tostring(max_claims)
+        end
+        if budget_until ~= "" then
+          targs[#targs + 1] = "--until"
+          targs[#targs + 1] = budget_until
+        end
+        targs[#targs + 1] = row.item
+        local step, terr = hyp_json(targs, { stdin = screen, timeout = 180 })
         if step == nil then
           log(row.item, "tick failed: " .. tostring(terr))
         else
@@ -442,8 +549,14 @@ local function tick()
           local good, why = run_ops(step, ctx)
           if not good then
             log(row.item, "stopped: " .. tostring(why))
-          elseif step.claim_next then
-            claim_after = true
+          elseif step.claim_next or step.claim_blocked == "paused" then
+            want_claim = true
+          elseif step.claim_blocked and step.claim_blocked ~= "" then
+            if announced_stop ~= step.claim_blocked then
+              log("not claiming: " .. tostring(step.no_claim_reason or step.claim_blocked) .. "; claiming nothing more in this run (running lanes go on)")
+              announced_stop = step.claim_blocked
+            end
+            want_claim = false
           end
         end
       end
@@ -451,8 +564,12 @@ local function tick()
     if plan_queue then
       plan_once()
     end
-    if claim_after and claim_next then
-      claim_one()
+    if claim_next then
+      if want_claim then
+        claim_one()
+      elseif budget_until ~= "" and announced_stop == nil then
+        check_claim_gate()
+      end
     end
   end)
   busy = false
@@ -518,8 +635,30 @@ probe = rex.every(0.5, function()
       mine = mine + 1
     end
   end
+  local gate, gerr = hyp_json(can_claim_args(true), { timeout = 30 })
+  if gate == nil then
+    die("cannot check pause or budget: " .. tostring(gerr))
+  end
+  if gate["until"] and gate["until"] ~= "" then
+    budget_until = gate["until"]
+  end
+  local extra = ""
+  if max_claims then
+    extra = extra .. ", max " .. max_claims .. " claims"
+  end
+  if budget_until ~= "" then
+    extra = extra .. ", until " .. budget_until
+  end
+  if not gate.allow then
+    extra = extra .. ", " .. tostring(gate.reason or gate.stopped_by)
+    if gate.stopped_by == "paused" then
+      announced_pause = (gate.paused and (tostring(gate.paused.since or "") .. "|" .. tostring(gate.paused.reason or ""))) or tostring(gate.reason or "paused")
+    else
+      announced_stop = gate.stopped_by
+    end
+  end
   log("started: " .. #rows .. " lanes on the board, " .. mine .. " claimed on this host; interval " .. interval .. "s" ..
-    (dry and ", dry run" or "") .. (claim_next and "" or ", not claiming"))
+    (dry and ", dry run" or "") .. (claim_next and "" or ", not claiming") .. extra)
   started = true
   tick()
   if once then
