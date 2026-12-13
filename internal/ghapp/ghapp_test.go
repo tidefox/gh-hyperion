@@ -617,3 +617,62 @@ func TestRequestReviewersAndPRAuthor(t *testing.T) {
 		t.Errorf("nobody named: %v, method %q", err, gotMethod)
 	}
 }
+
+func TestBranchPRs(t *testing.T) {
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+secret {
+			w.WriteHeader(401)
+			return
+		}
+		queries = append(queries, r.URL.RequestURI())
+		switch r.URL.Query().Get("head") {
+		case "acme:feat/many":
+			page := r.URL.Query().Get("page")
+			var out []PR
+			switch page {
+			case "1":
+				for i := 1; i <= 100; i++ {
+					out = append(out, PR{Number: i, URL: fmt.Sprintf("https://github.com/acme/widgets/pull/%d", i), State: "closed"})
+				}
+			case "2":
+				out = append(out, PR{Number: 101, URL: "https://github.com/acme/widgets/pull/101", State: "closed", MergedAt: "2026-12-13T00:00:00Z"})
+			}
+			json.NewEncoder(w).Encode(out)
+		default:
+			fmt.Fprint(w, `[
+				{"number": 7, "html_url": "https://github.com/acme/widgets/pull/7", "state": "open", "merged_at": null},
+				{"number": 6, "html_url": "https://github.com/acme/widgets/pull/6", "state": "closed", "merged_at": null},
+				{"number": 5, "html_url": "https://github.com/acme/widgets/pull/5", "state": "closed", "merged_at": "2026-12-13T00:00:00Z"}
+			]`)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, secret, nil)
+	ctx := context.Background()
+
+	prs, err := c.BranchPRs(ctx, "acme", "widgets", "feat/x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prs) != 3 {
+		t.Fatalf("got %d PRs, want 3: %+v", len(prs), prs)
+	}
+	if prs[0].Number != 7 || prs[0].State != "open" || prs[0].Merged() {
+		t.Errorf("prs[0] = %+v", prs[0])
+	}
+	if prs[1].Number != 6 || prs[1].State != "closed" || prs[1].Merged() {
+		t.Errorf("prs[1] = %+v", prs[1])
+	}
+	if prs[2].Number != 5 || prs[2].State != "closed" || !prs[2].Merged() {
+		t.Errorf("prs[2] = %+v", prs[2])
+	}
+	if !strings.Contains(queries[0], "head=acme%3Afeat%2Fx") || !strings.Contains(queries[0], "state=all") {
+		t.Errorf("query = %q", queries[0])
+	}
+
+	many, err := c.BranchPRs(ctx, "acme", "widgets", "feat/many")
+	if err != nil || len(many) != 101 || !many[100].Merged() {
+		t.Fatalf("paginated: len=%d, err=%v", len(many), err)
+	}
+}
