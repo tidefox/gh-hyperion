@@ -23,6 +23,7 @@ func fakeGh(t *testing.T) (out string) {
 	body := `#!/bin/sh
 printf '%s\n' "$@" > "$FAKE_OUT.args"
 env > "$FAKE_OUT.env"
+ls -A "$GH_CONFIG_DIR" > "$FAKE_OUT.config" 2>&1 || echo missing > "$FAKE_OUT.config"
 pwd > "$FAKE_OUT.pwd"
 echo hello-from-gh
 if [ -n "$FAKE_SLEEP" ]; then : > "$FAKE_OUT.started"; exec sleep 30; fi
@@ -58,6 +59,9 @@ func TestGhRunsWithAReadOnlyTokenForOneProcess(t *testing.T) {
 	t.Setenv("GITHUB_ENTERPRISE_TOKEN", "parent-token-3")
 	t.Setenv("DEBUG", "1")
 	t.Setenv("KEEP_ME", "yes")
+	// A gh config of this user could route gh's requests through a socket of its own
+	// (http_unix_socket) and so read the token; gh must not read it.
+	t.Setenv("GH_CONFIG_DIR", t.TempDir())
 
 	var out, errb bytes.Buffer
 	// -R is absent: the repository is origin of -C.
@@ -86,6 +90,14 @@ func TestGhRunsWithAReadOnlyTokenForOneProcess(t *testing.T) {
 		if v, ok := env[k]; ok {
 			t.Errorf("gh got %s=%q", k, v)
 		}
+	}
+	if cfg := env["GH_CONFIG_DIR"]; cfg == "" || cfg == os.Getenv("GH_CONFIG_DIR") {
+		t.Errorf("gh's GH_CONFIG_DIR = %q, want a fresh directory of hyp's", cfg)
+	} else if _, err := os.Stat(cfg); !os.IsNotExist(err) {
+		t.Errorf("gh's config directory %s outlived gh: %v", cfg, err)
+	}
+	if got := readLines(t, rec+".config"); len(got) != 1 || got[0] != "" {
+		t.Errorf("gh's config directory was not empty: %q", got)
 	}
 	if got := readLines(t, rec+".pwd")[0]; got != realPath(t, lane) {
 		t.Errorf("gh ran in %q, want %q", got, lane)

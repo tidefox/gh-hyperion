@@ -657,7 +657,9 @@ a URL for an endpoint and the `graphql` endpoint are refused. Everywhere, `--hos
 refused, and so is `-R`/`--repo` or a URL naming another repository than the token's. gh runs
 with the lane's environment (no credential, no git redirection) minus every `GH_*`,
 `GITHUB_*` and `DEBUG` variable, plus `GH_TOKEN`, `GH_HOST=github.com`, `GH_REPO`,
-`GH_PROMPT_DISABLED=1` and `GH_NO_UPDATE_NOTIFIER=1`.
+`GH_PROMPT_DISABLED=1`, `GH_NO_UPDATE_NOTIFIER=1`, and `GH_CONFIG_DIR` set to an empty
+directory of its own, removed after: the user's gh config is not read, since a setting there
+(`http_unix_socket`, a host entry) could send the token somewhere else.
 
 ### The lanes: `hyp status`
 
