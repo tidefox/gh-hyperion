@@ -104,6 +104,7 @@ runs the filter first, before the text leaves:
 | a comment, including the line `needs-you` and `in-review` post | `comment` | `hyp needs-you`, `hyp in-review`, `hyp issue comment`, `close` and `reopen` with `--comment-file` |
 | an issue's title and body | `issue_title`, `issue_body` | `hyp issue create` and `edit` |
 | a draft's title and body | `issue_title`, `issue_body` | `hyp board add` (on the board), `hyp board convert` and the `hyp claim` that turns a draft into an issue (the draft's text as it stands on the board) |
+| the title and whole body of each item a change set adds or rewrites | `issue_title`, `issue_body` | `hyp board edit`, `split`, `block`, `unblock` and `apply`, all before the first write, and in a dry run too |
 
 It does not cover what Hyperion writes from fixed words and values it has checked, or what is
 not text a person reads: the block `hyp plan` writes into an item's body (its type, paths that
@@ -255,6 +256,61 @@ the board's (`$HYPERION_BOARD_TOKEN`, else the `board-token` file in the config 
 - It prints one line per change, or `nothing to change`, then a line per option it kept. A
   second run on a set-up board makes no write. Exit 0, 1 on a refusal or API error, 2 on bad
   usage. If a write fails, the lines printed so far are what was done.
+
+### Shaping the board: `hyp board edit`, `split`, `block`, `unblock`, `apply`
+
+A conversation with a planner agent, or the operator's own words, changes the board through a
+**change set**: a list of acts in JSON that code checks (`schema/board-changes.json`). The agent
+proposes; `hyp` applies, and only the acts the operator accepted. The model has no way to move
+an item, set a label or skip a check: an act has no field for a status or a label. The only
+moves a set makes are Inbox to Ready, which carries the operator's own words, and the original
+of a split to Done when the act says `close`.
+
+| Act | Fields | What it does |
+|---|---|---|
+| `add` | `title`, `key`?, `body`?, `priority`?, `size`? | A new draft, in Inbox. `key` names it so a later act of the set can refer to it |
+| `edit` | `item`, and at least one of `title`, `body`, `priority`, `size` | Changes an Inbox or Ready draft or issue. A body that has no `hyperion` block keeps the block the item had |
+| `split` | `item`, `parts` (2 to 8 of `title`, `body`?, `priority`?, `size`?, `key`?), `close`? | New drafts in Inbox. The original stays as the parent: it waits for its parts (its `depends_on`) and its body names them; each part's body names the parent. A part takes the parent's Priority unless it says its own. With `close` the original goes to Done instead and waits for nothing |
+| `block` | `item`, `by` | `item` waits on `by`: an entry in `depends_on` of its `hyperion` block, which a claim honours (see "Claim order") |
+| `unblock` | `item`, `by` | Removes that entry |
+| `promote` | `item`, `said` | Inbox to Ready. `said` is the operator's own words, shown in the diff; the code cannot check that they were said, so a skill that writes one must quote the session |
+
+An item is named as `hyp board` names it (an ID, a unique prefix of 8 characters or more,
+`#12`, `owner/name#12`), or by the `key` of an item added earlier in the set.
+
+The whole set is checked against the board as it is when the command runs, and refused for any
+one problem, with every reason listed and nothing written:
+
+- an item that is not a draft or issue, is not in Inbox or Ready, or is in a lane;
+- a **cycle** of blocks, counting the blocks the board already holds and those the set adds;
+- a blocker that is **Done**, or is not on the board, or an item that waits on itself;
+- a promotion with no `said`, of an item that is not in Inbox, or of one a human gate holds
+  (`[gates] human`, read from its labels and its block, as a claim reads them);
+- a Priority or Size the board's field does not offer, or a field the board lacks;
+- a body whose `hyperion` block cannot be read, a body over 65536 bytes, a title over one line
+  or 256 bytes, an unknown field or a field the act does not take.
+
+A new or retitled title that matches an open item's closely (the same words, or at least 70% of
+three or more shared) is not refused: it is a `!` line at the end of the diff. The scan
+(`commands.scan`) reads each title and each whole body that would be written before anything is
+written, so a text it stops stops the set.
+
+- `hyp board apply [--yes] [--json] <changes.json|->` prints the diff (`+ add`, `~ edit`, one
+  line to each thing that changes, `!` for a warning) and writes nothing unless `--yes`. Run it
+  once without to show the operator, and again with `--yes` after their yes: the second run
+  checks the board again. Writes go in a fixed order (new items, then fields, then bodies, then
+  moves) and stop at the first that fails; the output says how far it got. The board is not
+  rolled back, so a half-applied set is finished by hand or by a smaller set.
+- `hyp board edit <item> [--title t] [--body-file f] [--priority p] [--size s]`, `split <item>
+  --into file [--close]`, `block <item> --by <item>` and `unblock <item> --by <item>` are each a
+  set of one act, run the same way. A person typed them, so they write at once; `--dry-run` shows
+  the diff and writes nothing. `--into` is a JSON list of `{title, body, priority, size}` or one
+  title to a line.
+- `hyp board add` takes `--priority` and `--size`, refused before the draft is added when the
+  board does not offer the value.
+
+Not done here: a note on each item a set touched (a draft has no comments), and an MCP server
+for the board.
 
 ### The item's `hyperion` block
 

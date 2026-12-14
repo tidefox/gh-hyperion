@@ -87,6 +87,12 @@ Go types and the examples in step.
   `move <item> <status>` and `convert <item> --repo owner/name` (draft to issue, at claim). Each
   takes `--json`; the plain output is one tab-separated line per item, for scripts. An item is
   named by its id, or an issue by `owner/name#12`.
+- **Shaping.** `edit`, `split`, `block`, `unblock` and `apply <changes.json>` change items from a
+  conversation. The agent proposes a change set in a schema the code checks
+  (`schema/board-changes.json`); `hyp` shows the diff and writes only with the operator's yes. It
+  refuses a cycle of blocks, a blocker that is Done, a promotion the operator did not say or a
+  human-gated item can take, and flags a title like an open item's (docs/adapter.md, "Shaping the
+  board"). The skill `/hyp-plan` runs the conversation.
 - An App cannot reach a Project owned by a personal account: the board is read and written
   with a user's token, `HYPERION_BOARD_TOKEN` or else `gh auth token`, held by Hyperion and
   never by a lane (`docs/adr/0004-board-credential.md`).
@@ -140,7 +146,8 @@ Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait 
 | Conflict prevention | Code: never run two lanes whose predicted paths overlap |
 | Conflict detection | Code: `git merge-tree --write-tree` of each open lane against the base after every merge |
 | Conflict resolution | The lane's own session (it has the context); two failures → Needs you |
-| Item too big or unclear | LLM proposes a split or a question; never splits by itself |
+| Item too big or unclear | LLM proposes a split or a question; never splits by itself. `hyp board split` and `apply` make the split once the operator says yes |
+| Board changes from a conversation | LLM proposes a change set; code checks it, shows the diff and applies it on the operator's yes (`hyp board apply`) |
 
 One planner call per queue change, not per tick: `hyp plan` caches the answer to a queue by a hash
 of it. Planner down, over budget, too slow or rejected by the validator: fall back to board order
