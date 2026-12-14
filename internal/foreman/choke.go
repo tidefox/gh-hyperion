@@ -20,7 +20,7 @@ import (
 // What a lane is doing, seen from outside (docs/plan.md, "Agents never wait", rule 3).
 const (
 	StateWorking          = "working"           // a recent heartbeat, or a screen that is still changing
-	StateTurnEnded        = "turn-ended"        // the Stop hook ran: the lane waits for the foreman
+	StateTurnEnded        = "turn-ended"        // the Stop hook ran, or a hookless harness sits still at its idle prompt with a clean worktree
 	StateChoked           = "choked"            // heartbeat silent and screen frozen for the whole window
 	StatePermissionPrompt = "permission-prompt" // the harness waits for a human's yes
 )
@@ -34,6 +34,10 @@ const DefaultFrozen = 10 * time.Minute
 // before it counts, for harnesses that send no Notification: the words alone could be
 // something the agent printed.
 const promptStill = 20 * time.Second
+
+// idleStill is how long a hookless harness's idle input prompt must stay unchanged before
+// the turn counts as ended: brief idle frames during startup or right after a wake do not.
+const idleStill = 30 * time.Second
 
 // Screen is the hash of the lane's pane, and since when it has not changed.
 type Screen struct {
@@ -90,13 +94,15 @@ func ObserveScreen(path, hash string, now time.Time) (Screen, error) {
 
 // ChokeInput is what is known about one lane.
 type ChokeInput struct {
-	Beat      *hook.Beat // the lane's last heartbeat; nil if it has not beaten
-	Entries   []journal.Entry
-	Screen    Screen // zero if the pane was not read
-	Text      string // the pane's text, if read: only used to recognise a permission prompt
-	Now       time.Time
-	Frozen    time.Duration // how long heartbeat and screen may both be still; DefaultFrozen if zero
-	TurnLimit time.Duration // how long a verify may run; past it a silent lane is choked
+	Beat          *hook.Beat // the lane's last heartbeat; nil if it has not beaten
+	Entries       []journal.Entry
+	Screen        Screen // zero if the pane was not read
+	Text          string // the pane's text, if read: used for prompts on hookless harnesses
+	IdleMarker    string // bottom-line idle prompt marker for a hookless harness; "" if the harness has a Stop hook
+	CleanWorktree bool   // true when the lane's worktree has no uncommitted or untracked changes
+	Now           time.Time
+	Frozen        time.Duration // how long heartbeat and screen may both be still; DefaultFrozen if zero
+	TurnLimit     time.Duration // how long a verify may run; past it a silent lane is choked
 }
 
 // Choke is the answer.
@@ -115,8 +121,11 @@ type Choke struct {
 //
 // A heartbeat older than the lane's latest claim or wake is a sign of the run before: a
 // Stop beat the foreman has already answered must not read as a turn that just ended.
-// Order: a permission prompt, then a turn ended, then a silent verify past its limit, then
-// both signs frozen for the window (choked), else working.
+// For a harness with no Stop hook (IdleMarker set), a screen that changed since the latest
+// claim or wake, stayed at the harness's idle prompt for idleStill, and has a clean worktree
+// reads as turn-ended.
+// Order: a permission prompt, then a Stop beat, then a silent verify past its limit, then a
+// hookless idle prompt, then both signs frozen for the window (choked), else working.
 func Detect(in ChokeInput) Choke {
 	frozen := in.Frozen
 	if frozen <= 0 {
@@ -164,6 +173,9 @@ func Detect(in ChokeInput) Choke {
 		if in.TurnLimit > 0 && in.Now.Sub(beat.Time) > in.TurnLimit {
 			c.State, c.Reason = StateChoked, fmt.Sprintf("the verify command has run for more than %s", in.TurnLimit.Round(time.Minute))
 		}
+	case in.IdleMarker != "" && in.CleanWorktree && !baseline.IsZero() && in.Screen.Hash != "" && !in.Screen.Since.Before(baseline) && in.Now.Sub(in.Screen.Since) >= idleStill && AtIdlePrompt(in.Text, in.IdleMarker):
+		c.State = StateTurnEnded
+		c.Reason = fmt.Sprintf("the pane has been at the idle prompt for %s and the worktree is clean", in.Now.Sub(in.Screen.Since).Round(time.Second))
 	case in.Now.Sub(last) >= frozen && in.Screen.Hash != "" && in.Now.Sub(in.Screen.Since) >= frozen && !last.IsZero():
 		c.State = StateChoked
 		c.Reason = fmt.Sprintf("no heartbeat for %s and the screen has not changed for %s", in.Now.Sub(last).Round(time.Second), in.Now.Sub(in.Screen.Since).Round(time.Second))
@@ -210,6 +222,24 @@ func LooksLikePrompt(text string) bool {
 		if strings.Contains(tail, w) {
 			return true
 		}
+	}
+	return false
+}
+
+// AtIdlePrompt says whether the bottom non-empty line of a pane's text carries marker, the
+// footer a hookless harness prints while waiting at its input prompt. Checking only the
+// bottom line avoids matching the marker when an agent prints it in tool output above.
+func AtIdlePrompt(text, marker string) bool {
+	if marker == "" {
+		return false
+	}
+	lines := strings.Split(text, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" {
+			continue
+		}
+		return strings.Contains(strings.ToLower(line), strings.ToLower(marker))
 	}
 	return false
 }

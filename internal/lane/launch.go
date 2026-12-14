@@ -21,6 +21,17 @@ var credentialVars = []string{
 // attributionName is the harness as the trailer names it: "Assisted-by: claude-code:<model>".
 var attributionName = map[string]string{"claude": "claude-code", "agy": "agy"}
 
+// idleMarker is the bottom-line footer a harness with no Stop hook prints when a turn has
+// ended and it is waiting at its input prompt. Harnesses with a Stop hook (claude) have none:
+// their hook tells the foreman when a turn ends.
+var idleMarker = map[string]string{
+	"agy": "? for shortcuts",
+}
+
+// IdleMarker returns the bottom-line idle prompt marker for harness when it runs without a
+// Stop hook, or "" for a harness with a Stop hook or an unknown harness.
+func IdleMarker(harness string) string { return idleMarker[harness] }
+
 // Harness picks the first harness in order that lookPath finds, and fills in how to start it
 // in the lane: the arguments, the environment to set and the variables to remove. The model
 // is required: the trailer names it, so it must be the one that runs. i must already hold
