@@ -21,7 +21,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
-const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--model m] [--repo owner/name] [<item>]
+const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model m] [--repo owner/name] [<item>]
       Claims the next item for a lane and prints the lane as JSON, for rex/lane.lua.
       Picks from the Ready column by priority, then board order (hyp plan sets it); claims
       only items authored by the repository owner, the App (when configured), or a login in
@@ -35,6 +35,11 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--model m] [--rep
       hook, Lane and In progress on the board, and a "claim" line in the journal. Every
       refusal comes before the first change on GitHub. The model that will run is --model or
       $HYPERION_MODEL; the attribution trailer names it. Does not fetch: run git fetch first.
+      --self: the session running this command works the lane itself (an operator-run lane).
+      Everything above is done, but nothing is launched, no harness hooks are written, and the
+      foreman leaves the lane alone: it never wakes, nudges, pushes or rebases it, though it
+      still closes it once its pull request merges. The lane holds its slot. The JSON's launch
+      has the HYPERION_HARNESS and HYPERION_MODEL its commits need, and no command.
       Exit 0 on a claim, 1 on a refusal or API error, 2 on bad usage.
   gh-hyperion brief [-C dir] [--stdout] [<item>]
       Writes the lane's .hyperion/brief.md again, from the issue as it is now, the
@@ -56,7 +61,7 @@ const claimWait = 5 * time.Minute
 
 type claimOpts struct {
 	dir, model, repo, item string
-	attended               bool
+	attended, self         bool
 }
 
 func claimCmd(args []string, stdout, stderr io.Writer) int {
@@ -65,6 +70,7 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.StringVar(&o.dir, "C", ".", "a directory in the project")
 	fs.BoolVar(&o.attended, "attended", false, "a human is here: claim human-gated items too")
+	fs.BoolVar(&o.self, "self", false, "the session running this command works the lane itself: nothing is launched and the foreman leaves the lane alone")
 	fs.StringVar(&o.model, "model", "", "the model the lane will run (default $HYPERION_MODEL)")
 	fs.StringVar(&o.repo, "repo", "", "the repository a draft becomes an issue in, owner/name (default: the remote of project.base)")
 	rest, err := parseInterspersed(fs, args)
@@ -177,15 +183,22 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		Project: a.Project.Name, Item: item.ID, Title: item.Title, Lane: plan.Slot, Branch: branch, Base: a.Project.Base,
 		Root: root, Worktree: wt, Brief: filepath.Join(wt, lane.Dir, "brief.md"), Session: session,
 	}
-	if lane.WantsSettings(a.Harness.Order) {
-		// Outside every worktree: the harness reads this file again on a resume, and the agent
-		// must not be able to take its hooks out of it.
-		if info.Settings, err = jr.File(info.Project, info.Item, lanerec.SettingsExt); err != nil {
+	if o.self {
+		// No harness to start, so no binary to find and no hook settings to write.
+		if info, err = lane.SelfHarness(a.Harness.Order, o.model, os.Getenv("HYPERION_HARNESS"), info); err != nil {
 			return lane.Info{}, err
 		}
-	}
-	if info, err = lane.Harness(a.Harness.Order, o.model, info, hyp, lookPath); err != nil {
-		return lane.Info{}, err
+	} else {
+		if lane.WantsSettings(a.Harness.Order) {
+			// Outside every worktree: the harness reads this file again on a resume, and the agent
+			// must not be able to take its hooks out of it.
+			if info.Settings, err = jr.File(info.Project, info.Item, lanerec.SettingsExt); err != nil {
+				return lane.Info{}, err
+			}
+		}
+		if info, err = lane.Harness(a.Harness.Order, o.model, info, hyp, lookPath); err != nil {
+			return lane.Info{}, err
+		}
 	}
 
 	// From here on the claim writes. A draft becomes an issue first: it is the one step that
@@ -212,10 +225,14 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	if err := writeLaneFiles(ctx, a, jr, info, item, plan.Spec, prior, hyp); err != nil {
 		return fail(err)
 	}
-	if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClaim, map[string]any{
+	claim := map[string]any{
 		"lane": info.Lane, "branch": branch, "worktree": wt, "base": a.Project.Base, "ref": info.Ref,
 		"session": session, "harness": info.Harness, "model": info.Model, "attended": o.attended,
-	}); err != nil {
+	}
+	if info.Operator() {
+		claim["mode"] = lanerec.ModeOperator // the foreman reads this: it never acts on the session
+	}
+	if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClaim, claim); err != nil {
 		return fail(err)
 	}
 	if _, err := t.SetLane(ctx, item.ID, info.Lane); err != nil {

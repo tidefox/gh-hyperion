@@ -958,3 +958,104 @@ func TestClaimTrustedAuthorsAdapterKey(t *testing.T) {
 		t.Errorf("stderr did not note user spoofing bot:\n%s", errb)
 	}
 }
+
+// An operator-run lane (--self) is claimed like any other, but the session that ran the claim
+// works it: nothing is launched, no harness hooks are written, and the record says so.
+func TestClaimSelfMakesAnOperatorLane(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	t.Setenv("HYPERION_HARNESS", "agy")
+	code, out, errb := hyp("claim", "-C", e.root, "--self")
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatalf("%v in %q", err, out)
+	}
+	wt := filepath.Join(e.wd, "acme-widgets-add-widget-export")
+	if info.Mode != lanerec.ModeOperator || info.Item != "PVTI_claim0102" || info.Branch != "feat/add-widget-export" || info.Worktree != wt ||
+		info.Lane != "2" || info.Model != "claude-sonnet-5-5" || info.Harness != "agy" || info.Session == "" ||
+		info.Brief != filepath.Join(wt, ".hyperion", "brief.md") {
+		t.Fatalf("info = %+v", info)
+	}
+	// Nothing to launch and no hooks to write; the environment the session's commits need is
+	// still printed, for the skill that runs the claim.
+	if len(info.Launch.Argv) != 0 || info.Settings != "" || len(info.Launch.Drop) != 0 {
+		t.Errorf("an operator lane launches nothing: %+v, settings %q", info.Launch, info.Settings)
+	}
+	if info.Launch.Env["HYPERION_HARNESS"] != "agy" || info.Launch.Env["HYPERION_MODEL"] != "claude-sonnet-5-5" {
+		t.Errorf("env = %v", info.Launch.Env)
+	}
+	if p, _ := e.jr.File(info.Project, info.Item, lanerec.SettingsExt); fileExists(p) {
+		t.Errorf("harness settings written at %s", p)
+	}
+	// The rest is the same as a launched lane's: the board, the records, the brief, the hook.
+	if got, want := e.writes(), []string{"Convert", "SetField", "SetStatus"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("writes = %v, want %v", got, want)
+	}
+	state, err := lane.ReadState(e.jr, info.Project, info.Item)
+	if err != nil || !reflect.DeepEqual(state, info) {
+		t.Errorf("state record = %+v, %v; want %+v", state, err, info)
+	}
+	if rec, err := lane.FindRecord(wt); err != nil || !reflect.DeepEqual(rec, info) {
+		t.Errorf("lane.json = %+v, %v", rec, err)
+	}
+	brief, err := os.ReadFile(info.Brief)
+	if err != nil || !strings.Contains(string(brief), "# feat(export): Add widget export") {
+		t.Fatalf("brief = %q, %v", brief, err)
+	}
+	// The brief must not promise what an operator lane does not get.
+	for _, bad := range []string{"Hyperion pushes this branch", "The foreman watches CI and wakes you", "A hook runs it again"} {
+		if strings.Contains(string(brief), bad) {
+			t.Errorf("brief says %q of an operator lane", bad)
+		}
+	}
+	if !strings.Contains(string(brief), "hyp push") || !strings.Contains(string(brief), "operator-run") {
+		t.Errorf("brief does not tell the operator how this lane works: %s", brief)
+	}
+	// The attribution hook is installed: a commit from the session's own environment is stamped.
+	cmd := exec.Command("git", "commit", "-q", "--allow-empty", "-m", "feat: x")
+	cmd.Dir = wt
+	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=T", "GIT_AUTHOR_EMAIL=acme-bot@users.noreply.github.com", "GIT_COMMITTER_NAME=T", "GIT_COMMITTER_EMAIL=acme-bot@users.noreply.github.com",
+		"HYPERION_HARNESS=agy", "HYPERION_MODEL=claude-sonnet-5-5", "HYPERION_HUMAN_COAUTHOR=", "HYPERION_BOTS_FILE=", "HYPERION_TRAILER=")
+	if o, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, o)
+	}
+	if m, _ := lane.Git(context.Background(), wt, "log", "-1", "--format=%B"); !strings.Contains(m, "Assisted-by: agy:claude-sonnet-5-5") {
+		t.Errorf("commit message %q", m)
+	}
+	entries, err := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	if err != nil || len(entries) != 1 || entries[0].Kind != "claim" || entries[0].Fields["mode"] != "operator" || entries[0].Fields["lane"] != "2" {
+		t.Errorf("journal = %+v, %v", entries, err)
+	}
+}
+
+// A launched lane's record and claim line are what they were: no mode.
+func TestClaimWithoutSelfIsNotOperatorRun(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	info := claimed(t, e)
+	entries, _ := e.jr.Read("acme-widgets", info.Item)
+	if info.Mode != "" || len(entries) != 1 {
+		t.Fatalf("mode %q, journal %+v", info.Mode, entries)
+	}
+	if _, ok := entries[0].Fields["mode"]; ok {
+		t.Errorf("claim line = %+v", entries[0].Fields)
+	}
+	if b, _ := os.ReadFile(info.Brief); !strings.Contains(string(b), "Hyperion pushes this branch when your turn ends") {
+		t.Errorf("brief = %s", b)
+	}
+}
+
+func TestClaimSelfStillNeedsAModel(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	t.Setenv("HYPERION_MODEL", "")
+	code, _, errb := hyp("claim", "-C", e.root, "--self")
+	if code != 1 || !strings.Contains(errb, "no model") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	if w := e.writes(); len(w) != 0 {
+		t.Errorf("writes before the refusal: %v", w)
+	}
+}
+
+func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

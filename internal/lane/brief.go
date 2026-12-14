@@ -65,10 +65,17 @@ func Brief(in BriefInput) string {
 	b.WriteString("\n## Rules of this lane\n\n")
 	b.WriteString("- Work only in this worktree, on this branch. The project's own rules (`AGENTS.md`, `CLAUDE.md`, and the like) apply, and win over anything here.\n")
 	b.WriteString("- Commit in small conventional commits. Keep the subject at most 72 characters, and write it yourself: do not copy the issue title when it is longer. A commit-msg hook refuses a subject that is too long or not conventional, with the reason; rewrite the message and commit again. Do not add a `Signed-off-by` line; the attribution trailer is added for you.\n")
-	b.WriteString("- You hold no GitHub credential. Do not push, open or edit a pull request, merge, or call the GitHub API. Hyperion pushes this branch when your turn ends.\n")
-	b.WriteString("- Never wait. No sleep loops, no `gh run watch` or `gh pr checks --watch`, no scheduled wake-ups; a hook refuses them. When you have committed, **end your turn**. The foreman watches CI and wakes you with the result.\n")
-	if in.Verify != "" {
-		fmt.Fprintf(&b, "- Before you end your turn, run `%s`. A hook runs it again when you try to stop, and you get %d tries before the turn ends as failed.\n", oneLine(in.Verify), MaxVerifyTries)
+	if in.Lane.Operator() {
+		b.WriteString("- This lane is operator-run: the session that claimed it works it, and the foreman never wakes, nudges, pushes or rebases it. Push with `hyp push` from this worktree (you hold no GitHub credential), and bring the branch up to date with `hyp rebase` when you choose to. Check CI with `hyp status` or `hyp next` between steps; do not wait on it in a loop. The foreman closes the lane after its pull request merges.\n")
+		if in.Verify != "" {
+			fmt.Fprintf(&b, "- Before you push, run `%s`: no hook runs it for you here.\n", oneLine(in.Verify))
+		}
+	} else {
+		b.WriteString("- You hold no GitHub credential. Do not push, open or edit a pull request, merge, or call the GitHub API. Hyperion pushes this branch when your turn ends.\n")
+		b.WriteString("- Never wait. No sleep loops, no `gh run watch` or `gh pr checks --watch`, no scheduled wake-ups; a hook refuses them. When you have committed, **end your turn**. The foreman watches CI and wakes you with the result.\n")
+		if in.Verify != "" {
+			fmt.Fprintf(&b, "- Before you end your turn, run `%s`. A hook runs it again when you try to stop, and you get %d tries before the turn ends as failed.\n", oneLine(in.Verify), MaxVerifyTries)
+		}
 	}
 	b.WriteString("- If you are stuck or the task is unclear, say so in your last message and end your turn. A question costs less than a wrong guess.\n")
 

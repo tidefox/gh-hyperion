@@ -50,8 +50,16 @@ type Info struct {
 	Session  string `json:"session"`  // the harness session ID, a UUID
 	Harness  string `json:"harness"`  // claude or agy
 	Model    string `json:"model"`
+	Mode     string `json:"mode,omitempty"` // "operator" for a lane the operator's own session works (hyp claim --self); "" for one the foreman launches
 	Launch   Launch `json:"launch"`
 }
+
+// ModeOperator is Info.Mode of a lane that nothing launches and the foreman leaves alone: the
+// session that claimed it works it (docs/adapter.md, "Claiming a lane").
+const ModeOperator = "operator"
+
+// Operator reports whether the lane is operator-run.
+func (i Info) Operator() bool { return i.Mode == ModeOperator }
 
 // Launch is how to start the harness in the worktree.
 type Launch struct {
@@ -259,7 +267,7 @@ func findRecord(dir string) (Info, string, error) {
 
 // The journal entry kinds lanes write (docs/plan.md, "Memory"). The brief reads them back.
 const (
-	KindClaim        = "claim"         // a lane was claimed: worktree, branch, session, harness
+	KindClaim        = "claim"         // a lane was claimed: worktree, branch, session, harness, and mode "operator" for an operator-run lane
 	KindClaimAborted = "claim_aborted" // a claim failed after it began, and its worktree was taken back
 	KindVerifyFailed = "verify_failed" // the Stop hook ran the verify command and it failed: try, output
 	KindVerifyPassed = "verify_passed" // ...and it passed
