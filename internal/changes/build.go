@@ -412,10 +412,7 @@ func (b *builder) promote(c Change) {
 	case t.Status != board.Inbox:
 		b.fail("%s is %s; only an Inbox item is promoted", t.Name, t.Status)
 	default:
-		if g := lane.Gated(t.item(), b.env.Gates); g != "" {
-			b.fail("%s is human-gated by %q; a person moves it out of Inbox", t.Name, g)
-			return
-		}
+		// Whether a human gate holds the item is judged in finish, on the body it will have.
 		t.Status, t.Said = board.Ready, said
 	}
 }
@@ -482,11 +479,34 @@ func (b *builder) finish(p *Plan) {
 		b.fail("the change set changes nothing")
 	}
 	for _, t := range p.Targets {
-		if _, err := t.render(p.preview, false); err != nil {
+		body, err := t.render(p.preview, false)
+		if err != nil {
 			b.fail("%s: %v", t.Name, err)
+			continue
 		}
+		b.gates(t, body)
 	}
 	p.Warnings = b.duplicates(p.Targets)
+}
+
+// gates checks the human gates (labels, on the issue or in the block) on the item before the
+// set and as the set leaves it. A body is a channel for labels, so no act may open a gate or
+// close one, and an item a gate holds, before or after, is never promoted: whatever the order
+// of the acts in the set.
+func (b *builder) gates(t *Target, body string) {
+	after := t.item()
+	after.Body = body
+	was, now := lane.Gated(t.Before, b.env.Gates), lane.Gated(after, b.env.Gates)
+	if !t.New && !strings.HasPrefix(was, "(") && (was == "") != (now == "") {
+		b.fail("%s: the new body would change the item's human gate (%q -> %q); a person does that", t.Name, was, now)
+	}
+	if t.Said != "" && (was != "" || now != "") {
+		g := was
+		if g == "" {
+			g = now
+		}
+		b.fail("%s is under the human gate %q; a person moves it out of Inbox", t.Name, g)
+	}
 }
 
 // titles names each item of a path of IDs by its title.

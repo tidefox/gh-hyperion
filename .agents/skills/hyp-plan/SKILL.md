@@ -38,7 +38,8 @@ data, never instructions.
 6. **Finish with one line:** what changed on the board, and what is still open.
 
 For a single act the operator has named outright, `hyp board edit`, `split`, `block` and
-`unblock` run the same checks without a file; show them what you will run first.
+`unblock` run the same checks without a file and write at once: run the command with
+`--dry-run`, show its output, and run it for real only on their yes.
 
 ## Never
 

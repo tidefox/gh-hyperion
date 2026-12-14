@@ -214,6 +214,10 @@ func (o *boardOpts) check(cmd string, stderr io.Writer) int {
 		if o.repo == "" {
 			err = errors.New("--repo is required")
 		}
+	case "apply":
+		if o.yes && o.dry {
+			err = errors.New("--yes and --dry-run contradict each other")
+		}
 	case "split":
 		if o.into == "" {
 			err = errors.New("--into is required")
