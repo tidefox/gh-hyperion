@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -12,19 +13,23 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
 const chokeUsage = `  gh-hyperion choke [-C dir] (--screen-hash h | --screen file|-) [--frozen-minutes n] [--json] <item>
       What a lane is doing, from outside: working, turn-ended, choked or permission-prompt.
       It compares the lane's last heartbeat with the pane. The pane is given as a hash
       (--screen-hash) or as its text (--screen, a file or - for standard input; hyp hashes it,
-      and also reads the end of it for a permission prompt, for a harness with no hooks). The
-      last hash and since when it has not changed are kept beside the journal as
+      and also reads the end of it for a permission prompt or idle prompt, for a harness with
+      no hooks). The last hash and since when it has not changed are kept beside the journal as
       <item>.choke, so call it once per look. turn-ended: the Stop hook ran after the lane's
-      latest claim or wake. choked: the heartbeat and the screen were both still for
-      --frozen-minutes (default 10), or a verify ran past deadlines.lane_turn_minutes.
-      permission-prompt: a permission_prompt notification, or a still screen that asks for a
-      yes. <item> is a board item ID. Exit 0 with the answer, 1 on an error, 2 on bad usage.`
+      latest claim or wake, or (for a harness with no Stop hook) the pane has stayed at its
+      idle prompt since the latest claim or wake and the worktree is clean. choked: the
+      heartbeat and the screen were both still for --frozen-minutes (default 10), or a verify
+      ran past deadlines.lane_turn_minutes. permission-prompt: a permission_prompt notification,
+      or a still screen that asks for a yes. <item> is a board item ID. Exit 0 with the answer,
+      1 on an error, 2 on bad usage.`
 
 func chokeCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	var dir, hash, screen string
@@ -109,5 +114,35 @@ func detectChoke(jr *journal.Journal, project, item, hash, text string, frozen, 
 			return foreman.Choke{}, err
 		}
 	}
-	return foreman.Detect(foreman.ChokeInput{Beat: beat, Entries: entries, Screen: scr, Text: text, Now: now, Frozen: frozen, TurnLimit: turnLimit}), nil
+	var harness, worktree string
+	if claim, open := openClaim(entries); open {
+		switch rec, err := lanerec.ReadState(jr, project, item); {
+		case err == nil:
+			harness, worktree = rec.Harness, rec.Worktree
+		case errors.Is(err, lanerec.ErrNoState):
+			harness, _ = claim.Fields["harness"].(string)
+			worktree, _ = claim.Fields["worktree"].(string)
+		default:
+			return foreman.Choke{}, err
+		}
+	}
+	idleMarker := lane.IdleMarker(harness)
+	var cleanWorktree bool
+	if idleMarker != "" && text != "" && worktree != "" && foreman.AtIdlePrompt(text, idleMarker) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		out, err := lane.Git(ctx, worktree, "status", "--porcelain")
+		cleanWorktree = err == nil && out == ""
+	}
+	return foreman.Detect(foreman.ChokeInput{
+		Beat:          beat,
+		Entries:       entries,
+		Screen:        scr,
+		Text:          text,
+		IdleMarker:    idleMarker,
+		CleanWorktree: cleanWorktree,
+		Now:           now,
+		Frozen:        frozen,
+		TurnLimit:     turnLimit,
+	}), nil
 }
