@@ -96,7 +96,8 @@ copies as conflicts, and a required "up to date" rule blocks it even without one
 
 - Promotion from Inbox to Ready is the owner's decision unless the project says otherwise.
 - `hyp claim` makes a lane (worktree, brief, hooks); `rex do rex/lane.lua` opens it in a pane;
-  `hyp lane done <item>` closes it.
+  `hyp lane done <item>` closes it. An operator's own session can take a lane instead with
+  `hyp claim --self` (the `hyp-advance` skill, `/hyp-advance`).
 - The foreman: `rex do rex/foreman.lua project=<dir> lane=rex/lane.lua hyp=<built hyp>
   model=<model> [plan=false] --for <h>h`, in the background. It holds no state and can be
   stopped and started any time. Stop it by its PID: `pkill -f foreman` matches your own shell.
