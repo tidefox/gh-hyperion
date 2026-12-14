@@ -333,12 +333,12 @@ type wireItem struct {
 	IsArchived bool   `json:"isArchived"`
 	CreatedAt  string `json:"createdAt"`
 	Content    *struct {
-		ContentID  string `json:"contentId"`
-		Title      string `json:"title"`
-		Body       string `json:"body"`
-		Number     int    `json:"number"`
-		URL        string `json:"url"`
-		Author     *struct {
+		ContentID string `json:"contentId"`
+		Title     string `json:"title"`
+		Body      string `json:"body"`
+		Number    int    `json:"number"`
+		URL       string `json:"url"`
+		Author    *struct {
 			Login    string `json:"login"`
 			Typename string `json:"__typename"`
 		} `json:"author"`

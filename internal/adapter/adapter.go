@@ -225,16 +225,16 @@ func Parse(data []byte, path string) (*Adapter, error) {
 }
 
 var (
-	namePat    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
-	boardPat   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[1-9][0-9]*$`)
-	trailerPat = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
-	emailPat   = regexp.MustCompile(`^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$`)
-	coauthPat  = regexp.MustCompile(`^[^<>\n]+ <[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>$`)
+	namePat        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
+	boardPat       = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[1-9][0-9]*$`)
+	trailerPat     = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
+	emailPat       = regexp.MustCompile(`^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$`)
+	coauthPat      = regexp.MustCompile(`^[^<>\n]+ <[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>$`)
 	loginPat       = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$`)
 	authorLoginPat = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}(?:\[bot\])?$`)
 	teamPat        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
-	typeErr    = regexp.MustCompile(`^toml: line (\d+) \(last key "([^"]+)"\): (.*)$`)
-	holderPat  = regexp.MustCompile(`\{([^{}]*)\}`)
+	typeErr        = regexp.MustCompile(`^toml: line (\d+) \(last key "([^"]+)"\): (.*)$`)
+	holderPat      = regexp.MustCompile(`\{([^{}]*)\}`)
 )
 
 func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
