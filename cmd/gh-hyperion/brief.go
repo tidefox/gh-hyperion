@@ -14,6 +14,9 @@ import (
 )
 
 func briefCmd(args []string, stdout, stderr io.Writer) int {
+	if wantsMe(args) {
+		return briefMeCmd(args, stdout, stderr)
+	}
 	var dir string
 	var toStdout bool
 	fs := flag.NewFlagSet("brief", flag.ContinueOnError)
