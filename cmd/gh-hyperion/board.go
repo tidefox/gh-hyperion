@@ -17,9 +17,14 @@ import (
 )
 
 const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
-  gh-hyperion board add [-C dir] --title t [--body-file f] [--json]
+  gh-hyperion board add [-C dir] --title t [--body-file f] [--priority p] [--size s] [--json]
   gh-hyperion board move [-C dir] [--json] <item> <status>
   gh-hyperion board convert [-C dir] --repo owner/name [--json] <item>
+  gh-hyperion board edit [-C dir] [--title t] [--body-file f] [--priority p] [--size s] [--dry-run] [--json] <item>
+  gh-hyperion board split [-C dir] --into file [--close] [--dry-run] [--json] <item>
+  gh-hyperion board block [-C dir] --by <item> [--dry-run] [--json] <item>
+  gh-hyperion board unblock [-C dir] --by <item> [--dry-run] [--json] <item>
+  gh-hyperion board apply [-C dir] [--yes] [--json] <changes.json|->
   gh-hyperion board setup [-C dir]
       The project's board (adapter project.board, a GitHub Project of a user or an
       organization). Statuses: Inbox, Ready, In progress, In review, Needs you, Done;
@@ -37,6 +42,21 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
       and Tier fields when missing. It says what it changed and changes nothing on a second run.
       add and convert (and claim, which converts a draft) send a draft's title and body
       through the adapter's commands.scan first; a text it stops is not sent.
+      edit, split, block, unblock and apply shape the board (docs/plan.md, "The LLM as
+      planner"). edit changes an Inbox or Ready item's title, body, Priority or Size; split
+      makes new drafts, in Inbox, from a file (a JSON list of {title, body, priority, size}, or
+      one title to a line) and keeps the original as the parent, which waits for them and names
+      them, each part naming it back; --close moves it to Done instead. block makes <item>
+      wait on --by (an entry of depends_on in its hyperion block, which a claim honours), and
+      unblock stops it. Each runs at once, as a person typed it, after the checks below, and
+      --dry-run only shows what it would do. apply reads a change set (schema/board-changes.json:
+      add, edit, split, block, unblock and promote acts, new items named by a key so a later act
+      can refer to them), prints the diff, and writes only with --yes. A change set is refused
+      whole, with every reason, for: an item that is not an Inbox or Ready draft or issue, or is
+      in a lane; a cycle of blocks; a blocker that is Done or not on the board; a promotion to
+      Ready without the operator's words (said) or of a human-gated item; a Priority or Size the
+      board does not offer. A title like an open item's is a warning on the diff. The scan
+      (commands.scan) reads every title and body that would be written before anything is.
       Exit 0 on success, 1 on a refusal or API error, 2 on bad usage.`
 
 // boardAPI is the GraphQL endpoint and ghToken what runs "gh auth token"; tests point them at
@@ -79,6 +99,8 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 		name, pos, run = "add", 0, boardAdd
 		fs.StringVar(&o.title, "title", "", "the draft's title")
 		fs.StringVar(&o.bodyFile, "body-file", "", "file holding the draft's body")
+		fs.StringVar(&o.priority, "priority", "", "the draft's Priority")
+		fs.StringVar(&o.size, "size", "", "the draft's Size")
 	case "move":
 		name, pos, run = "move", 2, boardMove
 	case "convert":
@@ -86,6 +108,17 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&o.repo, "repo", "", "the repository the issue is created in, owner/name")
 	case "setup":
 		name = "setup"
+	case "edit", "split", "block", "unblock", "apply":
+		name, pos = args[0], 1
+		fs.BoolVar(&o.yes, "yes", false, "apply the change set")
+		fs.BoolVar(&o.dry, "dry-run", false, "show the diff and write nothing")
+		fs.StringVar(&o.title, "title", "", "the item's new title")
+		fs.StringVar(&o.bodyFile, "body-file", "", "file holding the item's new body")
+		fs.StringVar(&o.priority, "priority", "", "the item's Priority")
+		fs.StringVar(&o.size, "size", "", "the item's Size")
+		fs.StringVar(&o.into, "into", "", "file listing the new drafts of a split")
+		fs.StringVar(&o.by, "by", "", "the item it waits on")
+		fs.BoolVar(&o.closeOrig, "close", false, "move the original of a split to Done")
 	default:
 		fmt.Fprintln(stderr, "usage:\n"+boardUsage)
 		return 2
@@ -100,10 +133,19 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	if isChangeCmd(name) {
+		o.given = map[string]bool{}
+		fs.Visit(func(f *flag.Flag) { o.given[f.Name] = true })
+		return boardChange(ctx, name, o, rest[0], stdout, stderr)
+	}
 	if name == "setup" {
 		return boardSetup(ctx, o.dir, stdout, stderr)
 	}
 	if name == "add" {
+		if err := o.checkFields(ctx, stderr); err != nil {
+			fmt.Fprintln(stderr, "board add:", err)
+			return 1
+		}
 		// A draft's title and body are text someone wrote, on its way to GitHub: the project's
 		// filter sees them before the board is opened.
 		if err := o.readBody(); err != nil {
@@ -134,8 +176,10 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 
 type boardOpts struct {
 	dir, status, title, bodyFile, repo string
+	priority, size, into, by           string
 	body                               string // the text of bodyFile, read by readBody
-	json                               bool
+	json, yes, dry, closeOrig          bool
+	given                              map[string]bool // the flags the command line named
 }
 
 // readBody reads the draft's body from --body-file, if there is one.
@@ -170,6 +214,14 @@ func (o *boardOpts) check(cmd string, stderr io.Writer) int {
 		if o.repo == "" {
 			err = errors.New("--repo is required")
 		}
+	case "split":
+		if o.into == "" {
+			err = errors.New("--into is required")
+		}
+	case "block", "unblock":
+		if o.by == "" {
+			err = errors.New("--by is required")
+		}
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "board "+cmd+":", err)
@@ -187,7 +239,11 @@ func boardList(ctx context.Context, t board.Tracker, o *boardOpts, _ []string) (
 }
 
 func boardAdd(ctx context.Context, t board.Tracker, o *boardOpts, _ []string) (any, error) {
-	return t.Add(ctx, o.title, o.body)
+	it, err := t.Add(ctx, o.title, o.body)
+	if err != nil {
+		return it, err
+	}
+	return boardAddFields(ctx, t, o, it)
 }
 
 func boardMove(ctx context.Context, t board.Tracker, _ *boardOpts, args []string) (any, error) {
