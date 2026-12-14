@@ -126,7 +126,7 @@ type snapshotData struct {
 			BaseRefName      string
 			CreatedAt        time.Time
 			ReviewDecision   string
-			Commits        struct {
+			Commits          struct {
 				Nodes []struct {
 					Commit struct {
 						Oid               string

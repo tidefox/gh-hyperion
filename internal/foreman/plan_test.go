@@ -357,8 +357,13 @@ func TestPlanRebaseAndForcedPush(t *testing.T) {
 			action: ActNone,
 		},
 		{
-			name:   "working lane behind with rebase.auto: refuses to rebase",
-			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Choke = Choke{State: StateWorking, Reason: "fresh"}; f.Item.Status = board.InReview; f.PR = behind() }),
+			name: "working lane behind with rebase.auto: refuses to rebase",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.Choke = Choke{State: StateWorking, Reason: "fresh"}
+				f.Item.Status = board.InReview
+				f.PR = behind()
+			}),
 			action: ActNone,
 		},
 		{
@@ -374,28 +379,47 @@ func TestPlanRebaseAndForcedPush(t *testing.T) {
 			action: ActNone,
 		},
 		{
-			name:   "draft behind with rebase.auto: no rebase",
-			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.InReview; f.PR = behind(func(v *watch.Verdict) { v.Draft = true }) }),
+			name: "draft behind with rebase.auto: no rebase",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.Item.Status = board.InReview
+				f.PR = behind(func(v *watch.Verdict) { v.Draft = true })
+			}),
 			action: ActNone,
 		},
 		{
-			name:   "changes requested behind with rebase.auto: no rebase",
-			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.InReview; f.PR = behind(func(v *watch.Verdict) { v.Review = "changes_requested" }) }),
+			name: "changes requested behind with rebase.auto: no rebase",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.Item.Status = board.InReview
+				f.PR = behind(func(v *watch.Verdict) { v.Review = "changes_requested" })
+			}),
 			action: ActNone,
 		},
 		{
-			name:   "non-default base branch behind: no rebase",
-			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.InReview; f.PR = behind(func(v *watch.Verdict) { v.Base = "release/1" }) }),
+			name: "non-default base branch behind: no rebase",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.Item.Status = board.InReview
+				f.PR = behind(func(v *watch.Verdict) { v.Base = "release/1" })
+			}),
 			action: ActNone,
 		},
 		{
-			name:   "pending behind with rebase.auto: waits, no rebase",
-			f:      facts(func(f *Facts) { f.AutoRebase = true; f.PR = behind(func(v *watch.Verdict) { v.Verdict = watch.Pending }) }),
+			name: "pending behind with rebase.auto: waits, no rebase",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.PR = behind(func(v *watch.Verdict) { v.Verdict = watch.Pending })
+			}),
 			action: ActNone,
 		},
 		{
-			name:   "stale PR head behind: no rebase",
-			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.InReview; f.PR = behind(func(v *watch.Verdict) { v.Head = "old" }) }),
+			name: "stale PR head behind: no rebase",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.Item.Status = board.InReview
+				f.PR = behind(func(v *watch.Verdict) { v.Head = "old" })
+			}),
 			action: ActNone,
 		},
 		{

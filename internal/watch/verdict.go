@@ -134,29 +134,29 @@ type Failing struct {
 
 // Verdict is what one pass found.
 type Verdict struct {
-	Verdict      string    `json:"verdict"`
-	Kind         string    `json:"kind,omitempty"` // the failure kind, for red, no-start, deadline and closed
-	Reason       string    `json:"reason"`
-	PR           int       `json:"pr"`
-	URL          string    `json:"url"`
-	Repo         string    `json:"repo"`
-	State        string    `json:"state"`
-	Draft        bool      `json:"draft,omitempty"`
+	Verdict       string    `json:"verdict"`
+	Kind          string    `json:"kind,omitempty"` // the failure kind, for red, no-start, deadline and closed
+	Reason        string    `json:"reason"`
+	PR            int       `json:"pr"`
+	URL           string    `json:"url"`
+	Repo          string    `json:"repo"`
+	State         string    `json:"state"`
+	Draft         bool      `json:"draft,omitempty"`
 	Head          string    `json:"head"`
 	Base          string    `json:"base,omitempty"`
 	DefaultBranch string    `json:"default_branch,omitempty"`
 	MergeState    string    `json:"merge_state,omitempty"` // behind, blocked, clean, dirty, draft, has_hooks, unknown, unstable
 	Review        string    `json:"review,omitempty"`
-	Since        time.Time `json:"since"`        // when the clock for this head commit started
-	SinceSource  string    `json:"since_source"` // where it came from: push, seen, flag or pr
-	ElapsedSecs  int       `json:"elapsed_seconds"`
-	NoneRequired bool      `json:"none_required"` // no check is marked required, so every one counts
-	Counted      int       `json:"checks_counted"`
-	Passed       int       `json:"checks_passed"`
-	Failing      []Failing `json:"failing,omitempty"`
-	Pending      []string  `json:"pending,omitempty"`
-	NotStarted   []string  `json:"not_started,omitempty"`
-	Advisory     []string  `json:"advisory,omitempty"` // checks that failed but are not required
+	Since         time.Time `json:"since"`        // when the clock for this head commit started
+	SinceSource   string    `json:"since_source"` // where it came from: push, seen, flag or pr
+	ElapsedSecs   int       `json:"elapsed_seconds"`
+	NoneRequired  bool      `json:"none_required"` // no check is marked required, so every one counts
+	Counted       int       `json:"checks_counted"`
+	Passed        int       `json:"checks_passed"`
+	Failing       []Failing `json:"failing,omitempty"`
+	Pending       []string  `json:"pending,omitempty"`
+	NotStarted    []string  `json:"not_started,omitempty"`
+	Advisory      []string  `json:"advisory,omitempty"` // checks that failed but are not required
 }
 
 // OutOfDate says whether the pull request is open, targets the repository's default branch,
