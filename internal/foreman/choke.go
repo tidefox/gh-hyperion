@@ -23,6 +23,7 @@ const (
 	StateTurnEnded        = "turn-ended"        // the Stop hook ran, or a hookless harness sits still at its idle prompt with a clean worktree
 	StateChoked           = "choked"            // heartbeat silent and screen frozen for the whole window
 	StatePermissionPrompt = "permission-prompt" // the harness waits for a human's yes
+	StateOperator         = "operator"          // an operator-run lane: the operator's own session works it, with no pane or hooks to judge
 )
 
 // DefaultFrozen is how long a lane's heartbeat and screen may both stay still before it counts
@@ -127,6 +128,9 @@ type Choke struct {
 // Order: a permission prompt, then a Stop beat, then a silent verify past its limit, then a
 // hookless idle prompt, then both signs frozen for the window (choked), else working.
 func Detect(in ChokeInput) Choke {
+	if Operator(in.Entries) {
+		return Choke{State: StateOperator, Reason: "an operator-run lane: the operator's session works it, and nothing here judges it"}
+	}
 	frozen := in.Frozen
 	if frozen <= 0 {
 		frozen = DefaultFrozen

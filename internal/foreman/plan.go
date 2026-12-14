@@ -55,6 +55,11 @@ type Facts struct {
 	Rewritten  bool   // Pushed is not an ancestor of Head (the lane rebased or amended): push needs --force
 	AutoRebase bool   // the adapter's rebase.auto: owner opted in to the foreman calling hyp rebase
 
+	// Operator is a lane the operator's own session works (hyp claim --self): it has no pane
+	// or heartbeat to judge, and the session is never acted on. Choke, Pane, Pushed's turn
+	// logic and AutoRebase are ignored for it.
+	Operator bool
+
 	// PR is the verdict of this tick's look at the pull request, nil if there is none or it
 	// was not looked at. Fetched says it was looked for.
 	PR *watch.Verdict
@@ -186,7 +191,7 @@ func Plan(f Facts) Step {
 			hyp("", "board", "move", f.Item.ID, board.Done),
 			hyp("", "lane", "done", f.Item.ID),
 		}
-		if f.Pane != PaneMissing {
+		if f.Pane != PaneMissing && !f.Operator {
 			s.Ops = append(s.Ops, Op{Op: "close_pane", Note: "the lane is done"})
 		}
 		return s
@@ -196,6 +201,37 @@ func Plan(f Facts) Step {
 	}
 	if f.PR != nil && f.PR.Verdict == watch.Closed {
 		return needsYou(watch.KindPRClosed, f.PR.Reason, false)
+	}
+	// An operator-run lane, after the acts that hold for every lane (another host's lane, a
+	// merge, Needs you, a closed pull request). The operator's session works it and it has no
+	// pane and no hooks, so everything that acts on a session, or judges one from a pane or a
+	// heartbeat, is out: a wake, a reopen, keys, closing the pane, a choke or a permission
+	// prompt, the push that follows a turn, and recording a failure (the operator sees red CI
+	// in `hyp status` and `hyp next`). Nor is the branch rebased, with or without rebase.auto:
+	// a rebase and a forced push under a session that works in that worktree would pull its
+	// commits out from under it, so the operator runs `hyp rebase` when they choose. What
+	// stays touches the board only: In review when CI is green on the head the session pushed,
+	// and Needs you under a human gate or after a closed pull request, where a person decides.
+	if f.Operator {
+		if f.PR == nil {
+			return none("operator-run: no pull request to look at yet")
+		}
+		v := f.PR
+		if v.Verdict != watch.Green {
+			return none("operator-run: %s (%s): the operator's session handles it", v.Verdict, v.Reason)
+		}
+		if f.Pushed == "" || f.Head != f.Pushed {
+			return none("operator-run: CI is green, but the session has work beyond the push")
+		}
+		if f.Gated != "" {
+			return needsYou(KindGate, fmt.Sprintf("CI is green; the item is under the human gate %q, so a person decides", f.Gated), false)
+		}
+		if f.Item.Status == board.InReview {
+			return none("in review: %s", v.URL)
+		}
+		s.Action, s.Reason = ActReview, "CI is green: "+v.Reason
+		s.Ops = []Op{hyp("", "in-review", "--pr", v.URL, f.Item.ID)}
+		return s
 	}
 
 	state := f.Choke.State

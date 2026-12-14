@@ -561,3 +561,99 @@ func TestPlanRebaseAndForcedPush(t *testing.T) {
 		})
 	}
 }
+
+// An operator-run lane has no pane and no hooks: the operator's own session works it. The plan
+// never wakes, reopens, nudges, pushes, rebases or closes a pane for it, and never calls it
+// choked. The acts that do not touch the session stay: closing the lane after a merge, and the
+// board handoffs that a person reads.
+func TestPlanOperatorLane(t *testing.T) {
+	op := func(mods ...func(*Facts)) Facts {
+		return facts(append([]func(*Facts){func(f *Facts) {
+			f.Operator, f.Pane, f.Choke = true, PaneMissing, Choke{}
+			f.Entries = []journal.Entry{entry(0, "claim", "mode", "operator")}
+		}}, mods...)...)
+	}
+	behind := func() *watch.Verdict {
+		v := verdict(watch.Green, "")
+		v.State, v.Base, v.DefaultBranch, v.MergeState = "open", "main", "main", "behind"
+		return v
+	}
+	for _, tc := range []struct {
+		name   string
+		f      Facts
+		action string
+		kind   string
+		ops    string
+	}{
+		{"no pane, no heartbeat, long after the claim", op(), ActNone, "", ""},
+		{"pane exited", op(func(f *Facts) { f.Pane = PaneExited }), ActNone, "", ""},
+		{"unpushed work and a turn that looks ended", op(func(f *Facts) { f.Pushed = ""; f.Choke.State = StateTurnEnded }), ActNone, "", ""},
+		{"new commits since the push", op(func(f *Facts) { f.Head = "def" }), ActNone, "", ""},
+		{"no commits at all", op(func(f *Facts) { f.Pushed = ""; f.Ahead = 0 }), ActNone, "", ""},
+		{"pushed, no pull request seen yet", op(), ActNone, "", ""},
+		{"CI red", op(func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActNone, "", ""},
+		{"CI red with a conflict", op(func(f *Facts) { f.PR = verdict(watch.Red, "conflict") }), ActNone, "", ""},
+		{"CI never started", op(func(f *Facts) { f.PR = verdict(watch.NoStart, "ci_no_start") }), ActNone, "", ""},
+		{"CI past its deadline", op(func(f *Facts) { f.PR = verdict(watch.Deadline, "ci_deadline") }), ActNone, "", ""},
+		{"CI pending", op(func(f *Facts) { f.PR = verdict(watch.Pending, "") }), ActNone, "", ""},
+		{"a choked-looking state is not judged", op(func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActNone, "", ""},
+		{"a permission prompt is not the foreman's", op(func(f *Facts) { f.Choke = Choke{State: StatePermissionPrompt} }), ActNone, "", ""},
+		{"green and out of date: the operator rebases, not rebase.auto", op(func(f *Facts) {
+			f.AutoRebase = true
+			f.Item.Status = board.InReview
+			f.PR = behind()
+		}), ActNone, "", ""},
+		{"green on a head the session moved past", op(func(f *Facts) { f.Head = "def"; f.PR = verdict(watch.Green, "") }), ActNone, "", ""},
+		{"Needs you waits", op(func(f *Facts) { f.Item.Status = board.NeedsYou; f.PR = verdict(watch.Red, "ci_failed") }), ActNone, "", ""},
+		// What does not touch the session still happens.
+		{"green: moves to review", op(func(f *Facts) { f.PR = verdict(watch.Green, "") }), ActReview, "", "hyp:in-review"},
+		{"green and in review: nothing", op(func(f *Facts) { f.Item.Status = board.InReview; f.PR = verdict(watch.Green, "") }), ActNone, "", ""},
+		{"green under a human gate: a person decides", op(func(f *Facts) { f.Gated = "needs:human"; f.PR = verdict(watch.Green, "") }), ActNeedsYou, "gate", "hyp:needs-you"},
+		{"closed without a merge: a person decides", op(func(f *Facts) { f.PR = verdict(watch.Closed, "pr_closed") }), ActNeedsYou, "pr_closed", "hyp:needs-you"},
+		{"merged: the lane closes, no pane to close", op(func(f *Facts) { f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
+		{"merged, whatever the pane says", op(func(f *Facts) { f.Pane = PaneAlive; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
+		{"merged out of Needs you", op(func(f *Facts) { f.Item.Status = board.NeedsYou; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
+		{"another host's operator lane", op(func(f *Facts) { f.Local = false }), ActNone, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Plan(tc.f)
+			if s.Action != tc.action || s.Kind != tc.kind || ops(s) != tc.ops {
+				t.Fatalf("got %s/%s [%s] (%s), want %s/%s [%s]", s.Action, s.Kind, ops(s), s.Reason, tc.action, tc.kind, tc.ops)
+			}
+			if s.Record != nil {
+				t.Errorf("a failure was recorded for an operator lane: %+v", s.Record)
+			}
+			for _, o := range s.Ops {
+				switch o.Op {
+				case "send", "key", "reopen", "close_pane":
+					t.Errorf("op %s touches the session: %+v", o.Op, s.Ops)
+				}
+				if len(o.Argv) > 0 && (o.Argv[0] == "push" || o.Argv[0] == "rebase" || o.Argv[0] == "wake-decision" || o.Argv[0] == "brief") {
+					t.Errorf("op %v acts on the operator's worktree or session", o.Argv)
+				}
+			}
+		})
+	}
+}
+
+func TestOperatorReadsTheLatestClaim(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		es   []journal.Entry
+		want bool
+	}{
+		{"none", nil, false},
+		{"launched", []journal.Entry{entry(0, "claim")}, false},
+		{"operator", []journal.Entry{entry(0, "claim", "mode", "operator"), entry(1, "push")}, true},
+		{"claimed again as launched", []journal.Entry{entry(0, "claim", "mode", "operator"), entry(1, "close"), entry(2, "claim")}, false},
+		{"claimed again as operator", []journal.Entry{entry(0, "claim"), entry(1, "close"), entry(2, "claim", "mode", "operator")}, true},
+	} {
+		if got := Operator(tc.es); got != tc.want {
+			t.Errorf("%s: Operator = %v", tc.name, got)
+		}
+	}
+	// What status, next and choke show: the activity is operator, not turn-ended or choked.
+	if c := Detect(ChokeInput{Entries: []journal.Entry{entry(0, "claim", "mode", "operator")}, Now: at.Add(5 * time.Hour)}); c.State != StateOperator {
+		t.Errorf("Detect = %+v", c)
+	}
+}

@@ -908,3 +908,44 @@ func TestNextUsageInboxAndDegradedGitHub(t *testing.T) {
 		t.Fatalf("degraded json errors: %+v", rep.Errors)
 	}
 }
+
+// A red pull request on a launched lane is the foreman's to answer (it wakes the lane); on an
+// operator-run lane nothing wakes, so it stays on the operator's list.
+func TestNextOperatorLaneIsNotChokedAndItsRedPRIsNotHandedToTheForeman(t *testing.T) {
+	for _, mode := range []string{"", lanerec.ModeOperator} {
+		t.Run("mode "+mode, func(t *testing.T) {
+			e := newNextEnv(t)
+			e.foreman = nextForeman{Running: true, PID: 777, Since: e.now.Add(-15 * time.Minute).Format(time.RFC3339), AgeSecs: 900}
+			e.setItems(boardIssue("PVTI_lane0002", board.InProgress, "feat(export): Add widget export", "", "P1", "2", 31))
+			claim := map[string]any{"worktree": "/tmp/nonexistent-wt", "branch": "feat/add-widget-export", "lane": "2"}
+			if mode != "" {
+				claim["mode"] = mode
+			}
+			e.jr.Now = func() time.Time { return e.now.Add(-2 * time.Hour) } // no heartbeat for hours
+			_, _ = e.jr.Append("acme-widgets", "PVTI_lane0002", lanerec.KindClaim, claim)
+			_, _ = e.jr.Append("acme-widgets", "PVTI_lane0002", lanerec.KindPush, map[string]any{"sha": "abc123", "branch": "feat/add-widget-export", "pr": 7})
+			e.gh.prs = []nextFakePR{{Number: 7, Title: "feat(export): Add widget export", Branch: "feat/add-widget-export", Checks: []map[string]any{failedCheck("build")}}}
+			rep := e.runJSON()
+			if len(rep.Lanes) != 1 {
+				t.Fatalf("lanes = %+v", rep.Lanes)
+			}
+			wantActivity, wantFix := "working", false
+			if mode != "" {
+				wantActivity, wantFix = "operator", true
+			}
+			if got := rep.Lanes[0].Activity; got == "choked" || (mode != "" && got != wantActivity) {
+				t.Errorf("activity = %q", got)
+			}
+			var fix bool
+			for _, n := range rep.Next {
+				fix = fix || n.Kind == "fix-ci"
+			}
+			if fix != wantFix {
+				t.Errorf("fix-ci in next = %v, want %v: %+v", fix, wantFix, rep.Next)
+			}
+			if mode != "" && !strings.Contains(e.runText(), "operator") {
+				t.Errorf("text does not say the lane is operator-run:\n%s", e.runText())
+			}
+		})
+	}
+}
