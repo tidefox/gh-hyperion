@@ -83,7 +83,10 @@ func boardChange(ctx context.Context, name string, o *boardOpts, arg string, std
 	if o.json {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		enc.Encode(map[string]any{"diff": plan.Diff(), "warnings": nonNil(plan.Warnings), "applied": write && !failed, "acts": acts})
+		if err := enc.Encode(map[string]any{"diff": plan.Diff(), "warnings": nonNil(plan.Warnings), "applied": write && !failed, "acts": acts}); err != nil {
+			fmt.Fprintln(stderr, "board "+name+":", err)
+			return 1
+		}
 	} else {
 		for _, l := range plan.Diff() {
 			fmt.Fprintln(stdout, l)

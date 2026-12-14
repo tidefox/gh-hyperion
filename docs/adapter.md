@@ -285,15 +285,17 @@ one problem, with every reason listed and nothing written:
 - a **cycle** of blocks, counting the blocks the board already holds and those the set adds;
 - a blocker that is **Done**, or is not on the board, or an item that waits on itself;
 - a promotion with no `said`, of an item that is not in Inbox, or of one a human gate holds
-  (`[gates] human`, read from its labels and its block, as a claim reads them);
+  (`[gates] human`, read from its labels and its block, as a claim reads them), whatever the
+  order of the acts; and any edit whose new body would open or close a human gate, since a
+  body's `hyperion` block can carry labels: a person changes a gate;
 - a Priority or Size the board's field does not offer, or a field the board lacks;
 - a body whose `hyperion` block cannot be read, a body over 65536 bytes, a title over one line
   or 256 bytes, an unknown field or a field the act does not take.
 
 A new or retitled title that matches an open item's closely (the same words, or at least 70% of
 three or more shared) is not refused: it is a `!` line at the end of the diff. The scan
-(`commands.scan`) reads each title and each whole body that would be written before anything is
-written, so a text it stops stops the set.
+(`commands.scan`) reads each title and each body that would be written, as it will stand once
+the new items have IDs, before anything is written, so a text it stops stops the set.
 
 - `hyp board apply [--yes] [--json] <changes.json|->` prints the diff (`+ add`, `~ edit`, one
   line to each thing that changes, `!` for a warning) and writes nothing unless `--yes`. Run it

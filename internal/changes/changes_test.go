@@ -275,11 +275,11 @@ func TestBodyBlockMayNotNameADoneBlocker(t *testing.T) {
 func TestPromotionNeedsTheOperatorsWordAndNoGate(t *testing.T) {
 	f := start()
 	refused(t, f, `{"changes": [{"op": "promote", "item": "PVTI_exportXX", "said": "  "}]}`, "needs `said`")
-	refused(t, f, `{"changes": [{"op": "promote", "item": "#8", "said": "ship it"}]}`, `human-gated by "needs-owner"`)
+	refused(t, f, `{"changes": [{"op": "promote", "item": "#8", "said": "ship it"}]}`, `human gate "needs-owner"`)
 	refused(t, f, `{"changes": [{"op": "promote", "item": "PVTI_readyRRR", "said": "ship it"}]}`, "only an Inbox item is promoted")
 	// A new item whose block carries a gate label is as gated as one on the board.
 	refused(t, f, `{"changes": [{"op": "add", "key": "g", "title": "Gated thing", "body": "x\n`+"```hyperion\\nlabels = [\\\"needs-owner\\\"]\\n```"+`"},
-	  {"op": "promote", "item": "g", "said": "yes"}]}`, "human-gated")
+	  {"op": "promote", "item": "g", "said": "yes"}]}`, "human gate")
 	p, err := build(t, f, `{"changes": [{"op": "promote", "item": "PVTI_exportXX", "said": "make export ready"}]}`)
 	if err != nil {
 		t.Fatal(err)
@@ -291,6 +291,34 @@ func TestPromotionNeedsTheOperatorsWordAndNoGate(t *testing.T) {
 	if f.items[0].Status != board.Ready {
 		t.Errorf("status = %s", f.items[0].Status)
 	}
+}
+
+// A body is a channel for labels, and a label is a human gate: no act may open or close one.
+func TestAnEditCannotTakeAnItemOutFromUnderAHumanGate(t *testing.T) {
+	f := start()
+	gated := "Rotate them.\n\n```hyperion\nlabels = [\"needs-owner\"]\n```\n"
+	f.items[0].Body = gated
+	for name, set := range map[string]string{
+		"edit then promote":  `{"op": "edit", "item": "PVTI_exportXX", "body": "Rotate them soon."}, {"op": "promote", "item": "PVTI_exportXX", "said": "go"}`,
+		"promote then edit":  `{"op": "promote", "item": "PVTI_exportXX", "said": "go"}, {"op": "edit", "item": "PVTI_exportXX", "body": "Rotate them soon."}`,
+		"an empty block":     `{"op": "edit", "item": "PVTI_exportXX", "body": "Rotate them.\n\n` + "```hyperion\\n```" + `"}`,
+		"a block of its own": `{"op": "edit", "item": "PVTI_exportXX", "body": "x\n\n` + "```hyperion\\ntype = \\\"fix\\\"\\n```" + `"}`,
+	} {
+		t.Run(name, func(t *testing.T) { refused(t, f, `{"changes": [`+set+`]}`, "human gate") })
+	}
+	// And the other way: a body that adds a gate to an item that had none.
+	refused(t, start(), `{"changes": [{"op": "edit", "item": "PVTI_exportXX", "body": "x\n\n`+"```hyperion\\nlabels = [\\\"needs-owner\\\"]\\n```"+`"}]}`, "human gate")
+	// An edit that keeps the gate is fine, and so is one that leaves the block as it is.
+	if _, err := build(t, f, `{"changes": [{"op": "edit", "item": "PVTI_exportXX", "priority": "P0"}]}`); err != nil {
+		t.Errorf("a priority edit of a gated item: %v", err)
+	}
+	if _, err := build(t, f, `{"changes": [{"op": "edit", "item": "PVTI_exportXX", "body": "Rotate them soon.\n\n`+"```hyperion\\nlabels = [\\\"needs-owner\\\"]\\n```"+`"}]}`); err != nil {
+		t.Errorf("an edit that keeps the gate: %v", err)
+	}
+	// A gate on the issue itself, not in a block, is held by the labels the board reports.
+	g := start()
+	g.items[0].Labels = []string{"needs-owner"}
+	refused(t, g, `{"changes": [{"op": "promote", "item": "PVTI_exportXX", "said": "go"}]}`, "human gate")
 }
 
 func TestNothingMovesWithoutAPromotion(t *testing.T) {

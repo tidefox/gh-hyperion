@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -111,7 +112,7 @@ func TestBoardApplyRefusesAndWritesNothing(t *testing.T) {
 			"the blocks form a cycle"},
 		"a Done blocker":    {`{"op": "edit", "item": "PVTI_shapeA", "priority": "P0"}, {"op": "block", "item": "PVTI_shapeA", "by": "#7"}`, "is already Done"},
 		"a missing blocker": {`{"op": "block", "item": "PVTI_shapeA", "by": "#99"}`, `no item "#99"`},
-		"a gated promotion": {`{"op": "promote", "item": "PVTI_shapeG", "said": "go"}`, `human-gated by "needs-owner"`},
+		"a gated promotion": {`{"op": "promote", "item": "PVTI_shapeG", "said": "go"}`, `human gate "needs-owner"`},
 		"no word":           {`{"op": "promote", "item": "PVTI_shapeA", "said": ""}`, "needs `said`"},
 		"a bad priority":    {`{"op": "add", "title": "Thing", "priority": "P9"}`, "not one of P0, P1, P2"},
 	} {
@@ -139,7 +140,9 @@ func TestBoardApplyReadsStandardInput(t *testing.T) {
 	old := os.Stdin
 	t.Cleanup(func() { os.Stdin = old })
 	r, w, _ := os.Pipe()
-	w.WriteString(`{"changes": [{"op": "edit", "item": "PVTI_shapeB", "priority": "P0"}]}`)
+	if _, err := w.WriteString(`{"changes": [{"op": "edit", "item": "PVTI_shapeB", "priority": "P0"}]}`); err != nil {
+		t.Fatal(err)
+	}
 	w.Close()
 	os.Stdin = r
 	if code, out, errb := hyp("board", "apply", "-C", sub, "-"); code != 0 || !strings.Contains(out, "priority: P2 -> P0") {
@@ -154,7 +157,7 @@ func TestBoardApplyReadsStandardInput(t *testing.T) {
 // dry run is stopped by it too, so the operator is not asked to accept a set that cannot land.
 func TestBoardApplyScansEveryTextBeforeWriting(t *testing.T) {
 	_, sub, root := shapeEnv(t)
-	os.WriteFile(filepath.Join(root, ".hyperion.toml"), append([]byte(goodAdapter+"scan = "+quoteTOML(logScan)+"\n"), "\n[gates]\nhuman = [\"needs-owner\"]\n"...), 0o644)
+	setScan(t, root, logScan)
 	if code, _, errb := hyp("board", "apply", "--yes", "-C", sub, writeText(t, conversation)); code != 0 {
 		t.Fatalf("code %d, err %q", code, errb)
 	}
@@ -166,7 +169,7 @@ func TestBoardApplyScansEveryTextBeforeWriting(t *testing.T) {
 	}
 
 	s2, sub2, root2 := shapeEnv(t)
-	os.WriteFile(filepath.Join(root2, ".hyperion.toml"), append([]byte(goodAdapter+"scan = "+quoteTOML(blockScan)+"\n"), "\n[gates]\nhuman = [\"needs-owner\"]\n"...), 0o644)
+	setScan(t, root2, blockScan)
 	for _, args := range [][]string{{"board", "apply", "--yes"}, {"board", "apply"}} {
 		code, _, errb := hyp(append(args, "-C", sub2, writeText(t, conversation))...)
 		if code != 1 || !strings.Contains(errb, "commands.scan stopped") {
@@ -178,7 +181,14 @@ func TestBoardApplyScansEveryTextBeforeWriting(t *testing.T) {
 	}
 }
 
-func quoteTOML(s string) string { return `'''` + s + `'''` }
+// setScan gives the project of shapeEnv a commands.scan.
+func setScan(t *testing.T, root, scan string) {
+	t.Helper()
+	text := goodAdapter + "scan = " + strconv.Quote(scan) + "\n\n[gates]\nhuman = [\"needs-owner\"]\n"
+	if err := os.WriteFile(filepath.Join(root, ".hyperion.toml"), []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestBoardByHandCommands(t *testing.T) {
 	s, sub, _ := shapeEnv(t)
@@ -214,6 +224,10 @@ func TestBoardByHandCommands(t *testing.T) {
 		if code, _, _ := hyp(append(args, "-C", sub)...); code != 2 {
 			t.Errorf("%v: code %d, want 2", args, code)
 		}
+	}
+	// Both a yes and a dry run is a contradiction, not a guess.
+	if code, _, errb := hyp("board", "apply", "--yes", "--dry-run", "-C", sub, "x.json"); code != 2 || !strings.Contains(errb, "contradict") {
+		t.Errorf("--yes --dry-run: code %d, err %q", code, errb)
 	}
 	// An empty edit and a split of one part are refused, not run.
 	if code, _, errb := hyp("board", "edit", "PVTI_shapeA", "-C", sub); code != 1 || !strings.Contains(errb, "at least one of") {
