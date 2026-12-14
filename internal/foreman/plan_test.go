@@ -306,3 +306,234 @@ func TestPlanPauseAndBudgetGateClaimAndNeverKillRunningLanes(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanRebaseAndForcedPush(t *testing.T) {
+	behind := func(mods ...func(*watch.Verdict)) *watch.Verdict {
+		v := verdict(watch.Green, "")
+		v.State, v.Base, v.DefaultBranch, v.MergeState = "open", "main", "main", "behind"
+		for _, m := range mods {
+			m(v)
+		}
+		return v
+	}
+	used := func(kind string) func(*Facts) {
+		return func(f *Facts) {
+			f.Entries = append(f.Entries, entry(10, "wake", "failure_kind", kind), entry(11, "wake", "failure_kind", kind))
+		}
+	}
+
+	for _, tc := range []struct {
+		name     string
+		f        Facts
+		action   string
+		kind     string
+		ops      string
+		wantArgv string // optional: check Ops[0].Argv joined
+		noRecord bool
+	}{
+		{
+			name:     "green behind with rebase.auto: rebases",
+			f:        facts(func(f *Facts) { f.AutoRebase = true; f.PR = behind() }),
+			action:   ActRebase,
+			ops:      "hyp:rebase",
+			wantArgv: "rebase -C /src/acme-widgets-x",
+		},
+		{
+			name:     "in review behind with rebase.auto: rebases",
+			f:        facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.InReview; f.PR = behind() }),
+			action:   ActRebase,
+			ops:      "hyp:rebase",
+			wantArgv: "rebase -C /src/acme-widgets-x",
+		},
+		{
+			name:   "green behind without rebase.auto: moves to review, no rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = false; f.PR = behind() }),
+			action: ActReview,
+			ops:    "hyp:in-review",
+		},
+		{
+			name:   "in review behind without rebase.auto: waits, no rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = false; f.Item.Status = board.InReview; f.PR = behind() }),
+			action: ActNone,
+		},
+		{
+			name:   "working lane behind with rebase.auto: refuses to rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Choke = Choke{State: StateWorking, Reason: "fresh"}; f.Item.Status = board.InReview; f.PR = behind() }),
+			action: ActNone,
+		},
+		{
+			name:   "gated behind with rebase.auto: hands to human, no rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Gated = "needs:human"; f.PR = behind() }),
+			action: ActNeedsYou,
+			kind:   KindGate,
+			ops:    "hyp:needs-you",
+		},
+		{
+			name:   "Needs you behind with rebase.auto: waits, no rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.NeedsYou; f.PR = behind() }),
+			action: ActNone,
+		},
+		{
+			name:   "draft behind with rebase.auto: no rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.InReview; f.PR = behind(func(v *watch.Verdict) { v.Draft = true }) }),
+			action: ActNone,
+		},
+		{
+			name:   "changes requested behind with rebase.auto: no rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.InReview; f.PR = behind(func(v *watch.Verdict) { v.Review = "changes_requested" }) }),
+			action: ActNone,
+		},
+		{
+			name:   "non-default base branch behind: no rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.InReview; f.PR = behind(func(v *watch.Verdict) { v.Base = "release/1" }) }),
+			action: ActNone,
+		},
+		{
+			name:   "pending behind with rebase.auto: waits, no rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = true; f.PR = behind(func(v *watch.Verdict) { v.Verdict = watch.Pending }) }),
+			action: ActNone,
+		},
+		{
+			name:   "stale PR head behind: no rebase",
+			f:      facts(func(f *Facts) { f.AutoRebase = true; f.Item.Status = board.InReview; f.PR = behind(func(v *watch.Verdict) { v.Head = "old" }) }),
+			action: ActNone,
+		},
+		{
+			name: "rebase conflict at this head: wakes lane",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.PR = behind()
+				f.Entries = append(f.Entries, entry(1, "rebase_failed", "from", "abc", "failure_kind", "conflict", "reason", "conflicts in a.txt", "files", "a.txt"))
+			}),
+			action: ActWake,
+			kind:   watch.KindConflict,
+			ops:    "hyp:brief hyp:wake-decision send key:enter",
+		},
+		{
+			name: "rebase conflict woken once, still same head: wakes again",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.PR = behind()
+				f.Entries = append(f.Entries,
+					entry(1, "rebase_failed", "from", "abc", "failure_kind", "conflict", "reason", "conflicts in a.txt"),
+					entry(2, "wake", "failure_kind", "conflict"))
+			}),
+			action: ActWake,
+			kind:   watch.KindConflict,
+			ops:    "hyp:brief hyp:wake-decision send key:enter",
+		},
+		{
+			name: "rebase conflict, budget used: needs you",
+			f: facts(used(watch.KindConflict), func(f *Facts) {
+				f.AutoRebase = true
+				f.PR = behind()
+				f.Entries = append(f.Entries, entry(12, "rebase_failed", "from", "abc", "failure_kind", "conflict", "reason", "conflicts in a.txt"))
+			}),
+			action: ActNeedsYou,
+			kind:   watch.KindConflict,
+			ops:    "hyp:needs-you",
+		},
+		{
+			name: "rebase verify_failed at this head: wakes lane",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.PR = behind()
+				f.Entries = append(f.Entries, entry(1, "rebase_failed", "from", "abc", "failure_kind", "verify_failed", "reason", "tests fail after rebase"))
+			}),
+			action: ActWake,
+			kind:   KindVerifyFailed,
+			ops:    "hyp:brief hyp:wake-decision send key:enter",
+		},
+		{
+			name: "rebase attribution failure: needs you immediately",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.PR = behind()
+				f.Entries = append(f.Entries, entry(1, "rebase_failed", "from", "abc", "failure_kind", "attribution", "reason", "missing trailer"))
+			}),
+			action: ActNeedsYou,
+			kind:   "attribution",
+			ops:    "hyp:needs-you",
+		},
+		{
+			name: "rebase conflict then handback from Needs you: tries rebase again",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.PR = behind()
+				f.Entries = append(f.Entries,
+					entry(1, "rebase_failed", "from", "abc", "failure_kind", "conflict", "reason", "conflicts in a.txt"),
+					entry(2, "needs_you", "failure_kind", "conflict"))
+			}),
+			action:   ActRebase,
+			ops:      "hyp:rebase",
+			wantArgv: "rebase -C /src/acme-widgets-x",
+		},
+		{
+			name: "pre_pr failed inside hyp rebase: wakes lane",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.PR = behind()
+				f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "rebased-sha", "reason", "scrub failed"))
+			}),
+			action: ActWake,
+			kind:   KindPrePRFailed,
+			ops:    "hyp:brief hyp:wake-decision send key:enter",
+		},
+		{
+			name: "two push failures inside hyp rebase: needs you",
+			f: facts(func(f *Facts) {
+				f.AutoRebase = true
+				f.PR = behind()
+				f.Entries = append(f.Entries, entry(1, "push_failed"), entry(2, "push_failed"))
+			}),
+			action: ActNeedsYou,
+			kind:   KindPushFailed,
+			ops:    "hyp:needs-you",
+		},
+		{
+			name: "GitHub red conflict after rebase_failed keeps rebase_failed in brief",
+			f: facts(func(f *Facts) {
+				f.PR = verdict(watch.Red, watch.KindConflict)
+				f.Entries = append(f.Entries, entry(1, "rebase_failed", "from", "abc", "failure_kind", "conflict", "reason", "conflicts in a.txt", "files", "a.txt"))
+			}),
+			action:   ActWake,
+			kind:     watch.KindConflict,
+			ops:      "hyp:brief hyp:wake-decision send key:enter",
+			noRecord: true,
+		},
+		{
+			name:     "lane rebased itself: forced leased push",
+			f:        facts(func(f *Facts) { f.Head = "def"; f.Pushed = "abc"; f.Rewritten = true }),
+			action:   ActPush,
+			ops:      "hyp:push",
+			wantArgv: "push -C /src/acme-widgets-x --force",
+		},
+		{
+			name:     "lane added fast-forward commit: plain push",
+			f:        facts(func(f *Facts) { f.Head = "def"; f.Pushed = "abc"; f.Rewritten = false }),
+			action:   ActPush,
+			ops:      "hyp:push",
+			wantArgv: "push -C /src/acme-widgets-x",
+		},
+		{
+			name:     "first push never passes --force",
+			f:        facts(func(f *Facts) { f.Head = "abc"; f.Pushed = ""; f.Rewritten = true }),
+			action:   ActPush,
+			ops:      "hyp:push",
+			wantArgv: "push -C /src/acme-widgets-x",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Plan(tc.f)
+			if s.Action != tc.action || s.Kind != tc.kind || ops(s) != tc.ops {
+				t.Fatalf("got %s/%s [%s] (%s), want %s/%s [%s]", s.Action, s.Kind, ops(s), s.Reason, tc.action, tc.kind, tc.ops)
+			}
+			if tc.wantArgv != "" && strings.Join(s.Ops[0].Argv, " ") != tc.wantArgv {
+				t.Errorf("op[0] argv = %q, want %q", strings.Join(s.Ops[0].Argv, " "), tc.wantArgv)
+			}
+			if tc.noRecord && s.Record != nil {
+				t.Errorf("expected no Record so rebase_failed stays Last failure, got %+v", s.Record)
+			}
+		})
+	}
+}

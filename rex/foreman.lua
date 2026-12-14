@@ -218,8 +218,9 @@ end
 -- ---- ops ----
 
 local KEY_PAUSE = 1 -- seconds after a key press, before the next op
--- `hyp push` runs commands.pre_pr first, which the adapter allows deadlines.lane_turn_minutes
--- (30 by default); the rest of a hyp command is quick.
+-- `hyp push` runs commands.pre_pr, and `hyp rebase` runs commands.verify and then pushes;
+-- the adapter allows deadlines.lane_turn_minutes (30 by default) for each. The rest of a
+-- hyp command is quick.
 local HYP_TIMEOUT = 600
 local PUSH_TIMEOUT = 7500
 
@@ -227,7 +228,7 @@ local PUSH_TIMEOUT = 7500
 -- naming a merge. The plan comes from hyp, but this script does not take its word for it.
 local ALLOWED = {
   brief = true, ["wake-decision"] = true, ["needs-you"] = true, ["in-review"] = true,
-  board = true, lane = true, push = true,
+  board = true, lane = true, push = true, rebase = true,
 }
 
 local function op_allowed(op)
@@ -286,7 +287,7 @@ local function run_ops(step, ctx)
           stdin = ctx.screen or ""
         end
         local timeout = HYP_TIMEOUT
-        if op.argv[1] == "push" then
+        if op.argv[1] == "push" or op.argv[1] == "rebase" then
           timeout = PUSH_TIMEOUT
         end
         local r, rerr = run(argv, { stdin = stdin, timeout = timeout })
@@ -294,6 +295,9 @@ local function run_ops(step, ctx)
           good, err = false, rerr
         elseif not r.ok then
           good, err = false, trim(r.stderr)
+          if err == "" then
+            err = trim(r.stdout)
+          end
           if err == "" then
             err = hyp .. " " .. tostring(op.argv[1]) .. " exited " .. tostring(r.code)
           end

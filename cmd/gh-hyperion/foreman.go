@@ -33,7 +33,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--no-checks] [--json]
       but the board is read. --json prints lane objects. It writes nothing.
   gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-]
                    [--claims n] [--max-claims n] [--until time] <item>
-      What the foreman does next for one lane, as JSON: an action (none, push, wake,
+      What the foreman does next for one lane, as JSON: an action (none, push, rebase, wake,
       needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
       commands, keys and text for the pane, a session reopen, a pane close), stopping at the
       first that fails. It reads the board, the journal, the heartbeat, the pane's text (--screen,
@@ -371,7 +371,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	if err != nil {
 		return foreman.Step{}, err
 	}
-	f := foreman.Facts{Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch, Entries: l.Entries, Pane: pane, Now: e.now, ClaimGate: budget}
+	f := foreman.Facts{Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch, Entries: l.Entries, Pane: pane, Now: e.now, AutoRebase: e.a.Rebase.Auto, ClaimGate: budget}
 	if !l.Local {
 		return foreman.Plan(f), nil
 	}
@@ -379,6 +379,14 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 		return foreman.Step{}, fmt.Errorf("the lane's worktree %s: %w", l.Worktree, err)
 	}
 	f.Pushed = foreman.Pushed(l.Entries) // what hyp pushed in this run, not a ref that an older run may have left
+	if f.Pushed != "" && f.Head != f.Pushed {
+		if _, err := lane.Git(ctx, l.Worktree, "merge-base", "--is-ancestor", f.Pushed, f.Head); err != nil {
+			if ctx.Err() != nil {
+				return foreman.Step{}, ctx.Err()
+			}
+			f.Rewritten = true
+		}
+	}
 	if n, err := lane.Git(ctx, l.Worktree, "rev-list", "--count", e.a.Project.Base+"..HEAD"); err == nil {
 		fmt.Sscanf(n, "%d", &f.Ahead)
 	}
