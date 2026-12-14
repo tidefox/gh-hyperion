@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -21,6 +23,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
@@ -224,9 +227,11 @@ func setup(t *testing.T) (lane, remote string, api *fakeAPI) {
 	t.Cleanup(srv.Close)
 	t.Setenv("HYPERION_APP_ID", "6169875")
 	t.Setenv("HYPERION_APP_KEY", keyPath)
-	oldURL, oldAPI := pushURL, apiBase
+	t.Setenv(board.TokenEnv, "")
+	oldURL, oldAPI, oldBoardAPI, oldGh := pushURL, apiBase, boardAPI, ghToken
 	pushURL, apiBase = func(push.Remote) string { return remote }, srv.URL
-	t.Cleanup(func() { pushURL, apiBase = oldURL, oldAPI })
+	ghToken = func(context.Context) (string, error) { return "", errors.New("no board token in test") }
+	t.Cleanup(func() { pushURL, apiBase, boardAPI, ghToken = oldURL, oldAPI, oldBoardAPI, oldGh })
 	return lane, remote, api
 }
 

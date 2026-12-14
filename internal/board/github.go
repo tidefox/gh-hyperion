@@ -46,10 +46,11 @@ type GitHub struct {
 	options  map[string]string // status -> option ID in that field
 	lane     *laneField        // the Lane field, nil if the project has none
 	size     *laneField        // the Size field, nil if the project has none that holds text
+	tier     *laneField        // the Tier single-select field, nil if the project has none
 }
 
-// laneField is a project field Hyperion writes (Lane, Size): text, a number, or a single
-// select.
+// laneField is a project field Hyperion writes (Lane, Size, Tier): text, a number, or a
+// single select.
 type laneField struct {
 	id       string
 	dataType string
@@ -104,6 +105,7 @@ fragment Item on ProjectV2Item {
   priority: fieldValueByName(name: "Priority") { ...Value }
   size: fieldValueByName(name: "Size") { ...Value }
   lane: fieldValueByName(name: "Lane") { ...Value }
+  tier: fieldValueByName(name: "Tier") { ...Value }
 }
 `
 
@@ -292,6 +294,9 @@ func Open(ctx context.Context, cfg Config) (*GitHub, error) {
 		if f.Name == "Size" && (f.DataType == "TEXT" || f.DataType == "SINGLE_SELECT") {
 			g.size = newField(f.ID, f.DataType, f.Options)
 		}
+		if f.Name == "Tier" && f.DataType == "SINGLE_SELECT" {
+			g.tier = newField(f.ID, f.DataType, f.Options)
+		}
 		if f.Name != "Status" || f.DataType != "SINGLE_SELECT" {
 			continue
 		}
@@ -346,6 +351,7 @@ type wireItem struct {
 	Priority *wireValue `json:"priority"`
 	Size     *wireValue `json:"size"`
 	Lane     *wireValue `json:"lane"`
+	Tier     *wireValue `json:"tier"`
 }
 
 // wireValue is a field value: one of a single select's option name, text, or a number.
@@ -387,6 +393,7 @@ func (w *wireItem) item() Item {
 		Priority: w.Priority.String(),
 		Size:     w.Size.String(),
 		Lane:     w.Lane.String(),
+		Tier:     w.Tier.String(),
 		Created:  w.CreatedAt,
 	}
 	switch w.Type {
@@ -577,6 +584,24 @@ func (g *GitHub) Sizes() []string {
 		return append([]string(nil), g.size.names...)
 	}
 	return append([]string(nil), DefaultSizes...)
+}
+
+// HasTier implements Tracker.
+func (g *GitHub) HasTier() bool { return g.tier != nil }
+
+// SetTier implements Tracker. The single-select option is matched without regard to case; an
+// empty tier clears the field.
+func (g *GitHub) SetTier(ctx context.Context, item, tier string) (Item, error) {
+	if g.tier == nil {
+		return Item{}, fmt.Errorf("board %s: the project has no single-select Tier field; add one with the options %s", g.spec, strings.Join(Tiers, ", "))
+	}
+	tier = strings.TrimSpace(tier)
+	for _, n := range g.tier.names {
+		if strings.EqualFold(n, tier) {
+			tier = n
+		}
+	}
+	return g.setField(ctx, item, "Tier", g.tier, tier)
 }
 
 // setField writes one of the project's own fields on an item, or clears it for an empty

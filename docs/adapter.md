@@ -102,7 +102,7 @@ runs the filter first, before the text leaves:
 It does not cover what Hyperion writes from fixed words and values it has checked, or what is
 not text a person reads: the block `hyp plan` writes into an item's body (its type, paths that
 exist at the base, and item IDs; the rest of the body is the item's own text, sent back
-unchanged), the board's status, lane, size and order, the fields and options `hyp board setup`
+unchanged), the board's status, lane, size, tier and order, the fields and options `hyp board setup`
 creates, labels and milestones in `hyp issue`, the name of a pushed branch, and the commit
 messages and files a push carries (git objects; `commands.pre_pr` and the project's CI are the
 check there).
@@ -200,6 +200,7 @@ board and its issues do.
 | Priority | single select, text or number | Claim order, best first: `P0`, `P1`, ... (`P` and a number), or `urgent`/`critical`, `high`, `medium`/`normal`, `low`, or a bare number. An unset or unknown value comes last |
 | Size | single select or text | Written by `hyp plan` (a single select needs the options it offers; a text field takes `XS`, `S`, `M`, `L` or `XL`). Number fields are not written. A board with no Size field is planned without sizes |
 | Lane | text, number or single select, **required to claim** | The slot a running lane holds, `1` to `max_lanes`. Hyperion writes it at claim and clears it at `hyp lane done`. A single select needs an option per slot. A board with no Lane field cannot run lanes, and `hyp claim` says so before it changes anything |
+| Tier | single select | `owner` or `auto`: written by `hyp push` for a lane's pull request from the pushed diff against the default branch's `CODEOWNERS` (`owner` when any touched path has a code owner, `auto` otherwise). A board with no single-select Tier field is left alone |
 
 An item is **running** while its Lane is set, whatever its status.
 
@@ -215,10 +216,11 @@ the board's (`$HYPERION_BOARD_TOKEN`, else `gh auth token`, with the `project` s
   the output: move those items (`hyp board move`) and run setup again. Archived items count as
   holding an option. Options keep the order they have; missing ones are added at the end. A
   Status field that is missing is created with the six.
-- **Lane, Priority, Size.** Each is created when the project has no field of that name: Lane
-  as text, Priority as a single select (`P0` to `P3`), Size as a single select (`XS` to `XL`).
-  A field that exists is not touched, but one of a type the table above does not allow (for
-  example a date Lane, or a number Size) stops setup before it writes anything.
+- **Lane, Priority, Size, Tier.** Each is created when the project has no field of that name:
+  Lane as text, Priority as a single select (`P0` to `P3`), Size as a single select (`XS` to
+  `XL`), Tier as a single select (`owner`, `auto`). A field that exists is not touched, but one
+  of a type the table above does not allow (for example a date Lane, a number Size, or a text
+  Tier) stops setup before it writes anything.
 - It prints one line per change, or `nothing to change`, then a line per option it kept. A
   second run on a set-up board makes no write. Exit 0, 1 on a refusal or API error, 2 on bad
   usage. If a write fails, the lines printed so far are what was done.
@@ -897,3 +899,23 @@ no new permission and no new token:
   (`push: warning: review was not requested: ...`) and a `review_error` field on the lane's
   `push` journal entry, and the exit code is 0. A request that succeeds adds `reviewers` to
   that entry and prints `push: requested review from ...`.
+
+## Recording the review tier
+
+In a lane, each push that opens or updates a pull request (including a forced push from
+`hyp rebase`, never `--no-pr` and never outside a lane) sets the lane item's single-select
+`Tier` field on the board:
+
+- **`owner`** when any file touched by the pushed diff (`merge-base(base, head)..head`, with
+  renames counted on both old and new paths) has an owner in the repository's `CODEOWNERS`.
+- **`auto`** when no touched path has a code owner, or the repository has no `CODEOWNERS`.
+- **`CODEOWNERS` is read from GitHub's tip of the default branch**, never from the lane's
+  worktree or branch, checking `.github/CODEOWNERS`, `CODEOWNERS` and `docs/CODEOWNERS` in
+  GitHub's order (first regular file wins; later matching rules win, and a rule with no owners
+  clears ownership for matching paths).
+- **The board comes from the lane record in the state directory** and the adapter at its project
+  root, opened with the board's token. A board with no single-select `Tier` field is left alone.
+- **A failure is not a failed push.** As with review requests, a board error is a warning on
+  standard error (`push: warning: tier was not set: ...`) and a `tier_error` field on the
+  lane's `push` journal entry, and the exit code is 0. A write that succeeds prints
+  `push: tier <owner|auto>` and records `tier` on that entry.
