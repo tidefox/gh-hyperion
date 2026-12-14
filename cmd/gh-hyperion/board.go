@@ -32,8 +32,8 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
       The token is $HYPERION_BOARD_TOKEN, else the output of "gh auth token"; it needs
       the project scope. setup makes a new project fit: it gives the Status field the six
       options (an option that differs only in case is renamed; any other is removed unless an
-      item holds it, and then it is kept and named) and creates the Lane, Priority and Size
-      fields when missing. It says what it changed and changes nothing on a second run.
+      item holds it, and then it is kept and named) and creates the Lane, Priority, Size
+      and Tier fields when missing. It says what it changed and changes nothing on a second run.
       add and convert (and claim, which converts a draft) send a draft's title and body
       through the adapter's commands.scan first; a text it stops is not sent.
       Exit 0 on success, 1 on a refusal or API error, 2 on bad usage.`

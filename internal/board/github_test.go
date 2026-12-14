@@ -466,6 +466,83 @@ func TestSizes(t *testing.T) {
 	}
 }
 
+func TestHasTier(t *testing.T) {
+	g := open(t, boardtest.New(t).On("Project", "project.json"), acme)
+	if !g.HasTier() {
+		t.Errorf("project.json: HasTier = false, want true")
+	}
+	g = open(t, boardtest.New(t).On("Project", "project-no-lane.json"), acme)
+	if g.HasTier() {
+		t.Errorf("project-no-lane.json: HasTier = true, want false")
+	}
+	g = open(t, boardtest.New(t).OnRaw("Project", 200, projectWithTierField(`{"id":"PVTF_tier","name":"Tier","dataType":"TEXT"}`)), acme)
+	if g.HasTier() {
+		t.Errorf("text Tier: HasTier = true, want false")
+	}
+}
+
+func TestSetTier(t *testing.T) {
+	setTierResp := func(tier string) string {
+		return `{"data":{"updateProjectV2ItemFieldValue":{"projectV2Item":{` +
+			`"id":"PVTI_plan0001","type":"DRAFT_ISSUE","isArchived":false,"createdAt":"2026-12-01T09:00:00Z",` +
+			`"content":{"title":"Add widget export","body":"Export widgets.","contentId":"DI_plan0001"},` +
+			`"status":{"name":"In progress"},"tier":{"name":"` + tier + `"}}}}}`
+	}
+	s := boardtest.New(t).On("Project", "project.json").On("Items", "plan-items.json").
+		OnRaw("SetField", 200, setTierResp(board.TierOwner))
+	g := open(t, s, acme)
+	it, err := g.SetTier(context.Background(), "PVTI_plan0001", " OWNER ")
+	if err != nil || it.Tier != board.TierOwner {
+		t.Fatalf("item = %+v, %v", it, err)
+	}
+	req, _ := s.Last("SetField")
+	if req.Vars["field"] != "PVTSSF_tier" || !reflect.DeepEqual(req.Vars["value"], map[string]any{"singleSelectOptionId": "opt_owner"}) {
+		t.Errorf("SetField vars = %v", req.Vars)
+	}
+
+	s = boardtest.New(t).On("Project", "project.json").On("Items", "plan-items.json").
+		OnRaw("ClearField", 200, `{"data":{"clearProjectV2ItemFieldValue":{"projectV2Item":{"id":"PVTI_plan0001","type":"DRAFT_ISSUE","isArchived":false,"content":{"title":"Add widget export"},"status":{"name":"In progress"},"tier":null}}}}`)
+	g = open(t, s, acme)
+	it, err = g.SetTier(context.Background(), "PVTI_plan0001", " ")
+	if err != nil || it.Tier != "" {
+		t.Fatalf("clear: item = %+v, %v", it, err)
+	}
+	req, _ = s.Last("ClearField")
+	if req.Vars["field"] != "PVTSSF_tier" || req.Vars["item"] != "PVTI_plan0001" {
+		t.Errorf("ClearField vars = %v", req.Vars)
+	}
+}
+
+func TestSetTierRefusals(t *testing.T) {
+	for name, tc := range map[string]struct {
+		raw  bool
+		src  string
+		tier string
+		want string
+	}{
+		"unknown option": {false, "project.json", "manual", `no option "manual"`},
+		"no field":       {false, "project-no-lane.json", board.TierOwner, "no single-select Tier field"},
+		"text field":     {true, projectWithTierField(`{"id":"PVTF_tier","name":"Tier","dataType":"TEXT"}`), board.TierOwner, "no single-select Tier field"},
+	} {
+		s := boardtest.New(t).On("Items", "plan-items.json")
+		if tc.raw {
+			s.OnRaw("Project", 200, tc.src)
+		} else {
+			s.On("Project", tc.src)
+		}
+		g := open(t, s, acme)
+		_, err := g.SetTier(context.Background(), "PVTI_plan0001", tc.tier)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, tc.want)
+		}
+		for _, op := range s.Ops() {
+			if op == "SetField" || op == "ClearField" {
+				t.Errorf("%s: a refused SetTier still wrote", name)
+			}
+		}
+	}
+}
+
 func TestSetBody(t *testing.T) {
 	s := boardtest.New(t).On("Project", "project.json").On("Items", "plan-items.json").
 		On("UpdateDraft", "update-draft.json").On("UpdateIssue", "update-issue.json")

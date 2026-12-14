@@ -89,6 +89,21 @@
               "id": "PVTF_lane",
               "name": "Lane",
               "dataType": "TEXT"
+            },
+            {
+              "id": "PVTSSF_tier",
+              "name": "Tier",
+              "dataType": "SINGLE_SELECT",
+              "options": [
+                {
+                  "id": "opt_owner",
+                  "name": "owner"
+                },
+                {
+                  "id": "opt_auto",
+                  "name": "auto"
+                }
+              ]
             }
           ]
         }

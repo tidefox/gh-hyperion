@@ -58,6 +58,7 @@ type Item struct {
 	Priority string `json:"priority"`
 	Size     string `json:"size"`
 	Lane     string `json:"lane"`
+	Tier     string `json:"tier,omitempty"`
 	Repo     string `json:"repo,omitempty"`   // "owner/name", for an issue or pull request
 	Number   int    `json:"number,omitempty"` // its number there
 	URL      string `json:"url,omitempty"`
@@ -105,6 +106,11 @@ type Tracker interface {
 	// Sizes lists the values SetSize takes: a single select's options, DefaultSizes for a
 	// text field, nil when the project has no Size field to write.
 	Sizes() []string
+	// SetTier writes the item's Tier single-select field (matched without regard to case),
+	// or clears it when tier is empty. The project must have a single-select Tier field.
+	SetTier(ctx context.Context, item, tier string) (Item, error)
+	// HasTier reports whether the board has a single-select Tier field SetTier can write.
+	HasTier() bool
 	// SetBody replaces the body of a draft or an issue and returns the item with it. The
 	// whole body is written: a caller edits the text it read and sends it back.
 	SetBody(ctx context.Context, item, body string) (Item, error)
@@ -115,6 +121,15 @@ type Tracker interface {
 
 // DefaultSizes are the sizes a text Size field is offered, smallest first.
 var DefaultSizes = []string{"XS", "S", "M", "L", "XL"}
+
+// Review tiers recorded on an item's Tier field.
+const (
+	TierOwner = "owner"
+	TierAuto  = "auto"
+)
+
+// Tiers lists the options Setup creates for the Tier single-select field.
+var Tiers = []string{TierOwner, TierAuto}
 
 // MaxBody is GitHub's limit on the body of an issue, and so of a draft.
 const MaxBody = 65536
