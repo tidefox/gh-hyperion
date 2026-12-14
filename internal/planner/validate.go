@@ -311,7 +311,7 @@ func Validate(in Input, p Proposal) (Plan, error) {
 		}
 		deps[sh.ID] = Merge(have, sh).DependsOn
 	}
-	if cyc := cycle(deps); cyc != nil {
+	if cyc := lane.Cycle(deps); cyc != nil {
 		fail("dependencies form a cycle: %s", strings.Join(cyc, " -> "))
 	}
 	for _, id := range p.Order {
@@ -369,53 +369,6 @@ func canonical(sizes []string, s string) (string, bool) {
 }
 
 func sortedKeys(m map[string]bool) []string {
-	var ks []string
-	for k := range m {
-		ks = append(ks, k)
-	}
-	slices.Sort(ks)
-	return ks
-}
-
-// cycle returns one dependency cycle as a path of item IDs, or nil if there is none.
-func cycle(deps map[string][]string) []string {
-	const (
-		fresh = iota
-		active
-		done
-	)
-	state := map[string]int{}
-	var stack []string
-	var visit func(id string) []string
-	visit = func(id string) []string {
-		state[id] = active
-		stack = append(stack, id)
-		for _, d := range deps[id] {
-			switch state[d] {
-			case active:
-				i := slices.Index(stack, d)
-				return append(append([]string(nil), stack[i:]...), d)
-			case fresh:
-				if c := visit(d); c != nil {
-					return c
-				}
-			}
-		}
-		stack = stack[:len(stack)-1]
-		state[id] = done
-		return nil
-	}
-	for _, id := range sortedKeysOf(deps) {
-		if state[id] == fresh {
-			if c := visit(id); c != nil {
-				return c
-			}
-		}
-	}
-	return nil
-}
-
-func sortedKeysOf(m map[string][]string) []string {
 	var ks []string
 	for k := range m {
 		ks = append(ks, k)
