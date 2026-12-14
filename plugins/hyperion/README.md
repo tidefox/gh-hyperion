@@ -24,7 +24,7 @@ Everything comes from `hyp` itself (`hyp status`, `hyp board list`, `hyp gh -- p
 | --- | --- | --- |
 | Project directory | the session's folder | a checkout holding `.hyperion.toml` |
 | hyp binary | `hyp` | a name on `PATH` or a full path |
-| GitHub App ID | empty | `HYPERION_APP_ID`, for the pull requests and CI read as the App; empty skips them |
+| GitHub App ID | empty | `HYPERION_APP_ID`, for the pull requests and CI read as the App; empty uses the `app-id` file in hyp's config directory, else skips them |
 | Board token file | `~/.config/hyperion/board-token` | read by a shell into `hyp`'s environment only; this mod never sees the token |
 | Poll interval | 30 seconds | |
 | Block background | `auto` | `none`, or any color |

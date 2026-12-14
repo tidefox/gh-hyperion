@@ -29,7 +29,7 @@ const watchUsage = `  gh-hyperion watch [-C dir] [--item id] [--since time] <pr>
       the item's head commit (--item, an ID from board list; without it, the lane whose
       worktree holds -C), else from the pull request's creation or its head commit's date,
       whichever is later. Reads as the GitHub App
-      (HYPERION_APP_ID), else with the board token. Exit 0 whenever a verdict was reached,
+      (HYPERION_APP_ID, else the app-id file beside app.pem), else with the board token. Exit 0 whenever a verdict was reached,
       1 on an API error, 2 on bad usage.`
 
 // watchWait bounds one pass: the reads are the whole of it.

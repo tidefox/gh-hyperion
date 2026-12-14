@@ -27,7 +27,8 @@ import (
 
 const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr]
       Pushes the checked-out branch as the GitHub App and opens its pull request
-      if none is open. Needs HYPERION_APP_ID; the key is HYPERION_APP_KEY, else
+      if none is open. Needs the App ID, HYPERION_APP_ID else
+      $XDG_CONFIG_HOME/hyperion/app-id; the key is HYPERION_APP_KEY, else
       $XDG_CONFIG_HOME/hyperion/app.pem. Never pushes the default branch. Before pushing,
       it looks up every pull request whose head is this branch, open or not, and refuses
       with nothing pushed when one already merged (always: start a new branch from a fresh
@@ -953,22 +954,78 @@ func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Rem
 	return repo.DefaultBranch, head, nil
 }
 
+// configDir is the directory of hyp's host configuration: $XDG_CONFIG_HOME/hyperion, else
+// ~/.config/hyperion. The App's key (app.pem) and ID (app-id) live there.
+func configDir() (string, error) {
+	cfg := os.Getenv("XDG_CONFIG_HOME")
+	if cfg == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		cfg = filepath.Join(home, ".config")
+	}
+	return filepath.Join(cfg, "hyperion"), nil
+}
+
+// appID returns the GitHub App's ID: HYPERION_APP_ID, else the contents of the app-id file
+// in the config directory, trimmed. "" with no error means no App is configured (the env
+// var is unset or empty and the file does not exist); every caller that asks whether an App
+// is configured asks here. A value that is not a positive integer, or a file that cannot be
+// read, is an error naming its source, never a silent "no App".
+//
+// The ID is not a secret. The file is readable on the host like app.pem, so lanes dropping
+// HYPERION_APP_ID from their environment (internal/lane) is not the boundary; the key file
+// never was either.
+func appID() (string, error) {
+	if v := strings.TrimSpace(os.Getenv("HYPERION_APP_ID")); v != "" {
+		if !validAppID(v) {
+			return "", fmt.Errorf("HYPERION_APP_ID %q is not a positive integer (the App ID from the App's settings page)", v)
+		}
+		return v, nil
+	}
+	dir, err := configDir()
+	if err != nil {
+		return "", err
+	}
+	path := filepath.Join(dir, "app-id")
+	b, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("reading the App ID: %w", err)
+	}
+	v := strings.TrimSpace(string(b))
+	if !validAppID(v) {
+		return "", fmt.Errorf("%s must hold the App ID, a positive integer (the App ID from the App's settings page)", path)
+	}
+	return v, nil
+}
+
+// validAppID reports whether s is digits only and not zero.
+func validAppID(s string) bool {
+	if s == "" || strings.Trim(s, "0123456789") != "" {
+		return false
+	}
+	return strings.Trim(s, "0") != ""
+}
+
 func loadApp() (*ghapp.App, error) {
-	id := os.Getenv("HYPERION_APP_ID")
+	id, err := appID()
+	if err != nil {
+		return nil, err
+	}
 	if id == "" {
-		return nil, fmt.Errorf("HYPERION_APP_ID is not set (the App ID from the App's settings page)")
+		return nil, fmt.Errorf("no GitHub App: HYPERION_APP_ID is not set and there is no app-id file in the config directory (the App ID is on the App's settings page)")
 	}
 	path := os.Getenv("HYPERION_APP_KEY")
 	if path == "" {
-		cfg := os.Getenv("XDG_CONFIG_HOME")
-		if cfg == "" {
-			home, err := os.UserHomeDir()
-			if err != nil {
-				return nil, err
-			}
-			cfg = filepath.Join(home, ".config")
+		dir, err := configDir()
+		if err != nil {
+			return nil, err
 		}
-		path = filepath.Join(cfg, "hyperion", "app.pem")
+		path = filepath.Join(dir, "app.pem")
 	}
 	key, err := ghapp.LoadKey(path)
 	if err != nil {

@@ -22,7 +22,7 @@
     "appId": {
       "type": "string",
       "title": "GitHub App ID",
-      "description": "HYPERION_APP_ID for the reads hyp makes as the App (lanes' checks, pull requests). Empty: the board token reads alone",
+      "description": "HYPERION_APP_ID for the reads hyp makes as the App (lanes' checks, pull requests). Empty: hyp's app-id file, else the board token reads alone",
       "default": ""
     },
     "boardTokenFile": {

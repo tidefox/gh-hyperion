@@ -15,8 +15,10 @@ The command reference is `docs/adapter.md`; the lane's side is `docs/lane-contra
   path: `go build -o <scratch>/hyp ./cmd/gh-hyperion`. Rebuild after a merge that changes it;
   an old binary rejects new adapter keys ("unknown key").
 - **Credentials come from the owner, inline on each command, never exported or printed:**
-  - `HYPERION_APP_ID=<id>` for every act as the App. The key is `HYPERION_APP_KEY`, else
-    `$XDG_CONFIG_HOME/hyperion/app.pem`. Never read, print or copy the key.
+  - The App ID for every act as the App: `HYPERION_APP_ID=<id>`, else the file
+    `$XDG_CONFIG_HOME/hyperion/app-id` (write it once; it is not a secret). The key is
+    `HYPERION_APP_KEY`, else `$XDG_CONFIG_HOME/hyperion/app.pem`. Never read, print or copy
+    the key.
   - The board token is a file the owner names: pass it as
     `HYPERION_BOARD_TOKEN=$(cat <file>)` on the one command that needs it.
 - **There is no gh login and no git credential.** `git fetch` and `git push` fail with a

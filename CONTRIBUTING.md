@@ -58,12 +58,14 @@ template, so nothing is added by hand.
 
 `hyp push` acts as the App: it pushes the checked-out branch and opens its pull request,
 with a token minted for that one repository and act, then revoked. It needs the App ID in
-`HYPERION_APP_ID` and the key at `~/.config/hyperion/app.pem` (or `HYPERION_APP_KEY`):
+`~/.config/hyperion/app-id` (or `HYPERION_APP_ID`) and the key at `~/.config/hyperion/app.pem`
+(or `HYPERION_APP_KEY`):
 
 ```sh
 install -d -m 700 ~/.config/hyperion
 mv ~/Downloads/<app>.*.private-key.pem ~/.config/hyperion/app.pem && chmod 600 ~/.config/hyperion/app.pem
-HYPERION_APP_ID=<id> hyp push            # --force after a rebase, --no-pr to push only
+echo <id> > ~/.config/hyperion/app-id   # once; the ID is not a secret
+hyp push                                # --force after a rebase, --no-pr to push only
 ```
 
 A host that holds no GitHub credential reads the repository the same way. `hyp fetch`
@@ -74,8 +76,8 @@ relies on. Into a new empty repository it makes a clone:
 ```sh
 git init gh-hyperion && cd gh-hyperion
 git remote add origin https://github.com/tidefox/gh-hyperion.git
-HYPERION_APP_ID=<id> hyp fetch && git switch main
-HYPERION_APP_ID=<id> hyp fetch && git rebase origin/main   # when main moves
+hyp fetch && git switch main
+hyp fetch && git rebase origin/main   # when main moves
 ```
 
 An agent session commits as the App, unsigned (an App holds no signing key), so its

@@ -28,7 +28,7 @@ const wakeUsage = `  gh-hyperion wake-decision [-C dir] [--record] [--reason tex
 
 const needsYouUsage = `  gh-hyperion needs-you [-C dir] --kind k --reason text [--screen file|-] [--json] <item>
       Moves the item to Needs you and posts one line on its issue, as the GitHub App
-      (HYPERION_APP_ID) or else with the board token, then journals "needs_you". With
+      (HYPERION_APP_ID, else the app-id file beside app.pem) or else with the board token, then journals "needs_you". With
       --screen (a file, or - for standard input) it keeps the last 100 lines of the lane's
       pane beside the journal as <item>.screen.txt. An item already in Needs you whose line
       was posted is left alone, so the foreman may call it on every tick. If the line cannot
