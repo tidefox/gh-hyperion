@@ -46,9 +46,11 @@ func TestRexScriptsStayWithinRex(t *testing.T) {
 	}
 }
 
-// The Lua here cannot be run without Rex, so this holds the one ordering that matters: a claim
-// fetches the default branch first, and a failed fetch is only logged (the claim function never
-// returns on it). `hyp fetch` itself is tested against fake responses in cmd/gh-hyperion.
+// The Lua here cannot be run without Rex, so this holds the ordering that matters: a claim
+// fetches and fast-forwards the default branch first (`hyp fetch --ff`), a refused checkout
+// (exit 3: dirty, other branch, or diverged) stops the claim without clearing want_claim, and
+// a transient fetch error is logged and goes on. `hyp fetch --ff` itself is tested against
+// fake responses in cmd/gh-hyperion.
 func TestForemanFetchesBeforeClaim(t *testing.T) {
 	b, err := os.ReadFile(filepath.Join("rex", "foreman.lua"))
 	if err != nil {
@@ -64,13 +66,23 @@ func TestForemanFetchesBeforeClaim(t *testing.T) {
 	if fetch < 0 || claim < 0 || fetch > claim {
 		t.Fatal("claim_one must call fetch_base() before it starts the claim")
 	}
+	if !strings.Contains(body[:claim], "if not fetch_base() then") {
+		t.Fatal("claim_one must stop before claiming when fetch_base() refuses the checkout")
+	}
 	i := strings.Index(src, "local function fetch_base()")
 	j := strings.Index(src, "local function claim_one()")
 	if i < 0 || j < i {
 		t.Fatal("no fetch_base before claim_one")
 	}
-	if strings.Contains(src[i:j], "return false") || strings.Contains(src[i:j], "error(") {
-		t.Fatal("fetch_base must log a failed fetch and go on, not stop the claim")
+	fetchBody := src[i:j]
+	if !strings.Contains(fetchBody, `"fetch", "--ff"`) {
+		t.Fatal("fetch_base must run hyp fetch --ff")
+	}
+	if !strings.Contains(fetchBody, "return false") {
+		t.Fatal("fetch_base must return false when --ff refuses the checkout")
+	}
+	if strings.Contains(fetchBody, "error(") {
+		t.Fatal("fetch_base must log failures, never error()")
 	}
 }
 

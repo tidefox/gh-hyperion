@@ -305,12 +305,13 @@ func TestClientFromToken(t *testing.T) {
 	}
 }
 
-// fakeMergeAPI answers the two GraphQL calls auto-merge makes, for one pull request.
+// fakeMergeAPI answers the GraphQL calls auto-merge makes, for one pull request.
 type fakeMergeAPI struct {
-	pr    string // the pullRequest object the query answers with; "null" for none
-	vars  []map[string]any
-	query []string
-	auth  []string
+	pr      string            // the pullRequest object the query answers with; "null" for none
+	commits map[string]string // cursor ("" for page 1) -> commits JSON object; "null" pr when nil
+	vars    []map[string]any
+	query   []string
+	auth    []string
 }
 
 func (f *fakeMergeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -329,6 +330,13 @@ func (f *fakeMergeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fmt.Fprint(w, `{"data": {"enablePullRequestAutoMerge": {"pullRequest": {"autoMergeRequest": {"enabledAt": "2026-12-13T00:00:00Z"}}}}}`)
+	case strings.Contains(body.Query, "commits("):
+		if f.commits == nil {
+			fmt.Fprint(w, `{"data": {"repository": {"pullRequest": null}}}`)
+			return
+		}
+		cursor, _ := body.Variables["after"].(string)
+		fmt.Fprintf(w, `{"data": {"repository": {"pullRequest": {"commits": %s}}}}`, f.commits[cursor])
 	default:
 		fmt.Fprintf(w, `{"data": {"repository": {"pullRequest": %s}}}`, f.pr)
 	}
@@ -374,6 +382,48 @@ func TestMergeState(t *testing.T) {
 	}
 }
 
+func TestPRCommits(t *testing.T) {
+	f := &fakeMergeAPI{commits: map[string]string{
+		"": `{
+			"pageInfo": {"hasNextPage": true, "endCursor": "c1"},
+			"nodes": [
+				{"commit": {"oid": "aaa", "message": "feat: one\n\nAssisted-by: claude-code:opus", "author": {"name": "Acme Bot", "email": "bot@example.com"}}}
+			]
+		}`,
+		"c1": `{
+			"pageInfo": {"hasNextPage": false, "endCursor": "c2"},
+			"nodes": [
+				{"commit": {"oid": "bbb", "message": "fix: two", "author": null}}
+			]
+		}`,
+	}}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	c := NewClient(srv.URL, secret, nil)
+	ctx := context.Background()
+
+	got, err := c.PRCommits(ctx, "acme", "widgets", 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []PRCommit{
+		{SHA: "aaa", AuthorName: "Acme Bot", AuthorEmail: "bot@example.com", Message: "feat: one\n\nAssisted-by: claude-code:opus"},
+		{SHA: "bbb", Message: "fix: two"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, want %+v", got, want)
+	}
+	if len(f.vars) != 2 || f.vars[0]["after"] != nil || f.vars[1]["after"] != "c1" || f.auth[0] != "Bearer "+secret {
+		t.Fatalf("vars %v, auth %q", f.vars, f.auth)
+	}
+
+	// Missing pull request.
+	f.commits = nil
+	if _, err := c.PRCommits(ctx, "acme", "widgets", 7); err == nil || !strings.Contains(err.Error(), "#7 not found in acme/widgets") {
+		t.Fatalf("missing PR: %v", err)
+	}
+}
+
 func TestEnableAutoMerge(t *testing.T) {
 	f := &fakeMergeAPI{}
 	srv := httptest.NewServer(f)
@@ -382,22 +432,38 @@ func TestEnableAutoMerge(t *testing.T) {
 	ctx := context.Background()
 
 	for method, want := range map[string]string{"squash": "SQUASH", "merge": "MERGE"} {
-		f.vars = nil
-		if err := c.EnableAutoMerge(ctx, "PR_kwDOabc", method); err != nil {
+		f.vars, f.query = nil, nil
+		if err := c.EnableAutoMerge(ctx, "PR_kwDOabc", method, ""); err != nil {
 			t.Fatalf("%s: %v", method, err)
 		}
-		if v := f.vars[0]; v["id"] != "PR_kwDOabc" || v["method"] != want {
+		if v := f.vars[0]; !reflect.DeepEqual(v, map[string]any{"id": "PR_kwDOabc", "method": want}) {
 			t.Errorf("%s: variables %v", method, v)
 		}
+		if strings.Contains(f.query[0], "commitBody") || strings.Contains(f.query[0], "commitHeadline") {
+			t.Errorf("%s: empty body should omit commit fields: %s", method, f.query[0])
+		}
 	}
+	// With a commit body: sent as commitBody; headline stays default.
+	f.vars, f.query = nil, nil
+	body := "Assisted-by: claude-code:opus\nCo-authored-by: Dana <dana@example.com>"
+	if err := c.EnableAutoMerge(ctx, "PR_kwDOabc", "squash", body); err != nil {
+		t.Fatalf("squash with body: %v", err)
+	}
+	if want := map[string]any{"id": "PR_kwDOabc", "method": "SQUASH", "body": body}; !reflect.DeepEqual(f.vars[0], want) {
+		t.Errorf("variables %v, want %v", f.vars[0], want)
+	}
+	if !strings.Contains(f.query[0], "commitBody:$body") || strings.Contains(f.query[0], "commitHeadline") {
+		t.Errorf("query %s", f.query[0])
+	}
+
 	// GitHub's refusal is the error, and the token is not in it.
-	err := c.EnableAutoMerge(ctx, "PR_kwDOabc", "rebase")
+	err := c.EnableAutoMerge(ctx, "PR_kwDOabc", "rebase", "")
 	if err == nil || !strings.Contains(err.Error(), "Auto merge is not allowed for this repository") || strings.Contains(err.Error(), secret) {
 		t.Fatalf("error %v", err)
 	}
 	// An unknown method is refused before any request.
 	n := len(f.vars)
-	if err := c.EnableAutoMerge(ctx, "PR_kwDOabc", "ff"); err == nil || len(f.vars) != n {
+	if err := c.EnableAutoMerge(ctx, "PR_kwDOabc", "ff", ""); err == nil || len(f.vars) != n {
 		t.Fatalf("an unknown method: %v, %d requests", err, len(f.vars)-n)
 	}
 }
