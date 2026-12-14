@@ -6,6 +6,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"strings"
 	"time"
@@ -26,7 +27,8 @@ const rebaseUsage = `  gh-hyperion rebase [-C dir] [--json]
       the lane: fetches it (the App, read-only), rebases the branch onto it with the lane's
       hooks off, checks the attribution trailers, runs commands.verify, and pushes with
       --force as the App, leased on what hyp last pushed. Run it only while the lane is
-      not working. Nothing is left half done: on a conflict, a failed verify or a bad
+      not working: it refuses when the worktree is dirty or when the lane's last heartbeat
+      is recent. Nothing is left half done: on a conflict, a failed verify or a bad
       trailer the branch is as it was. A conflict is not resolved here; the answer names
       its files and what the retry budget says (wake or needs-you), and the foreman acts
       on it. Exit 0 when the branch is up to date or was rebased and pushed, 3 when it
@@ -146,6 +148,9 @@ func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebase
 	if rec.Branch != "" && branch != rec.Branch {
 		return res, fmt.Errorf("the worktree is on %s, but the lane's branch is %s", branch, rec.Branch)
 	}
+	if err := checkLaneIdle(jr, rec, a, clock()); err != nil {
+		return res, err
+	}
 	g := rebaseGit{wt: wt}
 	if err := g.ready(ctx); err != nil {
 		return res, err
@@ -241,6 +246,39 @@ func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebase
 	res.Outcome = rebaseDone
 	g.journalRebase(jr, rec, branch, res, stderr)
 	return res, nil
+}
+
+// checkLaneIdle refuses to rebase a lane whose last heartbeat is recent and does not say the
+// turn ended. A lane with no heartbeat file (such as a hookless harness) is allowed here;
+// hyp tick checks its screen before calling rebase.
+func checkLaneIdle(jr *journal.Journal, rec lanerec.Info, a *adapter.Adapter, now time.Time) error {
+	b, err := hook.ReadBeat(jr, rec.Project, rec.Item)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("the lane's heartbeat cannot be read: %w", err)
+	}
+	window := foreman.DefaultFrozen
+	if b.Event == "verify_start" {
+		if turn := time.Duration(a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute; turn > window {
+			window = turn
+		}
+	}
+	if b.Event == "Stop" || b.IsIdlePrompt() {
+		entries, err := jr.Read(rec.Project, rec.Item)
+		if err != nil {
+			return fmt.Errorf("the lane's journal cannot be read: %w", err)
+		}
+		if w, ok := lastEntry(entries, lanerec.KindWake); ok && w.Time.After(b.Time) && now.Sub(w.Time) < window {
+			return fmt.Errorf("the lane was woken %s ago and has not ended its turn; wait for it to finish before rebasing", foreman.Age(now, w.Time))
+		}
+		return nil
+	}
+	if now.Sub(b.Time) < window {
+		return fmt.Errorf("the lane appears to be working (last heartbeat %s %s ago); wait for its turn to end before rebasing", b.Event, foreman.Age(now, b.Time))
+	}
+	return nil
 }
 
 // journalRebase records a rebased branch that is on GitHub. A journal that cannot be written

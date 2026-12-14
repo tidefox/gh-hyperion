@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
@@ -382,5 +384,77 @@ func TestRebaseOutsideALane(t *testing.T) {
 	var out, errb bytes.Buffer
 	if code := run([]string{"rebase", "extra"}, &out, &errb); code != 2 {
 		t.Fatalf("usage: code %d", code)
+	}
+}
+
+func TestRebaseRefusesRecentHeartbeat(t *testing.T) {
+	e := newRebaseEnv(t, "true")
+	now := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	clock = func() time.Time { return now }
+	t.Cleanup(func() { clock = time.Now })
+	e.mainMoves("main.txt", "main\n")
+
+	beat := func(b hook.Beat) {
+		t.Helper()
+		if err := hook.WriteBeat(e.jr, e.rec, b); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Active PostToolUse heartbeat: refused before any token is minted.
+	beat(hook.Beat{Time: now.Add(-30 * time.Second), Event: "PostToolUse", Tool: "Edit"})
+	if _, code, errs := e.rebase(); code != 1 || !strings.Contains(errs, "appears to be working") || len(e.api.perms) != 0 {
+		t.Fatalf("recent PostToolUse: code %d, err %q, perms %v", code, errs, e.api.perms)
+	}
+
+	// Active verify_start stays refused across lane_turn_minutes (default 30m).
+	beat(hook.Beat{Time: now.Add(-15 * time.Minute), Event: "verify_start"})
+	if _, code, errs := e.rebase(); code != 1 || !strings.Contains(errs, "appears to be working") || len(e.api.perms) != 0 {
+		t.Fatalf("recent verify_start: code %d, err %q, perms %v", code, errs, e.api.perms)
+	}
+
+	// Corrupt heartbeat file fails closed.
+	p, err := e.jr.File(e.rec.Project, e.rec.Item, ".heartbeat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("{broken"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, code, errs := e.rebase(); code != 1 || !strings.Contains(errs, "heartbeat cannot be read") || len(e.api.perms) != 0 {
+		t.Fatalf("corrupt beat: code %d, err %q, perms %v", code, errs, e.api.perms)
+	}
+
+	// A Stop beat followed by a recent wake means the lane is starting a new turn: refused.
+	beat(hook.Beat{Time: now.Add(-2 * time.Minute), Event: "Stop"})
+	e.jr.Now = func() time.Time { return now.Add(-time.Minute) }
+	if _, err := e.jr.Append(e.rec.Project, e.rec.Item, lanerec.KindWake, map[string]any{"failure_kind": "conflict"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, code, errs := e.rebase(); code != 1 || !strings.Contains(errs, "was woken") || len(e.api.perms) != 0 {
+		t.Fatalf("woken after Stop: code %d, err %q, perms %v", code, errs, e.api.perms)
+	}
+
+	// A fresh Stop after the wake says the turn ended: rebase proceeds.
+	beat(hook.Beat{Time: now.Add(-5 * time.Second), Event: "Stop"})
+	res, code, errs := e.rebase()
+	if code != 0 || res.Outcome != rebaseDone {
+		t.Fatalf("after Stop: code %d, %+v, err %q", code, res, errs)
+	}
+
+	// Stale PostToolUse past the frozen window is allowed.
+	e.mainMoves("main2.txt", "main2\n")
+	beat(hook.Beat{Time: now.Add(-foreman.DefaultFrozen - time.Minute), Event: "PostToolUse", Tool: "Edit"})
+	res, code, errs = e.rebase()
+	if code != 0 || res.Outcome != rebaseDone {
+		t.Fatalf("stale beat: code %d, %+v, err %q", code, res, errs)
+	}
+
+	// Recent idle_prompt notification is allowed.
+	e.mainMoves("main3.txt", "main3\n")
+	beat(hook.Beat{Time: now.Add(-5 * time.Second), Event: "Notification", NotificationType: hook.IdlePrompt})
+	res, code, errs = e.rebase()
+	if code != 0 || res.Outcome != rebaseDone {
+		t.Fatalf("idle_prompt: code %d, %+v, err %q", code, res, errs)
 	}
 }

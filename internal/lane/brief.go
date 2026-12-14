@@ -90,6 +90,14 @@ func Brief(in BriefInput) string {
 			b.WriteString(": " + oneLine(r))
 		}
 		b.WriteString("\n")
+		if files, _ := f.Fields["files"].(string); strings.TrimSpace(files) != "" {
+			b.WriteString("\nConflicting files:\n")
+			for _, name := range strings.Split(files, ",") {
+				if name = strings.TrimSpace(name); name != "" {
+					fmt.Fprintf(&b, "- `%s`\n", name)
+				}
+			}
+		}
 		if out, _ := f.Fields["output"].(string); strings.TrimSpace(out) != "" {
 			b.WriteString("\nThe end of its output:\n\n" + fence(tail(out, maxOutputBytes), "text") + "\n")
 		}
