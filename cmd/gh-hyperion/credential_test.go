@@ -164,7 +164,7 @@ func TestTokenPrintsOnlyTheTokenAndCachesIt(t *testing.T) {
 		}
 	}
 	want := []map[string]any{{
-		"pull_requests": "write", "issues": "write", "contents": "read", "metadata": "read",
+		"pull_requests": "read", "issues": "write", "contents": "read", "metadata": "read",
 		"checks": "read", "statuses": "read", "actions": "read",
 	}}
 	if !reflect.DeepEqual(api.perms, want) {
@@ -182,11 +182,15 @@ func TestTokenAndHelperTokensAreSeparate(t *testing.T) {
 	if len(api.perms) != 2 {
 		t.Fatalf("minted %v: the git token must not be served as the gh token", api.perms)
 	}
-	// Neither can merge: merging needs contents write and pull requests write together.
+	// No token holds contents write (a push, a merge) and pull requests write (an approval)
+	// together, and the gh token holds neither write: the App cannot approve what it merges.
 	for _, p := range api.perms {
 		if p["contents"] == "write" && p["pull_requests"] == "write" {
-			t.Fatalf("a token can merge: %v", p)
+			t.Fatalf("a token can approve and merge: %v", p)
 		}
+	}
+	if p := api.perms[1]; p["contents"] != "read" || p["pull_requests"] != "read" {
+		t.Fatalf("the gh token can write contents or pull requests: %v", p)
 	}
 }
 

@@ -19,11 +19,14 @@ an expiry under an hour.
   doors that mint with the key `hyp` already holds (`app.pem`; the App ID from the config
   file of the app-id change): `hyp credential`, a git credential helper, and `hyp token`
   behind a `gh` wrapper (`scripts/gh-wrapper`). `hyp push` and `hyp gh --` stay as they are.
-- **Each door gets the least it needs, so GitHub refuses a merge.** The helper's token holds
-  contents write and metadata read; the wrapper's holds pull requests and issues write and
-  contents, checks, statuses, actions read. Merging a pull request needs contents write and
-  pull requests write together, and no token has both. Neither holds workflows or
-  administration; the board keeps its own token (ADR 0004).
+- **Each door gets the least it needs, and no token can both approve and merge.** The
+  helper's token holds contents write and metadata read; the wrapper's holds issues write and
+  pull requests, contents, checks, statuses, actions read. GitHub's permissions table lists the
+  merge endpoint under contents write and creating a review under pull requests write, so the
+  wrapper's token can do neither, and the helper's can merge a pull request that already
+  meets the ruleset but cannot approve one. A pull request is opened by `hyp push`, not
+  `gh pr create`. Neither token holds workflows or administration; the board keeps its own
+  token (ADR 0004).
 - **A token is narrowed to one repository.** The helper needs git to send the repository
   path (`credential.useHttpPath`) and refuses to mint without it; the wrapper reads
   `-R`, `GH_REPO` or origin.
@@ -47,9 +50,10 @@ an expiry under an hour.
   contents or for pull requests. Past it, the credential helper must be the only helper git
   asks for github.com, or a storing helper would write the token to disk; `hyp doctor`
   checks it.
-- The `gh` wrapper's token holds pull requests write, so GitHub would let the App post a
-  review. The owner's approval is the one the ruleset requires (ADR 0002); whether an App's
-  review ever counts is GitHub's rule, and no code here relies on it.
+- A process that can read the key can still mint a contents-write token and, with it, merge
+  a pull request the owner has approved; it cannot supply the approval. The ruleset's required
+  review (ADR 0002) is the gate, as it was for the token `hyp automerge` mints (ADR 0008).
+  The wrapper refuses nothing by itself: the wrapper's token is what GitHub refuses with.
 - A wrapper ahead of `gh` on PATH sees every `gh` call of the user; it passes `auth`, help and
   version through and any call that already has a token, which is how `hyp gh` and the board's
   `gh auth token` keep reaching the real `gh`.

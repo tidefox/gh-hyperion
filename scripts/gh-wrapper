@@ -3,8 +3,9 @@
 #   ln -s "$PWD/scripts/gh-wrapper" ~/.local/bin/gh      # ahead of the real gh on PATH
 #
 # It runs the real gh with GH_TOKEN set to `hyp token` for the repository, so `gh pr list`,
-# `gh issue view` and `gh pr create` act as <app>[bot]. The token holds pull requests and
-# issues write and contents read: GitHub itself refuses a merge or a push made with it. The
+# `gh issue view` and `gh issue comment` act as <app>[bot]. The token holds issues write and
+# pull requests and contents read: GitHub itself refuses an approval, a merge or a push made
+# with it (open a pull request with `hyp push`). The
 # repository is the one named by -R/--repo or GH_REPO, else origin of the current directory.
 #
 # Left alone: a command that needs no token (auth, help, version, config, completion, alias,

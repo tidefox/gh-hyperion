@@ -17,7 +17,8 @@ import (
 const doctorUsage = `  gh-hyperion doctor [-C dir]
       Says what a host still needs before plain "git push" and "gh" act as the GitHub App
       (docs/host-identity.md): the App's ID and key, its installation on origin's repository,
-      git's credential helper and useHttpPath, and the gh wrapper ahead of gh on PATH. One
+      hyp on PATH, git's credential helper and useHttpPath, and the gh wrapper ahead of gh
+      on PATH. One
       line per rule, "ok" or "FAIL", a "fix:" line under each FAIL; exit 1 when any fails.
       It reads configuration and asks GitHub for the installation; it writes nothing.`
 
@@ -71,6 +72,10 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		line(ierr == nil, "the App is installed on "+remote.Owner+"/"+remote.Repo, fix)
 	}
+
+	_, herr := exec.LookPath("hyp")
+	line(herr == nil, "hyp is on PATH (the helper and the wrapper call it by name)",
+		"put the binary on PATH as hyp: ln -s <path>/gh-hyperion ~/.local/bin/hyp")
 
 	hs := credentialHelpers(ctx, *dir)
 	line(len(hs) == 1 && isHypHelper(hs[0]), "hyp is the only credential helper git asks for github.com",
