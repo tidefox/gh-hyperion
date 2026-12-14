@@ -191,19 +191,22 @@ runs it after a merge, and a person can run it by hand. `hyp lane done [--force]
 
 1. Runs `commands.cleanup`, if the adapter has one, in the worktree.
 2. Removes the worktree. Git refuses one with uncommitted work.
-3. Appends a `close` entry to the journal and **removes the record and the settings** from
+3. Deletes the local branch only when the lane's pull request merged with its head at the
+   branch's tip, or the branch has no commits beyond the base. Anything else stays and the
+   output says why; it never force-deletes and never touches a remote branch.
+4. Appends a `close` entry to the journal and **removes the record and the settings** from
    the state directory.
-4. Clears the item's Lane on the board, which frees the slot (an item In review or Needs you
+5. Clears the item's Lane on the board, which frees the slot (an item In review or Needs you
    still holds its slot until this).
 
 A failing cleanup or a dirty worktree stops it with nothing removed; `--force` goes past
-both. The branch is always kept: it holds the pushed work. It can be run again and skips
+both, but never force-deletes the branch. It can be run again and skips
 what is done. For a lane another host holds, `--force` frees the slot and touches no
 worktree. Uncommitted work in a worktree that `lane done` removes is gone, so a lane
 commits what it wants kept.
 
-`lane done` never moves the item: it also ends a lane that is abandoned, and it reads no
-pull request. The foreman's close step moves a merged item to Done first. By hand, after a
+`lane done` never moves the item: it also ends a lane that is abandoned. The foreman's close
+step moves a merged item to Done first. By hand, after a
 merge, run `hyp board move <item> done` as well, or the item stays In review.
 
 ## What a lane must not rely on

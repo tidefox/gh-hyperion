@@ -77,6 +77,24 @@ func (r Repo) BranchExists(ctx context.Context, branch string) bool {
 	return err == nil
 }
 
+// BranchTip returns the commit SHA at the tip of local branch.
+func (r Repo) BranchTip(ctx context.Context, branch string) (string, error) {
+	return Git(ctx, r.Dir, "rev-parse", "--verify", "refs/heads/"+branch+"^{commit}")
+}
+
+// CommitsAhead returns how many commits local branch has that base does not.
+func (r Repo) CommitsAhead(ctx context.Context, base, branch string) (int, error) {
+	out, err := Git(ctx, r.Dir, "rev-list", "--count", base+"..refs/heads/"+branch, "--")
+	if err != nil {
+		return 0, err
+	}
+	var n int
+	if _, err := fmt.Sscanf(out, "%d", &n); err != nil {
+		return 0, fmt.Errorf("git rev-list: unexpected count %q", out)
+	}
+	return n, nil
+}
+
 // AddWorktree makes a lane's worktree: a new branch from base, checked out at path. The
 // branch does not track base, so a plain `git push` of it can never go to the base.
 func (r Repo) AddWorktree(ctx context.Context, branch, path, base string) error {
@@ -94,10 +112,26 @@ func (r Repo) RemoveWorktree(ctx context.Context, path string, force bool) error
 	return err
 }
 
-// DeleteBranch removes a branch no one has pushed from; used to undo a claim.
+// DeleteBranch deletes a local branch. Git refuses if it is checked out in any worktree.
+// Callers must verify the branch is safe to remove (undoing a fresh claim, no commits
+// beyond the base, or its pull request merged at its tip); never force-delete on --force.
 func (r Repo) DeleteBranch(ctx context.Context, branch string) error {
-	_, err := Git(ctx, r.Dir, "branch", "-D", branch)
+	_, err := Git(ctx, r.Dir, "branch", "-D", "--", branch)
 	return err
+}
+
+// DeleteBranchAt deletes local branch only if its tip is still expectedTip (when non-empty).
+func (r Repo) DeleteBranchAt(ctx context.Context, branch, expectedTip string) error {
+	if expectedTip != "" {
+		tip, err := r.BranchTip(ctx, branch)
+		if err != nil {
+			return err
+		}
+		if !strings.EqualFold(tip, expectedTip) {
+			return fmt.Errorf("branch moved from %s to %s", shortHash(expectedTip), shortHash(tip))
+		}
+	}
+	return r.DeleteBranch(ctx, branch)
 }
 
 // Git runs git in the project's repository.
