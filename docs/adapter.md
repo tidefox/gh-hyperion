@@ -515,12 +515,17 @@ journal is `hyp plan`'s own (`plan`, `plan_fallback`, `shaped`, `plan_held`). A 
 is down is a fallback, not an error, and is asked again after ten minutes at the earliest. Its
 time limit is 8 minutes, over the planner's own timeout and the board writes.
 
-**The base.** Before a claim, the foreman runs `hyp fetch -C DIR` (the App, a read-only token),
-so `project.base` is the default branch as it is now and a lane does not start from a `main`
-that has moved. `hyp claim` itself still does not fetch. A fetch that fails (no network, no
-App) is logged as `fetch failed, claiming from the checkout as it is` and the claim goes ahead;
-a stale base costs a rebase, a skipped claim costs a lane. A `dry=true` foreman only says it
-would fetch. Its time limit is 330 seconds, over fetch's own 5 minutes.
+**The base.** Before a claim, the foreman runs `hyp fetch --ff -C DIR` (the App, a read-only
+token), so `project.base` and the main checkout (which holds the adapter that governs every
+lane) stay current with the default branch. `--ff` fast-forwards the checkout only when it is
+on the default branch with no tracked changes, running with hooks off and no token in the
+environment; it never resets or stashes. When the checkout is dirty, on another branch, on a
+detached `HEAD`, diverged, or in the middle of a git operation, `hyp fetch --ff` exits `3` with
+the reason, and the foreman logs why and claims nothing until a person fixes it (running lanes
+go on). `hyp claim` itself still does not fetch. A transient fetch failure (exit `1`: no
+network, no App) is logged as `fetch failed, claiming from the checkout as it is` and the claim
+goes ahead; a stale base costs a rebase, a skipped claim costs a lane. A `dry=true` foreman
+only says it would fetch. Its time limit is 330 seconds, over fetch's own 5 minutes.
 
 **Pause and per-run budget.** Two guards stop new claims without touching running lanes (no
 lane's session is ever killed to enforce either):
