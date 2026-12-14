@@ -331,9 +331,11 @@ func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]b
 
 // PR is the part of a pull request Hyperion needs.
 type PR struct {
-	Number int    `json:"number"`
-	URL    string `json:"html_url"`
-	User   struct {
+	Number   int    `json:"number"`
+	URL      string `json:"html_url"`
+	State    string `json:"state"`
+	MergedAt string `json:"merged_at"`
+	User     struct {
 		Login string `json:"login"`
 	} `json:"user"`
 }
@@ -341,6 +343,9 @@ type PR struct {
 // Author is the login of the pull request's author, as REST gives it: a bot has the
 // "[bot]" suffix. Empty when the response did not say.
 func (p PR) Author() string { return p.User.Login }
+
+// Merged reports whether the pull request was merged.
+func (p PR) Merged() bool { return p.MergedAt != "" }
 
 // OpenPR returns the open pull request from branch in owner/repo, or nil if there is none.
 func (c *Client) OpenPR(ctx context.Context, owner, repo, branch string) (*PR, error) {
@@ -353,6 +358,29 @@ func (c *Client) OpenPR(ctx context.Context, owner, repo, branch string) (*PR, e
 		return nil, nil
 	}
 	return &prs[0], nil
+}
+
+// BranchPRs lists every pull request whose head is branch in owner/repo, open, closed or
+// merged, across all pages.
+func (c *Client) BranchPRs(ctx context.Context, owner, repo, branch string) ([]PR, error) {
+	var all []PR
+	for page := 1; page <= 10; page++ {
+		q := url.Values{
+			"head":     {owner + ":" + branch},
+			"state":    {"all"},
+			"per_page": {"100"},
+			"page":     {fmt.Sprintf("%d", page)},
+		}
+		var got []PR
+		if err := c.do(ctx, http.MethodGet, "/repos/"+esc(owner)+"/"+esc(repo)+"/pulls?"+q.Encode(), nil, &got); err != nil {
+			return nil, err
+		}
+		all = append(all, got...)
+		if len(got) < 100 {
+			return all, nil
+		}
+	}
+	return nil, fmt.Errorf("%s/%s has more than 1000 pull requests for branch %s", owner, repo, branch)
 }
 
 // RequestReviewers asks users (by login) and teams (by slug) to review a pull request. One

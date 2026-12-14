@@ -22,17 +22,21 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
-const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-file f] [--no-pr]
+const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr]
       Pushes the checked-out branch as the GitHub App and opens its pull request
       if none is open. Needs HYPERION_APP_ID; the key is HYPERION_APP_KEY, else
-      $XDG_CONFIG_HOME/hyperion/app.pem. Never pushes the default branch. In a lane, with
-      a pull request to open, it first runs commands.pre_pr (read from the project's main
-      checkout, run in the worktree, within deadlines.lane_turn_minutes); if that fails,
-      nothing is pushed and the failure is journaled as pre_pr_failed. In a lane, a pull
-      request opened with no body gets "Closes owner/name#N" for the lane's issue (same
-      repository only) and a line naming the lane; a --body-file body is kept, with that
-      line added only if it does not already close the issue. Then commands.scan, if the
-      project sets one, reads the title and the body (before any token exists); if it
+      $XDG_CONFIG_HOME/hyperion/app.pem. Never pushes the default branch. Before pushing,
+      it looks up every pull request whose head is this branch, open or not, and refuses
+      with nothing pushed when one already merged (always: start a new branch from a fresh
+      base), when one closed without merging unless --reopen-pr is passed (and none is
+      open), or (unless --no-pr) when the branch adds no commits to the default branch. In
+      a lane, with a pull request to open, it first runs commands.pre_pr (read from the
+      project's main checkout, run in the worktree, within deadlines.lane_turn_minutes); if
+      that fails, nothing is pushed and the failure is journaled as pre_pr_failed. In a
+      lane, a pull request opened with no body gets "Closes owner/name#N" for the lane's
+      issue (same repository only) and a line naming the lane; a --body-file body is kept,
+      with that line added only if it does not already close the issue. Then commands.scan,
+      if the project sets one, reads the title and the body (before any token exists); if it
       fails, nothing is pushed. In a lane the scan is the project root's; outside one it
       is the adapter at -C, or none, so there it is the caller's choice, not a boundary.
       An open pull request is not rewritten. With review.reviewers or review.teams in the
@@ -58,16 +62,34 @@ func pushCmd(args []string, stdout, stderr io.Writer) int {
 	title := fs.String("title", "", "pull request title (default: the subject of HEAD)")
 	bodyFile := fs.String("body-file", "", "file holding the pull request body")
 	noPR := fs.Bool("no-pr", false, "push only")
+	reopenPR := fs.Bool("reopen-pr", false, "push and open a new pull request even if an earlier one closed without merging")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage:\n"+pushUsage)
 		return 2
 	}
+	opts := pushOptions{
+		dir:      *dir,
+		force:    *force,
+		title:    *title,
+		bodyFile: *bodyFile,
+		noPR:     *noPR,
+		reopenPR: *reopenPR,
+	}
 	// No limit here: the pre_pr check has the adapter's, and the push after it has pushTimeout.
-	if err := doPush(context.Background(), *dir, *force, *title, *bodyFile, *noPR, stdout, stderr); err != nil {
+	if err := doPushOptions(context.Background(), opts, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, "push:", err)
 		return 1
 	}
 	return 0
+}
+
+type pushOptions struct {
+	dir      string
+	force    bool
+	title    string
+	bodyFile string
+	noPR     bool
+	reopenPR bool
 }
 
 // minuteUnit is what a minute of the adapter's deadlines is; a test shortens it.
@@ -76,7 +98,12 @@ var minuteUnit = time.Minute
 // pushTimeout bounds the push and the pull request, which start once pre_pr has passed.
 const pushTimeout = 5 * time.Minute
 
-func doPush(ctx context.Context, dir string, force bool, title, bodyFile string, noPR bool, stdout, stderr io.Writer) (err error) {
+func doPush(ctx context.Context, dir string, force bool, title, bodyFile string, noPR bool, stdout, stderr io.Writer) error {
+	return doPushOptions(ctx, pushOptions{dir: dir, force: force, title: title, bodyFile: bodyFile, noPR: noPR}, stdout, stderr)
+}
+
+func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writer) (err error) {
+	dir, force, title, bodyFile, noPR, reopenPR := opts.dir, opts.force, opts.title, opts.bodyFile, opts.noPR, opts.reopenPR
 	var pushed pushRecord
 	defer func() { journalPush(dir, &pushed, err, stderr) }()
 	branch, err := push.Branch(ctx, dir)
@@ -149,7 +176,7 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 		return fmt.Errorf("%w\n%s", err, app.Explain(ctx))
 	}
 
-	base, head, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, force, stderr)
+	base, head, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, force, noPR, reopenPR, stderr)
 	if err != nil {
 		return err
 	}
@@ -335,12 +362,102 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 	return &prePRFailure{sha: sha, command: command, why: why, output: strings.TrimRight(out, "\n"), exit: code, timedOut: timedOut}, nil
 }
 
-// pushBranch pushes the staged branch with a token that can only write contents, revoked as
-// soon as the push is done, and returns the repository's default branch and the commit pushed. With force, the
-// lease is the commit hyp last pushed from this branch, so a commit someone else added to
-// the pull request since is never dropped.
-func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force bool, stderr io.Writer) (defaultBranch, head string, err error) {
-	gh, err := app.Mint(ctx, inst, remote.Repo, map[string]string{"contents": "write", "metadata": "read"})
+// checkBranchPRs refuses a branch whose pull request already merged (always) or closed
+// without merging (unless reopenPR is set, or an open pull request already exists).
+func checkBranchPRs(branch string, prs []ghapp.PR, reopenPR bool) error {
+	var open, closed *ghapp.PR
+	for i := range prs {
+		p := &prs[i]
+		if p.Merged() {
+			return fmt.Errorf("refusing to push %s: pull request #%d (%s) already merged; the work is merged, start a new branch from a fresh base", branch, p.Number, p.URL)
+		}
+		if p.State == "open" && open == nil {
+			open = p
+		}
+		if p.State != "open" && closed == nil {
+			closed = p
+		}
+	}
+	if open == nil && closed != nil && !reopenPR {
+		return fmt.Errorf("refusing to push %s: pull request #%d (%s) was closed without merging; pass --reopen-pr to push and open a new pull request", branch, closed.Number, closed.URL)
+	}
+	return nil
+}
+
+// addsToBase reports whether head adds at least one commit to remote branch base on url.
+// It checks against GitHub's tip of base without modifying dir: equal SHAs are empty at
+// once; if dir already holds base's commit, ancestry is checked locally; otherwise base is
+// fetched into a throwaway stage so ancestry is checked against the real remote tip.
+func addsToBase(ctx context.Context, dir, url, authHeader, base, head string) (bool, error) {
+	baseStage, err := push.NewFetchStage(ctx, dir, base)
+	if err != nil {
+		return false, err
+	}
+	defer baseStage.Close()
+	baseSHA, err := baseStage.RemoteHead(ctx, url, authHeader)
+	if err != nil {
+		return false, err
+	}
+	if baseSHA == "" {
+		return true, nil
+	}
+	if head == baseSHA {
+		return false, nil
+	}
+	clean := push.Env(os.Environ())
+	if _, err := push.Git(ctx, dir, clean, "cat-file", "-e", baseSHA+"^{commit}"); err == nil {
+		if _, err := push.Git(ctx, dir, clean, "merge-base", "--is-ancestor", head, baseSHA); err == nil {
+			return false, nil
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return true, nil
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	if err := baseStage.Fetch(ctx, url, authHeader); err != nil {
+		return false, err
+	}
+	tmp, err := os.MkdirTemp("", "hyp-base-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(tmp)
+	format, err := push.Git(ctx, dir, clean, "rev-parse", "--show-object-format")
+	if err != nil {
+		return false, err
+	}
+	if _, err := push.Git(ctx, tmp, clean, "init", "--quiet", "--bare", "--template=", "--object-format="+format); err != nil {
+		return false, err
+	}
+	if err := baseStage.Deliver(ctx, tmp); err != nil {
+		return false, err
+	}
+	if _, err := push.Git(ctx, tmp, clean, "cat-file", "-e", head+"^{commit}"); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return true, nil
+	}
+	if _, err := push.Git(ctx, tmp, clean, "merge-base", "--is-ancestor", head, "refs/remotes/origin/"+base); err == nil {
+		return false, nil
+	}
+	if ctx.Err() != nil {
+		return false, ctx.Err()
+	}
+	return true, nil
+}
+
+// pushBranch pushes the staged branch with a token that can write contents and read pull
+// requests, revoked as soon as the push is done, and returns the repository's default branch
+// and the commit pushed. Before pushing it checks every pull request on the branch (merged,
+// or closed without --reopen-pr) and, when a pull request will be opened, that the branch
+// adds commits to the default branch. With force, the lease is the commit hyp last pushed
+// from this branch, so a commit someone else added to the pull request since is never dropped.
+func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force, noPR, reopenPR bool, stderr io.Writer) (defaultBranch, head string, err error) {
+	gh, err := app.Mint(ctx, inst, remote.Repo, map[string]string{"contents": "write", "pull_requests": "read", "metadata": "read"})
 	if err != nil {
 		return "", "", err
 	}
@@ -352,7 +469,27 @@ func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Rem
 	if branch == repo.DefaultBranch {
 		return "", "", fmt.Errorf("refusing to push %s, the default branch: a lane pushes only its own branch", branch)
 	}
+	prs, err := gh.BranchPRs(ctx, remote.Owner, remote.Repo, branch)
+	if err != nil {
+		return "", "", err
+	}
+	if err := checkBranchPRs(branch, prs, reopenPR); err != nil {
+		return "", "", err
+	}
+	head, err = stage.Head(ctx)
+	if err != nil {
+		return "", "", err
+	}
 	url := pushURL(remote)
+	if !noPR {
+		adds, err := addsToBase(ctx, dir, url, gh.GitAuthHeader(), repo.DefaultBranch, head)
+		if err != nil {
+			return "", "", err
+		}
+		if !adds {
+			return "", "", fmt.Errorf("refusing to push %s: it adds no commits to %s (a pull request would be empty)", branch, repo.DefaultBranch)
+		}
+	}
 	var lease string
 	if force {
 		at, err := stage.RemoteHead(ctx, url, gh.GitAuthHeader())
@@ -369,10 +506,6 @@ func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Rem
 		if lease != "" {
 			return "", "", fmt.Errorf("%w\n(the branch moved on GitHub since hyp last pushed it: someone added a commit; fetch it before forcing)", err)
 		}
-		return "", "", err
-	}
-	head, err = stage.Head(ctx)
-	if err != nil {
 		return "", "", err
 	}
 	if err := push.RecordPushed(ctx, dir, branch, head); err != nil {
