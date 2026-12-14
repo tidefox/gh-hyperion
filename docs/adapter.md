@@ -535,7 +535,7 @@ with `hyp status`, and for each lane this host runs it captures the pane, calls
 `hyp tick` and carries out the **ops** the answer lists, in order, stopping at the first that
 fails. All the deciding is in `hyp tick` (Go, tested); the script holds no state and runs only
 what `tick` prints, and only `hyp` commands from a short list (`brief`, `wake-decision`,
-`needs-you`, `in-review`, `board`, `lane`, `push`), never anything naming a merge. On start it
+`needs-you`, `in-review`, `board`, `lane`, `push`, `rebase`), never anything naming a merge. On start it
 opens and closes a throwaway pane and waits for the exit event, because a misspelled event name
 fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
 the panes again on every tick, so it may be stopped and started at any time.
@@ -671,16 +671,20 @@ for `choked`; past it, the screen is saved, the item goes to Needs you and the p
 Pull requests merge by rebase only, so once one lands, every other open branch is "out of
 date with the base branch" without a conflict, and someone has to rebase it. `hyp rebase
 [-C dir] [--json]` is that act, run by Hyperion in a lane's worktree and never by the lane.
-It does not decide *when*: no foreman op calls it yet, so a tick does not run it, and adding the
-op changes `hyp tick` and `rex/foreman.lua` together (ADR 0006). Run it only while the lane's
-turn has ended.
+When the project opts in (`[rebase] auto = true`), `hyp tick` schedules it for an open, green
+pull request (including one waiting for review) that is behind the default branch, and
+`rex/foreman.lua` carries out the op (ADR 0006). It runs only while the lane's turn has ended.
 
 In order:
 
 1. Refuses outside a lane (the record is read from the state directory), when the worktree is
-   not on the lane's branch, has uncommitted changes to tracked files or is in the middle of a
-   rebase, merge or cherry-pick, or when `hyp push` has never pushed the branch (it has no pull
-   request yet, so nothing is out of date).
+   not on the lane's branch, when the lane's last heartbeat is recent (an active beat within
+   10 minutes, a `verify_start` within `deadlines.lane_turn_minutes` plus 2 minutes, or a
+   `wake` after the last `Stop` within 10 minutes; a `Stop` or `idle_prompt` with no later
+   wake, or a hookless lane with no heartbeat file, is allowed), when the worktree has
+   uncommitted changes to tracked files or is in the middle of a rebase, merge or cherry-pick,
+   or when `hyp push` has never pushed the branch (it has no pull request yet, so nothing is
+   out of date).
 2. Fetches the default branch as `hyp fetch` does (App, read-only token).
 3. A branch that already holds `origin/<default>` is **up to date**: nothing is rewritten or
    pushed, since a needless force push restarts CI and its deadlines.
@@ -780,17 +784,27 @@ carries it). The plan, in order:
    `choked` wake journaled within 3 minutes of a claim does not count against the two wakes.
 5. A turn that ended with verify failed twice is woken (`verify_failed`), within its budget.
 6. A turn that ended with commits not pushed gets **`hyp push`** from Hyperion: a lane holds no
-   credential. No commits at all, or two failed pushes (`push_failed` entries `hyp push`
+   credential. When the branch was already pushed in this run and its history was rewritten
+   (the last pushed commit is no longer an ancestor of `HEAD`, for example after the lane
+   rebased itself to resolve a conflict), the op passes `--force`, leased on what `hyp` last
+   pushed so no commit someone added on GitHub is ever dropped. No commits at all, or two failed pushes (`push_failed` entries `hyp push`
    journals), go to Needs you. A push stopped by `commands.pre_pr` is not a failed push: `hyp push`
    journals `pre_pr_failed` for that commit, and while the branch is still at that commit the
    foreman does not push again but wakes the lane (`pre_pr_failed`), within its two wakes, after
    `hyp brief` has put the command's output in the brief; then Needs you. A new commit is pushed
-   (and checked) again. The foreman gives `hyp push` up to two hours, so a `pre_pr` has its
-   `lane_turn_minutes` and the push after it.
+   (and checked) again. The foreman gives `hyp push` and `hyp rebase` up to two hours, so a
+   `verify` or `pre_pr` has its `lane_turn_minutes` and the push after it.
 7. With the push in place, the verdict decides: `pending` waits; `red` wakes the lane (after
    `hyp brief` rewrites its brief and `wake-decision --record` spends the budget) or, for a
    kind a wake cannot fix, goes to Needs you; `no-start` and `deadline` go to Needs you;
-   `green` goes to In review through `hyp in-review`.
+   `green` goes to In review through `hyp in-review`. When `[rebase] auto = true` is set in the
+   project's adapter, an open, non-draft `green` pull request (whether moving to review or
+   already In review, not under a human gate, and not `changes_requested`) whose GitHub merge
+   state is `BEHIND` on the default branch gets one `hyp rebase` (only while the lane is idle,
+   never while working). If `hyp rebase` fails and journals `rebase_failed`, the next tick
+   wakes the lane for `conflict` (with the conflicting files in the brief) or `verify_failed`
+   within its two-wake budget, or hands `attribution`, `rebase_error` and exhausted budgets to
+   Needs you.
 
 **Gates.** An item under a `gates.human` label (on the issue or in its `hyperion` block) is
 never moved to In review: when its CI is green it goes to Needs you with kind `gate`, and a

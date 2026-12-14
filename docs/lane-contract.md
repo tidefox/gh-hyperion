@@ -151,11 +151,16 @@ runs `hyp push` in the worktree:
   clock.
 - A lane that ended with no commits, or whose push failed twice, goes to Needs you.
 
-A branch that falls behind the default branch after a merge is rebased by Hyperion, not by the
-lane: `hyp rebase` (`docs/adapter.md`, "Bringing a branch up to date") rebases it, checks the
-attribution trailers, runs `commands.verify`, and force-pushes with a lease. A conflict is not
-resolved there: the branch is left as it was and the conflicting files go to the foreman, which
-wakes the lane as a `conflict` failure within its two wakes or asks a person.
+A branch that falls behind the default branch after a merge is rebased by Hyperion when the
+project opts in (`[rebase] auto = true` in `.hyperion.toml`), not by the lane: `hyp tick`
+schedules `hyp rebase` (`docs/adapter.md`, "Bringing a branch up to date") only while the lane
+is idle and its pull request is open, green or waiting for review, and behind the default
+branch; `hyp rebase` itself also refuses while the lane's last heartbeat is recent. It rebases
+the branch, checks the attribution trailers, runs `commands.verify`, and force-pushes with a
+lease. A conflict is not resolved there: the branch is left as it was and the conflicting files
+go into `.hyperion/brief.md`, and the foreman wakes the lane as a `conflict` failure within its
+two wakes or asks a person. When the lane rebases itself and ends its turn, the foreman pushes
+the rewritten branch with `hyp push --force` (leased on what `hyp` last pushed).
 
 `commands.deliver` is validated by the adapter and not run by Hyperion: it stays reserved
 (`docs/adapter.md`).
