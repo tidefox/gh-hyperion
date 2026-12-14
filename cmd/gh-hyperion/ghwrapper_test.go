@@ -1,0 +1,154 @@
+package main
+
+import (
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// wrapperHost is a PATH with the gh wrapper first, a fake real gh after it, and a fake hyp
+// that records how it was called. run executes the wrapper as `gh args...`.
+type wrapperHost struct {
+	t               *testing.T
+	bin, real, logs string
+	env             []string
+}
+
+func newWrapperHost(t *testing.T) *wrapperHost {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("no sh")
+	}
+	root := t.TempDir()
+	h := &wrapperHost{t: t, bin: filepath.Join(root, "bin"), real: filepath.Join(root, "real"), logs: filepath.Join(root, "logs")}
+	for _, d := range []string{h.bin, h.real, h.logs} {
+		os.Mkdir(d, 0o755)
+	}
+	src, err := os.ReadFile(filepath.Join("..", "..", "scripts", "gh-wrapper"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(h.bin, "gh"), src, 0o755)
+	write := func(p, s string) {
+		if err := os.WriteFile(p, []byte(s), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(h.real, "gh"), "#!/bin/sh\necho \"real gh: token=${GH_TOKEN:-none} args=$*\" >>"+h.logs+"/gh\n")
+	write(filepath.Join(h.real, "hyp"), "#!/bin/sh\necho \"hyp $*\" >>"+h.logs+"/hyp\n"+
+		"[ -z \"$FAKE_HYP_FAIL\" ] || { echo 'token: no App' >&2; exit 1; }\necho ghs_wrapper_token\n")
+	h.env = []string{"PATH=" + h.bin + ":" + h.real + ":/usr/bin:/bin", "HOME=" + root}
+	return h
+}
+
+func (h *wrapperHost) run(extraEnv []string, args ...string) (code int, stderr string) {
+	h.t.Helper()
+	os.Remove(filepath.Join(h.logs, "gh"))
+	os.Remove(filepath.Join(h.logs, "hyp"))
+	cmd := exec.Command(filepath.Join(h.bin, "gh"), args...)
+	cmd.Env = append(append([]string{}, h.env...), extraEnv...)
+	var e strings.Builder
+	cmd.Stderr = &e
+	err := cmd.Run()
+	if ee, ok := err.(*exec.ExitError); ok {
+		return ee.ExitCode(), e.String()
+	} else if err != nil {
+		h.t.Fatal(err)
+	}
+	return 0, e.String()
+}
+
+func (h *wrapperHost) log(name string) string {
+	b, _ := os.ReadFile(filepath.Join(h.logs, name))
+	return strings.TrimSpace(string(b))
+}
+
+func TestGhWrapperRunsTheRealGhWithAToken(t *testing.T) {
+	h := newWrapperHost(t)
+	if code, errb := h.run(nil, "pr", "list"); code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	if got := h.log("gh"); got != "real gh: token=ghs_wrapper_token args=pr list" {
+		t.Fatalf("gh ran as %q", got)
+	}
+	if got := h.log("hyp"); got != "hyp token" {
+		t.Fatalf("hyp ran as %q", got)
+	}
+}
+
+func TestGhWrapperNamesTheRepositoryItWasGiven(t *testing.T) {
+	h := newWrapperHost(t)
+	for name, c := range map[string]struct {
+		env  []string
+		args []string
+	}{
+		"-R":          {nil, []string{"pr", "list", "-R", "acme/widgets"}},
+		"-R joined":   {nil, []string{"pr", "list", "-Racme/widgets"}},
+		"--repo":      {nil, []string{"pr", "list", "--repo", "acme/widgets"}},
+		"--repo=":     {nil, []string{"pr", "list", "--repo=acme/widgets"}},
+		"host prefix": {nil, []string{"pr", "list", "-R", "github.com/acme/widgets"}},
+		"GH_REPO":     {[]string{"GH_REPO=acme/widgets"}, []string{"pr", "list"}},
+	} {
+		if code, errb := h.run(c.env, c.args...); code != 0 {
+			t.Fatalf("%s: code %d, stderr %q", name, code, errb)
+		}
+		if got := h.log("hyp"); got != "hyp token -R acme/widgets" {
+			t.Errorf("%s: hyp ran as %q", name, got)
+		}
+	}
+}
+
+func TestGhWrapperLeavesAnAlreadyTokenedRunAlone(t *testing.T) {
+	h := newWrapperHost(t)
+	for _, env := range [][]string{{"GH_TOKEN=theirs"}, {"GITHUB_TOKEN=theirs"}} {
+		if code, errb := h.run(env, "pr", "list"); code != 0 {
+			t.Fatalf("%v: code %d, stderr %q", env, code, errb)
+		}
+		if h.log("hyp") != "" {
+			t.Fatalf("%v: hyp was asked for a token", env)
+		}
+		if !strings.HasSuffix(h.log("gh"), "args=pr list") {
+			t.Fatalf("%v: gh ran as %q", env, h.log("gh"))
+		}
+	}
+}
+
+func TestGhWrapperLeavesCommandsThatNeedNoTokenAlone(t *testing.T) {
+	h := newWrapperHost(t)
+	for _, args := range [][]string{{"auth", "token"}, {"--version"}, {"help"}, {"config", "get", "editor"}, {}} {
+		if code, errb := h.run(nil, args...); code != 0 {
+			t.Fatalf("%v: code %d, stderr %q", args, code, errb)
+		}
+		if h.log("hyp") != "" {
+			t.Errorf("%v: hyp was asked for a token", args)
+		}
+		if strings.Contains(h.log("gh"), "token=ghs_") {
+			t.Errorf("%v: gh got a token: %q", args, h.log("gh"))
+		}
+	}
+}
+
+func TestGhWrapperDoesNotRunGhWithoutAToken(t *testing.T) {
+	h := newWrapperHost(t)
+	code, errb := h.run([]string{"FAKE_HYP_FAIL=1"}, "pr", "list")
+	if code != 1 || !strings.Contains(errb, "no App") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	if h.log("gh") != "" {
+		t.Fatalf("gh ran without a token: %q", h.log("gh"))
+	}
+}
+
+func TestGhWrapperDoesNotCallItselfThroughALink(t *testing.T) {
+	h := newWrapperHost(t)
+	// Installed as a symlink to the script, with no other gh on PATH but the wrapper.
+	target := filepath.Join(h.real, "gh-wrapper")
+	os.Rename(filepath.Join(h.bin, "gh"), target)
+	os.Symlink(target, filepath.Join(h.bin, "gh"))
+	os.Remove(filepath.Join(h.real, "gh"))
+	if code, errb := h.run(nil, "pr", "list"); code != 127 || !strings.Contains(errb, "no gh on PATH") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+}
