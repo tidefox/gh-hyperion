@@ -114,6 +114,9 @@ end
 local function command(info, reopening)
   local launch = info.launch or {}
   local argv = launch.argv
+  if info.mode == "operator" then
+    fail("the lane is operator-run (hyp claim --self): the session that claimed it works it; nothing opens or reopens it")
+  end
   if type(argv) ~= "table" or #argv == 0 then
     fail("the lane has no launch command")
   end

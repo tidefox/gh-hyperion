@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
 // Prompt is what a harness is first told: the brief holds the rest.
@@ -32,16 +34,44 @@ var idleMarker = map[string]string{
 // Stop hook, or "" for a harness with a Stop hook or an unknown harness.
 func IdleMarker(harness string) string { return idleMarker[harness] }
 
+// CheckModel refuses a model the attribution trailer cannot name.
+func CheckModel(model string) error {
+	if strings.TrimSpace(model) == "" {
+		return errors.New("no model: set HYPERION_MODEL or pass --model; the attribution trailer names the model that ran")
+	}
+	if strings.ContainsAny(model, " \t\r\n:") {
+		return fmt.Errorf("model %q must be one word with no colon (it goes in the trailer as harness:model)", model)
+	}
+	return nil
+}
+
+// SelfHarness is Harness for a lane the operator's own session works (hyp claim --self): it
+// checks the model, names the harness the session runs ($HYPERION_HARNESS, as the trailer
+// spells it, else the first of order) and gives the environment its commits need, but has
+// nothing to launch and no credential to remove, and needs no harness binary. The lane's
+// Launch.Argv stays empty, so rex/lane.lua refuses to open or reopen it.
+func SelfHarness(order []string, model, env string, i Info) (Info, error) {
+	if err := CheckModel(model); err != nil {
+		return i, err
+	}
+	h := order[0]
+	for name, attr := range attributionName {
+		if attr == env {
+			h = name
+		}
+	}
+	i.Harness, i.Model, i.Mode = h, model, lanerec.ModeOperator
+	i.Launch = Launch{Env: map[string]string{"HYPERION_HARNESS": attributionName[h], "HYPERION_MODEL": model}}
+	return i, nil
+}
+
 // Harness picks the first harness in order that lookPath finds, and fills in how to start it
 // in the lane: the arguments, the environment to set and the variables to remove. The model
 // is required: the trailer names it, so it must be the one that runs. i must already hold
 // Session and Settings.
 func Harness(order []string, model string, i Info, hyp string, lookPath func(string) (string, error)) (Info, error) {
-	if strings.TrimSpace(model) == "" {
-		return i, errors.New("no model: set HYPERION_MODEL or pass --model; the attribution trailer names the model that ran")
-	}
-	if strings.ContainsAny(model, " \t\r\n:") {
-		return i, fmt.Errorf("model %q must be one word with no colon (it goes in the trailer as harness:model)", model)
+	if err := CheckModel(model); err != nil {
+		return i, err
 	}
 	var missing []string
 	for _, h := range order {
