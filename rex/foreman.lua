@@ -39,10 +39,11 @@
 -- next tick tries again). It journals what it did (`plan`, `plan_fallback`, `shaped`). A
 -- planner that is down gives a fallback and costs no tick: this script only logs the result.
 --
--- Before a claim it fetches the default branch with `hyp fetch` (the App, a read-only token), so
--- a lane starts from a `project.base` that is current. A fetch that fails is logged and the
--- claim goes ahead from what the checkout has: a stale base costs a rebase, a skipped claim
--- costs a lane.
+-- Before a claim it fetches and fast-forwards the default branch with `hyp fetch --ff` (the
+-- App, a read-only token), so `project.base` and the main checkout's adapter are current. A
+-- transient fetch failure is logged and the claim goes ahead from what the checkout has. When
+-- `--ff` refuses the checkout (exit 3: dirty, on another branch, detached HEAD or diverged), it
+-- never resets or stashes: the foreman logs why and claims nothing until a person fixes it.
 --
 -- What it never does: merge (no op can), advance an item under a gates.human label, or wait
 -- on anything: every command it starts has a timeout, and a tick that is still running makes
@@ -345,6 +346,7 @@ local budget_until = ""
 local want_claim = false
 local announced_stop = nil
 local announced_pause = nil
+local announced_ff = nil
 
 local function can_claim_args(initial)
   local hargs = { "foreman", "can-claim", "-C", project, "--claims", tostring(claims), "--json" }
@@ -400,30 +402,49 @@ local function check_claim_gate()
   return false, gate.stopped_by
 end
 
--- fetch_base runs `hyp fetch` so the claim that follows starts from the default branch as it is
--- on GitHub. It decides nothing and stops nothing: a failure is logged, and the claim goes
--- ahead from the checkout as it is. The time limit is over fetch's own 5 minutes.
+-- fetch_base runs `hyp fetch --ff` so `project.base` and the main checkout's default branch
+-- are current before a claim (the main checkout holds the adapter that governs every lane).
+-- A transient fetch failure is logged and the claim goes ahead from what the checkout has.
+-- When `--ff` refuses the checkout (exit 3: dirty, on another branch, detached HEAD, diverged
+-- or mid-operation), it never resets or stashes: it logs why and returns false so nothing is
+-- claimed until a person fixes the main checkout. The time limit is over fetch's own 5 minutes.
 local FETCH_TIMEOUT = 330
 
 local function fetch_base()
   if dry then
-    log("  would run: " .. hyp .. " fetch (a dry run of the foreman fetches nothing)")
-    return
+    log("  would run: " .. hyp .. " fetch --ff (a dry run of the foreman fetches nothing)")
+    return true
   end
-  local r, err = run({ hyp, "fetch", "-C", project }, { timeout = FETCH_TIMEOUT })
+  local r, err = run({ hyp, "fetch", "--ff", "-C", project }, { timeout = FETCH_TIMEOUT })
   if r == nil then
     log("fetch failed, claiming from the checkout as it is: " .. tostring(err))
-  elseif not r.ok then
-    local msg = trim(r.stderr)
-    if msg == "" then
-      msg = hyp .. " fetch exited " .. tostring(r.code)
-    end
-    log("fetch failed, claiming from the checkout as it is: " .. msg:gsub("\n", " "))
+    return true
   end
+  if r.ok then
+    if announced_ff ~= nil then
+      log("main checkout ready; claiming resumed")
+      announced_ff = nil
+    end
+    return true
+  end
+  local msg = trim(r.stderr)
+  if msg == "" then
+    msg = hyp .. " fetch --ff exited " .. tostring(r.code)
+  end
+  msg = msg:gsub("\n", " ")
+  if tonumber(r.code) == 3 then
+    if announced_ff ~= msg then
+      log("not claiming: " .. msg .. " (running lanes go on)")
+      announced_ff = msg
+    end
+    return false
+  end
+  log("fetch failed, claiming from the checkout as it is: " .. msg)
+  return true
 end
 
--- claim_one checks pause and budget, fetches the base, then runs lane.lua (`hyp claim` and
--- pane open). Never kills a running lane.
+-- claim_one checks pause and budget, fetches and fast-forwards the base, then runs lane.lua
+-- (`hyp claim` and pane open). Never kills a running lane.
 local function claim_one()
   if model == "" then
     log("not claiming the next item: no model (pass model=MODEL or set HYPERION_MODEL)")
@@ -439,7 +460,10 @@ local function claim_one()
     end
     return
   end
-  fetch_base()
+  if not fetch_base() then
+    -- Keep want_claim so the next tick tries again once a person fixes the main checkout.
+    return
+  end
   local argv = { "rex", "do", lane_script, "project=" .. project, "model=" .. model, "hyp=" .. hyp, "--json" }
   if attended then
     argv[#argv + 1] = "attended=true"

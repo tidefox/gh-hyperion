@@ -375,7 +375,7 @@ be taking it from the agent. What constrains a lane lives in the state directory
 | File | What |
 |---|---|
 | `<item>.lane.json` | The lane's record, as `hyp claim` printed it, with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
-| `<item>.settings.json` | The hook settings Claude Code loads with `--settings` (below). Mode 0600; removed by `hyp lane done` |
+| `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done` |
 
 The adapter the Stop hook runs `commands.verify` from is `root`'s, not the worktree's: a
 branch that edits `.hyperion.toml` is verified by the adapter on the project's main checkout
@@ -465,8 +465,11 @@ so the trailer the commit-msg hook adds is not doubled. The Stop hook's `timeout
 `hyp` ends a slow verify and records it before the harness would kill it. A hook that cannot read its input, its
 journal or its record never blocks the agent: it says so on standard error and exits 0. The
 exception is a verify whose record is gone: that cannot pass.
-The `agy` harness is started without hook settings; its hook contract is not known here, so
-its heartbeat falls back to the screen (`docs/plan.md`, "Harnesses").
+The `agy` harness is started with `--settings` pointing to its state-directory settings file,
+which sets `trustedWorkspaces` to the lane's own worktree alone (per-session, never written
+to `agy`'s own `settings.json`, removed by `hyp lane done`), and without hook settings: its
+hook contract is not known here, so its heartbeat falls back to the screen (`docs/plan.md`,
+"Harnesses").
 
 ## Finishing a lane
 
@@ -517,12 +520,17 @@ journal is `hyp plan`'s own (`plan`, `plan_fallback`, `shaped`, `plan_held`). A 
 is down is a fallback, not an error, and is asked again after ten minutes at the earliest. Its
 time limit is 8 minutes, over the planner's own timeout and the board writes.
 
-**The base.** Before a claim, the foreman runs `hyp fetch -C DIR` (the App, a read-only token),
-so `project.base` is the default branch as it is now and a lane does not start from a `main`
-that has moved. `hyp claim` itself still does not fetch. A fetch that fails (no network, no
-App) is logged as `fetch failed, claiming from the checkout as it is` and the claim goes ahead;
-a stale base costs a rebase, a skipped claim costs a lane. A `dry=true` foreman only says it
-would fetch. Its time limit is 330 seconds, over fetch's own 5 minutes.
+**The base.** Before a claim, the foreman runs `hyp fetch --ff -C DIR` (the App, a read-only
+token), so `project.base` and the main checkout (which holds the adapter that governs every
+lane) stay current with the default branch. `--ff` fast-forwards the checkout only when it is
+on the default branch with no tracked changes, running with hooks off and no token in the
+environment; it never resets or stashes. When the checkout is dirty, on another branch, on a
+detached `HEAD`, diverged, or in the middle of a git operation, `hyp fetch --ff` exits `3` with
+the reason, and the foreman logs why and claims nothing until a person fixes it (running lanes
+go on). `hyp claim` itself still does not fetch. A transient fetch failure (exit `1`: no
+network, no App) is logged as `fetch failed, claiming from the checkout as it is` and the claim
+goes ahead; a stale base costs a rebase, a skipped claim costs a lane. A `dry=true` foreman
+only says it would fetch. Its time limit is 330 seconds, over fetch's own 5 minutes.
 
 **Pause and per-run budget.** Two guards stop new claims without touching running lanes (no
 lane's session is ever killed to enforce either):
