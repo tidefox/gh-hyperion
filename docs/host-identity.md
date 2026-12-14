@@ -57,4 +57,6 @@ prefix or length: GitHub changes its format.
   `-R`/`--repo`/`GH_REPO`. Commands that name no repository outside a clone fail with
   `hyp token`'s message; `GH_TOKEN=$(hyp token -R owner/name) gh ...` names one.
 - `hyp token` will not print to a terminal.
-- The board is a user-owned Project, which an App cannot reach: it keeps its own token (ADR 0004).
+- The board is a user-owned Project, which an App cannot reach: it keeps its own token (ADR 0004),
+  read from `HYPERION_BOARD_TOKEN`, else `~/.config/hyperion/board-token` (mode 600), so a bare
+  session needs no variable.

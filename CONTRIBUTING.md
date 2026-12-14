@@ -59,7 +59,9 @@ template, so nothing is added by hand.
 `hyp push` acts as the App: it pushes the checked-out branch and opens its pull request,
 with a token minted for that one repository and act, then revoked. It needs the App ID in
 `~/.config/hyperion/app-id` (or `HYPERION_APP_ID`) and the key at `~/.config/hyperion/app.pem`
-(or `HYPERION_APP_KEY`):
+(or `HYPERION_APP_KEY`). The board's token, which an App cannot be, goes in
+`~/.config/hyperion/board-token` (mode 600; or `HYPERION_BOARD_TOKEN`), so a session with no
+variables set can run `hyp board` and `hyp claim`:
 
 ```sh
 install -d -m 700 ~/.config/hyperion

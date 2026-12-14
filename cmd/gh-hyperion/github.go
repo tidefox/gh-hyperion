@@ -56,7 +56,7 @@ func openGitHub(ctx context.Context, owner, repo string, perms map[string]string
 		}
 		return &gitHub{Client: c, Source: "app", close: func() { revoke(c, "github", stderr) }}, nil
 	}
-	tok, err := board.Token(ctx, os.Getenv, ghToken)
+	tok, err := board.Token(ctx, os.Getenv, boardTokenPath(), ghToken)
 	if err != nil {
 		return nil, fmt.Errorf("no GitHub App (no HYPERION_APP_ID or app-id file) and no user token: %w", err)
 	}

@@ -237,7 +237,9 @@ An item is **running** while its Lane is set, whatever its status.
 
 A new GitHub Project has a Status field with Todo, In Progress and Done, which `hyp board`
 refuses. `hyp board setup [-C dir]` fits the project named by `project.board`; its token is
-the board's (`$HYPERION_BOARD_TOKEN`, else `gh auth token`, with the `project` scope).
+the board's (`$HYPERION_BOARD_TOKEN`, else the `board-token` file in the config directory,
+`~/.config/hyperion/` or `$XDG_CONFIG_HOME/hyperion/`, mode 600 or it is refused, else
+`gh auth token`; with the `project` scope).
 
 - **Status.** An option that matches one of the six without regard to case is renamed to the
   spelling above (`In Progress` becomes `In progress`), keeping its ID, so its items stay. Any

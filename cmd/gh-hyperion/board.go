@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -44,6 +45,16 @@ var (
 	boardAPI = board.DefaultAPI
 	ghToken  = board.GhAuthToken
 )
+
+// boardTokenPath is the board token file in the config directory, or "" when there is no
+// config directory to look in (no home): the file is then skipped, as a missing one is.
+func boardTokenPath() string {
+	dir, err := configDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, board.TokenFile)
+}
 
 func boardCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
@@ -208,7 +219,7 @@ func boardSetup(ctx context.Context, dir string, stdout, stderr io.Writer) int {
 	}
 	var tok string
 	if err == nil {
-		tok, err = board.Token(ctx, os.Getenv, ghToken)
+		tok, err = board.Token(ctx, os.Getenv, boardTokenPath(), ghToken)
 	}
 	var rep *board.Report
 	if err == nil {
@@ -260,7 +271,7 @@ func openTracker(ctx context.Context, a *adapter.Adapter) (board.Tracker, error)
 	if err != nil {
 		return nil, err
 	}
-	tok, err := board.Token(ctx, os.Getenv, ghToken)
+	tok, err := board.Token(ctx, os.Getenv, boardTokenPath(), ghToken)
 	if err != nil {
 		return nil, err
 	}

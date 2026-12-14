@@ -223,6 +223,24 @@ func TestBoardTokenFromGh(t *testing.T) {
 	}
 }
 
+// TestBoardTokenFromConfigFile is the bare-session case: no variable, no gh login, and the
+// token in the config directory's board-token file.
+func TestBoardTokenFromConfigFile(t *testing.T) {
+	_, sub := boardEnv(t) // gh fails if it runs
+	t.Setenv(board.TokenEnv, "")
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	if err := os.MkdirAll(filepath.Join(cfg, "hyperion"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg, "hyperion", board.TokenFile), []byte(boardtest.Token+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errb := hyp("board", "list", "-C", sub); code != 0 {
+		t.Fatalf("code %d, err %q", code, errb)
+	}
+}
+
 func TestBoardNoToken(t *testing.T) {
 	_, sub := boardEnv(t)
 	t.Setenv(board.TokenEnv, "")
