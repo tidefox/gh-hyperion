@@ -224,7 +224,12 @@ func doNext(ctx context.Context, dir string, stderr io.Writer) (nextReport, erro
 	if err != nil {
 		return nextReport{}, err
 	}
+	return doNextOn(ctx, e, items, stderr)
+}
 
+// doNextOn is doNext for a caller that has opened the project and read the board already.
+func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Writer) (nextReport, error) {
+	var err error
 	rep := nextReport{
 		Project:      e.a.Project.Name,
 		GeneratedAt:  e.now.UTC().Format(time.RFC3339),

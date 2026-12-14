@@ -45,7 +45,10 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       Exit 0 on a claim, 1 on a refusal or API error, 2 on bad usage.
   gh-hyperion brief [-C dir] [--stdout] [<item>]
       Writes the lane's .hyperion/brief.md again, from the issue as it is now, the
-      journal and the last failure. Without <item>, the lane that -C is inside.`
+      journal and the last failure. Without <item>, the lane that -C is inside.
+  gh-hyperion brief --me [-C dir] [--json | --markdown] [--peek]
+      Briefs the operator on the project in one output: what needs them, lanes in flight,
+      what changed since the last brief, Ready, the top of Inbox and the next acts.`
 
 // lookPath finds a harness binary, and hypBinary this binary's own path; tests replace them.
 var (
