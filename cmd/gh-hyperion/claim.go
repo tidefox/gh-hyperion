@@ -267,11 +267,15 @@ func claimRepo(ctx context.Context, repo lane.Repo, base, flagRepo string) (push
 	return repo.Remote(ctx, base)
 }
 
-// claimAppSlug returns the App's slug on owner/repo when HYPERION_APP_ID is set, or "" when
-// no App is configured. When HYPERION_APP_ID is set, a key or installation failure is an
+// claimAppSlug returns the App's slug on owner/repo when an App ID is configured (appID), or
+// "" when no App is configured. When one is configured, a key or installation failure is an
 // error, never a reason to fall back.
 func claimAppSlug(ctx context.Context, owner, repo string) (string, error) {
-	if os.Getenv("HYPERION_APP_ID") == "" {
+	id, err := appID()
+	if err != nil {
+		return "", err
+	}
+	if id == "" {
 		return "", nil
 	}
 	app, err := loadApp()

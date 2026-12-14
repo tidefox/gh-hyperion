@@ -297,7 +297,7 @@ claimed. That is the price of an item nobody shaped, and the reason the shape st
 the order its items were added. It passes over, and says why for each:
 
 - an item whose issue or draft was not created by the repository owner, the App (the
-  installation's bot login, when `HYPERION_APP_ID` is set), or a login in
+  installation's bot login, when an App ID is configured), or a login in
   `claim.trusted_authors` (checked before the body is read; `--attended` does not bypass it);
 - an item gated by a `gates.human` label (compared without regard to case), unless
   `--attended`;
@@ -643,7 +643,8 @@ Rules the verdict keeps:
   fetch logs.
 - At most 500 checks are read; more is an error, since a verdict from some of them could
   miss a failure.
-- **The token:** reads are the App's (`HYPERION_APP_ID`), minted for the one repository with
+- **The token:** reads are the App's (`HYPERION_APP_ID`, else
+  `$XDG_CONFIG_HOME/hyperion/app-id`), minted for the one repository with
   `pull_requests`, `checks`, `statuses`, `contents` and `metadata` read, which ADR 0003 gives
   the App. An App that is configured and fails is an error, not a reason to fall back. Without
   an App, the board's user token does the same read-only work. Exit 0 whenever a verdict

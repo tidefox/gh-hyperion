@@ -52,8 +52,8 @@ rex do rex/foreman.lua project=. lane=rex/lane.lua model=claude-sonnet-5-5 --for
 
 Every act on GitHub is the App's, with a token minted for that one act and repository and
 revoked after it (`docs/adr/0003-agent-credentials.md`); the App ID comes from
-`HYPERION_APP_ID` and its key from `HYPERION_APP_KEY`, else
-`$XDG_CONFIG_HOME/hyperion/app.pem`. Text that leaves for GitHub first passes the project's
+`HYPERION_APP_ID`, else `$XDG_CONFIG_HOME/hyperion/app-id`, and its key from
+`HYPERION_APP_KEY`, else `$XDG_CONFIG_HOME/hyperion/app.pem`. Text that leaves for GitHub first passes the project's
 own filter, `commands.scan`. Auto-merge is GitHub's, armed only for a project that opts in
 (`docs/adr/0008-auto-merge.md`).
 
