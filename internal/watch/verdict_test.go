@@ -183,3 +183,23 @@ func TestFailingPointsToTheLog(t *testing.T) {
 		t.Errorf("summary is not one short line: %q", f.Summary)
 	}
 }
+
+func TestVerdictOutOfDate(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		v    Verdict
+		want bool
+	}{
+		{"open behind default branch", Verdict{State: "open", Base: "main", DefaultBranch: "main", MergeState: "behind"}, true},
+		{"open behind without default branch info", Verdict{State: "open", Base: "main", MergeState: "behind"}, true},
+		{"clean is not behind", Verdict{State: "open", Base: "main", DefaultBranch: "main", MergeState: "clean"}, false},
+		{"blocked is not behind", Verdict{State: "open", Base: "main", DefaultBranch: "main", MergeState: "blocked"}, false},
+		{"closed is not behind", Verdict{State: "closed", Base: "main", DefaultBranch: "main", MergeState: "behind"}, false},
+		{"merged is not behind", Verdict{State: "merged", Base: "main", DefaultBranch: "main", MergeState: "behind"}, false},
+		{"non-default base branch", Verdict{State: "open", Base: "release/1", DefaultBranch: "main", MergeState: "behind"}, false},
+	} {
+		if got := tc.v.OutOfDate(); got != tc.want {
+			t.Errorf("%s: OutOfDate() = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}

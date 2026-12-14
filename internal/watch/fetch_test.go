@@ -87,6 +87,13 @@ func TestFetchStates(t *testing.T) {
 	if _, err := Fetch(ctx, &fake{t: t, files: []string{"pr_missing.json"}}, "acme", "widgets", 7); err == nil || !strings.Contains(err.Error(), "no pull request acme/widgets#7") {
 		t.Fatalf("missing: %v", err)
 	}
+	s, err = Fetch(ctx, &fake{t: t, files: []string{"pr_behind.json"}}, "acme", "widgets", 7)
+	if err != nil || s.MergeState != "behind" || s.DefaultBranch != "main" || s.Base != "main" {
+		t.Fatalf("behind: %+v, %v", s, err)
+	}
+	if v := Evaluate(s, limits, Since{Time: t0, Source: "push"}, t0.Add(5*time.Minute)); v.Verdict != Green || !v.OutOfDate() {
+		t.Fatalf("behind verdict: %+v", v)
+	}
 }
 
 func TestFetchReadsEveryPage(t *testing.T) {
