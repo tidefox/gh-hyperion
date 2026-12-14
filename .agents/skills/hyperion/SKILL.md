@@ -21,8 +21,10 @@ The command reference is `docs/adapter.md`; the lane's side is `docs/lane-contra
     the key.
   - The board token is a file the owner names: pass it as
     `HYPERION_BOARD_TOKEN=$(cat <file>)` on the one command that needs it.
-- **There is no gh login and no git credential.** `git fetch` and `git push` fail with a
-  prompt error; that is expected. Use `hyp fetch` and `hyp push`.
+- **There is no gh login and no stored git credential.** On a host set up for it
+  (`docs/host-identity.md`; `hyp doctor` checks), plain `git push` and `gh` act as the App
+  through `hyp credential` and the `gh` wrapper. Where `hyp doctor` fails, `git fetch` and
+  `git push` fail with a prompt error; that is expected: use `hyp fetch` and `hyp push`.
 - The clone must use SHA-1 objects (`git rev-parse --show-object-format`). GitHub refuses
   pushes from a SHA-256 clone ("does not support this repository's hash algorithm").
 

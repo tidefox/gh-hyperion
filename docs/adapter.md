@@ -650,6 +650,21 @@ Rules the verdict keeps:
   an App, the board's user token does the same read-only work. Exit 0 whenever a verdict
   was reached, 1 on an API error, 2 on bad usage.
 
+### Host identity: `hyp credential`, `hyp token`, `hyp doctor`
+
+A host that is set up lets plain `git push` and `gh` act as the App (`docs/host-identity.md`,
+ADR 0012). `hyp credential get|store|erase` is git's credential helper for `https://github.com`
+only: it needs the repository path (`credential.useHttpPath`), mints a token for that one
+repository with `contents` write and `metadata` read, and prints `username=x-access-token` and
+`password=<token>`; `erase` drops the cached token; `store` does nothing. `hyp token [-C dir]
+[-R owner/repo]` prints a token with `pull_requests` and `issues` write and `contents`,
+`checks`, `statuses`, `actions` and `metadata` read, for `scripts/gh-wrapper`; it will not print
+to a terminal. Tokens are cached in a 0700 directory as 0600 files until ten minutes before
+they expire and are never revoked on exit. `hyp doctor [-C dir]` prints one `ok` or `FAIL`
+line per rule (App ID and key, installation, `hyp` the only helper for github.com,
+`useHttpPath`, the wrapper first on `PATH`), a `fix:` line under each failure, and exits 1 when
+any fails.
+
 ### Retries: `hyp wake-decision <item> <kind>`
 
 At most **2 automatic wakes per failure kind per item**, counted in the journal since the lane's

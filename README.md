@@ -33,6 +33,9 @@ gh-hyperion push --title t --body-file f       # push this branch and open its P
 gh-hyperion rebase                             # bring a lane's branch up to date and push it
 gh-hyperion gh -- pr checks 12                 # run gh once with a read-only token (reads only)
 gh-hyperion issue comment 12 --body-file -     # issue create|edit|close|reopen|comment, as the App
+gh-hyperion doctor                             # what a host lacks to run plain git and gh as the App
+gh-hyperion credential get                     # git credential helper for github.com (set up once)
+GH_TOKEN=$(gh-hyperion token) gh pr list      # what scripts/gh-wrapper does for every gh call
 gh-hyperion automerge 12                       # arm auto-merge, if the adapter opts in ([merge] auto)
 HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion claim   # pick from Ready, make a worktree, print the lane as JSON
 gh-hyperion brief <item>                       # write the lane's brief again
@@ -54,7 +57,9 @@ Every act on GitHub is the App's, with a token minted for that one act and repos
 revoked after it (`docs/adr/0003-agent-credentials.md`); the App ID comes from
 `HYPERION_APP_ID`, else `$XDG_CONFIG_HOME/hyperion/app-id`, and its key from
 `HYPERION_APP_KEY`, else `$XDG_CONFIG_HOME/hyperion/app.pem`. Text that leaves for GitHub first passes the project's
-own filter, `commands.scan`. Auto-merge is GitHub's, armed only for a project that opts in
+own filter, `commands.scan`. A host can also act as the App through plain `git push` and `gh`,
+with no login: a credential helper and a `gh` wrapper, set up once (`docs/host-identity.md`,
+`docs/adr/0012-host-app-identity.md`). Auto-merge is GitHub's, armed only for a project that opts in
 (`docs/adr/0008-auto-merge.md`).
 
 A lane's harness runs three hooks, `gh-hyperion hook heartbeat|no-wait|verify` (see
