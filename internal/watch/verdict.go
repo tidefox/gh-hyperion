@@ -62,7 +62,9 @@ type Snapshot struct {
 	Draft         bool      `json:"draft"`
 	Head          string    `json:"head"`
 	Base          string    `json:"base"`
-	Mergeable     string    `json:"mergeable"` // mergeable, conflicting, unknown
+	DefaultBranch string    `json:"default_branch,omitempty"`
+	Mergeable     string    `json:"mergeable"`             // mergeable, conflicting, unknown
+	MergeState    string    `json:"merge_state,omitempty"` // behind, blocked, clean, dirty, draft, has_hooks, unknown, unstable
 	Review        string    `json:"review,omitempty"`
 	Created       time.Time `json:"created"`
 	HeadCommitted time.Time `json:"head_committed"`
@@ -140,8 +142,11 @@ type Verdict struct {
 	Repo         string    `json:"repo"`
 	State        string    `json:"state"`
 	Draft        bool      `json:"draft,omitempty"`
-	Head         string    `json:"head"`
-	Review       string    `json:"review,omitempty"`
+	Head          string    `json:"head"`
+	Base          string    `json:"base,omitempty"`
+	DefaultBranch string    `json:"default_branch,omitempty"`
+	MergeState    string    `json:"merge_state,omitempty"` // behind, blocked, clean, dirty, draft, has_hooks, unknown, unstable
+	Review        string    `json:"review,omitempty"`
 	Since        time.Time `json:"since"`        // when the clock for this head commit started
 	SinceSource  string    `json:"since_source"` // where it came from: push, seen, flag or pr
 	ElapsedSecs  int       `json:"elapsed_seconds"`
@@ -152,6 +157,21 @@ type Verdict struct {
 	Pending      []string  `json:"pending,omitempty"`
 	NotStarted   []string  `json:"not_started,omitempty"`
 	Advisory     []string  `json:"advisory,omitempty"` // checks that failed but are not required
+}
+
+// OutOfDate says whether the pull request is open, targets the repository's default branch,
+// and GitHub reports it behind its base branch ("out of date with the base branch").
+func (v Verdict) OutOfDate() bool {
+	if v.State != "" && v.State != "open" {
+		return false
+	}
+	if v.MergeState != "behind" {
+		return false
+	}
+	if v.DefaultBranch != "" && v.Base != "" && v.Base != v.DefaultBranch {
+		return false
+	}
+	return true
 }
 
 // Since is the start of the clock a verdict measures its deadlines from.
@@ -176,7 +196,8 @@ func Evaluate(s Snapshot, lim Limits, since Since, now time.Time) Verdict {
 		elapsed = 0
 	}
 	v := Verdict{
-		PR: s.Number, URL: s.URL, Repo: s.Repo, State: s.State, Draft: s.Draft, Head: s.Head, Review: s.Review,
+		PR: s.Number, URL: s.URL, Repo: s.Repo, State: s.State, Draft: s.Draft, Head: s.Head,
+		Base: s.Base, DefaultBranch: s.DefaultBranch, MergeState: s.MergeState, Review: s.Review,
 		Since: since.Time.UTC(), SinceSource: since.Source, ElapsedSecs: int(elapsed / time.Second),
 	}
 

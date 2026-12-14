@@ -23,12 +23,14 @@ const maxPages = 5
 // status, each with whether branch protection requires it (isRequired needs no admin right).
 const snapshotQuery = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
     pullRequest(number: $number) {
       number
       url
       state
       isDraft
       mergeable
+      mergeStateStatus
       headRefOid
       baseRefName
       createdAt
@@ -110,16 +112,20 @@ type contexts struct {
 
 type snapshotData struct {
 	Repository *struct {
+		DefaultBranchRef *struct {
+			Name string
+		}
 		PullRequest *struct {
-			Number         int
-			URL            string
-			State          string
-			IsDraft        bool
-			Mergeable      string
-			HeadRefOid     string
-			BaseRefName    string
-			CreatedAt      time.Time
-			ReviewDecision string
+			Number           int
+			URL              string
+			State            string
+			IsDraft          bool
+			Mergeable        string
+			MergeStateStatus string
+			HeadRefOid       string
+			BaseRefName      string
+			CreatedAt        time.Time
+			ReviewDecision   string
 			Commits        struct {
 				Nodes []struct {
 					Commit struct {
@@ -151,9 +157,14 @@ func Fetch(ctx context.Context, d Doer, owner, name string, number int) (Snapsho
 		}
 		pr := data.Repository.PullRequest
 		if page == 0 {
+			var defBranch string
+			if data.Repository.DefaultBranchRef != nil {
+				defBranch = data.Repository.DefaultBranchRef.Name
+			}
 			s = Snapshot{
 				Repo: owner + "/" + name, Number: pr.Number, URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft,
-				Head: pr.HeadRefOid, Base: pr.BaseRefName, Mergeable: strings.ToLower(pr.Mergeable),
+				Head: pr.HeadRefOid, Base: pr.BaseRefName, DefaultBranch: defBranch,
+				Mergeable: strings.ToLower(pr.Mergeable), MergeState: strings.ToLower(pr.MergeStateStatus),
 				Review: strings.ToLower(pr.ReviewDecision), Created: pr.CreatedAt,
 			}
 			if len(pr.Commits.Nodes) > 0 {
