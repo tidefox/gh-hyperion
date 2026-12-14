@@ -50,7 +50,8 @@ func TestParseFull(t *testing.T) {
 	if a.Project.Name != "widgets" || a.Project.MaxLanes != 2 || a.Project.Worktree != "../wt/{type}-{slug}" ||
 		a.Commands.Deliver != "/deliver" || len(a.Gates.Human) != 2 || a.Harness.Order[1] != "agy" ||
 		a.Deadlines.CIMinutes != 60 || a.Attribution.Enabled || a.Attribution.HumanCoauthor != "Dana <dana@example.com>" ||
-		len(a.Claim.TrustedAuthors) != 2 || a.Claim.TrustedAuthors[1] != "triage-bot[bot]" {
+		len(a.Claim.TrustedAuthors) != 2 || a.Claim.TrustedAuthors[1] != "triage-bot[bot]" ||
+		!a.Rebase.Auto {
 		t.Fatalf("unexpected %+v", *a)
 	}
 }
@@ -84,6 +85,9 @@ lane_turn_minutes = 20
 [merge]
 auto = "squash"
 
+[rebase]
+auto = true
+
 [review]
 reviewers = ["dana", "lee"]
 teams     = ["maintainers"]
@@ -113,6 +117,7 @@ func TestParseErrors(t *testing.T) {
 		{"name", `"widgets"`, `"a b"`, "project.name", "letters"},
 		{"multiline cmd", `"make pre-pr"`, `"a\nb"`, "commands.pre_pr", "one line"},
 		{"merge method", `auto = "squash"`, `auto = "ff"`, "merge.auto", "squash, merge, rebase"},
+		{"rebase type", "auto = true", `auto = "yes"`, "rebase.auto", "line 30"},
 		{"reviewer login", `["dana", "lee"]`, `["dana", "-lee"]`, "review.reviewers[1]", "GitHub user login"},
 		{"reviewer dup", `["dana", "lee"]`, `["dana", "Dana"]`, "review.reviewers[1]", "duplicate"},
 		{"team slug", `["maintainers"]`, `["org/maintainers"]`, "review.teams[0]", "team slug"},

@@ -146,6 +146,18 @@
         }
       }
     },
+    "rebase": {
+      "description": "Whether the foreman may call hyp rebase on out-of-date pull requests. Off by default because commands.verify runs the lane's code as the user holding the App key until lanes run sandboxed (docs/adr/0003-agent-credentials.md).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "auto": {
+          "description": "Let hyp tick rebase an open, green pull request that is behind the default branch.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
     "review": {
       "description": "Who hyp push asks to review a lane's pull request, when it opens one and each time it updates one. The App and the pull request's author are never asked.",
       "type": "object",

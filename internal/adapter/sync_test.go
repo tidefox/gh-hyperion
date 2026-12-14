@@ -418,6 +418,7 @@ func TestSchemaAndCheckAgree(t *testing.T) {
 		{"harness.order", strs("claude", "claude"), false}, {"harness.order", strs("codex"), false},
 		{"merge.auto", "squash", true}, {"merge.auto", "merge", true}, {"merge.auto", "rebase", true}, {"merge.auto", "", true},
 		{"merge.auto", "ff", false}, {"merge.auto", "Squash", false}, {"merge.auto", true, false}, {"merge.unknown", "squash", false},
+		{"rebase.auto", true, true}, {"rebase.auto", false, true}, {"rebase.auto", "yes", false}, {"rebase.unknown", true, false},
 		{"review.reviewers", strs(), true}, {"review.reviewers", strs("dana", "lee-2"), true}, {"review.reviewers", strs("-dana"), false}, {"review.reviewers", strs("dana-"), false}, {"review.reviewers", strs("da--na"), false},
 		{"review.reviewers", strs("dana[bot]"), false}, {"review.reviewers", strs(""), false}, {"review.reviewers", strs(strings.Repeat("a", 40)), false},
 		{"review.reviewers", strs(strings.Repeat("a", 39)), true}, {"review.reviewers", "dana", false},
