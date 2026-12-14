@@ -742,3 +742,17 @@ func TestBranchPRs(t *testing.T) {
 		t.Fatalf("paginated: len=%d, err=%v", len(many), err)
 	}
 }
+
+func TestMintExpiringReturnsTheExpiry(t *testing.T) {
+	f := &fakeGitHub{t: t}
+	srv := httptest.NewServer(f)
+	defer srv.Close()
+	a := &App{ID: "1", Key: key(t), API: srv.URL}
+	c, exp, err := a.MintExpiring(context.Background(), 42, "widgets", map[string]string{"contents": "write"})
+	if err != nil || c.Token() != secret {
+		t.Fatalf("MintExpiring = %v, %v", c, err)
+	}
+	if want := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC); !exp.Equal(want) {
+		t.Fatalf("expires %v, want %v", exp, want)
+	}
+}
