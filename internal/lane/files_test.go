@@ -590,6 +590,30 @@ func TestBriefShowsAFailedPrePR(t *testing.T) {
 	}
 }
 
+func TestBriefShowsRebaseConflictFiles(t *testing.T) {
+	in := briefInput()
+	in.Journal = []journal.Entry{
+		entry(KindClaim, 0, map[string]any{"lane": "1"}),
+		entry(KindVerifyPassed, 5, nil),
+		entry("rebase_failed", 6, map[string]any{
+			"failure_kind": "conflict",
+			"files":        "a.txt,dir/b.go",
+			"reason":       "rebasing onto origin/main conflicts in a.txt, dir/b.go",
+			"output":       "CONFLICT (content): Merge conflict in a.txt",
+		}),
+	}
+	got := Brief(in)
+	for _, want := range []string{
+		"## Last failure\n\nrebase_failed at 2026-12-12 10:06:00Z: rebasing onto origin/main conflicts",
+		"Conflicting files:\n- `a.txt`\n- `dir/b.go`\n",
+		"CONFLICT (content): Merge conflict in a.txt",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("brief lacks %q:\n%s", want, got)
+		}
+	}
+}
+
 func TestBriefRetryHasHistoryAndLastFailure(t *testing.T) {
 	in := briefInput()
 	in.Journal = []journal.Entry{
