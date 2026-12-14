@@ -802,7 +802,15 @@ It refuses, exit 1, and says why, when:
 
 When auto-merge is already on it says so and exits 0. Otherwise it reads the pull request's
 node ID and arms it with `enablePullRequestAutoMerge` (`squash`, `merge` or `rebase` as
-GitHub's `SQUASH`, `MERGE`, `REBASE`). GitHub's own refusal, such as auto-merge not being
+GitHub's `SQUASH`, `MERGE`, `REBASE`). When `merge.auto` is `squash`, it also reads the pull
+request's commits and passes a `commitBody` carrying their distinct attribution trailers
+(`attribution.trailer`, default `Assisted-by`) and `Co-authored-by` trailers so attribution
+survives a squash that builds its message from the pull request title alone; the headline stays
+GitHub's default. Under `adr/0009-no-ai-coauthor.md`, only a `Co-authored-by` whose email
+matches the default branch adapter's `attribution.human_coauthor` is kept (with no
+`human_coauthor`, none is kept), so an AI tool never lands as a co-author. When the commits
+carry no qualifying trailers, or when `merge.auto` is `merge` or `rebase` (which keep each
+commit as it is), no `commitBody` is passed. GitHub's own refusal, such as auto-merge not being
 allowed on the repository or the branch having nothing left to wait for, is shown as it is
 said. The token is for the one repository and holds contents write, pull requests write and
 metadata read, and is revoked when the command ends. Contents write is also what a direct

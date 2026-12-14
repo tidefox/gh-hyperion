@@ -12,17 +12,31 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/ghapp"
 )
 
+type fakeMergeCommit struct {
+	OID         string
+	Message     string
+	AuthorName  string
+	AuthorEmail string
+}
+
 // fakeMerge is GitHub's GraphQL API for one pull request of acme/widgets, beside the REST
-// fake of setup: it answers the merge-state query with pr and records each auto-merge
-// request.
+// fake of setup: it answers the merge-state and commits queries with pr and commits, and
+// records each auto-merge request.
 type fakeMerge struct {
-	mu      sync.Mutex
-	pr      string // the pullRequest object; "null" for none
-	armed   []map[string]any
-	reject  string // GitHub's refusal of the mutation, when set
-	queries int    // GraphQL requests of any kind
+	mu            sync.Mutex
+	pr            string // the pullRequest object; "null" for none
+	commits       []fakeMergeCommit
+	commitsErr    string
+	commitQueries int
+	armed         []map[string]any
+	armedQueries  []string
+	reject        string // GitHub's refusal of the mutation, when set
+	queries       int    // GraphQL requests of any kind
 
 	adapter string   // the adapter on the default branch; noAdapter for none
 	refs    []string // the ref and Accept of each read of it
@@ -86,7 +100,40 @@ func (f *fakeMerge) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.armed = append(f.armed, body.Variables)
+		f.armedQueries = append(f.armedQueries, body.Query)
 		fmt.Fprint(w, `{"data": {"enablePullRequestAutoMerge": {"pullRequest": {"autoMergeRequest": {"enabledAt": "2026-12-13T00:00:00Z"}}}}}`)
+	case strings.Contains(body.Query, "commits("):
+		f.commitQueries++
+		if f.commitsErr != "" {
+			fmt.Fprintf(w, `{"data": null, "errors": [{"message": %q}]}`, f.commitsErr)
+			return
+		}
+		if body.Variables["owner"] != "acme" || body.Variables["name"] != "widgets" || body.Variables["number"] != float64(5) && body.Variables["number"] != float64(9) {
+			fmt.Fprint(w, `{"data": {"repository": {"pullRequest": null}}}`)
+			return
+		}
+		nodes := make([]map[string]any, len(f.commits))
+		for i, c := range f.commits {
+			nodes[i] = map[string]any{
+				"commit": map[string]any{
+					"oid":     c.OID,
+					"message": c.Message,
+					"author":  map[string]any{"name": c.AuthorName, "email": c.AuthorEmail},
+				},
+			}
+		}
+		json.NewEncoder(w).Encode(map[string]any{
+			"data": map[string]any{
+				"repository": map[string]any{
+					"pullRequest": map[string]any{
+						"commits": map[string]any{
+							"pageInfo": map[string]any{"hasNextPage": false, "endCursor": ""},
+							"nodes":    nodes,
+						},
+					},
+				},
+			},
+		})
 	case strings.Contains(body.Query, "pullRequest(number"):
 		if body.Variables["owner"] != "acme" || body.Variables["name"] != "widgets" || body.Variables["number"] != float64(5) && body.Variables["number"] != float64(9) {
 			fmt.Fprint(w, `{"data": {"repository": {"pullRequest": null}}}`)
@@ -208,8 +255,8 @@ func TestAutomergeAlreadyOn(t *testing.T) {
 	if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "already on") {
 		t.Fatalf("code %d, out %q, err %q", code, &out, &errb)
 	}
-	if len(gql.armed) != 0 || api.revoked != 1 {
-		t.Errorf("armed %v, revoked %d", gql.armed, api.revoked)
+	if len(gql.armed) != 0 || gql.commitQueries != 0 || api.revoked != 1 {
+		t.Errorf("armed %v, commitQueries %d, revoked %d", gql.armed, gql.commitQueries, api.revoked)
 	}
 }
 
@@ -301,5 +348,163 @@ func TestAutomergeErrorsAndUsage(t *testing.T) {
 		if code := run(args, &out, &errb); code != 2 {
 			t.Errorf("%q: code %d, want 2", args, code)
 		}
+	}
+}
+
+// For squash, enablePullRequestAutoMerge carries the distinct attribution trailers and
+// supervising human co-author as commitBody (never an AI tool co-author, and leaving the
+// headline at GitHub's default). For rebase and merge, each commit survives as it is, so no
+// commitBody is passed and commits are not even fetched.
+func TestAutomergeSquashCarriesTrailersAndRebasePassesNone(t *testing.T) {
+	commits := []fakeMergeCommit{
+		{
+			OID:         "1111111",
+			AuthorName:  "acme-hyperion[bot]",
+			AuthorEmail: "acme-bot@users.noreply.github.com",
+			Message: "feat: first part\n\nBody text.\n\n" +
+				"Assisted-by: claude-code:claude-opus-5-5\n" +
+				"Co-authored-by: Dana <dana@example.com>\n",
+		},
+		{
+			OID:         "2222222",
+			AuthorName:  "acme-hyperion[bot]",
+			AuthorEmail: "acme-bot@users.noreply.github.com",
+			Message: "feat: second part\n\n" +
+				"assisted-by: claude-code:claude-opus-5-5\n" +
+				"Assisted-by: agy:gemini-4-neon-high\n" +
+				"Co-authored-by: Claude Opus 5.5 <noreply@anthropic.com>\n" +
+				"co-authored-by: Dana <Dana@Example.com>\n" +
+				"Signed-off-by: Dana <dana@example.com>\n" +
+				"Reviewed-by: Lee <lee@example.com>\n",
+		},
+	}
+	attrTable := "\n[attribution]\nbots = [\"acme-bot@users.noreply.github.com\"]\nhuman_coauthor = \"Dana <dana@example.com>\"\n"
+
+	t.Run("squash carries distinct trailers without AI co-author", func(t *testing.T) {
+		dir, _, gql := automergeProject(t, `auto = "squash"`)
+		gql.adapter += attrTable
+		gql.commits = commits
+
+		var out, errb bytes.Buffer
+		if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 0 {
+			t.Fatalf("code %d, err %s", code, &errb)
+		}
+		wantBody := "Assisted-by: claude-code:claude-opus-5-5\n" +
+			"Assisted-by: agy:gemini-4-neon-high\n" +
+			"Co-authored-by: Dana <dana@example.com>"
+		want := []map[string]any{{"id": "PR_kwDOacme5", "method": "SQUASH", "body": wantBody}}
+		if !reflect.DeepEqual(gql.armed, want) {
+			t.Fatalf("armed %#v, want %#v", gql.armed, want)
+		}
+		if len(gql.armedQueries) != 1 || !strings.Contains(gql.armedQueries[0], "commitBody:") {
+			t.Errorf("mutation did not pass commitBody: %q", gql.armedQueries)
+		}
+		if strings.Contains(gql.armedQueries[0], "commitHeadline") {
+			t.Errorf("mutation must leave commitHeadline at GitHub's default: %q", gql.armedQueries[0])
+		}
+		if gql.commitQueries != 1 {
+			t.Errorf("commitQueries = %d, want 1", gql.commitQueries)
+		}
+	})
+
+	for _, c := range []struct{ method, enum string }{{"rebase", "REBASE"}, {"merge", "MERGE"}} {
+		t.Run(c.method+" passes no commitBody", func(t *testing.T) {
+			dir, _, gql := automergeProject(t, `auto = "`+c.method+`"`)
+			gql.adapter += attrTable
+			gql.commits = commits
+
+			var out, errb bytes.Buffer
+			if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 0 {
+				t.Fatalf("code %d, err %s", code, &errb)
+			}
+			want := []map[string]any{{"id": "PR_kwDOacme5", "method": c.enum}}
+			if !reflect.DeepEqual(gql.armed, want) {
+				t.Fatalf("armed %#v, want %#v", gql.armed, want)
+			}
+			if len(gql.armedQueries) != 1 || strings.Contains(gql.armedQueries[0], "commitBody") || strings.Contains(gql.armedQueries[0], "commitHeadline") {
+				t.Errorf("mutation passed commit fields for %s: %q", c.method, gql.armedQueries)
+			}
+			if gql.commitQueries != 0 {
+				t.Errorf("commitQueries = %d, want 0 for %s", gql.commitQueries, c.method)
+			}
+		})
+	}
+
+	t.Run("squash without human_coauthor drops every Co-authored-by", func(t *testing.T) {
+		dir, _, gql := automergeProject(t, `auto = "squash"`)
+		gql.commits = commits
+
+		var out, errb bytes.Buffer
+		if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 0 {
+			t.Fatalf("code %d, err %s", code, &errb)
+		}
+		wantBody := "Assisted-by: claude-code:claude-opus-5-5\nAssisted-by: agy:gemini-4-neon-high"
+		want := []map[string]any{{"id": "PR_kwDOacme5", "method": "SQUASH", "body": wantBody}}
+		if !reflect.DeepEqual(gql.armed, want) {
+			t.Fatalf("armed %#v, want %#v", gql.armed, want)
+		}
+	})
+
+	t.Run("squash with custom trailer key", func(t *testing.T) {
+		dir, _, gql := automergeProject(t, `auto = "squash"`)
+		gql.adapter += "\n[attribution]\ntrailer = \"Generated-by\"\n"
+		gql.commits = []fakeMergeCommit{
+			{OID: "111", Message: "feat: x\n\nGenerated-by: agy:gemini-4-neon-high\nAssisted-by: claude-code:opus\n"},
+		}
+		var out, errb bytes.Buffer
+		if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 0 {
+			t.Fatalf("code %d, err %s", code, &errb)
+		}
+		want := []map[string]any{{"id": "PR_kwDOacme5", "method": "SQUASH", "body": "Generated-by: agy:gemini-4-neon-high"}}
+		if !reflect.DeepEqual(gql.armed, want) {
+			t.Fatalf("armed %#v, want %#v", gql.armed, want)
+		}
+	})
+
+	t.Run("squash with no qualifying trailers passes no commitBody", func(t *testing.T) {
+		dir, _, gql := automergeProject(t, `auto = "squash"`)
+		gql.commits = []fakeMergeCommit{
+			{OID: "111", Message: "feat: plain commit\n\nAssisted-by: in body not trailer\n\nMore text.\n"},
+		}
+		var out, errb bytes.Buffer
+		if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 0 {
+			t.Fatalf("code %d, err %s", code, &errb)
+		}
+		want := []map[string]any{{"id": "PR_kwDOacme5", "method": "SQUASH"}}
+		if !reflect.DeepEqual(gql.armed, want) {
+			t.Fatalf("armed %#v, want %#v", gql.armed, want)
+		}
+		if strings.Contains(gql.armedQueries[0], "commitBody") {
+			t.Errorf("empty trailer set should omit commitBody: %q", gql.armedQueries[0])
+		}
+	})
+
+	t.Run("commits query error stops before arming and revokes token", func(t *testing.T) {
+		dir, api, gql := automergeProject(t, `auto = "squash"`)
+		gql.commitsErr = "commits unavailable"
+		var out, errb bytes.Buffer
+		if code := run([]string{"automerge", "-C", dir, "5"}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "commits unavailable") {
+			t.Fatalf("code %d, err %q", code, &errb)
+		}
+		if len(gql.armed) != 0 || api.revoked != 1 {
+			t.Errorf("armed %v, revoked %d", gql.armed, api.revoked)
+		}
+	})
+}
+
+func TestSquashBodyEdgeCases(t *testing.T) {
+	attr := adapter.Attribution{Trailer: "Assisted-by", HumanCoauthor: "Dana <dana@example.com>"}
+	commits := []ghapp.PRCommit{
+		{Message: "feat: a\n\nAssisted-by: \nAssisted-by: claude-code:opus\nCo-authored-by: Dana\nCo-authored-by: dana@example.com\nCo-authored-by: Dana <>\nCo-authored-by: Dana <a b@example.com>\nCo-authored-by: Dana <dana@example.com>\n"},
+		{Message: "feat: b\r\n\r\nAssisted-by: Claude-Code:Opus\r\nCo-authored-by: AI <ai@example.com>\r\n"},
+	}
+	got := squashBody(commits, attr)
+	want := "Assisted-by: claude-code:opus\nCo-authored-by: Dana <dana@example.com>"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+	// Zero Attribution defaults to Assisted-by and allows no Co-authored-by.
+	if got := squashBody(commits, adapter.Attribution{}); got != "Assisted-by: claude-code:opus" {
+		t.Fatalf("zero attr: got %q", got)
 	}
 }
