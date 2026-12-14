@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"strings"
 )
 
@@ -23,7 +24,7 @@ var attributionName = map[string]string{"claude": "claude-code", "agy": "agy"}
 // Harness picks the first harness in order that lookPath finds, and fills in how to start it
 // in the lane: the arguments, the environment to set and the variables to remove. The model
 // is required: the trailer names it, so it must be the one that runs. i must already hold
-// Session and, for claude, Settings.
+// Session and Settings.
 func Harness(order []string, model string, i Info, hyp string, lookPath func(string) (string, error)) (Info, error) {
 	if strings.TrimSpace(model) == "" {
 		return i, errors.New("no model: set HYPERION_MODEL or pass --model; the attribution trailer names the model that ran")
@@ -50,26 +51,49 @@ func Harness(order []string, model string, i Info, hyp string, lookPath func(str
 		case "claude":
 			i.Launch.Argv = []string{"claude", "--session-id", i.Session, "--model", model, "--settings", i.Settings, Prompt}
 		case "agy":
-			// No hook settings: agy's hook contract is not known here, so its heartbeat falls
-			// back to the screen (docs/plan.md, "Harnesses"). Auto mode: a lane has nobody to
-			// answer a tool-permission prompt, which would otherwise stop it at every tool.
-			i.Settings = ""
-			i.Launch.Argv = []string{"agy", "--model", model, "--mode", "auto", "--prompt-interactive", Prompt}
+			// Per-session settings trust only this lane's worktree so agy starts without its
+			// folder-trust prompt and never writes to the user's own settings.json. No hook
+			// settings: agy's hook contract is not known here, so its heartbeat falls back to
+			// the screen (docs/plan.md, "Harnesses"). Auto mode: a lane has nobody to answer a
+			// tool-permission prompt, which would otherwise stop it at every tool.
+			i.Launch.Argv = []string{"agy", "--model", model, "--mode", "auto", "--settings", i.Settings, "--prompt-interactive", Prompt}
 		}
 		return i, nil
 	}
 	return i, fmt.Errorf("no harness from harness.order is installed (looked for %s)", strings.Join(missing, ", "))
 }
 
-// WantsSettings reports whether the first harness the order names takes hook settings. The
-// settings file is written for any claude harness; a lane that ends up on agy ignores it.
+// WantsSettings reports whether any harness in order takes a per-lane settings file. Both
+// claude (hooks and attribution) and agy (per-session trustedWorkspaces) use one.
 func WantsSettings(order []string) bool {
 	for _, h := range order {
-		if h == "claude" {
+		if h == "claude" || h == "agy" {
 			return true
 		}
 	}
 	return false
+}
+
+// AgySettings is the per-session settings file the lane's agy session loads with --settings:
+// it trusts only this lane's worktree (with symlinks resolved, which is what agy compares its
+// working directory against), so agy starts without its folder-trust prompt and never adds the
+// worktree to the user's own settings.json.
+func AgySettings(worktree string) ([]byte, error) {
+	if strings.TrimSpace(worktree) == "" {
+		return nil, errors.New("agy settings: empty worktree path")
+	}
+	wt, err := filepath.Abs(worktree)
+	if err != nil {
+		return nil, err
+	}
+	if r, err := filepath.EvalSymlinks(wt); err == nil {
+		wt = r
+	}
+	settings := map[string]any{
+		"trustedWorkspaces": []string{wt},
+	}
+	b, err := json.MarshalIndent(settings, "", "  ")
+	return append(b, '\n'), err
 }
 
 // ClaudeSettings is the settings file the lane's Claude Code session loads with --settings:

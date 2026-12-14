@@ -437,14 +437,17 @@ func TestHarnessLaunch(t *testing.T) {
 			t.Errorf("%s is not removed from the lane's environment", v)
 		}
 	}
-	// First available wins: claude missing, agy next, and it has no settings file.
+	// First available wins: claude missing, agy next, with its per-session settings file.
 	got, err = Harness([]string{"claude", "agy"}, "m", base, "/bin/hyp", have("agy"))
-	if err != nil || got.Harness != "agy" || got.Settings != "" || got.Launch.Argv[0] != "agy" {
+	if err != nil || got.Harness != "agy" || got.Settings != base.Settings || got.Launch.Argv[0] != "agy" {
 		t.Errorf("agy launch = %+v, %v", got, err)
 	}
-	// agy is started in auto mode: a lane has nobody to answer a tool-permission prompt.
-	if want := []string{"agy", "--model", "m", "--mode", "auto", "--prompt-interactive", Prompt}; !reflect.DeepEqual(got.Launch.Argv, want) {
+	// agy is started in auto mode with --settings to trust only the lane's worktree.
+	if want := []string{"agy", "--model", "m", "--mode", "auto", "--settings", base.Settings, "--prompt-interactive", Prompt}; !reflect.DeepEqual(got.Launch.Argv, want) {
 		t.Fatalf("agy argv %q, want %q", got.Launch.Argv, want)
+	}
+	if !WantsSettings([]string{"claude"}) || !WantsSettings([]string{"agy"}) || WantsSettings(nil) {
+		t.Error("WantsSettings should be true for claude and agy, false for none")
 	}
 	for name, tc := range map[string]struct {
 		order []string
@@ -491,6 +494,41 @@ func TestClaudeSettings(t *testing.T) {
 	}
 	if s.Hooks["Stop"][0].Hooks[0].Timeout != 1800 || s.Hooks["PreToolUse"][0].Matcher != "*" || s.Attr["commit"] != "" || s.Attr["pr"] != "" || s.Attr["sessionUrl"] != false {
 		t.Errorf("settings = %s", b)
+	}
+}
+
+func TestAgySettings(t *testing.T) {
+	dir := t.TempDir()
+	realDir := filepath.Join(dir, "real-wt")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wantReal, err := filepath.EvalSymlinks(realDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkDir := filepath.Join(dir, "link-wt")
+	if err := os.Symlink(realDir, linkDir); err != nil {
+		t.Fatal(err)
+	}
+
+	for name, path := range map[string]string{"direct": realDir, "symlink": linkDir} {
+		b, err := AgySettings(path)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var got map[string]any
+		if err := json.Unmarshal(b, &got); err != nil {
+			t.Fatalf("%s: unmarshal %q: %v", name, b, err)
+		}
+		if want := map[string]any{"trustedWorkspaces": []any{wantReal}}; !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: got %#v, want %#v", name, got, want)
+		}
+	}
+	for _, bad := range []string{"", "   "} {
+		if _, err := AgySettings(bad); err == nil {
+			t.Errorf("AgySettings(%q) succeeded, want error", bad)
+		}
 	}
 }
 
