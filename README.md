@@ -22,7 +22,7 @@ go install github.com/tidefox/gh-hyperion/cmd/gh-hyperion@latest
 gh-hyperion attribution check --bots-file .github/hyperion-bots.txt origin/main HEAD
 gh-hyperion commits check origin/main HEAD
 gh-hyperion adapter check -C path/to/project   # checks .hyperion.toml
-gh-hyperion board list --status ready          # the project's board (HYPERION_BOARD_TOKEN or gh login)
+gh-hyperion board list --status ready          # the project's board (HYPERION_BOARD_TOKEN, ~/.config/hyperion/board-token or gh login)
 gh-hyperion board add --title "Write the docs" --body-file notes.md
 gh-hyperion board move <item> "In progress"
 gh-hyperion board convert <item> --repo acme/widgets

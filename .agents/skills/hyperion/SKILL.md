@@ -19,8 +19,10 @@ The command reference is `docs/adapter.md`; the lane's side is `docs/lane-contra
     `$XDG_CONFIG_HOME/hyperion/app-id` (write it once; it is not a secret). The key is
     `HYPERION_APP_KEY`, else `$XDG_CONFIG_HOME/hyperion/app.pem`. Never read, print or copy
     the key.
-  - The board token is a file the owner names: pass it as
-    `HYPERION_BOARD_TOKEN=$(cat <file>)` on the one command that needs it.
+  - The board token is `HYPERION_BOARD_TOKEN`, else the file
+    `$XDG_CONFIG_HOME/hyperion/board-token` (mode 600), which `hyp` reads itself: never `cat`
+    it. Only a token file the owner names elsewhere is passed as
+    `HYPERION_BOARD_TOKEN=$(cat <file>)`, on the one command that needs it.
 - **There is no gh login and no stored git credential.** On a host set up for it
   (`docs/host-identity.md`; `hyp doctor` checks), plain `git push` and `gh` act as the App
   through `hyp credential` and the `gh` wrapper. Where `hyp doctor` fails, `git fetch` and

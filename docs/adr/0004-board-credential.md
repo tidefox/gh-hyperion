@@ -14,7 +14,11 @@ project, and the board can be built and used without it.
 ## Decision
 
 - **The board's token is a user's, and Hyperion holds it, not any lane.** `hyp board` reads
-  it from `HYPERION_BOARD_TOKEN`, and if that is unset, from the output of `gh auth token`.
+  it from `HYPERION_BOARD_TOKEN`; if that is unset, from the `board-token` file in the config
+  directory (`~/.config/hyperion/`), which must not be readable by anyone else; and if there is
+  no such file, from the output of `gh auth token`. The file comes before `gh` so a session
+  with no variable set and no `gh` login (the host of ADR 0012) can reach the board, and a file
+  that is there but unusable is an error, never a reason to fall through to a wider token.
   It is sent only to the GraphQL endpoint, as a bearer header, and is never printed, logged
   or put in an error. The endpoint is a constant in the binary: no environment variable
   can redirect the token.
