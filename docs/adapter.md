@@ -51,6 +51,9 @@ lane_turn_minutes = 30
 [merge]
 auto = "squash"                          # let hyp automerge arm GitHub's auto-merge; absent: off
 
+[rebase]
+auto = true                              # let the foreman call hyp rebase on out-of-date PRs; default: false
+
 [review]
 reviewers = ["dana"]                     # users hyp push asks to review; absent or empty: nobody
 teams     = ["maintainers"]              # team slugs in the repository's organization
@@ -148,6 +151,20 @@ owners, required checks), because those are what stop the merge until a person h
 must also dismiss stale approvals when new commits are pushed, or require approval of the most
 recent push: Hyperion may push to the branch after arming it, and without that rule an earlier
 approval could carry commits nobody reviewed. Hyperion cannot check these rules.
+
+### `[rebase]`
+
+Whether the foreman (`hyp tick`) may call `hyp rebase` on an open, green pull request that is
+behind the default branch.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `auto` | boolean | `false` | Let the foreman call `hyp rebase` when a pull request is out of date with the default branch. Off by default |
+
+`hyp rebase` runs `commands.verify` (the lane's code) as the user that holds the App key, with
+credentials removed from its environment but the key file readable (the same holds for
+`commands.cleanup`). Until lanes run sandboxed ([`adr/0003-agent-credentials.md`](adr/0003-agent-credentials.md)),
+the owner opts in here from the project's main checkout; the worktree's copy is never read.
 
 ### `[review]`
 

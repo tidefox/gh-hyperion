@@ -40,6 +40,7 @@ type Adapter struct {
 	Deadlines   Deadlines   `toml:"deadlines" json:"deadlines"`
 	Attribution Attribution `toml:"attribution" json:"attribution"`
 	Merge       Merge       `toml:"merge" json:"merge"`
+	Rebase      Rebase      `toml:"rebase" json:"rebase"`
 	Review      Review      `toml:"review" json:"review"`
 	Claim       Claim       `toml:"claim" json:"claim"`
 }
@@ -94,6 +95,14 @@ var MergeMethods = []string{"squash", "merge", "rebase"}
 // (docs/adr/0008-auto-merge.md). The merge itself is GitHub's.
 type Merge struct {
 	Auto string `toml:"auto" json:"auto"` // "squash", "merge" or "rebase"; empty: off
+}
+
+// Rebase says whether the foreman may call hyp rebase on out-of-date pull requests. Until
+// lanes run sandboxed (docs/adr/0003-agent-credentials.md), hyp rebase runs commands.verify
+// (the lane's code) as the user holding the App key, so the owner opts in here; default is
+// off.
+type Rebase struct {
+	Auto bool `toml:"auto" json:"auto"` // default: false
 }
 
 // Review names who hyp push asks to review a lane's pull request, each time it opens one
