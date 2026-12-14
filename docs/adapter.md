@@ -374,7 +374,7 @@ leaves the item in Inbox.
 
 ## Claiming a lane
 
-`hyp claim [--attended] [--self] [--model m] [--repo owner/name] [<item>]` does these, in this order.
+`hyp claim [--attended] [--self] [--model m] [--harness h] [--repo owner/name] [<item>]` does these, in this order.
 Everything that can refuse comes first, before anything changes on GitHub.
 
 1. Load the adapter; check the board has a Lane field and `project.base` names a commit
@@ -406,8 +406,10 @@ step above, refusals included (the model is still required, since the trailer na
 then the lane is marked operator-run: `mode` is `operator` in the record and in the `claim`
 journal line, `launch.argv` is empty, no harness settings or hooks are written (nothing starts
 a harness to read them), and `launch.env` holds the `HYPERION_HARNESS` and `HYPERION_MODEL`
-the session's commits need, for the attribution hook (`harness` is `$HYPERION_HARNESS`, else
-the first of `harness.order`; no harness binary has to be installed). `rex/lane.lua` refuses to
+the session's commits need, for the attribution hook. The harness is `--harness`, else
+`$HYPERION_HARNESS`, spelled as the trailer does (`claude-code` or `agy`); none, or any other
+name, refuses the claim, since a guess would put the wrong harness in every trailer. No harness
+binary has to be installed. `rex/lane.lua` refuses to
 open or reopen it. The brief says the lane is operator-run: the session verifies, pushes with
 `hyp push` and rebases with `hyp rebase` itself, and reads CI from `hyp status` or `hyp next`.
 
