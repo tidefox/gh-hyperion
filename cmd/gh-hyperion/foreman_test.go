@@ -741,7 +741,7 @@ func newOperatorLaneEnv(t *testing.T) *laneEnvT {
 	t.Helper()
 	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
 	gh := newFakeGitHub(t)
-	code, out, errb := hyp("claim", "-C", e.root, "--self")
+	code, out, errb := hyp("claim", "-C", e.root, "--self", "--harness", "claude-code")
 	if code != 0 {
 		t.Fatalf("claim --self: code %d, stderr %q", code, errb)
 	}
