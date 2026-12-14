@@ -7,7 +7,8 @@ max_lanes = 2
 
 [commands]
 verify  = "go vet ./... && go test ./..."
-pre_pr  = "go vet ./... && go test ./... && scripts/scrub.sh"   # agy lanes have no Stop hook to run verify
+# agy lanes have no Stop hook to run verify; match CI's test job ahead of scrub
+pre_pr  = '(test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }) && go vet ./... && go test ./... && scripts/scrub.sh'
 
 [gates]
 human = ["needs:human"]
