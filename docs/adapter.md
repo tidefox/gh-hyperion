@@ -930,7 +930,8 @@ In a lane, each push that opens or updates a pull request (including a forced pu
   clears ownership for matching paths).
 - **The board comes from the lane record in the state directory** and the adapter at its project
   root, opened with the board's token. A board with no single-select `Tier` field is left alone.
-- **A failure is not a failed push.** As with review requests, a board error is a warning on
-  standard error (`push: warning: tier was not set: ...`) and a `tier_error` field on the
-  lane's `push` journal entry, and the exit code is 0. A write that succeeds prints
+- **A failure is not a failed push.** As with review requests, an error reading `CODEOWNERS`,
+  computing the diff, or writing the board is a warning on standard error
+  (`push: warning: tier was not set: ...`) and a `tier_error` field on the lane's `push`
+  journal entry, leaving `Tier` as it was, and the exit code is 0. A write that succeeds prints
   `push: tier <owner|auto>` and records `tier` on that entry.

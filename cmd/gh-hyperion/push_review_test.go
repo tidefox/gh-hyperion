@@ -476,3 +476,75 @@ func TestPushWarnsWhenTierCannotBeSet(t *testing.T) {
 		t.Fatalf("journal %+v", es)
 	}
 }
+
+func TestPushWarnsWhenCodeownersReadFails(t *testing.T) {
+	laneDir, remote, bs, jr := tierLane(t, nil)
+	// Commit a file on feat/x so the PR diff is non-empty and tier computation reads CODEOWNERS.
+	commitFile(t, laneDir, "README.md", "hello\n", "docs: add readme")
+
+	// Advance main with CODEOWNERS (pushed to remote and kept locally) without merging it into
+	// feat/x, then remove its CODEOWNERS blob from the local object store so reading CODEOWNERS
+	// at base fails while feat/x can still be staged and pushed.
+	gitIn(t, laneDir, "switch", "-q", "main")
+	commitFile(t, laneDir, ".github/CODEOWNERS", "* @dana\n", "chore: add codeowners")
+	gitIn(t, laneDir, "push", "-q", remote, "main")
+	blob := gitIn(t, laneDir, "rev-parse", "main:.github/CODEOWNERS")
+	gitIn(t, laneDir, "switch", "-q", "feat/x")
+	objPath := filepath.Join(laneDir, ".git", "objects", blob[:2], blob[2:])
+	if err := os.Remove(objPath); err != nil {
+		t.Fatalf("remove CODEOWNERS blob %s: %v", objPath, err)
+	}
+
+	out, errb := pushOK(t, "-C", laneDir)
+	if !remoteHasBranch(remote, "feat/x") {
+		t.Error("branch was not pushed")
+	}
+	if !strings.Contains(out, "opened #5") || strings.Contains(out, "push: tier") {
+		t.Errorf("out %q", out)
+	}
+	if !strings.Contains(errb, "warning: tier was not set") {
+		t.Errorf("err %q", errb)
+	}
+	if strings.Contains(out+errb, fakeToken) || strings.Contains(out+errb, boardtest.Token) {
+		t.Fatal("token reached output")
+	}
+	if _, ok := bs.Last("SetField"); ok {
+		t.Error("SetField was called despite CODEOWNERS read failure")
+	}
+	es, _ := jr.Read("acme-widgets", "PVTI_lADOacme0002")
+	if len(es) != 1 || es[0].Kind != "push" || es[0].Fields["pr"] != float64(5) || es[0].Fields["tier"] != nil {
+		t.Fatalf("journal %+v", es)
+	}
+	tierErr, _ := es[0].Fields["tier_error"].(string)
+	if !strings.Contains(tierErr, "cat-file") {
+		t.Errorf("tier_error = %q, want git cat-file failure", tierErr)
+	}
+
+	// An empty branch behind base is still refused as empty even when base's CODEOWNERS cannot
+	// be read: the empty-branch check does not depend on tier computation.
+	t.Run("empty branch still refused when CODEOWNERS unreadable", func(t *testing.T) {
+		laneDir, remote, bs, _ := tierLane(t, nil)
+		gitIn(t, laneDir, "reset", "-q", "--hard", "main")
+		gitIn(t, laneDir, "switch", "-q", "main")
+		commitFile(t, laneDir, ".github/CODEOWNERS", "* @dana\n", "chore: add codeowners")
+		gitIn(t, laneDir, "push", "-q", remote, "main")
+		blob := gitIn(t, laneDir, "rev-parse", "main:.github/CODEOWNERS")
+		gitIn(t, laneDir, "switch", "-q", "feat/x")
+		if err := os.Remove(filepath.Join(laneDir, ".git", "objects", blob[:2], blob[2:])); err != nil {
+			t.Fatal(err)
+		}
+		var out, errb bytes.Buffer
+		if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 1 {
+			t.Fatalf("code %d, want 1\nout: %s\nerr: %s", code, &out, &errb)
+		}
+		if !strings.Contains(errb.String(), "empty") {
+			t.Errorf("err %q: want empty-branch refusal", &errb)
+		}
+		if remoteHasBranch(remote, "feat/x") {
+			t.Error("empty branch was pushed")
+		}
+		if len(bs.Ops()) != 0 {
+			t.Errorf("refused empty branch touched the board: %v", bs.Ops())
+		}
+	})
+}
