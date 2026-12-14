@@ -1058,4 +1058,45 @@ func TestClaimSelfStillNeedsAModel(t *testing.T) {
 	}
 }
 
+// A bare session has no HYPERION_HARNESS: --harness names it, and the flag wins over the
+// variable. Neither set, or a name the trailer cannot spell, is a refusal before any write,
+// not a guess from the adapter's order that would put the wrong harness in every trailer.
+func TestClaimSelfHarnessFlag(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	t.Setenv("HYPERION_HARNESS", "agy")
+	code, out, errb := hyp("claim", "-C", e.root, "--self", "--harness", "claude-code")
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatalf("%v in %q", err, out)
+	}
+	if info.Harness != "claude" || info.Launch.Env["HYPERION_HARNESS"] != "claude-code" {
+		t.Errorf("harness %q, env %v", info.Harness, info.Launch.Env)
+	}
+}
+
+func TestClaimSelfRefusesAnUnnamedOrUnknownHarness(t *testing.T) {
+	for _, tc := range []struct{ env, flag, want string }{
+		{"", "", "no harness"},
+		{"codex-cli", "", `harness "codex-cli"`},
+		{"agy", "claude", `harness "claude"`}, // the trailer spells it claude-code
+	} {
+		e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+		t.Setenv("HYPERION_HARNESS", tc.env)
+		args := []string{"claim", "-C", e.root, "--self"}
+		if tc.flag != "" {
+			args = append(args, "--harness", tc.flag)
+		}
+		code, _, errb := hyp(args...)
+		if code != 1 || !strings.Contains(errb, tc.want) || !strings.Contains(errb, "claude-code") {
+			t.Errorf("%+v: code %d, stderr %q", tc, code, errb)
+		}
+		if w := e.writes(); len(w) != 0 {
+			t.Errorf("%+v: writes before the refusal: %v", tc, w)
+		}
+	}
+}
+
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

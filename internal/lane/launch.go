@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -46,23 +47,30 @@ func CheckModel(model string) error {
 }
 
 // SelfHarness is Harness for a lane the operator's own session works (hyp claim --self): it
-// checks the model, names the harness the session runs ($HYPERION_HARNESS, as the trailer
-// spells it, else the first of order) and gives the environment its commits need, but has
-// nothing to launch and no credential to remove, and needs no harness binary. The lane's
-// Launch.Argv stays empty, so rex/lane.lua refuses to open or reopen it.
-func SelfHarness(order []string, model, env string, i Info) (Info, error) {
+// checks the model, takes the harness the session runs as the trailer spells it (claude-code,
+// agy: --harness, else $HYPERION_HARNESS) and gives the environment its commits need, but has
+// nothing to launch and no credential to remove, and needs no harness binary. A harness that
+// is not named, or not one the trailer can spell, is refused: guessing would put the wrong
+// harness in every commit's trailer. The lane's Launch.Argv stays empty, so rex/lane.lua
+// refuses to open or reopen it.
+func SelfHarness(model, harness string, i Info) (Info, error) {
 	if err := CheckModel(model); err != nil {
 		return i, err
 	}
-	h := order[0]
+	var names []string
 	for name, attr := range attributionName {
-		if attr == env {
-			h = name
+		names = append(names, attr)
+		if attr == strings.TrimSpace(harness) {
+			i.Harness, i.Model, i.Mode = name, model, lanerec.ModeOperator
+			i.Launch = Launch{Env: map[string]string{"HYPERION_HARNESS": attr, "HYPERION_MODEL": model}}
+			return i, nil
 		}
 	}
-	i.Harness, i.Model, i.Mode = h, model, lanerec.ModeOperator
-	i.Launch = Launch{Env: map[string]string{"HYPERION_HARNESS": attributionName[h], "HYPERION_MODEL": model}}
-	return i, nil
+	sort.Strings(names)
+	if strings.TrimSpace(harness) == "" {
+		return i, fmt.Errorf("no harness: set HYPERION_HARNESS or pass --harness (one of %s); the attribution trailer names the harness that ran", strings.Join(names, ", "))
+	}
+	return i, fmt.Errorf("harness %q is not one the attribution trailer spells (one of %s)", harness, strings.Join(names, ", "))
 }
 
 // Harness picks the first harness in order that lookPath finds, and fills in how to start it

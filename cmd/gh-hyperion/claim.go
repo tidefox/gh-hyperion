@@ -21,7 +21,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
-const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model m] [--repo owner/name] [<item>]
+const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model m] [--harness h] [--repo owner/name] [<item>]
       Claims the next item for a lane and prints the lane as JSON, for rex/lane.lua.
       Picks from the Ready column by priority, then board order (hyp plan sets it); claims
       only items authored by the repository owner, the App (when configured), or a login in
@@ -39,7 +39,9 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       Everything above is done, but nothing is launched, no harness hooks are written, and the
       foreman leaves the lane alone: it never wakes, nudges, pushes or rebases it, though it
       still closes it once its pull request merges. The lane holds its slot. The JSON's launch
-      has the HYPERION_HARNESS and HYPERION_MODEL its commits need, and no command.
+      has the HYPERION_HARNESS and HYPERION_MODEL its commits need, and no command. --harness
+      (default $HYPERION_HARNESS) names the harness the session runs, as the trailer spells it
+      (claude-code, agy); without a known one the claim refuses.
       Exit 0 on a claim, 1 on a refusal or API error, 2 on bad usage.
   gh-hyperion brief [-C dir] [--stdout] [<item>]
       Writes the lane's .hyperion/brief.md again, from the issue as it is now, the
@@ -60,8 +62,8 @@ const stopMargin = 120
 const claimWait = 5 * time.Minute
 
 type claimOpts struct {
-	dir, model, repo, item string
-	attended, self         bool
+	dir, model, harness, repo, item string
+	attended, self                  bool
 }
 
 func claimCmd(args []string, stdout, stderr io.Writer) int {
@@ -72,6 +74,7 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.attended, "attended", false, "a human is here: claim human-gated items too")
 	fs.BoolVar(&o.self, "self", false, "the session running this command works the lane itself: nothing is launched and the foreman leaves the lane alone")
 	fs.StringVar(&o.model, "model", "", "the model the lane will run (default $HYPERION_MODEL)")
+	fs.StringVar(&o.harness, "harness", "", "with --self, the harness this session runs, as the trailer spells it: claude-code or agy (default $HYPERION_HARNESS)")
 	fs.StringVar(&o.repo, "repo", "", "the repository a draft becomes an issue in, owner/name (default: the remote of project.base)")
 	rest, err := parseInterspersed(fs, args)
 	if err != nil || len(rest) > 1 {
@@ -83,6 +86,9 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if o.model == "" {
 		o.model = strings.TrimSpace(os.Getenv("HYPERION_MODEL"))
+	}
+	if o.harness == "" {
+		o.harness = strings.TrimSpace(os.Getenv("HYPERION_HARNESS"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), claimWait)
 	defer cancel()
@@ -185,7 +191,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	}
 	if o.self {
 		// No harness to start, so no binary to find and no hook settings to write.
-		if info, err = lane.SelfHarness(a.Harness.Order, o.model, os.Getenv("HYPERION_HARNESS"), info); err != nil {
+		if info, err = lane.SelfHarness(o.model, o.harness, info); err != nil {
 			return lane.Info{}, err
 		}
 	} else {
