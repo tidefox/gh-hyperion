@@ -171,28 +171,38 @@ func (a *App) InstallationOn(ctx context.Context, owner, repo string) (Installed
 // owner/repo) and the given permissions, such as {"contents": "write"}, and returns a
 // Client that carries it. The token's value never leaves the Client.
 func (a *App) Mint(ctx context.Context, installation int64, repo string, perms map[string]string) (*Client, error) {
+	c, _, err := a.MintExpiring(ctx, installation, repo, perms)
+	return c, err
+}
+
+// MintExpiring is Mint that also returns when GitHub says the token expires, for a caller
+// that keeps the token for a while (internal/tokencache). The time is the zero Time when the
+// response gave none or one that does not parse, which a caller reads as "do not keep it".
+func (a *App) MintExpiring(ctx context.Context, installation int64, repo string, perms map[string]string) (*Client, time.Time, error) {
 	if repo == "" || strings.Contains(repo, "/") {
-		return nil, fmt.Errorf("app token: repository must be a bare name, got %q", repo)
+		return nil, time.Time{}, fmt.Errorf("app token: repository must be a bare name, got %q", repo)
 	}
 	if len(perms) == 0 {
-		return nil, errors.New("app token: name the permissions the act needs")
+		return nil, time.Time{}, errors.New("app token: name the permissions the act needs")
 	}
 	jwt, err := a.JWT()
 	if err != nil {
-		return nil, err
+		return nil, time.Time{}, err
 	}
 	body := map[string]any{"repositories": []string{repo}, "permissions": perms}
 	var out struct {
-		Token string `json:"token"`
+		Token     string `json:"token"`
+		ExpiresAt string `json:"expires_at"`
 	}
 	path := fmt.Sprintf("/app/installations/%d/access_tokens", installation)
 	if err := a.client(jwt).do(ctx, http.MethodPost, path, body, &out); err != nil {
-		return nil, fmt.Errorf("app token: %w", err)
+		return nil, time.Time{}, fmt.Errorf("app token: %w", err)
 	}
 	if out.Token == "" {
-		return nil, errors.New("app token: empty token in response")
+		return nil, time.Time{}, errors.New("app token: empty token in response")
 	}
-	return a.client(out.Token), nil
+	expires, _ := time.Parse(time.RFC3339, out.ExpiresAt)
+	return a.client(out.Token), expires, nil
 }
 
 func (a *App) client(bearer string) *Client {
@@ -266,8 +276,10 @@ func (c *Client) GitAuthHeader() string {
 	return "AUTHORIZATION: basic " + base64.StdEncoding.EncodeToString([]byte("x-access-token:"+c.bearer))
 }
 
-// Token is the token's value, for the one caller that hands it to a child process (`hyp gh`).
-// Anything else uses the Client's methods; never print the value or put it in an argument list.
+// Token is the token's value, for the callers that hand it to another process: `hyp gh` (one
+// child), `hyp token` and `hyp credential` (standard output, for a process the host trusts with
+// the App's permissions). Anything else uses the Client's methods; never print the value or
+// put it in an argument list.
 func (c *Client) Token() string { return c.bearer }
 
 // Revoke ends the token now instead of at its expiry.
