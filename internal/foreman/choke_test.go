@@ -45,6 +45,15 @@ func TestDetect(t *testing.T) {
 		{"prompt words on a still screen", ChokeInput{Beat: beat(1, "PostToolUse"), Screen: screen(1), Text: "Edit file\n Do you want to proceed?\n 1. Yes\n 2. No", Now: at.Add(2 * time.Minute)}, StatePermissionPrompt},
 		{"prompt words on a screen that just changed", ChokeInput{Beat: beat(1, "PostToolUse"), Screen: Screen{Hash: "h", Since: at.Add(2*time.Minute - 5*time.Second)}, Text: "Do you want to proceed?", Now: at.Add(2 * time.Minute)}, StateWorking},
 		{"prompt words far up the screen", ChokeInput{Beat: beat(1, "PostToolUse"), Screen: screen(1), Text: "Do you want to proceed?\n" + "x\n" + "x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n", Now: at.Add(2 * time.Minute)}, StateWorking},
+		{"hookless idle prompt, still, clean worktree", ChokeInput{Screen: screen(1), Text: "Done.\n> \n  ? for shortcuts   auto\n\n", IdleMarker: "? for shortcuts", CleanWorktree: true, Now: at.Add(2 * time.Minute)}, StateTurnEnded},
+		{"hookless idle prompt stays turn-ended past frozen window", ChokeInput{Screen: screen(1), Text: "Done.\n? for shortcuts\n", IdleMarker: "? for shortcuts", CleanWorktree: true, Now: at.Add(5 * time.Hour)}, StateTurnEnded},
+		{"hookless idle prompt on a screen that just changed", ChokeInput{Screen: Screen{Hash: "h", Since: at.Add(2*time.Minute - 5*time.Second)}, Text: "Done.\n? for shortcuts\n", IdleMarker: "? for shortcuts", CleanWorktree: true, Now: at.Add(2 * time.Minute)}, StateWorking},
+		{"hookless idle prompt with dirty worktree is still working inside window", ChokeInput{Screen: screen(1), Text: "Done.\n? for shortcuts\n", IdleMarker: "? for shortcuts", CleanWorktree: false, Now: at.Add(2 * time.Minute)}, StateWorking},
+		{"hookless idle prompt with dirty worktree is choked past window", ChokeInput{Screen: screen(1), Text: "Done.\n? for shortcuts\n", IdleMarker: "? for shortcuts", CleanWorktree: false, Now: at.Add(15 * time.Minute)}, StateChoked},
+		{"hookless pane still but not at idle prompt is choked", ChokeInput{Screen: screen(1), Text: "Working...\nesc to cancel\n", IdleMarker: "? for shortcuts", CleanWorktree: true, Now: at.Add(15 * time.Minute)}, StateChoked},
+		{"hookless idle marker above bottom line does not count", ChokeInput{Screen: screen(1), Text: "printed ? for shortcuts\nstill working\nesc to cancel\n", IdleMarker: "? for shortcuts", CleanWorktree: true, Now: at.Add(15 * time.Minute)}, StateChoked},
+		{"harness with Stop hook ignores idle prompt", ChokeInput{Screen: screen(1), Text: "Done.\n? for shortcuts\n", IdleMarker: "", CleanWorktree: true, Now: at.Add(15 * time.Minute)}, StateChoked},
+		{"permission prompt wins over idle prompt footer", ChokeInput{Screen: screen(1), Text: "Do you want to proceed?\n? for shortcuts\n", IdleMarker: "? for shortcuts", CleanWorktree: true, Now: at.Add(2 * time.Minute)}, StatePermissionPrompt},
 	} {
 		tc.in.Entries = []journal.Entry{claim}
 		if got := Detect(tc.in); got.State != tc.want {
@@ -89,6 +98,36 @@ func TestDetectReportsTheFailedTurn(t *testing.T) {
 	}
 }
 
+func TestDetectIdlePromptRespectsWakeAndClaim(t *testing.T) {
+	es := []journal.Entry{entry(0, "claim"), entry(10, "wake", "failure_kind", "ci_failed")}
+	in := ChokeInput{
+		Entries:       es,
+		Screen:        screen(5), // unchanged since before the wake
+		Text:          "Done.\n? for shortcuts\n",
+		IdleMarker:    "? for shortcuts",
+		CleanWorktree: true,
+		Now:           at.Add(11 * time.Minute),
+	}
+	if got := Detect(in); got.State != StateWorking {
+		t.Fatalf("idle prompt from before the wake: %+v, want working", got)
+	}
+	// If the harness never responds to the wake, it becomes choked past the window.
+	in.Now = at.Add(25 * time.Minute)
+	if got := Detect(in); got.State != StateChoked {
+		t.Fatalf("unanswered wake on idle screen: %+v, want choked", got)
+	}
+	// Once the screen changes after the wake and settles at the idle prompt, the new turn ended.
+	in.Screen = screen(20)
+	if got := Detect(in); got.State != StateTurnEnded {
+		t.Fatalf("new idle screen after wake: %+v, want turn-ended", got)
+	}
+	// Without any claim in the journal, an idle screen does not count as turn-ended.
+	in.Entries = nil
+	if got := Detect(in); got.State != StateWorking {
+		t.Fatalf("no claim in journal: %+v, want working", got)
+	}
+}
+
 func TestObserveScreen(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "x.choke")
 	a, err := ObserveScreen(p, "h1", at)
@@ -127,5 +166,24 @@ func TestHashScreen(t *testing.T) {
 	}
 	if HashScreen("a\nb") == HashScreen("a\nc") {
 		t.Error("different text, same hash")
+	}
+}
+
+func TestAtIdlePrompt(t *testing.T) {
+	for _, tc := range []struct {
+		name, text, marker string
+		want               bool
+	}{
+		{"empty text", "", "? for shortcuts", false},
+		{"blank lines only", "\n  \t\r\n", "? for shortcuts", false},
+		{"empty marker", "? for shortcuts\n", "", false},
+		{"exact bottom line", "done\n? for shortcuts\n", "? for shortcuts", true},
+		{"trailing blank lines and status", "done\n  ? for shortcuts   auto · model  \r\n\n\n", "? for shortcuts", true},
+		{"working footer", "done\nesc to cancel\n", "? for shortcuts", false},
+		{"marker above bottom line", "diff: ? for shortcuts\nworking\nesc to cancel\n", "? for shortcuts", false},
+	} {
+		if got := AtIdlePrompt(tc.text, tc.marker); got != tc.want {
+			t.Errorf("%s: AtIdlePrompt = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
