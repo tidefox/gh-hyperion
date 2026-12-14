@@ -25,6 +25,8 @@ gh-hyperion adapter check -C path/to/project   # checks .hyperion.toml
 gh-hyperion board list --status ready          # the project's board (HYPERION_BOARD_TOKEN, ~/.config/hyperion/board-token or gh login)
 gh-hyperion board add --title "Write the docs" --body-file notes.md
 gh-hyperion board move <item> "In progress"
+gh-hyperion board apply changes.json            # a change set from a planner conversation: the diff; add --yes to write it
+gh-hyperion board block <item> --by <item>      # item waits on another (also edit, split, unblock)
 gh-hyperion board convert <item> --repo acme/widgets
 gh-hyperion board setup                        # the board's Status options and fields
 gh-hyperion app check -C path/to/project       # the App's installation: selected repos, no workflows
@@ -76,7 +78,8 @@ A lane's harness runs three hooks, `gh-hyperion hook heartbeat|no-wait|verify` (
   repository; `scripts/install-skills.sh` links it for every project on the machine
   (`~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills.json`). A second skill,
   `hyp-advance` (`/hyp-advance`), takes one board item through your own session to a pull request;
-  a third, `hyp-brief` (`/hyp-brief`), briefs you on the project first.
+  a third, `hyp-brief` (`/hyp-brief`), briefs you on the project first; a fourth, `hyp-plan`
+  (`/hyp-plan`), shapes the board with you: split, reprioritise, add and block, on one yes.
 - A live Claude Code sidebar of the foreman, lanes, pull requests, board and journal:
   [`plugins/hyperion`](plugins/hyperion/README.md). This repository is its marketplace:
   `/plugin marketplace add tidefox/gh-hyperion`, then `/plugin install hyperion@gh-hyperion`.

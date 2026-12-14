@@ -59,6 +59,7 @@ in `cmd/gh-hyperion/gh.go` with a test; never widen to write.
 | File, edit, close, reopen an issue | `hyp issue create\|edit\|close\|reopen ...` |
 | Arm auto-merge (project opted in) | `hyp automerge <n>` |
 | Move a board item | `hyp board move <item> "<Status>"` |
+| Shape the board (split, edit, block, apply a change set) | `hyp board apply <file>` shows the diff, `--yes` writes it, only on the operator's yes; `/hyp-plan` runs the conversation |
 
 - Every outgoing text goes through the adapter's `commands.scan` first, if the project sets
   one. A refusal means the text is wrong; change the text, never the filter.
