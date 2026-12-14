@@ -50,7 +50,9 @@ good will.
 
 1. **No credential.** It cannot push, open or edit a pull request, merge, or call the GitHub
    API, and it must not try. A `gh` login on the host's disk is out of Hyperion's reach: the
-   sandbox keeps a lane from reading it (ADR 0003).
+   sandbox keeps a lane from reading it (ADR 0003). The same holds for the host's credential
+   helper and `gh` wrapper (ADR 0012): they mint from the App's key, so a lane that cannot
+   read the key cannot use them, and one that can is outside this rule until lanes are sandboxed.
 2. **Never wait.** A PreToolUse hook refuses sleeps of 30 seconds or more, sleep loops,
    `watch`, `gh run watch`, any `gh ... --watch`, and the ScheduleWakeup, Monitor and Cron\*
    tools, with "end your turn; the foreman will wake you".

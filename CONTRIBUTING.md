@@ -68,6 +68,10 @@ echo <id> > ~/.config/hyperion/app-id   # once; the ID is not a secret
 hyp push                                # --force after a rebase, --no-pr to push only
 ```
 
+To make plain `git push` and `gh` act as the App too, on any harness or in a bare shell, set up
+the credential helper and the `gh` wrapper once (`docs/host-identity.md`); `hyp doctor` says
+what is missing.
+
 A host that holds no GitHub credential reads the repository the same way. `hyp fetch`
 fetches the default branch into `origin/main` with a read-only token, and nothing else:
 `origin/<your branch>` stays the record of what `hyp push` last pushed, which `--force`
