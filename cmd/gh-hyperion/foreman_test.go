@@ -735,3 +735,96 @@ func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 		}
 	})
 }
+
+// newOperatorLaneEnv is newLaneEnv for a lane claimed with --self.
+func newOperatorLaneEnv(t *testing.T) *laneEnvT {
+	t.Helper()
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	gh := newFakeGitHub(t)
+	code, out, errb := hyp("claim", "-C", e.root, "--self")
+	if code != 0 {
+		t.Fatalf("claim --self: code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatal(err)
+	}
+	e.s.On("Items", "claim-items-running.json").On("SetStatus", "set-status-needs-you.json")
+	return &laneEnvT{claimEnv: e, gh: gh, info: info}
+}
+
+// The foreman never acts on an operator-run lane's session: no pane, no heartbeat, a screen
+// that looks like a prompt, red CI, none of it wakes, reopens, nudges or asks for a human.
+// It still closes the lane when its pull request merges.
+func TestTickLeavesAnOperatorLaneAlone(t *testing.T) {
+	e := newOperatorLaneEnv(t)
+	now := time.Now()
+	clock = func() time.Time { return now.Add(time.Hour) } // long past the claim's grace
+	t.Cleanup(func() { clock = time.Now })
+
+	quiet := func(s foreman.Step, what string) {
+		t.Helper()
+		if s.Action != "none" || len(s.Ops) != 0 || s.Record != nil || !strings.Contains(s.Reason, "operator-run") && !strings.Contains(s.Reason, "pull request") {
+			t.Fatalf("%s: %+v (%s)", what, s, opNames(s))
+		}
+	}
+	quiet(e.tick(t, "missing", ""), "no pane, no heartbeat")
+	quiet(e.tick(t, "exited", ""), "pane exited")
+	quiet(e.tick(t, "alive", "Do you want to proceed?\n 1. Yes\n 2. No\n"), "a screen that asks a question")
+	// Never judged: no choke observation was kept for it either.
+	if p, _ := e.jr.File("acme-widgets", "PVTI_claim0102", ".choke"); fileExists(p) {
+		t.Errorf("the foreman read a screen of an operator lane: %s", p)
+	}
+
+	head := e.commit(t)
+	e.pushed(t, head, 7)
+	e.gh.pr = "pr_mixed.json" // a failing check
+	quiet(e.tick(t, "missing", ""), "red CI")
+	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	for _, kind := range []string{"wake", "failure", "needs_you"} {
+		if n := countKind(es, kind); n != 0 {
+			t.Errorf("%d %s entries for an operator lane", n, kind)
+		}
+	}
+
+	// Commits the session has not pushed are the session's: the foreman does not push them.
+	e.commit(t)
+	e.gh.pr = "pr_green.json"
+	if s := e.tick(t, "missing", ""); s.Action != "none" || len(s.Ops) != 0 {
+		t.Errorf("unpushed commits on top of a green push: %+v", s)
+	}
+
+	e.gh.pr = "pr_merged.json"
+	if s := e.tick(t, "missing", ""); s.Action != "close" || opNames(s) != "hyp:board hyp:lane" {
+		t.Fatalf("merged: %+v (%s)", s, opNames(s))
+	}
+}
+
+func TestTickMovesAnOperatorLaneToReviewOnGreenCI(t *testing.T) {
+	e := newOperatorLaneEnv(t)
+	head := e.commit(t)
+	e.pushed(t, head, 7)
+	e.gh.pr = "pr_green.json"
+	if s := e.tick(t, "missing", ""); s.Action != "review" || opNames(s) != "hyp:in-review" {
+		t.Fatalf("%+v (%s)", s, opNames(s))
+	}
+}
+
+func TestStatusShowsAnOperatorLaneAsOperatorRun(t *testing.T) {
+	e := newOperatorLaneEnv(t)
+	code, out, errb := hyp("status", "-C", e.root, "--no-checks")
+	if code != 0 {
+		t.Fatalf("code %d, err %q", code, errb)
+	}
+	lines := strings.Split(strings.TrimSpace(out), "\n")
+	want := "PVTI_claim0102\tacme/widgets#31\tIn progress\t2\toperator\t-\t-\t-\t" + e.info.Branch + "\tfeat(export): Add widget export"
+	if len(lines) != 2 || lines[1] != want {
+		t.Fatalf("got\n%s\nwant last line\n%s", out, want)
+	}
+	// choke says the same, instead of calling a lane with no pane or hooks stalled.
+	for _, screen := range []string{"a", "a", "a"} {
+		if code, out, errb := hyp("choke", "-C", e.root, "--screen-hash", screen, "PVTI_claim0102"); code != 0 || strings.TrimSpace(out) != "operator" {
+			t.Fatalf("choke: code %d, %q, %q", code, out, errb)
+		}
+	}
+}

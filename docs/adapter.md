@@ -372,7 +372,7 @@ leaves the item in Inbox.
 
 ## Claiming a lane
 
-`hyp claim [--attended] [--model m] [--repo owner/name] [<item>]` does these, in this order.
+`hyp claim [--attended] [--self] [--model m] [--repo owner/name] [<item>]` does these, in this order.
 Everything that can refuse comes first, before anything changes on GitHub.
 
 1. Load the adapter; check the board has a Lane field and `project.base` names a commit
@@ -393,8 +393,31 @@ If anything after step 5 fails, the worktree and branch are removed, the lane is
 `claim_aborted` line is journaled; the item is Ready again, as an issue if step 4 ran. The
 command prints the lane as JSON (`hyp claim` is what `rex/lane.lua` runs): item, ref, lane,
 branch, worktree, root (the project's main checkout, where the adapter is read from), brief,
-session, settings, harness, model, and `launch` (the argument vector, the environment to set,
-and the variables to remove).
+session, settings, harness, model, `mode` (set to `operator` for a `--self` lane, else absent),
+and `launch` (the argument vector, the environment to set, and the variables to remove).
+
+### Operator-run lanes: `hyp claim --self`
+
+With `--self`, the session that runs the claim works the lane itself, in its worktree: the
+operator's own agent, not a harness `rex/lane.lua` starts in a new pane. The claim does every
+step above, refusals included (the model is still required, since the trailer names it), and
+then the lane is marked operator-run: `mode` is `operator` in the record and in the `claim`
+journal line, `launch.argv` is empty, no harness settings or hooks are written (nothing starts
+a harness to read them), and `launch.env` holds the `HYPERION_HARNESS` and `HYPERION_MODEL`
+the session's commits need, for the attribution hook (`harness` is `$HYPERION_HARNESS`, else
+the first of `harness.order`; no harness binary has to be installed). `rex/lane.lua` refuses to
+open or reopen it. The brief says the lane is operator-run: the session verifies, pushes with
+`hyp push` and rebases with `hyp rebase` itself, and reads CI from `hyp status` or `hyp next`.
+
+The lane still holds its slot and its place on the board, and the foreman still watches it, but
+never acts on the session: no wake, reopen, nudge, keys, pane close, push or rebase, and no
+choke or Needs you for want of a pane or a heartbeat (`hyp status`, `hyp choke` and `hyp next`
+show it as `operator`). What the foreman still does touches the board only: it closes the lane
+after its pull request merges, moves the item to In review when CI is green on the head
+the session pushed, and sends it to Needs you when it is under a human gate or its pull request
+was closed unmerged. A red pull request stays on `hyp next`'s list for the operator. See
+"What the foreman does". The foreman sees a pull request only after a `hyp push` from the
+lane, which journals it.
 
 ### The lane's files
 
@@ -406,8 +429,8 @@ be taking it from the agent. What constrains a lane lives in the state directory
 
 | File | What |
 |---|---|
-| `<item>.lane.json` | The lane's record, as `hyp claim` printed it, with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
-| `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done` |
+| `<item>.lane.json` | The lane's record, as `hyp claim` printed it (`mode` is `operator` for a `--self` lane), with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
+| `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done`. An operator-run lane has none |
 
 The adapter the Stop hook runs `commands.verify` from is `root`'s, not the worktree's: a
 branch that edits `.hyperion.toml` is verified by the adapter on the project's main checkout
@@ -652,7 +675,7 @@ you"` stays a plain status change and posts nothing.
 ### Telling a stalled lane from a working one: `hyp choke <item>`
 
 Given the pane as `--screen-hash h`, or its text with `--screen file|-` (hyp hashes it), it
-answers `working`, `turn-ended`, `choked` or `permission-prompt`. It compares the lane's
+answers `working`, `turn-ended`, `choked`, `permission-prompt` or `operator`. It compares the lane's
 heartbeat with the history of the screen's hash, kept beside the journal in `<item>.choke`.
 
 | Answer | When |
@@ -661,6 +684,7 @@ heartbeat with the history of the screen's hash, kept beside the journal in `<it
 | `turn-ended` | The Stop hook beat after the lane's latest claim or wake. A Stop the foreman already answered with a wake does not count |
 | `choked` | The heartbeat and the screen were both still for `--frozen-minutes` (default 10), or a `verify` ran past `lane_turn_minutes` plus 2 minutes |
 | `working` | Anything else: a recent beat, or a screen that changed |
+| `operator` | The lane is operator-run (`hyp claim --self`): it has no pane or heartbeat to compare, and is never judged |
 
 The heartbeat of a lane that has not beaten yet is its claim; with no screen to compare, a lane
 is never called choked. A choked lane is nudged (Esc, then "status?") within the wake budget
@@ -754,8 +778,8 @@ directory of its own, removed after: the user's gh config is not read, since a s
 ### The lanes: `hyp status`
 
 One tab-separated line per lane (an item whose Lane is set), by slot: item id, issue
-reference, board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, or
-`other-host` for a lane another host claimed), age of the last heartbeat, pull request, verdict,
+reference, board status, lane, activity (`working`, `turn-ended`, `permission-prompt`,
+`operator` for an operator-run lane, or `other-host` for a lane another host claimed), age of the last heartbeat, pull request, verdict,
 branch, title; `-` for nothing. When `foreman.pause` is set, a leading line shows the pause
 even when no lanes are running. `--json` prints lane objects, with the worktree and the reason.
 `--no-checks` reads only the board and the journal.
@@ -772,8 +796,16 @@ and a `failure` entry with what CI said, once per head commit, so the brief a wa
 carries it). The plan, in order:
 
 1. A lane another host claimed is left alone.
+   An **operator-run** lane (`hyp claim --self`) gets only steps 2 and 3, and from step 7 only
+   `green` and the human gate: its session is never woken, reopened, nudged, pushed for or
+   rebased (not even with `rebase.auto`, which would rewrite the branch under the session
+   working in that worktree), its pane is never closed, and no choke, permission prompt or
+   red or stalled CI sends it to Needs you; its pull request is looked at only once the
+   session has pushed with `hyp push`, and `green` moves it to In review only while its
+   head is the one pushed.
 2. A **merged** pull request closes the lane, whatever the lane's activity (the tick reads the pull request of every lane that has pushed), even one a human merged out of Needs you: move
-   the item to Done, `hyp lane done`, close the pane, then claim the next item.
+   the item to Done, `hyp lane done`, close the pane (an operator-run lane has none), then
+   claim the next item.
 3. An item in **Needs you** waits. A pull request **closed** unmerged goes to Needs you.
 4. A permission prompt goes to Needs you at once. A **choked** lane, or one whose pane or
    harness is gone mid-turn, is nudged or resumed within its budget, then goes to Needs you.

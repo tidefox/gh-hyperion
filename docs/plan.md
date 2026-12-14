@@ -117,7 +117,9 @@ Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait 
    before the first change on GitHub. A lane is running while its Lane field is set
    (`docs/adr/0005-lane-state.md`).
 4. **Lane:** a Rex pane runs the harness on the brief. The project's own rules apply. The
-   session commits and **ends its turn**; it holds no GitHub credential.
+   session commits and **ends its turn**; it holds no GitHub credential. (With
+   `hyp claim --self` the operator's own session works the lane instead, and the foreman
+   leaves it alone; `docs/adapter.md`, "Operator-run lanes".)
 5. **Push (code):** Hyperion mints an App token for this one repository, pushes the lane's
    own branch and opens or updates its pull request (`docs/adr/0003-agent-credentials.md`).
 6. **Watch (foreman):** one `hyp watch` pass per tick, to a terminal state or the deadline,

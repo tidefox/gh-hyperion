@@ -892,9 +892,10 @@ func decideNext(rep nextReport, items []board.Item, a *adapter.Adapter) []nextAc
 			})
 		case "conflict", "ci-failed", "ci-stalled":
 			// If a local lane owns this PR, the foreman is running, and the failure is wakeable,
-			// the foreman handles waking the lane automatically.
+			// the foreman handles waking the lane automatically: not an operator-run lane,
+			// which the foreman never wakes.
 			l, inLane := laneByPR[pr.Number]
-			if inLane && l.Host == "local" && rep.Foreman.Running && foreman.IsWakeable(pr.Kind) {
+			if inLane && l.Host == "local" && l.Activity != foreman.StateOperator && rep.Foreman.Running && foreman.IsWakeable(pr.Kind) {
 				continue
 			}
 			acts = append(acts, nextAction{

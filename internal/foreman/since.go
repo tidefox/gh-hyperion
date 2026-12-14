@@ -67,3 +67,10 @@ func LastClaim(entries []journal.Entry) int {
 	}
 	return -1
 }
+
+// Operator says whether the lane's latest claim made it operator-run (hyp claim --self). The
+// claim line is in the state directory, which the lane's agent does not control.
+func Operator(entries []journal.Entry) bool {
+	i := LastClaim(entries)
+	return i >= 0 && entries[i].Fields["mode"] == lanerec.ModeOperator
+}

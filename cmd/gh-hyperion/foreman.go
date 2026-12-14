@@ -26,7 +26,8 @@ import (
 const foremanUsage = `  gh-hyperion status [-C dir] [--no-checks] [--json]
       The lanes: every board item whose Lane is set. One tab-separated line each, by slot:
       item id, issue reference, board status, lane, activity (working, turn-ended,
-      permission-prompt, or other-host for a lane this host did not claim), age of the last
+      permission-prompt, operator for an operator-run lane (hyp claim --self), which has no
+      pane or heartbeat to judge, or other-host for a lane this host did not claim), age of the last
       heartbeat, pull request, verdict (pending, green, red, no-start, deadline, merged,
       closed), branch, title; "-" stands for nothing. When the foreman is paused, a leading
       line shows the pause. --no-checks leaves the pull request and verdict out, so nothing
@@ -36,7 +37,10 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--no-checks] [--json]
       What the foreman does next for one lane, as JSON: an action (none, push, rebase, wake,
       needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
       commands, keys and text for the pane, a session reopen, a pane close), stopping at the
-      first that fails. It reads the board, the journal, the heartbeat, the pane's text (--screen,
+      first that fails. An operator-run lane gets none of the acts that touch its session (no
+      wake, reopen, keys, pane close, push or rebase, and no choke or Needs you for want of a
+      pane or heartbeat); a merged pull request still closes it, and green CI still moves it
+      to In review. It reads the board, the journal, the heartbeat, the pane's text (--screen,
       for choke detection), the project's pause file and the pull request's checks; it writes
       only journal facts (ci_seen, failure). Never merges; an item under a gates.human label
       is never advanced; never kills a lane to enforce a pause or budget. rex/foreman.lua runs
@@ -375,6 +379,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	if !l.Local {
 		return foreman.Plan(f), nil
 	}
+	f.Operator = foreman.Operator(l.Entries)
 	if f.Head, err = lane.Git(ctx, l.Worktree, "rev-parse", "HEAD"); err != nil {
 		return foreman.Step{}, fmt.Errorf("the lane's worktree %s: %w", l.Worktree, err)
 	}
@@ -391,13 +396,15 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 		fmt.Sscanf(n, "%d", &f.Ahead)
 	}
 
-	hash := ""
-	if text != "" {
-		hash = foreman.HashScreen(text)
-	}
-	turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
-	if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, hash, text, chokeWindow, turnLimit, e.now); err != nil {
-		return foreman.Step{}, err
+	if !f.Operator { // an operator-run lane has no pane or heartbeat to read
+		hash := ""
+		if text != "" {
+			hash = foreman.HashScreen(text)
+		}
+		turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
+		if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, hash, text, chokeWindow, turnLimit, e.now); err != nil {
+			return foreman.Step{}, err
+		}
 	}
 
 	// Look at the pull request of every lane that has pushed: a merged or closed one ends the
