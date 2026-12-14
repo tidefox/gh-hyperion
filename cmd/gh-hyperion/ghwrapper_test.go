@@ -39,7 +39,9 @@ func newWrapperHost(t *testing.T) *wrapperHost {
 	write(filepath.Join(h.real, "gh"), "#!/bin/sh\necho \"real gh: token=${GH_TOKEN:-none} args=$*\" >>"+h.logs+"/gh\n")
 	write(filepath.Join(h.real, "hyp"), "#!/bin/sh\necho \"hyp $*\" >>"+h.logs+"/hyp\n"+
 		"[ -z \"$FAKE_HYP_FAIL\" ] || { echo 'token: no App' >&2; exit 1; }\necho ghs_wrapper_token\n")
-	h.env = []string{"PATH=" + h.bin + ":" + h.real + ":/usr/bin:/bin", "HOME=" + root}
+	// No system directories on PATH: a host's own gh (CI runners have one) must not be found.
+	// The fake scripts use shell builtins only.
+	h.env = []string{"PATH=" + h.bin + ":" + h.real, "HOME=" + root}
 	return h
 }
 
