@@ -437,7 +437,7 @@ func renderBrief(w io.Writer, b operatorBrief, md bool) {
 		}
 		state := "claimable"
 		if !r.Claimable {
-			state = "blocked: " + r.Blocked
+			state = "blocked: " + clipText(r.Blocked, 100)
 		}
 		fmt.Fprintf(w, "%d. %s%s %s (%s)\n", i+1, labelOf(r.Ref, r.Item), prio, r.Title, state)
 	}

@@ -39,6 +39,7 @@ GH_TOKEN=$(gh-hyperion token) gh pr list      # what scripts/gh-wrapper does for
 gh-hyperion automerge 12                       # arm auto-merge, if the adapter opts in ([merge] auto)
 HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion claim   # pick from Ready, make a worktree, print the lane as JSON
 gh-hyperion brief <item>                       # write the lane's brief again
+gh-hyperion brief --me                         # brief the operator: what needs you, lanes, what changed since last time
 gh-hyperion lane done <item>                   # cleanup, remove the worktree, free the lane (the item stays where it is)
 rex do rex/lane.lua model=claude-sonnet-5-5    # claim, then open the lane in a Rex tab
 gh-hyperion watch 12                           # one look at a pull request's checks: a JSON verdict
@@ -74,7 +75,8 @@ A lane's harness runs three hooks, `gh-hyperion hook heartbeat|no-wait|verify` (
   format. Codex, Antigravity and Claude Code (through `.claude/skills`, a link) load it in this
   repository; `scripts/install-skills.sh` links it for every project on the machine
   (`~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills.json`). A second skill,
-  `hyp-advance` (`/hyp-advance`), takes one board item through your own session to a pull request.
+  `hyp-advance` (`/hyp-advance`), takes one board item through your own session to a pull request;
+  a third, `hyp-brief` (`/hyp-brief`), briefs you on the project first.
 - A live Claude Code sidebar of the foreman, lanes, pull requests, board and journal:
   [`plugins/hyperion`](plugins/hyperion/README.md). This repository is its marketplace:
   `/plugin marketplace add tidefox/gh-hyperion`, then `/plugin install hyperion@gh-hyperion`.
