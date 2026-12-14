@@ -1,0 +1,96 @@
+{
+  "data": {
+    "node": {
+      "items": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": null
+        },
+        "nodes": [
+          {
+            "id": "PVTI_shapeA",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-01T09:00:00Z",
+            "content": {
+              "title": "Add widget export",
+              "body": "Export widgets as CSV.",
+              "contentId": "DI_shapeA"
+            },
+            "status": {
+              "name": "Inbox"
+            },
+            "priority": {
+              "name": "P1"
+            },
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_shapeB",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-01T09:00:00Z",
+            "content": {
+              "title": "Fix the stale widget cache",
+              "body": "",
+              "contentId": "DI_shapeB"
+            },
+            "status": {
+              "name": "Inbox"
+            },
+            "priority": {
+              "name": "P2"
+            },
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_shapeD",
+            "type": "ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-01T09:00:00Z",
+            "content": {
+              "title": "Ship the widget list",
+              "body": "",
+              "contentId": "I_shapeD",
+              "number": 7,
+              "url": "https://github.com/acme/widgets/issues/7",
+              "repository": {
+                "nameWithOwner": "acme/widgets"
+              },
+              "labels": {
+                "nodes": []
+              }
+            },
+            "status": {
+              "name": "Done"
+            },
+            "priority": null,
+            "size": null,
+            "lane": null
+          },
+          {
+            "id": "PVTI_shapeG",
+            "type": "DRAFT_ISSUE",
+            "isArchived": false,
+            "createdAt": "2026-12-01T09:00:00Z",
+            "content": {
+              "title": "Rotate the signing keys",
+              "body": "Rotate them.\n\n```hyperion\nlabels = [\"needs-owner\"]\n```\n",
+              "contentId": "DI_shapeG"
+            },
+            "status": {
+              "name": "Inbox"
+            },
+            "priority": {
+              "name": "P2"
+            },
+            "size": null,
+            "lane": null
+          }
+        ]
+      }
+    }
+  }
+}
