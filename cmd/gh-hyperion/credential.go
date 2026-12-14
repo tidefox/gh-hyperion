@@ -16,8 +16,10 @@ const credentialUsage = `  gh-hyperion credential get|store|erase
       A git credential helper for github.com that answers as the GitHub App, for plain
       "git push" and "git fetch" on a host with no gh login and no stored credential. Set it
       up once per user (docs/host-identity.md):
-        git config --global --replace-all credential.https://github.com.helper '!hyp credential'
+        git config --global --replace-all credential.https://github.com.helper ''
+        git config --global --add credential.https://github.com.helper '!hyp credential'
         git config --global credential.https://github.com.useHttpPath true
+      (the empty entry drops any other helper: git hands every helper the token to store.)
       "get" mints (or serves from the private cache) an installation token narrowed to the
       one repository git names, with contents write and metadata read and nothing else, and
       prints it as the password of "x-access-token". It acts only for https://github.com, and
