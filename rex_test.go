@@ -86,6 +86,26 @@ func TestForemanFetchesBeforeClaim(t *testing.T) {
 	}
 }
 
+func TestForemanAllowsRebaseOpWithLongTimeout(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("rex", "foreman.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	start := strings.Index(src, "local ALLOWED = {")
+	end := strings.Index(src[start:], "}")
+	if start < 0 || end < 0 {
+		t.Fatal("no ALLOWED table in rex/foreman.lua")
+	}
+	allowed := src[start : start+end]
+	if !strings.Contains(allowed, "rebase = true") {
+		t.Fatalf("ALLOWED must include rebase = true: %s", allowed)
+	}
+	if !strings.Contains(src, `op.argv[1] == "push" or op.argv[1] == "rebase"`) {
+		t.Fatal("run_ops must give rebase the long PUSH_TIMEOUT")
+	}
+}
+
 // Rex runs Lua 5.1, so its own interpreter is the syntax check. It needs a running Rex
 // server; without one the test skips, and the static check above still ran.
 func TestRexScriptsParse(t *testing.T) {

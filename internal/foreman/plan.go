@@ -23,6 +23,7 @@ const (
 const (
 	ActNone     = "none"      // nothing to do this tick
 	ActPush     = "push"      // the lane ended its turn with unpushed work: Hyperion pushes it
+	ActRebase   = "rebase"    // the pull request is green and behind the default branch: Hyperion rebases it
 	ActWake     = "wake"      // send the lane back to work
 	ActNeedsYou = "needs-you" // a human must look
 	ActReview   = "review"    // CI is green: the item goes to In review
@@ -48,9 +49,11 @@ type Facts struct {
 	Choke    Choke
 	Now      time.Time // when this tick looks: the claim's grace is measured to it
 
-	Ahead  int    // commits on the lane's branch that the base has not
-	Head   string // the lane's HEAD
-	Pushed string // what hyp last pushed from the branch, "" if never
+	Ahead      int    // commits on the lane's branch that the base has not
+	Head       string // the lane's HEAD
+	Pushed     string // what hyp last pushed from the branch, "" if never
+	Rewritten  bool   // Pushed is not an ancestor of Head (the lane rebased or amended): push needs --force
+	AutoRebase bool   // the adapter's rebase.auto: owner opted in to the foreman calling hyp rebase
 
 	// PR is the verdict of this tick's look at the pull request, nil if there is none or it
 	// was not looked at. Fetched says it was looked for.
@@ -232,8 +235,14 @@ func Plan(f Facts) Step {
 		if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
 			return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n), false)
 		}
-		s.Action, s.Kind, s.Reason = ActPush, "", "the lane ended its turn with commits that are not pushed"
-		s.Ops = []Op{{Op: "hyp", Argv: []string{"push", "-C", f.Worktree}, Note: "the lane has no credential: Hyperion pushes and opens the pull request"}}
+		argv := []string{"push", "-C", f.Worktree}
+		reason := "the lane ended its turn with commits that are not pushed"
+		if f.Pushed != "" && f.Rewritten {
+			argv = append(argv, "--force")
+			reason = "the lane rebased its branch: pushing with lease"
+		}
+		s.Action, s.Kind, s.Reason = ActPush, "", reason
+		s.Ops = []Op{{Op: "hyp", Argv: argv, Note: "the lane has no credential: Hyperion pushes and opens the pull request"}}
 		return s
 	}
 	if f.PR == nil {
@@ -247,6 +256,24 @@ func Plan(f Facts) Step {
 		if f.Gated != "" {
 			return needsYou(KindGate, fmt.Sprintf("CI is green; the item is under the human gate %q, so a person decides", f.Gated), false)
 		}
+		if f.AutoRebase && v.OutOfDate() && !v.Draft && v.Review != "changes_requested" && (v.Head == "" || v.Head == f.Head) {
+			if kind, why, ok := rebaseFailedAt(f.Entries, f.Head); ok {
+				return wake(kind, why)
+			}
+			if why, ok := prePRFailedSincePush(f.Entries); ok {
+				return wake(KindPrePRFailed, why)
+			}
+			if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
+				return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n), false)
+			}
+			base := v.Base
+			if base == "" {
+				base = "the default branch"
+			}
+			s.Action, s.Reason = ActRebase, fmt.Sprintf("pull request #%d is out of date with %s: rebasing onto the default branch", v.PR, base)
+			s.Ops = []Op{{Op: "hyp", Argv: []string{"rebase", "-C", f.Worktree}, Note: "bring the branch up to date with the default branch"}}
+			return s
+		}
 		if f.Item.Status == board.InReview {
 			return none("in review: %s", v.URL)
 		}
@@ -254,6 +281,14 @@ func Plan(f Facts) Step {
 		s.Ops = []Op{hyp("", "in-review", "--pr", v.URL, f.Item.ID)}
 		return s
 	case watch.Red:
+		// If hyp rebase already failed with a conflict on this head, its journal entry holds
+		// the conflicting files and git output: wake directly so the brief keeps them instead
+		// of replacing Last failure with GitHub's bare conflict line.
+		if v.Kind == watch.KindConflict {
+			if kind, why, ok := rebaseFailedAt(f.Entries, f.Head); ok && kind == watch.KindConflict {
+				return wake(watch.KindConflict, why)
+			}
+		}
 		s.Record = &Failure{Kind: v.Kind, Head: v.Head, Reason: v.Reason, Output: failureOutput(*v)}
 		if IsWakeable(v.Kind) {
 			w := wake(v.Kind, v.Reason)
@@ -326,14 +361,61 @@ func prePRFailedAt(entries []journal.Entry, head string) (string, bool) {
 	return "", false
 }
 
-// pushFailures counts the failed pushes since the lane's latest push or claim.
+// rebaseFailedAt says whether the latest rebase attempt of this run, since the lane's latest
+// push, rebase, claim or Needs you, failed at head, and returns its failure kind and reason.
+// A wake in between does not hide it: if the woken lane ended without rebasing, it is woken
+// again until its budget runs out; a new commit changes head, and a new push or handback from
+// Needs you starts fresh.
+func rebaseFailedAt(entries []journal.Entry, head string) (kind, reason string, ok bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch e := entries[i]; e.Kind {
+		case lanerec.KindRebaseFailed:
+			if str(e, "from") != head {
+				return "", "", false
+			}
+			kind = str(e, "failure_kind")
+			if kind == "" {
+				kind = "rebase_error"
+			}
+			reason = str(e, "reason")
+			if reason == "" {
+				reason = "hyp rebase failed"
+			}
+			return kind, reason, true
+		case lanerec.KindPush, lanerec.KindRebase, lanerec.KindClaim, lanerec.KindNeedsYou:
+			return "", "", false
+		}
+	}
+	return "", "", false
+}
+
+// prePRFailedSincePush says whether commands.pre_pr failed (for example on a rebased tree
+// inside hyp rebase before the branch was restored) since the lane's latest push, rebase,
+// claim or Needs you.
+func prePRFailedSincePush(entries []journal.Entry) (string, bool) {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch e := entries[i]; e.Kind {
+		case lanerec.KindPrePRFailed:
+			why := str(e, "reason")
+			if why == "" {
+				why = "commands.pre_pr failed before the pull request was updated"
+			}
+			return why, true
+		case lanerec.KindPush, lanerec.KindRebase, lanerec.KindClaim, lanerec.KindNeedsYou:
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// pushFailures counts the failed pushes since the lane's latest push, claim or Needs you.
 func pushFailures(entries []journal.Entry) int {
 	n := 0
 	for i := len(entries) - 1; i >= 0; i-- {
 		switch entries[i].Kind {
 		case lanerec.KindPushFailed:
 			n++
-		case lanerec.KindPush, lanerec.KindClaim:
+		case lanerec.KindPush, lanerec.KindClaim, lanerec.KindNeedsYou:
 			return n
 		}
 	}

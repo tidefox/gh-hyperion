@@ -637,3 +637,101 @@ func TestForemanScriptChecksGateBeforeClaim(t *testing.T) {
 		t.Fatalf("claim_one must check_claim_gate before fetch_base and lane launch (gate=%d fetch=%d launch=%d)", gate, fetch, launch)
 	}
 }
+
+func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
+	// Without rebase.auto, an out-of-date green PR moves to In review and does not rebase.
+	t.Run("default off", func(t *testing.T) {
+		e := newLaneEnv(t)
+		head := e.commit(t)
+		e.pushed(t, head, 7)
+		e.beat(t, hook.Beat{Event: "Stop"})
+		e.gh.pr = "pr_behind.json"
+		s := e.tick(t, "alive", "done\n")
+		if s.Action != foreman.ActReview || opNames(s) != "hyp:in-review" {
+			t.Fatalf("rebase.auto off: %+v (%s)", s, opNames(s))
+		}
+	})
+
+	// With rebase.auto = true: working lane is not rebased; idle green behind PR gets one
+	// hyp rebase; a conflict wakes the lane with files in its brief; once the lane rebases
+	// itself, tick pushes with --force (leased).
+	t.Run("auto rebase and conflict recovery", func(t *testing.T) {
+		e := newLaneEnvWith(t, claimAdapter+"\n[rebase]\nauto = true\n")
+		head := e.commit(t)
+		e.pushed(t, head, 7)
+		e.gh.pr = "pr_behind.json"
+
+		// Working lane: tick refuses to rebase.
+		e.beat(t, hook.Beat{Event: "PostToolUse", Tool: "Bash"})
+		if s := e.tick(t, "alive", "working\n"); s.Action != foreman.ActNone || !strings.Contains(s.Reason, "working") {
+			t.Fatalf("working lane: %+v", s)
+		}
+
+		// Turn ended + green + behind: tick schedules hyp rebase on the worktree.
+		e.beat(t, hook.Beat{Event: "Stop"})
+		s := e.tick(t, "alive", "done\n")
+		if s.Action != foreman.ActRebase || len(s.Ops) != 1 || strings.Join(s.Ops[0].Argv, " ") != "rebase -C "+e.info.Worktree {
+			t.Fatalf("behind green: %+v (%s)", s, opNames(s))
+		}
+
+		// Already in review + behind: still schedules hyp rebase.
+		e.s.On("Items", "foreman-items-inreview.json")
+		s = e.tick(t, "alive", "done\n")
+		if s.Action != foreman.ActRebase || strings.Join(s.Ops[0].Argv, " ") != "rebase -C "+e.info.Worktree {
+			t.Fatalf("behind in-review: %+v", s)
+		}
+
+		// Simulate hyp rebase failing with a conflict in a.txt: next tick wakes the lane
+		// within its 2-wake budget and hyp brief lists the conflicting file.
+		e.jr.Append("acme-widgets", "PVTI_claim0102", lanerec.KindRebaseFailed, map[string]any{
+			"failure_kind": "conflict",
+			"from":         head,
+			"files":        "a.txt,b.go",
+			"reason":       "rebasing onto origin/main conflicts in a.txt, b.go",
+			"output":       "CONFLICT (content): Merge conflict in a.txt",
+		})
+		s = e.tick(t, "alive", "done\n")
+		if s.Action != foreman.ActWake || s.Kind != "conflict" || opNames(s) != "hyp:brief hyp:wake-decision send key:enter" {
+			t.Fatalf("after conflict: %+v (%s)", s, opNames(s))
+		}
+		for _, o := range s.Ops {
+			if o.Op == "hyp" {
+				if code, out, errb := hyp(o.Argv...); code != 0 {
+					t.Fatalf("%v: code %d, out %q, err %q", o.Argv, code, out, errb)
+				}
+			}
+		}
+		brief, err := os.ReadFile(e.info.Brief)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []string{"a.txt", "b.go", "CONFLICT (content): Merge conflict in a.txt"} {
+			if !strings.Contains(string(brief), want) {
+				t.Errorf("brief missing %q:\n%s", want, brief)
+			}
+		}
+
+		// Lane adds a fast-forward commit on top of pushed head: plain hyp push (no --force).
+		e.commit(t)
+		e.beat(t, hook.Beat{Event: "Stop"})
+		s = e.tick(t, "alive", "done\n")
+		if s.Action != foreman.ActPush || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree {
+			t.Fatalf("fast-forward commit: %+v", s)
+		}
+
+		// Lane rewrites history (rebases/amends so pushed head is no longer an ancestor):
+		// tick emits hyp push -C <worktree> --force.
+		ctx := context.Background()
+		if _, err := lane.Git(ctx, e.info.Worktree, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "reset", "-q", "--hard", "origin/main"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lane.Git(ctx, e.info.Worktree, "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", "feat: rebased work"); err != nil {
+			t.Fatal(err)
+		}
+		e.beat(t, hook.Beat{Event: "Stop"})
+		s = e.tick(t, "alive", "done\n")
+		if s.Action != foreman.ActPush || len(s.Ops) != 1 || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree+" --force" {
+			t.Fatalf("rebased lane push: %+v", s)
+		}
+	})
+}

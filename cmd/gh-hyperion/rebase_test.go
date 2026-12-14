@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -12,6 +13,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
@@ -456,5 +458,52 @@ func TestRebaseRefusesRecentHeartbeat(t *testing.T) {
 	res, code, errs = e.rebase()
 	if code != 0 || res.Outcome != rebaseDone {
 		t.Fatalf("idle_prompt: code %d, %+v, err %q", code, res, errs)
+	}
+}
+
+// After hyp rebase fails with a conflict, origin/main in the worktree is already fetched so
+// the woken lane can rebase and resolve the conflict itself; plain hyp push is refused as
+// non-fast-forward, and the foreman's leased hyp push --force updates the remote branch.
+func TestRebaseConflictLaneResolvesAndForcePushSucceeds(t *testing.T) {
+	e := newRebaseEnv(t, "true")
+	main2 := e.mainMoves("a.txt", "theirs\n")
+
+	res, code, errs := e.rebase()
+	if code != rebaseFailedExit || res.Kind != "conflict" {
+		t.Fatalf("rebase conflict: code %d, %+v, err %q", code, res, errs)
+	}
+	if got := gitIn(t, e.lane, "rev-parse", "refs/remotes/origin/main"); got != main2 {
+		t.Fatalf("origin/main was not fetched for the lane: got %s, want %s", got, main2)
+	}
+
+	// Lane runs git rebase origin/main, resolves a.txt, and continues.
+	if out, err := lane.Git(context.Background(), e.lane, "rebase", "origin/main"); err == nil {
+		t.Fatalf("expected conflict during lane rebase, got success:\n%s", out)
+	}
+	if err := os.WriteFile(filepath.Join(e.lane, "a.txt"), []byte("resolved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, e.lane, "add", "a.txt")
+	t.Setenv("GIT_EDITOR", "true")
+	gitIn(t, e.lane, "rebase", "--continue")
+	rebasedHead := e.head()
+	if rebasedHead == e.pushedA || gitIn(t, e.lane, "rev-parse", "HEAD~1") != main2 {
+		t.Fatalf("lane did not rebase onto main2: head %s", rebasedHead)
+	}
+
+	// Plain push is refused as non-fast-forward.
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", e.lane}, &out, &errb); code == 0 {
+		t.Fatalf("plain push should be refused as non-fast-forward, out %q", &out)
+	}
+
+	// Leased force push succeeds and updates the remote branch.
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"push", "-C", e.lane, "--force"}, &out, &errb); code != 0 {
+		t.Fatalf("forced push: code %d, out %q, err %q", code, &out, &errb)
+	}
+	if got := e.remoteBranch(); got != rebasedHead {
+		t.Fatalf("remote branch is %s, want %s", got, rebasedHead)
 	}
 }
