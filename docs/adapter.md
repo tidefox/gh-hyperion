@@ -804,6 +804,35 @@ branch, title; `-` for nothing. When `foreman.pause` is set, a leading line show
 even when no lanes are running. `--json` prints lane objects, with the worktree and the reason.
 `--no-checks` reads only the board and the journal.
 
+### The operator's brief: `hyp brief --me`
+
+`hyp brief <item>` writes a lane's brief; `hyp brief --me [--json | --markdown] [--peek]` is the
+other reader of the same word: it briefs the operator on the project, from the board, the
+journals and open pull requests, as `hyp next` reads them (it runs the same code once, so the
+two cannot disagree). It changes nothing on GitHub or the board. Sections, in this order:
+
+1. **Needs you**: pull requests with green CI that await review or are approved, items in
+   Needs you and why, and Ready items a human gate (`[gates] human`) holds back.
+2. **In flight**: each lane with its pull request and CI verdict (`hyp status`'s rows).
+3. **Since last brief**: the journal's events after the last brief, and Inbox items created
+   after it. Events are `claimed`, `in-review`, `closed` (the lane was closed, which the
+   foreman or `lane done` does after a merge, or `forced`), `failed` (a try budget, a taken-back
+   claim, a failed push, `pre_pr` or rebase) and `needs-you`. The journal holds no "merged":
+   a merge is read from GitHub while the lane is still open, so a `closed` event names its
+   pull request and nothing more. The first brief has nothing to compare with and says so.
+4. **Ready** in claim order with each item's block, and the top of **Inbox** by priority.
+5. **Next**: the first three acts of `hyp next`.
+
+`--json` prints the report for a skill (`.agents/skills/hyp-brief`); `--markdown` prints it for
+a phone or a post. Neither format, nor the text one, uses colour.
+
+The time a brief began is kept in `$XDG_STATE_HOME/hyperion/<project>/operator-brief.json`, written
+after the output has been printed; a brief that did not finish does not count as read. An
+entry journaled while a brief runs shows in the next one. `--peek` leaves the time alone, and
+so does a brief taken from inside a lane's worktree, so an agent in a lane cannot move it.
+Needs the board token and the App's read token as `hyp next` does; with them in the config
+directory no environment variable is set.
+
 ### What the foreman does: `hyp tick`
 
 `hyp tick [-C dir] --pane alive|exited|missing [--screen file|-] [--claims n] [--max-claims n] [--until time] <item>` prints one step as JSON.
