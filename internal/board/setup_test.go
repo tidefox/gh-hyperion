@@ -38,6 +38,7 @@ func TestSetupFixesANewProject(t *testing.T) {
 		"Lane: created (text)",
 		"Priority: created (single select with P0, P1, P2, P3)",
 		"Size: created (single select with XS, S, M, L, XL)",
+		"Tier: created (single select with owner, auto)",
 	}
 	if !reflect.DeepEqual(rep.Changes, wantChanges) {
 		t.Errorf("changes = %q", rep.Changes)
@@ -45,7 +46,7 @@ func TestSetupFixesANewProject(t *testing.T) {
 	if len(rep.Notes) != 1 || !strings.Contains(rep.Notes[0], `kept option "Backlog"`) || !strings.Contains(rep.Notes[0], "2 items") {
 		t.Errorf("notes = %q", rep.Notes)
 	}
-	want := []string{"Project", "StatusUse", "UpdateField", "CreateField", "CreateField", "CreateField"}
+	want := []string{"Project", "StatusUse", "UpdateField", "CreateField", "CreateField", "CreateField", "CreateField"}
 	if got := s.Ops(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("ops = %v, want %v", got, want)
 	}
@@ -78,6 +79,17 @@ func TestSetupFixesANewProject(t *testing.T) {
 	}
 	if v := reqs[5].Vars; v["name"] != "Size" || v["type"] != "SINGLE_SELECT" || len(v["options"].([]any)) != 5 {
 		t.Errorf("size vars = %v", v)
+	}
+	if v := reqs[6].Vars; v["name"] != "Tier" || v["type"] != "SINGLE_SELECT" {
+		t.Errorf("tier vars = %v", v)
+	} else {
+		var tierNames []string
+		for _, opt := range opts(t, reqs[6]) {
+			tierNames = append(tierNames, opt["name"].(string))
+		}
+		if !reflect.DeepEqual(tierNames, []string{"owner", "auto"}) {
+			t.Errorf("tier options = %v, want [owner auto]", tierNames)
+		}
 	}
 }
 
@@ -155,6 +167,25 @@ func TestSetupRefusesAFieldOfTheWrongTypeBeforeWriting(t *testing.T) {
 	if _, err := setup(t, s); err == nil || !strings.Contains(err.Error(), "Size") {
 		t.Errorf("a number Size field was accepted: %v", err)
 	}
+	s = boardtest.New(t).OnRaw("Project", 200, projectWithTierField(`{"id":"PVTF_tier","name":"Tier","dataType":"TEXT"}`))
+	if _, err := setup(t, s); err == nil || !strings.Contains(err.Error(), "Tier") || !strings.Contains(err.Error(), "TEXT") {
+		t.Errorf("a text Tier field was accepted: %v", err)
+	}
+	if got := s.Ops(); !reflect.DeepEqual(got, []string{"Project"}) {
+		t.Errorf("tier wrong type ops = %v", got)
+	}
+}
+
+func projectWithTierField(fieldJSON string) string {
+	return `{"data":{"repositoryOwner":{"projectV2":{"id":"PVT_kwDOacmeOrg3","title":"acme-widgets","fields":{"nodes":[` +
+		`{"id":"PVTSSF_status","name":"Status","dataType":"SINGLE_SELECT","options":[` +
+		`{"id":"opt_inbox","name":"Inbox"},{"id":"opt_ready","name":"Ready"},{"id":"opt_in_progress","name":"In progress"},` +
+		`{"id":"opt_in_review","name":"In review"},{"id":"opt_needs_you","name":"Needs you"},{"id":"opt_done","name":"Done"}]},` +
+		`{"id":"PVTF_lane","name":"Lane","dataType":"TEXT"},` +
+		`{"id":"PVTSSF_priority","name":"Priority","dataType":"SINGLE_SELECT","options":[{"id":"opt_p0","name":"P0"}]},` +
+		`{"id":"PVTSSF_size","name":"Size","dataType":"SINGLE_SELECT","options":[{"id":"opt_s","name":"S"}]},` +
+		fieldJSON +
+		`]}}}}}`
 }
 
 func TestSetupFailureReportsWhatWasDone(t *testing.T) {

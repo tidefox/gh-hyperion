@@ -34,6 +34,7 @@ var setupFields = []newFieldSpec{
 	{"Lane", "TEXT", nil, func(t string) bool { return t == "TEXT" || t == "NUMBER" || t == "SINGLE_SELECT" }, "text, number or single select"},
 	{"Priority", "SINGLE_SELECT", []string{"P0", "P1", "P2", "P3"}, func(t string) bool { return t == "TEXT" || t == "NUMBER" || t == "SINGLE_SELECT" }, "single select, text or number"},
 	{"Size", "SINGLE_SELECT", DefaultSizes, func(t string) bool { return t == "TEXT" || t == "SINGLE_SELECT" }, "single select or text"},
+	{"Tier", "SINGLE_SELECT", Tiers, func(t string) bool { return t == "SINGLE_SELECT" }, "single select"},
 }
 
 var optionColors = []string{"GRAY", "BLUE", "GREEN", "YELLOW", "ORANGE", "RED", "PINK", "PURPLE"}
@@ -77,7 +78,7 @@ type optionInput struct {
 }
 
 // Setup makes the project's board what Hyperion needs: a Status field with the six statuses,
-// and Lane, Priority and Size fields. It changes only what is missing, so it can run again,
+// and Lane, Priority, Size and Tier fields. It changes only what is missing, so it can run again,
 // and it never removes an option an item holds.
 //
 // Status options are matched to the six without regard to case ("In Progress" becomes
@@ -132,7 +133,7 @@ func Setup(ctx context.Context, cfg Config) (*Report, error) {
 		}
 		rep.Changes = append(rep.Changes, changes...)
 	}
-	// Lane, Priority and Size.
+	// Lane, Priority, Size and Tier.
 	for _, sp := range setupFields {
 		if _, ok := byName[sp.name]; ok {
 			continue
