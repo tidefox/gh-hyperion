@@ -578,6 +578,79 @@ func (c *Client) MergeState(ctx context.Context, owner, repo string, number int)
 	return s, nil
 }
 
+// PRCommit is one commit on a pull request.
+type PRCommit struct {
+	SHA         string
+	AuthorName  string
+	AuthorEmail string
+	Message     string
+}
+
+const prCommitsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      commits(first:100,after:$after){
+        pageInfo{ hasNextPage endCursor }
+        nodes{ commit{ oid message author{ name email } } }
+      }
+    }
+  }
+}`
+
+// PRCommits lists every commit on pull request number in owner/repo, in commit order,
+// across all pages.
+func (c *Client) PRCommits(ctx context.Context, owner, repo string, number int) ([]PRCommit, error) {
+	var all []PRCommit
+	var after any
+	for page := 1; page <= 10; page++ {
+		var out struct {
+			Repository struct {
+				PullRequest *struct {
+					Commits struct {
+						PageInfo struct {
+							HasNextPage bool   `json:"hasNextPage"`
+							EndCursor   string `json:"endCursor"`
+						} `json:"pageInfo"`
+						Nodes []struct {
+							Commit struct {
+								OID     string `json:"oid"`
+								Message string `json:"message"`
+								Author  *struct {
+									Name  string `json:"name"`
+									Email string `json:"email"`
+								} `json:"author"`
+							} `json:"commit"`
+						} `json:"nodes"`
+					} `json:"commits"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		}
+		vars := map[string]any{"owner": owner, "name": repo, "number": number, "after": after}
+		if err := c.GraphQL(ctx, prCommitsQuery, vars, &out); err != nil {
+			return nil, err
+		}
+		pr := out.Repository.PullRequest
+		if pr == nil {
+			return nil, fmt.Errorf("pull request #%d not found in %s/%s", number, owner, repo)
+		}
+		for _, n := range pr.Commits.Nodes {
+			cm := PRCommit{SHA: n.Commit.OID, Message: n.Commit.Message}
+			if n.Commit.Author != nil {
+				cm.AuthorName, cm.AuthorEmail = n.Commit.Author.Name, n.Commit.Author.Email
+			}
+			all = append(all, cm)
+		}
+		if !pr.Commits.PageInfo.HasNextPage {
+			return all, nil
+		}
+		if pr.Commits.PageInfo.EndCursor == "" {
+			return nil, fmt.Errorf("pull request #%d in %s/%s: pagination cursor missing", number, owner, repo)
+		}
+		after = pr.Commits.PageInfo.EndCursor
+	}
+	return nil, fmt.Errorf("pull request #%d in %s/%s has more than 1000 commits", number, owner, repo)
+}
+
 // mergeMethods maps the adapter's merge methods to GitHub's enum.
 var mergeMethods = map[string]string{"squash": "SQUASH", "merge": "MERGE", "rebase": "REBASE"}
 
@@ -585,14 +658,23 @@ const enableAutoMergeMutation = `mutation($id:ID!,$method:PullRequestMergeMethod
   enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method}){ pullRequest{ autoMergeRequest{ enabledAt mergeMethod } } }
 }`
 
+const enableAutoMergeWithBodyMutation = `mutation($id:ID!,$method:PullRequestMergeMethod!,$body:String!){
+  enablePullRequestAutoMerge(input:{pullRequestId:$id,mergeMethod:$method,commitBody:$body}){ pullRequest{ autoMergeRequest{ enabledAt mergeMethod } } }
+}`
+
 // EnableAutoMerge asks GitHub to merge a pull request (by node ID) with method, squash,
-// merge or rebase, once its branch rules are met. The merge is GitHub's; this only asks.
-func (c *Client) EnableAutoMerge(ctx context.Context, id, method string) error {
+// merge or rebase, once its branch rules are met. When commitBody is non-empty it is sent
+// as the merge commit's body; the headline stays GitHub's default. The merge is GitHub's;
+// this only asks.
+func (c *Client) EnableAutoMerge(ctx context.Context, id, method, commitBody string) error {
 	m, ok := mergeMethods[method]
 	if !ok {
 		return fmt.Errorf("auto-merge: unknown merge method %q", method)
 	}
-	return c.GraphQL(ctx, enableAutoMergeMutation, map[string]any{"id": id, "method": m}, nil)
+	if commitBody == "" {
+		return c.GraphQL(ctx, enableAutoMergeMutation, map[string]any{"id": id, "method": m}, nil)
+	}
+	return c.GraphQL(ctx, enableAutoMergeWithBodyMutation, map[string]any{"id": id, "method": m, "body": commitBody}, nil)
 }
 
 func esc(s string) string { return url.PathEscape(s) }

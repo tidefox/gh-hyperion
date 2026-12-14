@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/attribution"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
@@ -22,8 +23,11 @@ const automergeUsage = `  gh-hyperion automerge [-C dir] <pr-number>
       switch it on; without the key the command refuses. GitHub merges the pull request
       once the branch rules are met; hyp never merges. Only a pull request that is open,
       whose head is in this repository (not a fork) and whose author is the App is armed.
-      Auto-merge already on is said and is not an error. Needs what push needs. Exit 0
-      when it is on, 1 on a refusal or an error, 2 on bad usage.`
+      For squash, the distinct attribution trailers (Assisted-by and the supervising human's
+      Co-authored-by, never an AI tool) of the pull request's commits are passed as the
+      commit body so they survive the squash; the headline stays GitHub's default. Auto-merge
+      already on is said and is not an error. Needs what push needs. Exit 0 when it is on, 1
+      on a refusal or an error, 2 on bad usage.`
 
 func automergeCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("automerge", flag.ContinueOnError)
@@ -75,7 +79,7 @@ func doAutomerge(ctx context.Context, dir string, n int, stdout, stderr io.Write
 	}
 	defer revoke(gh, "automerge", stderr)
 
-	method, err := mergeMethod(ctx, gh, remote)
+	a, err := mergeAdapter(ctx, gh, remote)
 	if err != nil {
 		return err
 	}
@@ -91,38 +95,110 @@ func doAutomerge(ctx context.Context, dir string, n int, stdout, stderr io.Write
 		fmt.Fprintf(stdout, "automerge: %s: auto-merge is already on\n", where)
 		return nil
 	}
-	if err := gh.EnableAutoMerge(ctx, st.ID, method); err != nil {
+	var commitBody string
+	if a.Merge.Auto == "squash" {
+		commits, err := gh.PRCommits(ctx, remote.Owner, remote.Repo, n)
+		if err != nil {
+			return fmt.Errorf("%s: %w", where, err)
+		}
+		commitBody = squashBody(commits, a.Attribution)
+	}
+	if err := gh.EnableAutoMerge(ctx, st.ID, a.Merge.Auto, commitBody); err != nil {
 		return fmt.Errorf("%s: %w", where, err)
 	}
-	fmt.Fprintf(stdout, "automerge: %s: auto-merge is on (%s); GitHub merges it once the branch rules are met\n", where, method)
+	fmt.Fprintf(stdout, "automerge: %s: auto-merge is on (%s); GitHub merges it once the branch rules are met\n", where, a.Merge.Auto)
 	return nil
 }
 
-// mergeMethod reads merge.auto from the adapter on the repository's default branch. A
-// default branch with no adapter, an adapter without the key, and an adapter that is not
-// valid all mean auto-merge is off, and each says which.
-func mergeMethod(ctx context.Context, gh *ghapp.Client, remote push.Remote) (string, error) {
+// mergeAdapter reads the adapter on the repository's default branch and verifies merge.auto
+// is set. A default branch with no adapter, an adapter without the key, and an adapter that
+// is not valid all mean auto-merge is off, and each says which.
+func mergeAdapter(ctx context.Context, gh *ghapp.Client, remote push.Remote) (*adapter.Adapter, error) {
 	repo, err := gh.Repo(ctx, remote.Owner, remote.Repo)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	where := fmt.Sprintf("the default branch (%s) of %s/%s", repo.DefaultBranch, remote.Owner, remote.Repo)
 	data, err := gh.FileAt(ctx, remote.Owner, remote.Repo, adapter.FileName, repo.DefaultBranch)
 	if errors.Is(err, ghapp.ErrNotFound) {
-		return "", fmt.Errorf("%s has no %s, so merge.auto is not set and auto-merge is off", where, adapter.FileName)
+		return nil, fmt.Errorf("%s has no %s, so merge.auto is not set and auto-merge is off", where, adapter.FileName)
 	}
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	// The name is only for the messages; the checks are those of adapter.Load.
 	a, err := adapter.Parse(data, "/"+remote.Repo+"/"+adapter.FileName)
 	if err != nil {
-		return "", fmt.Errorf("the adapter on %s is not valid, so merge.auto is unknown: %w", where, err)
+		return nil, fmt.Errorf("the adapter on %s is not valid, so merge.auto is unknown: %w", where, err)
 	}
 	if a.Merge.Auto == "" {
-		return "", fmt.Errorf(`merge.auto is not set in the adapter on %s, so auto-merge is off for this project; set [merge] auto = "squash", "merge" or "rebase" there to allow it`, where)
+		return nil, fmt.Errorf(`merge.auto is not set in the adapter on %s, so auto-merge is off for this project; set [merge] auto = "squash", "merge" or "rebase" there to allow it`, where)
 	}
-	return a.Merge.Auto, nil
+	return a, nil
+}
+
+// squashBody collects the distinct attribution trailers (attr.Trailer, default Assisted-by)
+// and allowed Co-authored-by trailers of commits, in order of first appearance (tools first,
+// then co-authors). By ADR 0009, a bot's commit names no co-author but the supervising human
+// (attr.HumanCoauthor, matched by email without case); with none set, no Co-authored-by is
+// kept, so an AI tool never lands as a co-author on the squash commit.
+func squashBody(commits []ghapp.PRCommit, attr adapter.Attribution) string {
+	key := attr.Trailer
+	if key == "" {
+		key = attribution.DefaultTrailer
+	}
+	var humanEmail string
+	if attr.HumanCoauthor != "" {
+		humanEmail = strings.ToLower(attribution.EmailOf(attr.HumanCoauthor))
+	}
+	var tools, coauthors []string
+	seenTool := map[string]bool{}
+	seenCoauthor := map[string]bool{}
+	for _, c := range commits {
+		for _, t := range attribution.Trailers(c.Message) {
+			switch {
+			case strings.EqualFold(t.Key, key):
+				if t.Value == "" {
+					continue
+				}
+				norm := strings.ToLower(t.Value)
+				if !seenTool[norm] {
+					seenTool[norm] = true
+					tools = append(tools, key+": "+t.Value)
+				}
+			case strings.EqualFold(t.Key, "Co-authored-by"):
+				if humanEmail == "" {
+					continue
+				}
+				email := strings.ToLower(trailerEmail(t.Value))
+				if email == "" || email != humanEmail || seenCoauthor[email] {
+					continue
+				}
+				seenCoauthor[email] = true
+				coauthors = append(coauthors, "Co-authored-by: "+t.Value)
+			}
+		}
+	}
+	return strings.Join(append(tools, coauthors...), "\n")
+}
+
+// trailerEmail returns the address inside "<...>" in s, or "" when s has none or it holds
+// whitespace or nested angle brackets.
+func trailerEmail(s string) string {
+	i := strings.IndexByte(s, '<')
+	if i < 0 {
+		return ""
+	}
+	rest := s[i+1:]
+	j := strings.IndexByte(rest, '>')
+	if j <= 0 {
+		return ""
+	}
+	addr := rest[:j]
+	if strings.ContainsAny(addr, " \t\r\n<>") {
+		return ""
+	}
+	return addr
 }
 
 // armable says why a pull request is not Hyperion's to arm: it is not open, its head is
