@@ -646,3 +646,89 @@ func TestLaneDoneWhenCleanupRemovesTheWorktree(t *testing.T) {
 		t.Errorf("a stale worktree entry is left: %v", paths)
 	}
 }
+
+func TestClaimAgyTrustsOnlyWorktreeAndLaneDoneRemovesIt(t *testing.T) {
+	agyAdapter := strings.Replace(claimAdapter, `cleanup = "make clean"`, "", 1) + "\n[harness]\norder = [\"agy\"]\n"
+	e := newClaimEnv(t, agyAdapter, "claim-items.json", writeOps)
+	// Give the user their own agy settings file: claim and lane done must never modify it.
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	userSettingsPath := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
+	userSettings := []byte("{\n  \"trustedWorkspaces\": [\"/existing/workspace\"]\n}\n")
+	if err := os.MkdirAll(filepath.Dir(userSettingsPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(userSettingsPath, userSettings, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	info := claimed(t, e)
+	if info.Harness != "agy" {
+		t.Fatalf("harness = %q, want agy", info.Harness)
+	}
+	wantSettings, err := e.jr.File(info.Project, info.Item, lanerec.SettingsExt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Settings != wantSettings || !private(t, info.Settings) {
+		t.Fatalf("settings = %q (want %q), private = %v", info.Settings, wantSettings, private(t, info.Settings))
+	}
+	wantArgv := []string{"agy", "--model", "claude-sonnet-5-5", "--mode", "auto", "--settings", info.Settings, "--prompt-interactive", lane.Prompt}
+	if !reflect.DeepEqual(info.Launch.Argv, wantArgv) {
+		t.Errorf("argv = %q, want %q", info.Launch.Argv, wantArgv)
+	}
+	if _, err := os.Stat(filepath.Join(info.Worktree, lane.Dir, "settings.json")); err == nil {
+		t.Error("the worktree holds a settings file the agent could edit")
+	}
+
+	// The per-session settings file trusts only the lane's canonical worktree.
+	raw, err := os.ReadFile(info.Settings)
+	if err != nil {
+		t.Fatalf("read agy settings: %v", err)
+	}
+	var parsed map[string]any
+	if err := json.Unmarshal(raw, &parsed); err != nil {
+		t.Fatalf("unmarshal agy settings %q: %v", raw, err)
+	}
+	wantWT := info.Worktree
+	if resolved, err := filepath.EvalSymlinks(wantWT); err == nil {
+		wantWT = resolved
+	}
+	if got := parsed; !reflect.DeepEqual(got, map[string]any{"trustedWorkspaces": []any{wantWT}}) {
+		t.Errorf("agy settings = %#v, want trustedWorkspaces=[%q] only", got, wantWT)
+	}
+	if got, err := os.ReadFile(userSettingsPath); err != nil || string(got) != string(userSettings) {
+		t.Errorf("user settings.json changed at claim: %q, %v", got, err)
+	}
+
+	// After lane done, the per-session trust file is gone and the worktree is no longer trusted.
+	e.s.On("Items", "claim-items-running.json")
+	code, out, errb := hyp("lane", "done", "-C", e.root, "PVTI_claim0102")
+	if code != 0 {
+		t.Fatalf("lane done: code %d, stdout %q, stderr %q", code, out, errb)
+	}
+	if _, err := os.Stat(info.Settings); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("agy settings still exists after lane done: %v", err)
+	}
+	if got, err := os.ReadFile(userSettingsPath); err != nil || string(got) != string(userSettings) {
+		t.Errorf("user settings.json changed at lane done: %q, %v", got, err)
+	}
+}
+
+func TestClaimAgyFailureRemovesTrustSettings(t *testing.T) {
+	agyAdapter := claimAdapter + "\n[harness]\norder = [\"agy\"]\n"
+	e := newClaimEnv(t, agyAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("Repo", "repo.json").On("Convert", "claim-convert.json").OnRaw("SetField", 502, `{"message":"Bad gateway"}`)
+	})
+	code, _, errb := hyp("claim", "-C", e.root)
+	if code != 1 || !strings.Contains(errb, "undone") {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	settingsPath, err := e.jr.File("acme-widgets", "PVTI_claim0102", lanerec.SettingsExt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(settingsPath); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("aborted agy claim left settings file %s: %v", settingsPath, err)
+	}
+}

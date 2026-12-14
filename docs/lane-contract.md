@@ -72,7 +72,7 @@ worktree.
 | Where | File | Who reads it, and for what |
 |---|---|---|
 | State directory | `<item>.lane.json` (0600) | The record: project, item, `root` (the project's main checkout), worktree, session, launch command, variables to remove. Hooks, `hyp push`, `hyp brief` and `hyp lane record` decide from this one |
-| State directory | `<item>.settings.json` (0600) | The hook settings the harness loads with `--settings`, again on a resume. Each hook carries `--project` and `--item` |
+| State directory | `<item>.settings.json` (0600) | The settings the harness loads with `--settings`: hooks and attribution for Claude Code (again on a resume), or per-session `trustedWorkspaces` for `agy` (this worktree only) |
 | State directory | `<item>.jsonl`, `<item>.heartbeat` | The journal (append-only) and the lane's last sign of life |
 | Worktree | `.hyperion/brief.md` | For the lane to read. `hyp brief` will not write through a symlink at it or at `.hyperion` |
 | Worktree | `.hyperion/lane.json` | A copy of the record for people and tools. Nothing reads it to decide anything |

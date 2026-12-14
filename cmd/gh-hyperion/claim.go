@@ -255,7 +255,18 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal
 		return err
 	}
 	if info.Settings != "" {
-		b, err := lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60+stopMargin, info.Project, info.Item)
+		var (
+			b   []byte
+			err error
+		)
+		switch info.Harness {
+		case "claude":
+			b, err = lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60+stopMargin, info.Project, info.Item)
+		case "agy":
+			b, err = lane.AgySettings(info.Worktree)
+		default:
+			return fmt.Errorf("no settings writer for harness %q", info.Harness)
+		}
 		if err != nil {
 			return err
 		}

@@ -373,7 +373,7 @@ be taking it from the agent. What constrains a lane lives in the state directory
 | File | What |
 |---|---|
 | `<item>.lane.json` | The lane's record, as `hyp claim` printed it, with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
-| `<item>.settings.json` | The hook settings Claude Code loads with `--settings` (below). Mode 0600; removed by `hyp lane done` |
+| `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done` |
 
 The adapter the Stop hook runs `commands.verify` from is `root`'s, not the worktree's: a
 branch that edits `.hyperion.toml` is verified by the adapter on the project's main checkout
@@ -463,8 +463,11 @@ so the trailer the commit-msg hook adds is not doubled. The Stop hook's `timeout
 `hyp` ends a slow verify and records it before the harness would kill it. A hook that cannot read its input, its
 journal or its record never blocks the agent: it says so on standard error and exits 0. The
 exception is a verify whose record is gone: that cannot pass.
-The `agy` harness is started without hook settings; its hook contract is not known here, so
-its heartbeat falls back to the screen (`docs/plan.md`, "Harnesses").
+The `agy` harness is started with `--settings` pointing to its state-directory settings file,
+which sets `trustedWorkspaces` to the lane's own worktree alone (per-session, never written
+to `agy`'s own `settings.json`, removed by `hyp lane done`), and without hook settings: its
+hook contract is not known here, so its heartbeat falls back to the screen (`docs/plan.md`,
+"Harnesses").
 
 ## Finishing a lane
 
