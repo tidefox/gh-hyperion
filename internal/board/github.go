@@ -97,9 +97,9 @@ fragment Item on ProjectV2Item {
   isArchived
   createdAt
   content {
-    ... on DraftIssue { contentId: id title body }
-    ... on Issue { contentId: id title body number url repository { nameWithOwner } labels(first: 50) { nodes { name } } }
-    ... on PullRequest { title body number url repository { nameWithOwner } labels(first: 50) { nodes { name } } }
+    ... on DraftIssue { contentId: id title body author: creator { login __typename } }
+    ... on Issue { contentId: id title body number url author { login __typename } repository { nameWithOwner } labels(first: 50) { nodes { name } } }
+    ... on PullRequest { title body number url author { login __typename } repository { nameWithOwner } labels(first: 50) { nodes { name } } }
   }
   status: fieldValueByName(name: "Status") { ...Value }
   priority: fieldValueByName(name: "Priority") { ...Value }
@@ -338,6 +338,10 @@ type wireItem struct {
 		Body       string `json:"body"`
 		Number     int    `json:"number"`
 		URL        string `json:"url"`
+		Author     *struct {
+			Login    string `json:"login"`
+			Typename string `json:"__typename"`
+		} `json:"author"`
 		Repository *struct {
 			NameWithOwner string `json:"nameWithOwner"`
 		} `json:"repository"`
@@ -408,6 +412,10 @@ func (w *wireItem) item() Item {
 	}
 	if c := w.Content; c != nil {
 		it.Title, it.Body, it.URL, it.ContentID = c.Title, c.Body, c.URL, c.ContentID
+		if c.Author != nil {
+			it.Author = c.Author.Login
+			it.AuthorIsBot = c.Author.Typename == "Bot"
+		}
 		if c.Repository != nil {
 			it.Repo, it.Number = c.Repository.NameWithOwner, c.Number
 		}

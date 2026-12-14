@@ -594,3 +594,107 @@ func TestReorderChainsEachItemAfterTheLast(t *testing.T) {
 		t.Errorf("moves = %v, want %v", got, want)
 	}
 }
+
+func TestListReadsAuthor(t *testing.T) {
+	itemsJSON := `{
+	  "data": {
+	    "node": {
+	      "items": {
+	        "pageInfo": {"hasNextPage": false, "endCursor": null},
+	        "nodes": [
+	          {
+	            "id": "PVTI_a1",
+	            "type": "DRAFT_ISSUE",
+	            "isArchived": false,
+	            "createdAt": "2026-12-01T09:00:00Z",
+	            "content": {
+	              "contentId": "DI_a1",
+	              "title": "Owner draft",
+	              "body": "Body",
+	              "author": {"login": "acme", "__typename": "User"}
+	            },
+	            "status": {"name": "Ready"}
+	          },
+	          {
+	            "id": "PVTI_a2",
+	            "type": "ISSUE",
+	            "isArchived": false,
+	            "createdAt": "2026-12-02T09:00:00Z",
+	            "content": {
+	              "contentId": "I_a2",
+	              "title": "App issue",
+	              "body": "Body",
+	              "number": 9,
+	              "url": "https://github.com/acme/widgets/issues/9",
+	              "repository": {"nameWithOwner": "acme/widgets"},
+	              "author": {"login": "acme-hyperion", "__typename": "Bot"}
+	            },
+	            "status": {"name": "Ready"}
+	          },
+	          {
+	            "id": "PVTI_a3",
+	            "type": "PULL_REQUEST",
+	            "isArchived": false,
+	            "createdAt": "2026-12-03T09:00:00Z",
+	            "content": {
+	              "title": "PR",
+	              "number": 10,
+	              "url": "https://github.com/acme/widgets/pull/10",
+	              "repository": {"nameWithOwner": "acme/widgets"},
+	              "author": {"login": "dana", "__typename": "User"}
+	            },
+	            "status": {"name": "In review"}
+	          },
+	          {
+	            "id": "PVTI_a4",
+	            "type": "ISSUE",
+	            "isArchived": false,
+	            "createdAt": "2026-12-04T09:00:00Z",
+	            "content": {
+	              "contentId": "I_a4",
+	              "title": "Ghost issue",
+	              "body": "Body",
+	              "number": 11,
+	              "url": "https://github.com/acme/widgets/issues/11",
+	              "repository": {"nameWithOwner": "acme/widgets"},
+	              "author": null
+	            },
+	            "status": {"name": "Ready"}
+	          }
+	        ]
+	      }
+	    }
+	  }
+	}`
+	s := boardtest.New(t).On("Project", "project.json").OnRaw("Items", 200, itemsJSON)
+	g := open(t, s, acme)
+	items, err := g.List(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, _ := s.Last("Items")
+	for _, want := range []string{"author: creator { login __typename }", "author { login __typename }"} {
+		if !strings.Contains(req.Query, want) {
+			t.Errorf("Items query lacks %q:\n%s", want, req.Query)
+		}
+	}
+	want := []struct {
+		id     string
+		author string
+		bot    bool
+	}{
+		{"PVTI_a1", "acme", false},
+		{"PVTI_a2", "acme-hyperion", true},
+		{"PVTI_a3", "dana", false},
+		{"PVTI_a4", "", false},
+	}
+	if len(items) != len(want) {
+		t.Fatalf("got %d items, want %d", len(items), len(want))
+	}
+	for i, w := range want {
+		if items[i].ID != w.id || items[i].Author != w.author || items[i].AuthorIsBot != w.bot {
+			t.Errorf("item[%d] = (%s, %q, bot=%v), want (%s, %q, bot=%v)",
+				i, items[i].ID, items[i].Author, items[i].AuthorIsBot, w.id, w.author, w.bot)
+		}
+	}
+}

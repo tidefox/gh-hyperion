@@ -62,6 +62,10 @@ type Item struct {
 	Repo     string `json:"repo,omitempty"`   // "owner/name", for an issue or pull request
 	Number   int    `json:"number,omitempty"` // its number there
 	URL      string `json:"url,omitempty"`
+	// Author is the login of the actor who created the draft, issue or pull request, as
+	// GraphQL gives it (a bot login has no "[bot]" suffix; AuthorIsBot marks a Bot).
+	Author      string `json:"author,omitempty"`
+	AuthorIsBot bool   `json:"author_is_bot,omitempty"`
 	// Created is when the item was added to the board, RFC 3339 in UTC. Claim order uses it
 	// as the item's age.
 	Created string `json:"created,omitempty"`
