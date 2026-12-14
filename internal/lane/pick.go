@@ -18,6 +18,9 @@ type PickInput struct {
 	Gates    []string     // the adapter's gates.human: labels a human decides on
 	Attended bool         // a human is here, so gated items may be claimed
 	Only     string       // a reference to the one item to claim, as board.Find reads it; empty to pick
+	// AllowAuthor, when set, checks whether an item's author is trusted; a non-empty return
+	// value is the reason the item is passed over.
+	AllowAuthor func(board.Item) string
 }
 
 // Skip is a Ready item the pick passed over, and why.
@@ -176,6 +179,11 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 	}
 	if it.Lane != "" {
 		return Spec{}, "already in lane " + it.Lane
+	}
+	if in.AllowAuthor != nil {
+		if reason := in.AllowAuthor(it); reason != "" {
+			return Spec{}, reason
+		}
 	}
 	spec, _, err := ParseSpec(it.Body)
 	if err != nil {

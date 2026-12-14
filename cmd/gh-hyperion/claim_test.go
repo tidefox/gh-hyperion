@@ -2,8 +2,14 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"errors"
+	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -71,6 +77,7 @@ func newClaimEnvOn(t *testing.T, adapterToml, project, items string, ops ...func
 	hypBinary = func() (string, error) { return "/opt/hyp/hyp", nil }
 	t.Cleanup(func() { boardAPI, ghToken, lookPath, hypBinary = oldAPI, oldGh, oldLook, oldHyp })
 	t.Setenv(board.TokenEnv, boardtest.Token)
+	t.Setenv("HYPERION_APP_ID", "")
 	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
 	t.Setenv("HYPERION_MODEL", "claude-sonnet-5-5")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
@@ -730,5 +737,224 @@ func TestClaimAgyFailureRemovesTrustSettings(t *testing.T) {
 	}
 	if _, err := os.Stat(settingsPath); !errors.Is(err, os.ErrNotExist) {
 		t.Errorf("aborted agy claim left settings file %s: %v", settingsPath, err)
+	}
+}
+
+// withFakeClaimApp sets HYPERION_APP_ID, a generated RSA key and apiBase pointing at a
+// fakeAPI whose installation response is inst (empty for the default acme-hyperion App).
+func withFakeClaimApp(t *testing.T, inst string) *fakeAPI {
+	t.Helper()
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "app.pem")
+	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})
+	if err := os.WriteFile(keyPath, pemBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	api := &fakeAPI{t: t, inst: inst}
+	srv := httptest.NewServer(api)
+	oldAPI := apiBase
+	apiBase = srv.URL
+	t.Cleanup(func() {
+		srv.Close()
+		apiBase = oldAPI
+	})
+	t.Setenv("HYPERION_APP_ID", "6169875")
+	t.Setenv("HYPERION_APP_KEY", keyPath)
+	return api
+}
+
+func claimItemsDoc(nodes ...string) string {
+	return fmt.Sprintf(`{"data":{"node":{"items":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s]}}}}`, strings.Join(nodes, ","))
+}
+
+const claimTestBody = "Body.\n\n```hyperion\npaths = [\"docs\"]\n```\n"
+
+func draftNode(id, title, priority, authorJSON string) string {
+	return fmt.Sprintf(`{
+		"id": %q, "type": "DRAFT_ISSUE", "isArchived": false, "createdAt": "2026-12-01T09:00:00Z",
+		"content": {"contentId": "DI_%s", "title": %q, "body": %q, "author": %s},
+		"status": {"name": "Ready"}, "priority": {"name": %q}, "size": null, "lane": null
+	}`, id, id, title, claimTestBody, authorJSON, priority)
+}
+
+func issueNode(id, title string, number int, priority, authorJSON string) string {
+	return fmt.Sprintf(`{
+		"id": %q, "type": "ISSUE", "isArchived": false, "createdAt": "2026-12-01T09:00:00Z",
+		"content": {
+			"contentId": "I_%s", "title": %q, "body": %q,
+			"number": %d, "url": "https://github.com/acme/widgets/issues/%d",
+			"repository": {"nameWithOwner": "acme/widgets"}, "labels": {"nodes": []},
+			"author": %s
+		},
+		"status": {"name": "Ready"}, "priority": {"name": %q}, "size": null, "lane": null
+	}`, id, id, title, claimTestBody, number, number, authorJSON, priority)
+}
+
+func TestClaimSkipsUntrustedAuthorAndClaimsOwner(t *testing.T) {
+	items := claimItemsDoc(
+		draftNode("PVTI_stranger01", "Stranger draft", "P0", `{"login":"stranger","__typename":"User"}`),
+		issueNode("PVTI_unknown02", "Unknown author issue", 91, "P0", `null`),
+		draftNode("PVTI_claim0102", "feat(export): Add widget export", "P1", `{"login":"Acme","__typename":"User"}`),
+	)
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		writeOps(s)
+		s.Reset("Items").OnRaw("Items", 200, items)
+	})
+	code, out, errb := hyp("claim", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatalf("%v in %q", err, out)
+	}
+	if info.Item != "PVTI_claim0102" {
+		t.Fatalf("claimed %q, want owner's item PVTI_claim0102", info.Item)
+	}
+	for _, want := range []string{"PVTI_stranger01", `"stranger"`, "not trusted", "acme/widgets#91", "author is unknown"} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errb)
+		}
+	}
+}
+
+func TestClaimRefusesUntrustedItems(t *testing.T) {
+	items := claimItemsDoc(
+		issueNode("PVTI_stranger99", "Untrusted issue", 99, "P0", `{"login":"stranger","__typename":"User"}`),
+	)
+	for name, args := range map[string][]string{
+		"pick":     {},
+		"attended": {"--attended"},
+		"named":    {"acme/widgets#99"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+				writeOps(s)
+				s.Reset("Items").OnRaw("Items", 200, items)
+			})
+			cmd := append([]string{"claim", "-C", e.root}, args...)
+			code, _, errb := hyp(cmd...)
+			if code != 1 || !strings.Contains(errb, `"stranger"`) || !strings.Contains(errb, "not trusted") {
+				t.Fatalf("code %d, stderr %q", code, errb)
+			}
+			if w := e.writes(); len(w) > 0 {
+				t.Errorf("a refused claim wrote to the board: %v", w)
+			}
+			if ents, _ := os.ReadDir(e.wd); len(ents) != 1 {
+				t.Errorf("a refused claim made files: %v", ents)
+			}
+		})
+	}
+}
+
+func TestClaimClaimsAppItemAndBlocksSpoofing(t *testing.T) {
+	// User with the App's slug is NOT the App; Bot with the owner's login is NOT the owner.
+	items := claimItemsDoc(
+		draftNode("PVTI_spoofapp1", "Human named like app", "P0", `{"login":"acme-hyperion","__typename":"User"}`),
+		draftNode("PVTI_spoofown2", "Bot named like owner", "P0", `{"login":"acme","__typename":"Bot"}`),
+		issueNode("PVTI_appissue3", "feat(app): App issue", 42, "P1", `{"login":"acme-hyperion","__typename":"Bot"}`),
+	)
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json")
+		s.Reset("Items").OnRaw("Items", 200, items)
+	})
+	withFakeClaimApp(t, "")
+
+	code, out, errb := hyp("claim", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil {
+		t.Fatalf("%v in %q", err, out)
+	}
+	if info.Item != "PVTI_appissue3" {
+		t.Fatalf("claimed %q, want App's item PVTI_appissue3", info.Item)
+	}
+	for _, want := range []string{"PVTI_spoofapp1", `"acme-hyperion"`, "PVTI_spoofown2", `"acme[bot]"`, "acme-hyperion[bot]"} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("stderr lacks %q:\n%s", want, errb)
+		}
+	}
+
+	// An explicit "[bot]" suffix on the App's login is also accepted.
+	itemsBotSuffix := claimItemsDoc(
+		issueNode("PVTI_appissue4", "feat(app): App bot suffix", 43, "P1", `{"login":"Acme-Hyperion[bot]","__typename":"Bot"}`),
+	)
+	e2 := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json")
+		s.Reset("Items").OnRaw("Items", 200, itemsBotSuffix)
+	})
+	withFakeClaimApp(t, "")
+	code, out, errb = hyp("claim", "-C", e2.root)
+	if code != 0 {
+		t.Fatalf("bot suffix: code %d, stderr %q", code, errb)
+	}
+	var info2 lane.Info
+	if err := json.Unmarshal([]byte(out), &info2); err != nil || info2.Item != "PVTI_appissue4" {
+		t.Fatalf("bot suffix: info = %+v, %v", info2, err)
+	}
+
+	// When HYPERION_APP_ID is set and the installation cannot be read, claim refuses before writing.
+	e3 := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		writeOps(s)
+		s.Reset("Items").OnRaw("Items", 200, items)
+	})
+	withFakeClaimApp(t, "404")
+	code, _, errb = hyp("claim", "-C", e3.root)
+	if code != 1 || !strings.Contains(errb, "404") {
+		t.Fatalf("bad installation: code %d, stderr %q", code, errb)
+	}
+	if w := e3.writes(); len(w) > 0 {
+		t.Errorf("bad installation wrote to the board: %v", w)
+	}
+}
+
+func TestClaimTrustedAuthorsAdapterKey(t *testing.T) {
+	trustedAdapter := claimAdapter + "\n[claim]\ntrusted_authors = [\"dana\", \"triage-bot[bot]\"]\n"
+
+	// A bot named "dana" does not match user "dana", while user "Dana" does.
+	itemsUser := claimItemsDoc(
+		draftNode("PVTI_botdana1", "Bot named dana", "P0", `{"login":"dana","__typename":"Bot"}`),
+		draftNode("PVTI_claim0102", "feat(export): Add widget export", "P1", `{"login":"Dana","__typename":"User"}`),
+	)
+	e := newClaimEnv(t, trustedAdapter, "claim-items.json", func(s *boardtest.Server) {
+		writeOps(s)
+		s.Reset("Items").OnRaw("Items", 200, itemsUser)
+	})
+	code, out, errb := hyp("claim", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("user trusted author: code %d, stderr %q", code, errb)
+	}
+	var info lane.Info
+	if err := json.Unmarshal([]byte(out), &info); err != nil || info.Item != "PVTI_claim0102" {
+		t.Fatalf("info = %+v, %v", info, err)
+	}
+	if !strings.Contains(errb, "PVTI_botdana1") || !strings.Contains(errb, `"dana[bot]"`) {
+		t.Errorf("stderr did not note bot spoofing user:\n%s", errb)
+	}
+
+	// A user named "triage-bot" does not match "triage-bot[bot]", while Bot "triage-bot" does.
+	itemsBot := claimItemsDoc(
+		draftNode("PVTI_usertriage1", "Human named triage-bot", "P0", `{"login":"triage-bot","__typename":"User"}`),
+		issueNode("PVTI_bottriage2", "feat(triage): Triage item", 55, "P1", `{"login":"triage-bot","__typename":"Bot"}`),
+	)
+	e2 := newClaimEnv(t, trustedAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json")
+		s.Reset("Items").OnRaw("Items", 200, itemsBot)
+	})
+	code, out, errb = hyp("claim", "-C", e2.root)
+	if code != 0 {
+		t.Fatalf("bot trusted author: code %d, stderr %q", code, errb)
+	}
+	var info2 lane.Info
+	if err := json.Unmarshal([]byte(out), &info2); err != nil || info2.Item != "PVTI_bottriage2" {
+		t.Fatalf("info2 = %+v, %v", info2, err)
+	}
+	if !strings.Contains(errb, "PVTI_usertriage1") || !strings.Contains(errb, `"triage-bot"`) {
+		t.Errorf("stderr did not note user spoofing bot:\n%s", errb)
 	}
 }

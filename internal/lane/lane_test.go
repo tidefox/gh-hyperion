@@ -269,6 +269,26 @@ func TestPickRefusals(t *testing.T) {
 	if _, err = Pick(PickInput{Items: []board.Item{pr}, MaxLanes: 1}); err == nil || !strings.Contains(err.Error(), "pull_request cannot be worked") {
 		t.Fatalf("pr: %v", err)
 	}
+
+	// Untrusted authors are passed over before their body is parsed, and Only refuses too.
+	untrusted := ready("u", "P0", "2026-01-01T00:00:00Z", block("nope = 1"))
+	untrusted.Author = "stranger"
+	trusted := ready("t", "P1", "2026-01-02T00:00:00Z", "")
+	trusted.Author = "acme"
+	check := func(it board.Item) string {
+		if it.Author != "acme" {
+			return "author " + it.Author + " is not trusted"
+		}
+		return ""
+	}
+	if p, err = Pick(PickInput{Items: []board.Item{untrusted, trusted}, MaxLanes: 1, AllowAuthor: check}); err != nil ||
+		p.Item.ID != "t" || len(p.Skipped) != 1 || p.Skipped[0].Reason != "author stranger is not trusted" {
+		t.Fatalf("allow author: plan = %+v, %v", p, err)
+	}
+	if _, err = Pick(PickInput{Items: []board.Item{untrusted, trusted}, MaxLanes: 1, Only: "u", AllowAuthor: check}); err == nil ||
+		!strings.Contains(err.Error(), "author stranger is not trusted") {
+		t.Fatalf("only untrusted: %v", err)
+	}
 }
 
 func asNone(err error, target **NoneError) bool {
