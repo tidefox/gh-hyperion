@@ -7,23 +7,28 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
 const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       Finishes a lane. Runs the adapter's commands.cleanup in the lane's worktree, removes
       the worktree (git refuses one with uncommitted work; --force removes it anyway, and
-      goes on past a failed cleanup or a lane this host has no record of), appends a
-      "close" line to the journal, and clears the item's Lane on the board, which frees
-      the slot. The branch is kept. It can be run again: a step already done is skipped.
-      It does not move the item: after a merge, run "board move <item> done" too (the
-      foreman's close step does both).
+      goes on past a failed cleanup or a lane this host has no record of), deletes the
+      local branch when the lane's pull request merged at its tip or it has no commits
+      beyond the base (anything else stays and says why; never force-deleted, never touches
+      a remote branch), appends a "close" line to the journal, and clears the item's Lane
+      on the board, which frees the slot. It can be run again: a step already done is
+      skipped. It does not move the item: after a merge, run "board move <item> done" too
+      (the foreman's close step does both).
       Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane record [-C dir] <item>
       Prints a claimed lane's record as JSON, from the state directory: what rex/lane.lua
@@ -100,10 +105,11 @@ func laneRecordCmd(args []string, stdout, stderr io.Writer) int {
 
 // doneResult says what `lane done` did.
 type doneResult struct {
-	Item     string   `json:"item"`
-	Branch   string   `json:"branch,omitempty"`
-	Worktree string   `json:"worktree,omitempty"`
-	Steps    []string `json:"steps"` // one line per step, done or skipped
+	Item          string   `json:"item"`
+	Branch        string   `json:"branch,omitempty"`
+	BranchDeleted bool     `json:"branch_deleted,omitempty"`
+	Worktree      string   `json:"worktree,omitempty"`
+	Steps         []string `json:"steps"` // one line per step, done or skipped
 }
 
 func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writer) (doneResult, error) {
@@ -136,10 +142,14 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 	step := func(format string, args ...any) { res.Steps = append(res.Steps, fmt.Sprintf(format, args...)) }
 
 	claim, open := openClaim(entries)
+	base := a.Project.Base
 	switch {
 	case open:
 		res.Worktree, _ = claim.Fields["worktree"].(string)
 		res.Branch, _ = claim.Fields["branch"].(string)
+		if b, _ := claim.Fields["base"].(string); b != "" {
+			base = b
+		}
 	case item.Lane == "":
 		return doneResult{}, fmt.Errorf("%s is in no lane", lane.Describe(item))
 	case !hasClaim(entries) && !force:
@@ -151,8 +161,13 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 			return doneResult{}, err
 		}
 	}
+	if res.Branch != "" {
+		finishBranch(ctx, repo, item, entries, base, &res, step, stderr)
+	}
 	if open {
-		if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClose, map[string]any{"worktree": res.Worktree, "branch": res.Branch, "forced": force}); err != nil {
+		if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClose, map[string]any{
+			"worktree": res.Worktree, "branch": res.Branch, "branch_deleted": res.BranchDeleted, "forced": force,
+		}); err != nil {
 			return doneResult{}, err
 		}
 		step("journal closed")
@@ -202,14 +217,113 @@ func finishWorktree(ctx context.Context, cleanup, project, item string, repo lan
 	}
 	if _, err := os.Stat(wt); err != nil { // a cleanup such as `make clean-worktrees` may remove it itself
 		repo.Git(ctx, "worktree", "prune")
-		step("worktree %s removed by the cleanup; branch %s kept", wt, res.Branch)
+		step("worktree %s removed by the cleanup", wt)
 		return nil
 	}
 	if err := repo.RemoveWorktree(ctx, wt, force); err != nil {
 		return fmt.Errorf("%w (--force removes a worktree with uncommitted work)", err)
 	}
-	step("worktree %s removed; branch %s kept", wt, res.Branch)
+	step("worktree %s removed", wt)
 	return nil
+}
+
+// prReadPerms is the narrowest GitHub App permission set that reads a pull request's state
+// and head commit.
+var prReadPerms = map[string]string{"pull_requests": "read", "metadata": "read"}
+
+const prHeadQuery = `query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      state
+      headRefOid
+    }
+  }
+}`
+
+// finishBranch deletes the lane's local branch only when it has no commits beyond base or
+// its pull request merged with its head at the branch's tip. Anything else is kept with a
+// reason. Never force-deletes, never touches a remote branch.
+func finishBranch(ctx context.Context, repo lane.Repo, item board.Item, entries []journal.Entry, base string, res *doneResult, step func(string, ...any), stderr io.Writer) {
+	branch := res.Branch
+	chk := lane.BranchCheck{
+		Base:     base,
+		Exists:   repo.BranchExists(ctx, branch),
+		PRNumber: foreman.PRNumber(entries),
+	}
+	if chk.Exists {
+		chk.Tip, chk.TipErr = repo.BranchTip(ctx, branch)
+		chk.Ahead, chk.AheadErr = repo.CommitsAhead(ctx, base, branch)
+		if (chk.AheadErr != nil || chk.Ahead > 0) && chk.PRNumber > 0 && chk.TipErr == nil {
+			chk.PR, chk.PRErr = fetchBranchPR(ctx, repo, item, entries, base, chk.PRNumber, stderr)
+		}
+	}
+	d := lane.DecideBranch(chk)
+	if d.Gone {
+		step("branch %s %s", branch, d.Reason)
+		return
+	}
+	if !d.Delete {
+		step("branch %s kept (%s)", branch, d.Reason)
+		return
+	}
+	if err := repo.DeleteBranchAt(ctx, branch, chk.Tip); err != nil {
+		step("branch %s kept (could not delete: %v)", branch, err)
+		return
+	}
+	res.BranchDeleted = true
+	step("branch %s deleted (%s)", branch, d.Reason)
+}
+
+func fetchBranchPR(ctx context.Context, repo lane.Repo, item board.Item, entries []journal.Entry, base string, number int, stderr io.Writer) (*lane.BranchPR, error) {
+	owner, name, ok := prRepo(ctx, repo, item, entries, base, number)
+	if !ok {
+		return nil, fmt.Errorf("cannot determine repository")
+	}
+	gh, err := openGitHub(ctx, owner, name, prReadPerms, stderr)
+	if err != nil {
+		return nil, err
+	}
+	defer gh.Close()
+	var data struct {
+		Repository *struct {
+			PullRequest *struct {
+				State      string `json:"state"`
+				HeadRefOid string `json:"headRefOid"`
+			} `json:"pullRequest"`
+		} `json:"repository"`
+	}
+	vars := map[string]any{"owner": owner, "name": name, "number": number}
+	if err := gh.GraphQL(ctx, prHeadQuery, vars, &data); err != nil {
+		return nil, err
+	}
+	if data.Repository == nil || data.Repository.PullRequest == nil {
+		return nil, nil
+	}
+	pr := data.Repository.PullRequest
+	return &lane.BranchPR{Number: number, State: pr.State, Head: pr.HeadRefOid}, nil
+}
+
+// prRepo finds the owner/name of the repository holding the lane's pull request: from the
+// push entry's URL first (handles cross-repo boards), else the item's repository, else the
+// project's remote.
+func prRepo(ctx context.Context, repo lane.Repo, item board.Item, entries []journal.Entry, base string, number int) (owner, name string, ok bool) {
+	run := foreman.Run(entries)
+	for i := len(run) - 1; i >= 0; i-- {
+		if run[i].Kind == lanerec.KindPush {
+			if u, _ := run[i].Fields["url"].(string); u != "" {
+				if o, n, num, err := watch.ParseRef(u); err == nil && o != "" && num == number {
+					return o, n, true
+				}
+			}
+		}
+	}
+	if o, n, ok := strings.Cut(item.Repo, "/"); ok && o != "" && n != "" {
+		return o, n, true
+	}
+	if rem, err := repo.Remote(ctx, base); err == nil && rem.Owner != "" && rem.Repo != "" {
+		return rem.Owner, rem.Repo, true
+	}
+	return "", "", false
 }
 
 // hasClaim reports whether the journal holds any claim.

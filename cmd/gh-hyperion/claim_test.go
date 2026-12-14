@@ -507,7 +507,7 @@ func TestLaneDone(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("code %d, stdout %q, stderr %q", code, out, errb)
 	}
-	for _, want := range []string{"cleanup ran", "worktree " + info.Worktree + " removed; branch feat/add-widget-export kept", "journal closed", "lane 2 freed"} {
+	for _, want := range []string{"cleanup ran", "worktree " + info.Worktree + " removed", "branch feat/add-widget-export deleted (no commits beyond origin/main)", "journal closed", "lane 2 freed"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}
@@ -518,8 +518,8 @@ func TestLaneDone(t *testing.T) {
 	if _, err := os.Stat(info.Worktree); err == nil {
 		t.Error("the worktree is still there")
 	}
-	if !(lane.Repo{Dir: e.root}).BranchExists(context.Background(), "feat/add-widget-export") {
-		t.Error("the branch was deleted")
+	if (lane.Repo{Dir: e.root}).BranchExists(context.Background(), "feat/add-widget-export") {
+		t.Error("the branch with no commits beyond base was not deleted")
 	}
 	if clr, ok := e.s.Last("ClearField"); !ok || clr.Vars["item"] != "PVTI_claim0102" {
 		t.Errorf("ClearField = %+v, %v", clr, ok)

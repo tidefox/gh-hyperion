@@ -30,27 +30,44 @@ const fakeToken = "ghs_fake_installation_token"
 
 // fakeAPI is GitHub's REST API for one repository, acme/widgets, recording each token minted.
 type fakeAPI struct {
-	t       *testing.T
-	mu      sync.Mutex
-	perms   []map[string]any
-	revoked int
-	openPR  bool
-	created map[string]any
-	failPRs bool   // answer the pull request lookup with a server error
-	inst    string // the installation response; a default when empty, "404" for none
+	t          *testing.T
+	mu         sync.Mutex
+	perms      []map[string]any
+	revoked    int
+	openPR     bool
+	prs        []fakePR // pull requests on the branch, in addition to openPR
+	created    map[string]any
+	failPRs    bool   // answer the open pull request lookup with a server error
+	failAllPRs bool   // answer the all-state pull request lookup with a server error
+	inst       string // the installation response; a default when empty, "404" for none
 
 	author     string           // the login of the pull request's author, when set
 	reviews    []map[string]any // each review request received
 	failReview bool             // refuse review requests as GitHub refuses a non-collaborator
 }
 
+type fakePR struct {
+	number   int
+	state    string // "open" or "closed"
+	mergedAt string // RFC3339 timestamp when merged, empty when not
+}
+
+func (p fakePR) json(author string) string {
+	merged := "null"
+	if p.mergedAt != "" {
+		merged = strconv.Quote(p.mergedAt)
+	}
+	user := ""
+	if author != "" {
+		user = fmt.Sprintf(`, "user": {"login": %q}`, author)
+	}
+	return fmt.Sprintf(`{"number": %d, "html_url": "https://github.com/acme/widgets/pull/%d", "state": %q, "merged_at": %s%s}`,
+		p.number, p.number, p.state, merged, user)
+}
+
 // prJSON is the pull request as the API answers with it.
 func (f *fakeAPI) prJSON() string {
-	user := ""
-	if f.author != "" {
-		user = fmt.Sprintf(`, "user": {"login": %q}`, f.author)
-	}
-	return fmt.Sprintf(`{"number": 5, "html_url": "https://github.com/acme/widgets/pull/5"%s}`, user)
+	return fakePR{number: 5, state: "open"}.json(f.author)
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -104,18 +121,24 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if !tokenOnly() {
 			return
 		}
-		if f.failPRs {
+		state := r.URL.Query().Get("state")
+		if (state == "all" && f.failAllPRs) || (state != "all" && f.failPRs) {
 			w.WriteHeader(500)
 			return
 		}
 		if got := r.URL.Query().Get("head"); got != "acme:feat/x" {
 			f.t.Errorf("pulls?head=%s", got)
 		}
+		var out []string
 		if f.openPR {
-			fmt.Fprint(w, "["+f.prJSON()+"]")
-			return
+			out = append(out, f.prJSON())
 		}
-		fmt.Fprint(w, `[]`)
+		for _, p := range f.prs {
+			if state == "all" || p.state == state {
+				out = append(out, p.json(f.author))
+			}
+		}
+		fmt.Fprint(w, "["+strings.Join(out, ",")+"]")
 	case "POST /repos/acme/widgets/pulls":
 		if !tokenOnly() {
 			return
@@ -220,7 +243,7 @@ func TestPushOpensThenUpdatesPR(t *testing.T) {
 		t.Fatalf("created %v", api.created)
 	}
 	wantPerms := []map[string]any{
-		{"contents": "write", "metadata": "read"},
+		{"contents": "write", "pull_requests": "read", "metadata": "read"},
 		{"pull_requests": "write", "contents": "read", "metadata": "read"},
 	}
 	if !reflect.DeepEqual(api.perms, wantPerms) {
@@ -544,5 +567,222 @@ func TestPushRefusesCommitsThatBreakAttribution(t *testing.T) {
 	errb.Reset()
 	if code := run([]string{"push", "-C", lane}, &out, &errb); code != 0 {
 		t.Fatalf("good commit: code %d\nout: %s\nerr: %s", code, &out, &errb)
+	}
+}
+
+func remoteHasBranch(remote, branch string) bool {
+	return exec.Command("git", "-C", remote, "rev-parse", "--verify", "--quiet", "refs/heads/"+branch).Run() == nil
+}
+
+// A branch whose pull request already merged is always refused — even with --force, --no-pr,
+// --reopen-pr, or another open pull request — and nothing is pushed, so a deleted branch is
+// never recreated.
+func TestPushRefusesMergedBranch(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		args   []string
+		openPR bool
+		empty  bool
+	}{
+		{"plain", nil, false, false},
+		{"force", []string{"--force"}, false, false},
+		{"no-pr", []string{"--no-pr"}, false, false},
+		{"reopen-pr", []string{"--reopen-pr"}, false, false},
+		{"merged wins over open", nil, true, false},
+		{"merged wins over empty", nil, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lane, remote, api := setup(t)
+			if tc.empty {
+				gitIn(t, lane, "reset", "-q", "--hard", "main")
+			}
+			api.openPR = tc.openPR
+			api.prs = []fakePR{{number: 4, state: "closed", mergedAt: "2026-12-13T00:00:00Z"}}
+			var out, errb bytes.Buffer
+			args := append([]string{"push", "-C", lane}, tc.args...)
+			code := run(args, &out, &errb)
+			if code != 1 {
+				t.Fatalf("code %d, want 1\nout: %s\nerr: %s", code, &out, &errb)
+			}
+			msg := errb.String()
+			if !strings.Contains(msg, "#4") || !strings.Contains(msg, "merged") || !strings.Contains(msg, "new branch") {
+				t.Errorf("err %q: want merged PR #4 and advice to start a new branch", msg)
+			}
+			if strings.Contains(out.String()+msg, fakeToken) {
+				t.Fatal("the token reached the output")
+			}
+			if remoteHasBranch(remote, "feat/x") {
+				t.Error("the merged branch was pushed to remote")
+			}
+			if api.created != nil {
+				t.Errorf("a pull request was opened: %v", api.created)
+			}
+			if api.revoked != len(api.perms) {
+				t.Errorf("minted %d tokens, revoked %d", len(api.perms), api.revoked)
+			}
+		})
+	}
+}
+
+// A branch whose pull request closed without merging is refused unless --reopen-pr is passed;
+// nothing is pushed on refusal, and --reopen-pr pushes and opens a new pull request. Once an
+// open pull request exists beside an older closed one, later pushes do not need --reopen-pr.
+func TestPushRefusesClosedBranchUnlessReopenPR(t *testing.T) {
+	lane, remote, api := setup(t)
+	api.prs = []fakePR{{number: 3, state: "closed"}}
+
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", lane}, &out, &errb); code != 1 {
+		t.Fatalf("without --reopen-pr: code %d, want 1\nout: %s\nerr: %s", code, &out, &errb)
+	}
+	if !strings.Contains(errb.String(), "#3") || !strings.Contains(errb.String(), "--reopen-pr") {
+		t.Errorf("err %q: want closed PR #3 and --reopen-pr hint", &errb)
+	}
+	if remoteHasBranch(remote, "feat/x") {
+		t.Fatal("the closed branch was pushed without --reopen-pr")
+	}
+	if api.created != nil {
+		t.Fatalf("a pull request was opened without --reopen-pr: %v", api.created)
+	}
+	if api.revoked != len(api.perms) {
+		t.Fatalf("minted %d tokens, revoked %d", len(api.perms), api.revoked)
+	}
+
+	// With --reopen-pr, the branch is pushed and a new pull request opens.
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"push", "-C", lane, "--reopen-pr"}, &out, &errb); code != 0 {
+		t.Fatalf("with --reopen-pr: code %d\nout: %s\nerr: %s", code, &out, &errb)
+	}
+	if !remoteHasBranch(remote, "feat/x") || !strings.Contains(out.String(), "opened #5") {
+		t.Fatalf("reopen push did not open PR: out %q", &out)
+	}
+
+	// With the new pull request open, a subsequent push succeeds without --reopen-pr.
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"push", "-C", lane}, &out, &errb); code != 0 || !strings.Contains(out.String(), "updated #5") {
+		t.Fatalf("follow-up push: code %d\nout: %s\nerr: %s", code, &out, &errb)
+	}
+}
+
+// A branch that adds no commits to the default branch — either at the same commit or behind
+// it — is refused when opening a pull request, with nothing pushed.
+func TestPushRefusesEmptyBranch(t *testing.T) {
+	t.Run("same commit as base", func(t *testing.T) {
+		lane, remote, api := setup(t)
+		gitIn(t, lane, "reset", "-q", "--hard", "main")
+		var out, errb bytes.Buffer
+		if code := run([]string{"push", "-C", lane}, &out, &errb); code != 1 {
+			t.Fatalf("code %d, want 1\nout: %s\nerr: %s", code, &out, &errb)
+		}
+		if !strings.Contains(errb.String(), "empty") {
+			t.Errorf("err %q: want mention of empty pull request", &errb)
+		}
+		if remoteHasBranch(remote, "feat/x") {
+			t.Error("the empty branch was pushed to remote")
+		}
+		if api.created != nil {
+			t.Errorf("a pull request was opened: %v", api.created)
+		}
+		if api.revoked != len(api.perms) {
+			t.Errorf("minted %d tokens, revoked %d", len(api.perms), api.revoked)
+		}
+	})
+
+	t.Run("behind remote base not yet fetched", func(t *testing.T) {
+		lane, remote, api := setup(t)
+		gitIn(t, lane, "reset", "-q", "--hard", "main")
+		// Advance main on remote without fetching it into lane.
+		other := filepath.Join(t.TempDir(), "other")
+		gitIn(t, filepath.Dir(other), "clone", "-q", "-b", "main", remote, other)
+		gitIn(t, other, "commit", "-q", "--allow-empty", "-m", "chore: advance main")
+		gitIn(t, other, "push", "-q", "origin", "main")
+
+		var out, errb bytes.Buffer
+		if code := run([]string{"push", "-C", lane}, &out, &errb); code != 1 {
+			t.Fatalf("code %d, want 1\nout: %s\nerr: %s", code, &out, &errb)
+		}
+		if !strings.Contains(errb.String(), "empty") {
+			t.Errorf("err %q: want mention of empty pull request", &errb)
+		}
+		if remoteHasBranch(remote, "feat/x") {
+			t.Error("the behind branch was pushed to remote")
+		}
+		if api.created != nil {
+			t.Errorf("a pull request was opened: %v", api.created)
+		}
+		if got := gitIn(t, lane, "for-each-ref", "refs/remotes/origin/main"); got != "" {
+			t.Errorf("refusal modified local origin/main: %q", got)
+		}
+	})
+
+	t.Run("behind base already fetched locally", func(t *testing.T) {
+		lane, remote, api := setup(t)
+		gitIn(t, lane, "reset", "-q", "--hard", "main")
+		// Advance main on remote and bring the commit into lane locally.
+		gitIn(t, lane, "switch", "-q", "main")
+		gitIn(t, lane, "commit", "-q", "--allow-empty", "-m", "chore: advance main locally")
+		gitIn(t, lane, "push", "-q", remote, "main")
+		gitIn(t, lane, "switch", "-q", "feat/x")
+
+		var out, errb bytes.Buffer
+		if code := run([]string{"push", "-C", lane}, &out, &errb); code != 1 {
+			t.Fatalf("code %d, want 1\nout: %s\nerr: %s", code, &out, &errb)
+		}
+		if !strings.Contains(errb.String(), "empty") {
+			t.Errorf("err %q: want mention of empty pull request", &errb)
+		}
+		if remoteHasBranch(remote, "feat/x") {
+			t.Error("the behind branch was pushed to remote")
+		}
+		if api.created != nil {
+			t.Errorf("a pull request was opened: %v", api.created)
+		}
+	})
+
+	t.Run("no-pr allows an empty branch", func(t *testing.T) {
+		lane, remote, _ := setup(t)
+		gitIn(t, lane, "reset", "-q", "--hard", "main")
+		var out, errb bytes.Buffer
+		if code := run([]string{"push", "-C", lane, "--no-pr"}, &out, &errb); code != 0 {
+			t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
+		}
+		if !remoteHasBranch(remote, "feat/x") {
+			t.Error("--no-pr did not push branch")
+		}
+	})
+
+	t.Run("diverged from remote base not yet fetched still pushes", func(t *testing.T) {
+		lane, remote, _ := setup(t)
+		// Advance main on remote without fetching it into lane; feat/x still has its own commit.
+		other := filepath.Join(t.TempDir(), "other")
+		gitIn(t, filepath.Dir(other), "clone", "-q", "-b", "main", remote, other)
+		gitIn(t, other, "commit", "-q", "--allow-empty", "-m", "chore: advance main")
+		gitIn(t, other, "push", "-q", "origin", "main")
+
+		var out, errb bytes.Buffer
+		if code := run([]string{"push", "-C", lane}, &out, &errb); code != 0 || !strings.Contains(out.String(), "opened #5") {
+			t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
+		}
+		if !remoteHasBranch(remote, "feat/x") {
+			t.Error("branch was not pushed")
+		}
+	})
+}
+
+// If the pre-push pull request lookup fails, nothing is pushed.
+func TestPushStopsWhenPrePushPRLookupFails(t *testing.T) {
+	lane, remote, api := setup(t)
+	api.failAllPRs = true
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", lane}, &out, &errb); code != 1 {
+		t.Fatalf("code %d, want 1\nout: %s\nerr: %s", code, &out, &errb)
+	}
+	if remoteHasBranch(remote, "feat/x") {
+		t.Error("branch was pushed despite PR lookup error")
+	}
+	if api.revoked != len(api.perms) {
+		t.Errorf("minted %d tokens, revoked %d", len(api.perms), api.revoked)
 	}
 }
