@@ -1,12 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/attribution"
+	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -42,7 +45,11 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       An open pull request is not rewritten. With review.reviewers or review.teams in the
       adapter (read like pre_pr), push asks them to review when it opens a pull request and
       again each time it updates one, forced or not, never the App or the author; a request
-      that fails is a warning and the push stands. Before any token, every commit the push
+      that fails is a warning and the push stands. In a lane, when opening or updating a
+      pull request, push also sets the item's Tier field on the board to "owner" if the
+      pushed diff touches a path owned in the default branch's CODEOWNERS and "auto"
+      otherwise (a board without a Tier field is left alone; a failure is a warning and the
+      push stands). Before any token, every commit the push
       adds (on HEAD, on no ref of origin) must pass the attribution check with the policy
       of that same adapter (attribution.bots, trailer, human_coauthor), or nothing is pushed.`
 
@@ -176,7 +183,7 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 		return fmt.Errorf("%w\n%s", err, app.Explain(ctx))
 	}
 
-	base, head, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, force, noPR, reopenPR, stderr)
+	base, head, tier, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, force, noPR, reopenPR, stderr)
 	if err != nil {
 		return err
 	}
@@ -203,14 +210,14 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 		}
 		pushed.pr, pushed.url = open.Number, open.URL
 		fmt.Fprintf(stdout, "push: opened #%d %s\n", open.Number, open.URL)
-		requestReview(ctx, pr, dir, remote, open, inst.AppSlug, &pushed, stdout, stderr)
-		return nil
+	} else {
+		pushed.pr, pushed.url = open.Number, open.URL
+		fmt.Fprintf(stdout, "push: updated #%d %s\n", open.Number, open.URL)
 	}
-	pushed.pr, pushed.url = open.Number, open.URL
-	fmt.Fprintf(stdout, "push: updated #%d %s\n", open.Number, open.URL)
 	// The commits are up, so the reviewers are asked again: one who has reviewed is not told of
 	// a new push by GitHub unless asked.
 	requestReview(ctx, pr, dir, remote, open, inst.AppSlug, &pushed, stdout, stderr)
+	setPushTier(ctx, dir, tier, &pushed, stdout, stderr)
 	return nil
 }
 
@@ -290,6 +297,384 @@ func requestReview(ctx context.Context, gh *ghapp.Client, dir string, remote pus
 	}
 	p.reviewers = users
 	fmt.Fprintf(stdout, "push: requested review from %s\n", strings.Join(users, ", "))
+}
+
+// setPushTier writes tier ("owner" or "auto") to the lane item's Tier field on the board.
+// Outside a lane, or on a board without a single-select Tier field, it does nothing. Any
+// failure is a warning on stderr and in the journal: the push and pull request already stand.
+func setPushTier(ctx context.Context, dir, tier string, p *pushRecord, stdout, stderr io.Writer) {
+	if tier == "" {
+		return
+	}
+	warn := func(err error) {
+		p.tierErr = err.Error()
+		fmt.Fprintln(stderr, "push: warning: tier was not set:", err)
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		warn(err)
+		return
+	}
+	rec, err := lanerec.FindState(jr, dir)
+	if errors.Is(err, lanerec.ErrNoLane) {
+		return
+	}
+	if err != nil {
+		warn(err)
+		return
+	}
+	if rec.Item == "" {
+		return
+	}
+	if rec.Root == "" {
+		warn(errors.New("the lane record has no project root, so the board cannot be read"))
+		return
+	}
+	a, _, err := loadProject(rec.Root)
+	if err != nil {
+		warn(fmt.Errorf("the adapter cannot be read: %w", err))
+		return
+	}
+	t, err := openTracker(ctx, a)
+	if err != nil {
+		warn(err)
+		return
+	}
+	if !t.HasTier() {
+		return
+	}
+	if _, err := t.SetTier(ctx, rec.Item, tier); err != nil {
+		warn(err)
+		return
+	}
+	p.tier = tier
+	fmt.Fprintf(stdout, "push: tier %s\n", tier)
+}
+
+// codeownersPaths are the locations GitHub searches for CODEOWNERS, in order of precedence.
+var codeownersPaths = []string{".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"}
+
+type codeownersRule struct {
+	patSegs   []string
+	dirOnly   bool
+	dirPrefix bool
+	owned     bool
+}
+
+// tierForCodeowners returns board.TierOwner when any path in paths has at least one owner
+// under the GitHub CODEOWNERS rules in data, and board.TierAuto otherwise.
+func tierForCodeowners(data []byte, paths []string) string {
+	if len(paths) == 0 {
+		return board.TierAuto
+	}
+	rules := parseCodeowners(data)
+	if len(rules) == 0 {
+		return board.TierAuto
+	}
+	for _, p := range paths {
+		p = strings.TrimPrefix(p, "/")
+		if p == "" {
+			continue
+		}
+		segs := strings.Split(p, "/")
+		owned := false
+		for _, r := range rules {
+			if r.matches(segs) {
+				owned = r.owned
+			}
+		}
+		if owned {
+			return board.TierOwner
+		}
+	}
+	return board.TierAuto
+}
+
+func parseCodeowners(data []byte) []codeownersRule {
+	data = bytes.TrimPrefix(data, []byte{0xef, 0xbb, 0xbf})
+	var rules []codeownersRule
+	for _, line := range strings.Split(string(data), "\n") {
+		line = strings.TrimRight(line, "\r")
+		line = strings.TrimLeft(line, " \t")
+		if line == "" || line[0] == '#' || line[0] == '!' {
+			continue
+		}
+		pat, rest := splitCodeownersPattern(line)
+		if pat == "" {
+			continue
+		}
+		owned := false
+		for _, tok := range strings.Fields(rest) {
+			if strings.HasPrefix(tok, "#") {
+				break
+			}
+			owned = true
+			break
+		}
+		if r, ok := compileCodeownersRule(pat, owned); ok {
+			rules = append(rules, r)
+		}
+	}
+	return rules
+}
+
+// splitCodeownersPattern splits a CODEOWNERS line into its pattern (keeping backslash escapes,
+// including escaped spaces) and the remainder holding owners and any inline comment.
+func splitCodeownersPattern(line string) (pat, rest string) {
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		if escaped {
+			escaped = false
+			continue
+		}
+		switch line[i] {
+		case '\\':
+			escaped = true
+		case ' ', '\t':
+			return line[:i], line[i:]
+		}
+	}
+	return line, ""
+}
+
+func compileCodeownersRule(pat string, owned bool) (codeownersRule, bool) {
+	dirOnly := false
+	if endsWithUnescapedSlash(pat) {
+		dirOnly = true
+		pat = pat[:len(pat)-1]
+	}
+	if pat == "" {
+		return codeownersRule{}, false
+	}
+	anchored := strings.Contains(pat, "/")
+	pat = strings.TrimPrefix(pat, "/")
+	if pat == "" {
+		return codeownersRule{}, false
+	}
+	var segs []string
+	for _, s := range strings.Split(pat, "/") {
+		if s != "" {
+			segs = append(segs, s)
+		}
+	}
+	if len(segs) == 0 {
+		return codeownersRule{}, false
+	}
+	if !anchored {
+		segs = append([]string{"**"}, segs...)
+	}
+	last := segs[len(segs)-1]
+	dirPrefix := !dirOnly && !hasUnescapedWildcard(last)
+	return codeownersRule{patSegs: segs, dirOnly: dirOnly, dirPrefix: dirPrefix, owned: owned}, true
+}
+
+func endsWithUnescapedSlash(s string) bool {
+	if !strings.HasSuffix(s, "/") {
+		return false
+	}
+	bs := 0
+	for i := len(s) - 2; i >= 0 && s[i] == '\\'; i-- {
+		bs++
+	}
+	return bs%2 == 0
+}
+
+func hasUnescapedWildcard(s string) bool {
+	escaped := false
+	for i := 0; i < len(s); i++ {
+		if escaped {
+			escaped = false
+			continue
+		}
+		switch s[i] {
+		case '\\':
+			escaped = true
+		case '*', '?':
+			return true
+		}
+	}
+	return false
+}
+
+func (r codeownersRule) matches(segs []string) bool {
+	if r.dirOnly {
+		for k := 1; k < len(segs); k++ {
+			if matchSegments(r.patSegs, segs[:k]) {
+				return true
+			}
+		}
+		return false
+	}
+	if r.dirPrefix {
+		for k := 1; k <= len(segs); k++ {
+			if matchSegments(r.patSegs, segs[:k]) {
+				return true
+			}
+		}
+		return false
+	}
+	return matchSegments(r.patSegs, segs)
+}
+
+func matchSegments(pat, segs []string) bool {
+	m, n := len(pat), len(segs)
+	dp := make([][]bool, m+1)
+	for i := range dp {
+		dp[i] = make([]bool, n+1)
+	}
+	dp[0][0] = true
+	for i := 0; i < m; i++ {
+		if pat[i] == "**" {
+			trailing := i == m-1
+			for j := 0; j <= n; j++ {
+				if !dp[i][j] {
+					continue
+				}
+				start := j
+				if trailing {
+					start = j + 1
+				}
+				for k := start; k <= n; k++ {
+					dp[i+1][k] = true
+				}
+			}
+			continue
+		}
+		for j := 0; j < n; j++ {
+			if dp[i][j] && matchSeg(pat[i], segs[j]) {
+				dp[i+1][j+1] = true
+			}
+		}
+	}
+	return dp[m][n]
+}
+
+type segTok struct {
+	kind byte // 0=literal, '*', '?'
+	r    rune
+}
+
+func matchSeg(pat, seg string) bool {
+	var toks []segTok
+	for i := 0; i < len(pat); {
+		r, w := utf8.DecodeRuneInString(pat[i:])
+		i += w
+		switch r {
+		case '\\':
+			if i < len(pat) {
+				nr, nw := utf8.DecodeRuneInString(pat[i:])
+				i += nw
+				toks = append(toks, segTok{r: nr})
+			} else {
+				toks = append(toks, segTok{r: '\\'})
+			}
+		case '*':
+			if len(toks) == 0 || toks[len(toks)-1].kind != '*' {
+				toks = append(toks, segTok{kind: '*'})
+			}
+		case '?':
+			toks = append(toks, segTok{kind: '?'})
+		default:
+			toks = append(toks, segTok{r: r})
+		}
+	}
+	runes := []rune(seg)
+	ti, si, star, match := 0, 0, -1, 0
+	for si < len(runes) {
+		switch {
+		case ti < len(toks) && (toks[ti].kind == '?' || (toks[ti].kind == 0 && toks[ti].r == runes[si])):
+			ti++
+			si++
+		case ti < len(toks) && toks[ti].kind == '*':
+			star = ti
+			match = si
+			ti++
+		case star >= 0:
+			ti = star + 1
+			match++
+			si = match
+		default:
+			return false
+		}
+	}
+	for ti < len(toks) && toks[ti].kind == '*' {
+		ti++
+	}
+	return ti == len(toks)
+}
+
+// gitRaw runs one git plumbing command in dir with env and returns its raw standard output.
+func gitRaw(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.Env = env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return nil, fmt.Errorf("git %s: %v: %s", args[0], err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
+}
+
+// readCodeownersAt reads the repository's CODEOWNERS file at commit baseSHA, searching
+// GitHub's three locations in order of precedence and ignoring non-regular files.
+func readCodeownersAt(ctx context.Context, repoDir string, env []string, baseSHA string) ([]byte, bool, error) {
+	for _, rel := range codeownersPaths {
+		out, err := gitRaw(ctx, repoDir, env, "ls-tree", "-z", baseSHA, "--", rel)
+		if err != nil {
+			return nil, false, err
+		}
+		entry := strings.TrimRight(string(out), "\x00")
+		if entry == "" {
+			continue
+		}
+		meta, _, ok := strings.Cut(entry, "\t")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(meta)
+		if len(fields) != 3 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") {
+			continue
+		}
+		data, err := gitRaw(ctx, repoDir, env, "cat-file", "blob", fields[2])
+		if err != nil {
+			return nil, false, err
+		}
+		return data, true, nil
+	}
+	return nil, false, nil
+}
+
+// tierAt computes the review tier for the pull request diff between baseSHA and head in
+// repoDir, evaluating CODEOWNERS from baseSHA against the three-dot diff paths.
+func tierAt(ctx context.Context, repoDir string, env []string, baseSHA, head string) (string, error) {
+	mb, err := push.Git(ctx, repoDir, env, "merge-base", baseSHA, head)
+	if err != nil {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		mb = baseSHA
+	}
+	out, err := gitRaw(ctx, repoDir, env, "diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", "-z", mb, head)
+	if err != nil {
+		return "", err
+	}
+	var paths []string
+	for _, b := range bytes.Split(out, []byte{0}) {
+		if len(b) > 0 {
+			paths = append(paths, string(b))
+		}
+	}
+	if len(paths) == 0 {
+		return board.TierAuto, nil
+	}
+	co, ok, err := readCodeownersAt(ctx, repoDir, env, baseSHA)
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return board.TierAuto, nil
+	}
+	return tierForCodeowners(co, paths), nil
 }
 
 // prePRFailure is a commands.pre_pr that did not pass, for the journal and the error.
@@ -384,134 +769,137 @@ func checkBranchPRs(branch string, prs []ghapp.PR, reopenPR bool) error {
 	return nil
 }
 
-// addsToBase reports whether head adds at least one commit to remote branch base on url.
-// It checks against GitHub's tip of base without modifying dir: equal SHAs are empty at
-// once; if dir already holds base's commit, ancestry is checked locally; otherwise base is
-// fetched into a throwaway stage so ancestry is checked against the real remote tip.
-func addsToBase(ctx context.Context, dir, url, authHeader, base, head string) (bool, error) {
+// inspectPush reports whether head adds at least one commit to remote branch base on url
+// and, when it does, the review tier ("owner" or "auto") of the pushed diff against base's
+// CODEOWNERS. It checks against GitHub's tip of base without modifying dir: equal SHAs are
+// empty at once; if dir already holds base's commit, ancestry and the diff are read locally;
+// otherwise base and the staged branch are delivered into a throwaway bare repository so
+// ancestry, diff and CODEOWNERS are read against the real remote tip.
+func inspectPush(ctx context.Context, dir string, stage *push.Stage, url, authHeader, base, head string) (adds bool, tier string, err error) {
 	baseStage, err := push.NewFetchStage(ctx, dir, base)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer baseStage.Close()
 	baseSHA, err := baseStage.RemoteHead(ctx, url, authHeader)
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if baseSHA == "" {
-		return true, nil
+		return true, board.TierAuto, nil
 	}
 	if head == baseSHA {
-		return false, nil
+		return false, "", nil
 	}
-	clean := push.Env(os.Environ())
+	clean := push.Env(os.Environ(), [2]string{"core.hooksPath", "/dev/null"}, [2]string{"core.fsmonitor", "false"})
 	if _, err := push.Git(ctx, dir, clean, "cat-file", "-e", baseSHA+"^{commit}"); err == nil {
 		if _, err := push.Git(ctx, dir, clean, "merge-base", "--is-ancestor", head, baseSHA); err == nil {
-			return false, nil
+			return false, "", nil
 		}
 		if ctx.Err() != nil {
-			return false, ctx.Err()
+			return false, "", ctx.Err()
 		}
-		return true, nil
+		tier, err := tierAt(ctx, dir, clean, baseSHA, head)
+		return true, tier, err
 	}
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return false, "", ctx.Err()
 	}
 	if err := baseStage.Fetch(ctx, url, authHeader); err != nil {
-		return false, err
+		return false, "", err
 	}
 	tmp, err := os.MkdirTemp("", "hyp-base-")
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	defer os.RemoveAll(tmp)
 	format, err := push.Git(ctx, dir, clean, "rev-parse", "--show-object-format")
 	if err != nil {
-		return false, err
+		return false, "", err
 	}
 	if _, err := push.Git(ctx, tmp, clean, "init", "--quiet", "--bare", "--template=", "--object-format="+format); err != nil {
-		return false, err
+		return false, "", err
 	}
 	if err := baseStage.Deliver(ctx, tmp); err != nil {
-		return false, err
+		return false, "", err
 	}
-	if _, err := push.Git(ctx, tmp, clean, "cat-file", "-e", head+"^{commit}"); err != nil {
-		if ctx.Err() != nil {
-			return false, ctx.Err()
-		}
-		return true, nil
+	if err := stage.Deliver(ctx, tmp); err != nil {
+		return false, "", err
 	}
-	if _, err := push.Git(ctx, tmp, clean, "merge-base", "--is-ancestor", head, "refs/remotes/origin/"+base); err == nil {
-		return false, nil
+	if _, err := push.Git(ctx, tmp, clean, "merge-base", "--is-ancestor", head, baseSHA); err == nil {
+		return false, "", nil
 	}
 	if ctx.Err() != nil {
-		return false, ctx.Err()
+		return false, "", ctx.Err()
 	}
-	return true, nil
+	tier, err = tierAt(ctx, tmp, clean, baseSHA, head)
+	return true, tier, err
 }
 
 // pushBranch pushes the staged branch with a token that can write contents and read pull
-// requests, revoked as soon as the push is done, and returns the repository's default branch
-// and the commit pushed. Before pushing it checks every pull request on the branch (merged,
-// or closed without --reopen-pr) and, when a pull request will be opened, that the branch
-// adds commits to the default branch. With force, the lease is the commit hyp last pushed
-// from this branch, so a commit someone else added to the pull request since is never dropped.
-func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force, noPR, reopenPR bool, stderr io.Writer) (defaultBranch, head string, err error) {
+// requests, revoked as soon as the push is done, and returns the repository's default branch,
+// the commit pushed, and (when opening or updating a pull request) the diff's review tier.
+// Before pushing it checks every pull request on the branch (merged, or closed without
+// --reopen-pr) and, when a pull request will be opened, that the branch adds commits to the
+// default branch. With force, the lease is the commit hyp last pushed from this branch, so a
+// commit someone else added to the pull request since is never dropped.
+func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force, noPR, reopenPR bool, stderr io.Writer) (defaultBranch, head, tier string, err error) {
 	gh, err := app.Mint(ctx, inst, remote.Repo, map[string]string{"contents": "write", "pull_requests": "read", "metadata": "read"})
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	defer revoke(gh, "push", stderr)
 	repo, err := gh.Repo(ctx, remote.Owner, remote.Repo)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if branch == repo.DefaultBranch {
-		return "", "", fmt.Errorf("refusing to push %s, the default branch: a lane pushes only its own branch", branch)
+		return "", "", "", fmt.Errorf("refusing to push %s, the default branch: a lane pushes only its own branch", branch)
 	}
 	prs, err := gh.BranchPRs(ctx, remote.Owner, remote.Repo, branch)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	if err := checkBranchPRs(branch, prs, reopenPR); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	head, err = stage.Head(ctx)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	url := pushURL(remote)
 	if !noPR {
-		adds, err := addsToBase(ctx, dir, url, gh.GitAuthHeader(), repo.DefaultBranch, head)
+		adds, t, err := inspectPush(ctx, dir, stage, url, gh.GitAuthHeader(), repo.DefaultBranch, head)
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		if !adds {
-			return "", "", fmt.Errorf("refusing to push %s: it adds no commits to %s (a pull request would be empty)", branch, repo.DefaultBranch)
+			return "", "", "", fmt.Errorf("refusing to push %s: it adds no commits to %s (a pull request would be empty)", branch, repo.DefaultBranch)
 		}
+		tier = t
 	}
 	var lease string
 	if force {
 		at, err := stage.RemoteHead(ctx, url, gh.GitAuthHeader())
 		if err != nil {
-			return "", "", err
+			return "", "", "", err
 		}
 		if at != "" {
 			if lease = push.Pushed(ctx, dir, branch); lease == "" {
-				return "", "", fmt.Errorf("%s exists on GitHub but hyp has no record of pushing it: fetch it and check before forcing", branch)
+				return "", "", "", fmt.Errorf("%s exists on GitHub but hyp has no record of pushing it: fetch it and check before forcing", branch)
 			}
 		}
 	}
 	if err := stage.Push(ctx, url, gh.GitAuthHeader(), lease); err != nil {
 		if lease != "" {
-			return "", "", fmt.Errorf("%w\n(the branch moved on GitHub since hyp last pushed it: someone added a commit; fetch it before forcing)", err)
+			return "", "", "", fmt.Errorf("%w\n(the branch moved on GitHub since hyp last pushed it: someone added a commit; fetch it before forcing)", err)
 		}
-		return "", "", err
+		return "", "", "", err
 	}
 	if err := push.RecordPushed(ctx, dir, branch, head); err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	return repo.DefaultBranch, head, nil
+	return repo.DefaultBranch, head, tier, nil
 }
 
 func loadApp() (*ghapp.App, error) {
@@ -555,6 +943,8 @@ type pushRecord struct {
 	prePR            *prePRFailure // commands.pre_pr stopped the push
 	reviewers        []string      // who review was requested from, users and "team <slug>"
 	reviewErr        string        // why review was not requested, when it was wanted and failed
+	tier             string        // review tier written on the board ("owner" or "auto")
+	tierErr          string        // why tier was not written, when setting it failed
 }
 
 // journalPush records a push in the lane's journal when dir is a lane: the commit pushed and
@@ -580,6 +970,12 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 		}
 		if p.reviewErr != "" {
 			fields["review_error"] = clipText(p.reviewErr, 500)
+		}
+		if p.tier != "" {
+			fields["tier"] = p.tier
+		}
+		if p.tierErr != "" {
+			fields["tier_error"] = clipText(p.tierErr, 500)
 		}
 		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPush, fields)
 	}
