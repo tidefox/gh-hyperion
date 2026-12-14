@@ -183,7 +183,7 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 		return fmt.Errorf("%w\n%s", err, app.Explain(ctx))
 	}
 
-	base, head, tier, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, force, noPR, reopenPR, stderr)
+	base, head, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, force, noPR, reopenPR, stderr)
 	if err != nil {
 		return err
 	}
@@ -217,7 +217,7 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	// The commits are up, so the reviewers are asked again: one who has reviewed is not told of
 	// a new push by GitHub unless asked.
 	requestReview(ctx, pr, dir, remote, open, inst.AppSlug, &pushed, stdout, stderr)
-	setPushTier(ctx, dir, tier, &pushed, stdout, stderr)
+	setPushTier(ctx, pr, dir, remote, stage, base, head, &pushed, stdout, stderr)
 	return nil
 }
 
@@ -299,13 +299,12 @@ func requestReview(ctx context.Context, gh *ghapp.Client, dir string, remote pus
 	fmt.Fprintf(stdout, "push: requested review from %s\n", strings.Join(users, ", "))
 }
 
-// setPushTier writes tier ("owner" or "auto") to the lane item's Tier field on the board.
-// Outside a lane, or on a board without a single-select Tier field, it does nothing. Any
-// failure is a warning on stderr and in the journal: the push and pull request already stand.
-func setPushTier(ctx context.Context, dir, tier string, p *pushRecord, stdout, stderr io.Writer) {
-	if tier == "" {
-		return
-	}
+// setPushTier computes the review tier ("owner" or "auto") from the default branch's
+// CODEOWNERS and writes it to the lane item's Tier field on the board. Outside a lane, or on
+// a board without a single-select Tier field, it does nothing. Any failure (computing the
+// tier or writing the board) is a warning on stderr and in the journal: the push and pull
+// request already stand, and the Tier field is left as it was.
+func setPushTier(ctx context.Context, gh *ghapp.Client, dir string, remote push.Remote, stage *push.Stage, base, head string, p *pushRecord, stdout, stderr io.Writer) {
 	warn := func(err error) {
 		p.tierErr = err.Error()
 		fmt.Fprintln(stderr, "push: warning: tier was not set:", err)
@@ -341,6 +340,11 @@ func setPushTier(ctx context.Context, dir, tier string, p *pushRecord, stdout, s
 		return
 	}
 	if !t.HasTier() {
+		return
+	}
+	tier, err := pushTier(ctx, dir, stage, pushURL(remote), gh.GitAuthHeader(), base, head)
+	if err != nil {
+		warn(err)
 		return
 	}
 	if _, err := t.SetTier(ctx, rec.Item, tier); err != nil {
@@ -677,6 +681,55 @@ func tierAt(ctx context.Context, repoDir string, env []string, baseSHA, head str
 	return tierForCodeowners(co, paths), nil
 }
 
+// pushTier computes the review tier ("owner" or "auto") for the pushed pull request diff
+// between remote branch base on url and head, evaluating CODEOWNERS from base without
+// modifying dir. If dir already holds base's commit, the diff and CODEOWNERS are read
+// locally; otherwise base and the staged branch are delivered into a throwaway bare
+// repository so both are read against the real remote tip.
+func pushTier(ctx context.Context, dir string, stage *push.Stage, url, authHeader, base, head string) (string, error) {
+	baseStage, err := push.NewFetchStage(ctx, dir, base)
+	if err != nil {
+		return "", err
+	}
+	defer baseStage.Close()
+	baseSHA, err := baseStage.RemoteHead(ctx, url, authHeader)
+	if err != nil {
+		return "", err
+	}
+	if baseSHA == "" {
+		return board.TierAuto, nil
+	}
+	clean := push.Env(os.Environ(), [2]string{"core.hooksPath", "/dev/null"}, [2]string{"core.fsmonitor", "false"})
+	if _, err := push.Git(ctx, dir, clean, "cat-file", "-e", baseSHA+"^{commit}"); err == nil {
+		return tierAt(ctx, dir, clean, baseSHA, head)
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	if err := baseStage.Fetch(ctx, url, authHeader); err != nil {
+		return "", err
+	}
+	tmp, err := os.MkdirTemp("", "hyp-tier-")
+	if err != nil {
+		return "", err
+	}
+	defer os.RemoveAll(tmp)
+	format, err := push.Git(ctx, dir, clean, "rev-parse", "--show-object-format")
+	if err != nil {
+		return "", err
+	}
+	if _, err := push.Git(ctx, tmp, clean, "init", "--quiet", "--bare", "--template=", "--object-format="+format); err != nil {
+		return "", err
+	}
+	if err := baseStage.Deliver(ctx, tmp); err != nil {
+		return "", err
+	}
+	if err := stage.Deliver(ctx, tmp); err != nil {
+		return "", err
+	}
+	return tierAt(ctx, tmp, clean, "refs/remotes/origin/"+base, head)
+}
+
 // prePRFailure is a commands.pre_pr that did not pass, for the journal and the error.
 type prePRFailure struct {
 	sha, command, why, output string
@@ -769,137 +822,135 @@ func checkBranchPRs(branch string, prs []ghapp.PR, reopenPR bool) error {
 	return nil
 }
 
-// inspectPush reports whether head adds at least one commit to remote branch base on url
-// and, when it does, the review tier ("owner" or "auto") of the pushed diff against base's
-// CODEOWNERS. It checks against GitHub's tip of base without modifying dir: equal SHAs are
-// empty at once; if dir already holds base's commit, ancestry and the diff are read locally;
-// otherwise base and the staged branch are delivered into a throwaway bare repository so
-// ancestry, diff and CODEOWNERS are read against the real remote tip.
-func inspectPush(ctx context.Context, dir string, stage *push.Stage, url, authHeader, base, head string) (adds bool, tier string, err error) {
+// addsToBase reports whether head adds at least one commit to remote branch base on url. It
+// checks against GitHub's tip of base without modifying dir: equal SHAs are empty at once;
+// if dir already holds base's commit, ancestry is read locally; otherwise base is fetched
+// into a throwaway bare repository so ancestry is read against the real remote tip.
+func addsToBase(ctx context.Context, dir, url, authHeader, base, head string) (bool, error) {
 	baseStage, err := push.NewFetchStage(ctx, dir, base)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	defer baseStage.Close()
 	baseSHA, err := baseStage.RemoteHead(ctx, url, authHeader)
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	if baseSHA == "" {
-		return true, board.TierAuto, nil
+		return true, nil
 	}
 	if head == baseSHA {
-		return false, "", nil
+		return false, nil
 	}
 	clean := push.Env(os.Environ(), [2]string{"core.hooksPath", "/dev/null"}, [2]string{"core.fsmonitor", "false"})
 	if _, err := push.Git(ctx, dir, clean, "cat-file", "-e", baseSHA+"^{commit}"); err == nil {
 		if _, err := push.Git(ctx, dir, clean, "merge-base", "--is-ancestor", head, baseSHA); err == nil {
-			return false, "", nil
+			return false, nil
 		}
 		if ctx.Err() != nil {
-			return false, "", ctx.Err()
+			return false, ctx.Err()
 		}
-		tier, err := tierAt(ctx, dir, clean, baseSHA, head)
-		return true, tier, err
+		return true, nil
 	}
 	if ctx.Err() != nil {
-		return false, "", ctx.Err()
+		return false, ctx.Err()
 	}
 	if err := baseStage.Fetch(ctx, url, authHeader); err != nil {
-		return false, "", err
+		return false, err
 	}
 	tmp, err := os.MkdirTemp("", "hyp-base-")
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	defer os.RemoveAll(tmp)
 	format, err := push.Git(ctx, dir, clean, "rev-parse", "--show-object-format")
 	if err != nil {
-		return false, "", err
+		return false, err
 	}
 	if _, err := push.Git(ctx, tmp, clean, "init", "--quiet", "--bare", "--template=", "--object-format="+format); err != nil {
-		return false, "", err
+		return false, err
 	}
 	if err := baseStage.Deliver(ctx, tmp); err != nil {
-		return false, "", err
+		return false, err
 	}
-	if err := stage.Deliver(ctx, tmp); err != nil {
-		return false, "", err
+	if _, err := push.Git(ctx, tmp, clean, "cat-file", "-e", head+"^{commit}"); err != nil {
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		return true, nil
 	}
-	if _, err := push.Git(ctx, tmp, clean, "merge-base", "--is-ancestor", head, baseSHA); err == nil {
-		return false, "", nil
+	if _, err := push.Git(ctx, tmp, clean, "merge-base", "--is-ancestor", head, "refs/remotes/origin/"+base); err == nil {
+		return false, nil
 	}
 	if ctx.Err() != nil {
-		return false, "", ctx.Err()
+		return false, ctx.Err()
 	}
-	tier, err = tierAt(ctx, tmp, clean, baseSHA, head)
-	return true, tier, err
+	return true, nil
 }
 
 // pushBranch pushes the staged branch with a token that can write contents and read pull
-// requests, revoked as soon as the push is done, and returns the repository's default branch,
-// the commit pushed, and (when opening or updating a pull request) the diff's review tier.
-// Before pushing it checks every pull request on the branch (merged, or closed without
-// --reopen-pr) and, when a pull request will be opened, that the branch adds commits to the
-// default branch. With force, the lease is the commit hyp last pushed from this branch, so a
-// commit someone else added to the pull request since is never dropped.
-func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force, noPR, reopenPR bool, stderr io.Writer) (defaultBranch, head, tier string, err error) {
+// requests, revoked as soon as the push is done, and returns the repository's default branch
+// and the commit pushed. Before pushing it checks every pull request on the branch (merged,
+// or closed without --reopen-pr) and, when a pull request will be opened, that the branch
+// adds commits to the default branch. With force, the lease is the commit hyp last pushed
+// from this branch, so a commit someone else added to the pull request since is never
+// dropped.
+func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force, noPR, reopenPR bool, stderr io.Writer) (defaultBranch, head string, err error) {
 	gh, err := app.Mint(ctx, inst, remote.Repo, map[string]string{"contents": "write", "pull_requests": "read", "metadata": "read"})
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	defer revoke(gh, "push", stderr)
 	repo, err := gh.Repo(ctx, remote.Owner, remote.Repo)
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	if branch == repo.DefaultBranch {
-		return "", "", "", fmt.Errorf("refusing to push %s, the default branch: a lane pushes only its own branch", branch)
+		return "", "", fmt.Errorf("refusing to push %s, the default branch: a lane pushes only its own branch", branch)
 	}
 	prs, err := gh.BranchPRs(ctx, remote.Owner, remote.Repo, branch)
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	if err := checkBranchPRs(branch, prs, reopenPR); err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	head, err = stage.Head(ctx)
 	if err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
 	url := pushURL(remote)
 	if !noPR {
-		adds, t, err := inspectPush(ctx, dir, stage, url, gh.GitAuthHeader(), repo.DefaultBranch, head)
+		adds, err := addsToBase(ctx, dir, url, gh.GitAuthHeader(), repo.DefaultBranch, head)
 		if err != nil {
-			return "", "", "", err
+			return "", "", err
 		}
 		if !adds {
-			return "", "", "", fmt.Errorf("refusing to push %s: it adds no commits to %s (a pull request would be empty)", branch, repo.DefaultBranch)
+			return "", "", fmt.Errorf("refusing to push %s: it adds no commits to %s (a pull request would be empty)", branch, repo.DefaultBranch)
 		}
-		tier = t
 	}
 	var lease string
 	if force {
 		at, err := stage.RemoteHead(ctx, url, gh.GitAuthHeader())
 		if err != nil {
-			return "", "", "", err
+			return "", "", err
 		}
 		if at != "" {
 			if lease = push.Pushed(ctx, dir, branch); lease == "" {
-				return "", "", "", fmt.Errorf("%s exists on GitHub but hyp has no record of pushing it: fetch it and check before forcing", branch)
+				return "", "", fmt.Errorf("%s exists on GitHub but hyp has no record of pushing it: fetch it and check before forcing", branch)
 			}
 		}
 	}
 	if err := stage.Push(ctx, url, gh.GitAuthHeader(), lease); err != nil {
 		if lease != "" {
-			return "", "", "", fmt.Errorf("%w\n(the branch moved on GitHub since hyp last pushed it: someone added a commit; fetch it before forcing)", err)
+			return "", "", fmt.Errorf("%w\n(the branch moved on GitHub since hyp last pushed it: someone added a commit; fetch it before forcing)", err)
 		}
-		return "", "", "", err
+		return "", "", err
 	}
 	if err := push.RecordPushed(ctx, dir, branch, head); err != nil {
-		return "", "", "", err
+		return "", "", err
 	}
-	return repo.DefaultBranch, head, tier, nil
+	return repo.DefaultBranch, head, nil
 }
 
 func loadApp() (*ghapp.App, error) {
@@ -944,7 +995,7 @@ type pushRecord struct {
 	reviewers        []string      // who review was requested from, users and "team <slug>"
 	reviewErr        string        // why review was not requested, when it was wanted and failed
 	tier             string        // review tier written on the board ("owner" or "auto")
-	tierErr          string        // why tier was not written, when setting it failed
+	tierErr          string        // why tier was not set, when computing or writing it failed
 }
 
 // journalPush records a push in the lane's journal when dir is a lane: the commit pushed and
