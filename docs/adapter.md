@@ -279,6 +279,9 @@ claimed. That is the price of an item nobody shaped, and the reason the shape st
 (the board's own order, which `hyp plan` writes and a person may drag). An unplanned board is in
 the order its items were added. It passes over, and says why for each:
 
+- an item whose issue or draft was not created by the repository owner, the App (the
+  installation's bot login, when `HYPERION_APP_ID` is set), or a login in
+  `claim.trusted_authors` (checked before the body is read; `--attended` does not bypass it);
 - an item gated by a `gates.human` label (compared without regard to case), unless
   `--attended`;
 - an item whose `hyperion` block cannot be read;

@@ -14,7 +14,11 @@
             "createdAt": "2026-12-01T09:00:00Z",
             "content": {
               "title": "Gated by its block",
-              "body": "Body text.\n\n```hyperion\nlabels = [\"risk:high\"]\npaths = [\"internal/gated\"]\n```\n"
+              "body": "Body text.\n\n```hyperion\nlabels = [\"risk:high\"]\npaths = [\"internal/gated\"]\n```\n",
+              "author": {
+                "login": "acme",
+                "__typename": "User"
+              }
             },
             "status": {
               "name": "Ready"
@@ -32,7 +36,11 @@
             "createdAt": "2026-12-02T09:00:00Z",
             "content": {
               "title": "feat(export): Add widget export",
-              "body": "Body text.\n\n```hyperion\npaths = [\"internal/export\", \"docs/export.md\"]\ndone_when = \"acme export prints CSV\"\n```\n"
+              "body": "Body text.\n\n```hyperion\npaths = [\"internal/export\", \"docs/export.md\"]\ndone_when = \"acme export prints CSV\"\n```\n",
+              "author": {
+                "login": "acme",
+                "__typename": "User"
+              }
             },
             "status": {
               "name": "Ready"
@@ -50,7 +58,11 @@
             "createdAt": "2026-12-03T09:00:00Z",
             "content": {
               "title": "Newer docs item",
-              "body": "Body text.\n\n```hyperion\npaths = [\"docs\"]\n```\n"
+              "body": "Body text.\n\n```hyperion\npaths = [\"docs\"]\n```\n",
+              "author": {
+                "login": "acme",
+                "__typename": "User"
+              }
             },
             "status": {
               "name": "Ready"
@@ -76,6 +88,10 @@
               },
               "labels": {
                 "nodes": []
+              },
+              "author": {
+                "login": "acme",
+                "__typename": "User"
               }
             },
             "status": {
@@ -108,6 +124,10 @@
                     "name": "needs:human"
                   }
                 ]
+              },
+              "author": {
+                "login": "acme",
+                "__typename": "User"
               }
             },
             "status": {

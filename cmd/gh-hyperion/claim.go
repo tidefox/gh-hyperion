@@ -18,22 +18,24 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
 const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--model m] [--repo owner/name] [<item>]
       Claims the next item for a lane and prints the lane as JSON, for rex/lane.lua.
-      Picks from the Ready column by priority, then board order (hyp plan sets it); passes over human-gated items
-      (gates.human labels, on the issue or in the item's hyperion block) unless
-      --attended; refuses when project.max_lanes lanes run, and passes over an item whose
-      predicted paths overlap a running lane's. With <item> (an ID, or owner/name#12) it
-      claims that Ready item instead of picking one. Then: draft to issue (in --repo, else
-      the remote of project.base), git worktree add -b {type}/{slug} at the adapter's
-      worktree, the lane's record and harness settings in the state directory (never
-      the worktree), .hyperion/brief.md, the attribution commit-msg hook, Lane and In progress
-      on the board, and a "claim" line in the journal. Every refusal comes before the first
-      change on GitHub. The model that will run is --model or $HYPERION_MODEL; the
-      attribution trailer names it. Does not fetch: run git fetch first. Exit 0 on a claim,
-      1 on a refusal or API error, 2 on bad usage.
+      Picks from the Ready column by priority, then board order (hyp plan sets it); claims
+      only items authored by the repository owner, the App (when configured), or a login in
+      claim.trusted_authors; passes over human-gated items (gates.human labels, on the issue
+      or in the item's hyperion block) unless --attended; refuses when project.max_lanes
+      lanes run, and passes over an item whose predicted paths overlap a running lane's.
+      With <item> (an ID, or owner/name#12) it claims that Ready item instead of picking one.
+      Then: draft to issue (in --repo, else the remote of project.base), git worktree add -b
+      {type}/{slug} at the adapter's worktree, the lane's record and harness settings in the
+      state directory (never the worktree), .hyperion/brief.md, the attribution commit-msg
+      hook, Lane and In progress on the board, and a "claim" line in the journal. Every
+      refusal comes before the first change on GitHub. The model that will run is --model or
+      $HYPERION_MODEL; the attribution trailer names it. Does not fetch: run git fetch first.
+      Exit 0 on a claim, 1 on a refusal or API error, 2 on bad usage.
   gh-hyperion brief [-C dir] [--stdout] [<item>]
       Writes the lane's .hyperion/brief.md again, from the issue as it is now, the
       journal and the last failure. Without <item>, the lane that -C is inside.`
@@ -125,11 +127,26 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	if err := repo.CheckBase(ctx, a.Project.Base); err != nil {
 		return lane.Info{}, err
 	}
+	rem, err := claimRepo(ctx, repo, a.Project.Base, o.repo)
+	if err != nil {
+		return lane.Info{}, err
+	}
+	appSlug, err := claimAppSlug(ctx, rem.Owner, rem.Repo)
+	if err != nil {
+		return lane.Info{}, err
+	}
 	items, err := t.List(ctx, "")
 	if err != nil {
 		return lane.Info{}, err
 	}
-	plan, err := lane.Pick(lane.PickInput{Items: items, MaxLanes: a.Project.MaxLanes, Gates: a.Gates.Human, Attended: o.attended, Only: o.item})
+	plan, err := lane.Pick(lane.PickInput{
+		Items:       items,
+		MaxLanes:    a.Project.MaxLanes,
+		Gates:       a.Gates.Human,
+		Attended:    o.attended,
+		Only:        o.item,
+		AllowAuthor: authorTrust(rem.Owner, appSlug, a.Claim.TrustedAuthors),
+	})
 	if err != nil {
 		return lane.Info{}, err
 	}
@@ -147,16 +164,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	if err != nil {
 		return lane.Info{}, err
 	}
-	var target string
-	if item.Kind == board.KindDraft {
-		if target = o.repo; target == "" {
-			rem, err := repo.Remote(ctx, a.Project.Base)
-			if err != nil {
-				return lane.Info{}, err
-			}
-			target = rem.Owner + "/" + rem.Repo
-		}
-	}
+	target := rem.Owner + "/" + rem.Repo
 	session, err := lane.NewSession()
 	if err != nil {
 		return lane.Info{}, err
@@ -227,6 +235,99 @@ func orRef(it board.Item) string {
 		return r
 	}
 	return it.ID
+}
+
+// claimRepo returns the repository this claim acts for: --repo when given, else the remote
+// of project.base.
+func claimRepo(ctx context.Context, repo lane.Repo, base, flagRepo string) (push.Remote, error) {
+	if flagRepo != "" {
+		owner, name, ok := strings.Cut(flagRepo, "/")
+		if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+			return push.Remote{}, fmt.Errorf("--repo %q must look like owner/name", flagRepo)
+		}
+		return push.Remote{Owner: owner, Repo: name}, nil
+	}
+	return repo.Remote(ctx, base)
+}
+
+// claimAppSlug returns the App's slug on owner/repo when HYPERION_APP_ID is set, or "" when
+// no App is configured. When HYPERION_APP_ID is set, a key or installation failure is an
+// error, never a reason to fall back.
+func claimAppSlug(ctx context.Context, owner, repo string) (string, error) {
+	if os.Getenv("HYPERION_APP_ID") == "" {
+		return "", nil
+	}
+	app, err := loadApp()
+	if err != nil {
+		return "", err
+	}
+	inst, err := app.InstallationOn(ctx, owner, repo)
+	if err != nil {
+		return "", fmt.Errorf("%w\n%s", err, app.Explain(ctx))
+	}
+	return inst.AppSlug, nil
+}
+
+// authorTrust checks whether a board item's creator may feed a lane's brief: the repository
+// owner, the App (the installation's bot login, when configured), or an extra login named in
+// claim.trusted_authors. A human user never matches a bot login and a bot never matches a
+// human user login.
+func authorTrust(owner, appSlug string, extra []string) func(board.Item) string {
+	allowedUsers := map[string]bool{}
+	allowedBots := map[string]bool{}
+	var labels []string
+	addUser := func(u string) {
+		if u == "" {
+			return
+		}
+		k := strings.ToLower(u)
+		if !allowedUsers[k] {
+			allowedUsers[k] = true
+			labels = append(labels, u)
+		}
+	}
+	addBot := func(slug string) {
+		if slug == "" {
+			return
+		}
+		k := strings.ToLower(slug)
+		if !allowedBots[k] {
+			allowedBots[k] = true
+			labels = append(labels, slug+"[bot]")
+		}
+	}
+	addUser(owner)
+	addBot(appSlug)
+	for _, login := range extra {
+		if slug, ok := strings.CutSuffix(strings.ToLower(login), "[bot]"); ok {
+			addBot(login[:len(slug)])
+		} else {
+			addUser(login)
+		}
+	}
+	allowed := strings.Join(labels, ", ")
+	return func(it board.Item) string {
+		if it.Author == "" {
+			return fmt.Sprintf("author is unknown (allowed: %s)", allowed)
+		}
+		lower := strings.ToLower(it.Author)
+		if slug, hasBotSuffix := strings.CutSuffix(lower, "[bot]"); hasBotSuffix {
+			if allowedBots[slug] {
+				return ""
+			}
+			return fmt.Sprintf("author %q is not trusted (allowed: %s)", it.Author, allowed)
+		}
+		if it.AuthorIsBot {
+			if allowedBots[lower] {
+				return ""
+			}
+			return fmt.Sprintf("author %q is not trusted (allowed: %s)", it.Author+"[bot]", allowed)
+		}
+		if allowedUsers[lower] {
+			return ""
+		}
+		return fmt.Sprintf("author %q is not trusted (allowed: %s)", it.Author, allowed)
+	}
 }
 
 // freeName finds a slug whose branch and worktree path are both unused, adding -2, -3 and
