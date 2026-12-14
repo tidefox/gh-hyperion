@@ -40,9 +40,10 @@ type fakeAPI struct {
 	openPR     bool
 	prs        []fakePR // pull requests on the branch, in addition to openPR
 	created    map[string]any
-	failPRs    bool   // answer the open pull request lookup with a server error
-	failAllPRs bool   // answer the all-state pull request lookup with a server error
-	inst       string // the installation response; a default when empty, "404" for none
+	failPRs    bool          // answer the open pull request lookup with a server error
+	failAllPRs bool          // answer the all-state pull request lookup with a server error
+	inst       string        // the installation response; a default when empty, "404" for none
+	expiresIn  time.Duration // when set, the expires_at of each token minted, from now
 
 	author     string           // the login of the pull request's author, when set
 	reviews    []map[string]any // each review request received
@@ -110,6 +111,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.t.Errorf("token for %v", body.Repositories)
 		}
 		f.perms = append(f.perms, body.Permissions)
+		if f.expiresIn != 0 {
+			fmt.Fprintf(w, `{"token": %q, "expires_at": %q}`, fakeToken, time.Now().Add(f.expiresIn).UTC().Format(time.RFC3339))
+			return
+		}
 		fmt.Fprintf(w, `{"token": %q}`, fakeToken)
 	case "DELETE /installation/token":
 		if tokenOnly() {
