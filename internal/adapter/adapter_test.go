@@ -49,7 +49,8 @@ func TestParseFull(t *testing.T) {
 	}
 	if a.Project.Name != "widgets" || a.Project.MaxLanes != 2 || a.Project.Worktree != "../wt/{type}-{slug}" ||
 		a.Commands.Deliver != "/deliver" || len(a.Gates.Human) != 2 || a.Harness.Order[1] != "agy" ||
-		a.Deadlines.CIMinutes != 60 || a.Attribution.Enabled || a.Attribution.HumanCoauthor != "Dana <dana@example.com>" {
+		a.Deadlines.CIMinutes != 60 || a.Attribution.Enabled || a.Attribution.HumanCoauthor != "Dana <dana@example.com>" ||
+		len(a.Claim.TrustedAuthors) != 2 || a.Claim.TrustedAuthors[1] != "triage-bot[bot]" {
 		t.Fatalf("unexpected %+v", *a)
 	}
 }
@@ -87,6 +88,9 @@ auto = "squash"
 reviewers = ["dana", "lee"]
 teams     = ["maintainers"]
 
+[claim]
+trusted_authors = ["dana", "triage-bot[bot]"]
+
 [attribution]
 enabled        = false
 trailer        = "Co-Assisted-By"
@@ -112,6 +116,9 @@ func TestParseErrors(t *testing.T) {
 		{"reviewer login", `["dana", "lee"]`, `["dana", "-lee"]`, "review.reviewers[1]", "GitHub user login"},
 		{"reviewer dup", `["dana", "lee"]`, `["dana", "Dana"]`, "review.reviewers[1]", "duplicate"},
 		{"team slug", `["maintainers"]`, `["org/maintainers"]`, "review.teams[0]", "team slug"},
+		{"trusted author bad", `["dana", "triage-bot[bot]"]`, `["dana", "-bad"]`, "claim.trusted_authors[1]", "GitHub login"},
+		{"trusted author dup", `["dana", "triage-bot[bot]"]`, `["dana", "Dana"]`, "claim.trusted_authors[1]", "duplicate"},
+		{"trusted bot dup", `["dana", "triage-bot[bot]"]`, `["triage-bot[bot]", "Triage-Bot[bot]"]`, "claim.trusted_authors[1]", "duplicate"},
 		{"empty cmd", `"make clean"`, `" "`, "commands.cleanup", "empty"},
 		{"multiline scan", `"make scan-text"`, `"a\nb"`, "commands.scan", "one line"},
 		{"empty scan", `"make scan-text"`, `""`, "commands.scan", "set but empty"},

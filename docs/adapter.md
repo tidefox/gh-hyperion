@@ -55,6 +55,9 @@ auto = "squash"                          # let hyp automerge arm GitHub's auto-m
 reviewers = ["dana"]                     # users hyp push asks to review; absent or empty: nobody
 teams     = ["maintainers"]              # team slugs in the repository's organization
 
+[claim]
+trusted_authors = ["dana"]               # extra logins whose items hyp claim may claim
+
 [attribution]
 enabled        = true
 trailer        = "Assisted-by"           # value "<harness>:<model>", one line per tool
@@ -160,6 +163,15 @@ opens a pull request and each time it updates one, forced or not: a reviewer who
 reviewed is asked again, so a rebase or a new commit reaches them (see "Asking for a review"
 below). The App and the pull request's author are never asked.
 
+### `[claim]`
+
+Who `hyp claim` trusts to have authored a board item (an issue or a draft) whose text becomes
+a lane's brief.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `trusted_authors` | list of logins | `[]` | Extra GitHub logins whose items `hyp claim` may claim, in addition to the repository owner and the App (the installation's bot login). Each is a GitHub login (letters, digits and single `-`, at most 39), optionally ending in `[bot]` for a bot account; none repeats (case aside). A user login never matches a bot, and a `[bot]` login only matches a bot |
+
 ### `[attribution]`
 
 The project's policy for AI-assisted commits; see
@@ -182,7 +194,7 @@ The project's policy for AI-assisted commits; see
 - **Defaults are filled in after reading**, so a missing table is the same as an empty one.
 - The schema cannot state two rules, which only the Go check holds: `ci_start_minutes` must
   not exceed `ci_minutes`, and the addresses of `bots`, the logins of `review.reviewers` and
-  the slugs of `review.teams` are compared without regard to case.
+  `claim.trusted_authors`, and the slugs of `review.teams` are compared without regard to case.
 - This document, the schema and the Go types change together; `internal/adapter`'s tests fail
   if they drift: the example here must parse, every schema property must be a field, and the
   schema and the Go check must agree on a table of valid and invalid files.

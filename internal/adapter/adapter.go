@@ -41,6 +41,7 @@ type Adapter struct {
 	Attribution Attribution `toml:"attribution" json:"attribution"`
 	Merge       Merge       `toml:"merge" json:"merge"`
 	Review      Review      `toml:"review" json:"review"`
+	Claim       Claim       `toml:"claim" json:"claim"`
 }
 
 // Project says where work is kept and where lanes run.
@@ -102,6 +103,12 @@ type Review struct {
 	Teams     []string `toml:"teams" json:"teams"`         // team slugs in the repository's organization
 }
 
+// Claim names extra GitHub logins whose board items hyp claim may claim, in addition to the
+// repository owner and the App.
+type Claim struct {
+	TrustedAuthors []string `toml:"trusted_authors" json:"trusted_authors"` // GitHub user or bot logins
+}
+
 // Defaults are the values of the keys a file may leave out. Name and Worktree depend on the
 // project's directory and are filled in by Parse.
 func Defaults() Adapter {
@@ -112,6 +119,7 @@ func Defaults() Adapter {
 		Deadlines:   Deadlines{CIMinutes: 45, CIStartMinutes: 10, LaneTurnMinutes: 30},
 		Attribution: Attribution{Enabled: true, Trailer: "Assisted-by", Bots: []string{}},
 		Review:      Review{Reviewers: []string{}, Teams: []string{}},
+		Claim:       Claim{TrustedAuthors: []string{}},
 	}
 }
 
@@ -222,8 +230,9 @@ var (
 	trailerPat = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9-]*$`)
 	emailPat   = regexp.MustCompile(`^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$`)
 	coauthPat  = regexp.MustCompile(`^[^<>\n]+ <[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+>$`)
-	loginPat   = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$`)
-	teamPat    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+	loginPat       = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$`)
+	authorLoginPat = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}(?:\[bot\])?$`)
+	teamPat        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
 	typeErr    = regexp.MustCompile(`^toml: line (\d+) \(last key "([^"]+)"\): (.*)$`)
 	holderPat  = regexp.MustCompile(`\{([^{}]*)\}`)
 )
@@ -344,6 +353,17 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 			bad(fmt.Sprintf("review.teams[%d]", i), "duplicate team %q", r)
 		}
 		seen[strings.ToLower(r)] = true
+	}
+
+	seen = map[string]bool{}
+	for i, login := range a.Claim.TrustedAuthors {
+		switch {
+		case !authorLoginPat.MatchString(login):
+			bad(fmt.Sprintf("claim.trusted_authors[%d]", i), "must be a GitHub login (letters, digits and single '-', at most 39, with optional [bot]), got %q", login)
+		case seen[strings.ToLower(login)]:
+			bad(fmt.Sprintf("claim.trusted_authors[%d]", i), "duplicate login %q", login)
+		}
+		seen[strings.ToLower(login)] = true
 	}
 
 	t := a.Attribution
