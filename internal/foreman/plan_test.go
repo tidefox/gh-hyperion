@@ -236,3 +236,73 @@ func TestPlanPutsDirAfterTheSubcommand(t *testing.T) {
 		}
 	}
 }
+
+func TestPlanPauseAndBudgetGateClaimAndNeverKillRunningLanes(t *testing.T) {
+	now := at.Add(time.Hour)
+	paused := &Pause{Since: at.Add(30 * time.Minute), Reason: "hold"}
+
+	// Merged PR: closes the lane, but withholds claim_next while paused or past budget, and
+	// claims again once the pause is cleared.
+	for _, tc := range []struct {
+		name         string
+		gate         ClaimGateInput
+		claimNext    bool
+		claimBlocked string
+	}{
+		{"unpaused and within budget claims", ClaimGateInput{Claims: 1, MaxClaims: 2, Until: now.Add(time.Hour), Now: now}, true, ""},
+		{"paused withholds claim", ClaimGateInput{Paused: paused, Now: now}, false, StopPaused},
+		{"past max claims withholds claim", ClaimGateInput{Claims: 2, MaxClaims: 2, Now: now}, false, StopMaxClaims},
+		{"past end time withholds claim", ClaimGateInput{Until: now.Add(-time.Minute), Now: now}, false, StopUntil},
+		{"pause cleared claims again", ClaimGateInput{Paused: nil, Claims: 1, MaxClaims: 2, Now: now}, true, ""},
+	} {
+		t.Run("merged/"+tc.name, func(t *testing.T) {
+			f := facts(func(f *Facts) {
+				f.PR = verdict(watch.Merged, "")
+				f.ClaimGate = tc.gate
+			})
+			s := Plan(f)
+			if s.Action != ActClose || ops(s) != "hyp:board hyp:lane close_pane" {
+				t.Fatalf("merged lane must still close: %+v (%s)", s, ops(s))
+			}
+			if s.ClaimNext != tc.claimNext || s.ClaimBlocked != tc.claimBlocked {
+				t.Fatalf("claim_next=%v blocked=%q (%q), want %v/%q", s.ClaimNext, s.ClaimBlocked, s.NoClaimReason, tc.claimNext, tc.claimBlocked)
+			}
+			if !tc.claimNext && s.NoClaimReason == "" {
+				t.Error("expected a human-readable no_claim_reason when claim is withheld")
+			}
+		})
+	}
+
+	// Running lanes go on undisturbed while paused or past either budget; never killed.
+	gates := map[string]ClaimGateInput{
+		"paused":          {Paused: paused, Now: now},
+		"past max claims": {Claims: 3, MaxClaims: 3, Now: now},
+		"past end time":   {Until: now.Add(-time.Second), Now: now},
+	}
+	for gname, gate := range gates {
+		for _, tc := range []struct {
+			name   string
+			mod    func(*Facts)
+			action string
+			ops    string
+		}{
+			{"working", func(f *Facts) { f.Choke = Choke{State: StateWorking, Reason: "fresh"} }, ActNone, ""},
+			{"unpushed commits", func(f *Facts) { f.Pushed = "" }, ActPush, "hyp:push"},
+			{"red CI wakes", func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }, ActWake, "hyp:brief hyp:wake-decision send key:enter"},
+			{"green CI reviews", func(f *Facts) { f.PR = verdict(watch.Green, "") }, ActReview, "hyp:in-review"},
+		} {
+			t.Run(gname+"/"+tc.name, func(t *testing.T) {
+				f := facts(tc.mod, func(f *Facts) { f.ClaimGate = gate })
+				s := Plan(f)
+				if s.Action != tc.action || ops(s) != tc.ops {
+					t.Fatalf("got %s [%s], want %s [%s]", s.Action, ops(s), tc.action, tc.ops)
+				}
+				for _, o := range s.Ops {
+					if o.Op == "close_pane" {
+						t.Fatalf("killed running lane's session to enforce %s: %+v", gname, s.Ops)
+					}
+				}
+			})
+		}
+	}
+}

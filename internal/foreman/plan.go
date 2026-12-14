@@ -55,6 +55,10 @@ type Facts struct {
 	// PR is the verdict of this tick's look at the pull request, nil if there is none or it
 	// was not looked at. Fetched says it was looked for.
 	PR *watch.Verdict
+
+	// ClaimGate is the pause and run-budget state for claiming a replacement lane after a
+	// merged pull request closes this one. Zero value allows claiming.
+	ClaimGate ClaimGateInput
 }
 
 // Op is one thing the foreman's script does. The script runs only what the plan prints, in
@@ -71,14 +75,16 @@ type Op struct {
 
 // Step is the plan for one lane on this tick.
 type Step struct {
-	Item      string `json:"item"`
-	Ref       string `json:"ref,omitempty"`
-	Action    string `json:"action"`
-	Kind      string `json:"kind,omitempty"`
-	Reason    string `json:"reason"`
-	Ops       []Op   `json:"ops,omitempty"`
-	ClaimNext bool   `json:"claim_next,omitempty"` // after the ops succeed, the lane's slot is free: claim again
-	PR        int    `json:"pr,omitempty"`
+	Item          string `json:"item"`
+	Ref           string `json:"ref,omitempty"`
+	Action        string `json:"action"`
+	Kind          string `json:"kind,omitempty"`
+	Reason        string `json:"reason"`
+	Ops           []Op   `json:"ops,omitempty"`
+	ClaimNext     bool   `json:"claim_next,omitempty"`      // after the ops succeed, the lane's slot is free: claim again
+	ClaimBlocked  string `json:"claim_blocked,omitempty"`   // why claim_next was withheld: paused, max_claims, until
+	NoClaimReason string `json:"no_claim_reason,omitempty"` // human-readable reason claim_next was withheld
+	PR            int    `json:"pr,omitempty"`
 	// Record is a failure the caller journals before the ops run, so the brief the wake
 	// rewrites carries it.
 	Record *Failure `json:"record,omitempty"`
@@ -164,7 +170,15 @@ func Plan(f Facts) Step {
 	// A merged pull request ends the lane, whatever else is true, even one a human merged
 	// out of Needs you.
 	if f.PR != nil && f.PR.Verdict == watch.Merged {
-		s.Action, s.Reason, s.ClaimNext = ActClose, f.PR.Reason, true
+		gate := f.ClaimGate
+		if gate.Now.IsZero() {
+			gate.Now = f.Now
+		}
+		d := CheckClaim(gate)
+		s.Action, s.Reason, s.ClaimNext = ActClose, f.PR.Reason, d.Allow
+		if !d.Allow {
+			s.ClaimBlocked, s.NoClaimReason = d.StoppedBy, d.Reason
+		}
 		s.Ops = []Op{
 			hyp("", "board", "move", f.Item.ID, board.Done),
 			hyp("", "lane", "done", f.Item.ID),

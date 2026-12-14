@@ -470,9 +470,12 @@ its heartbeat falls back to the screen (`docs/plan.md`, "Harnesses").
 
 `hyp lane done [--force] <item>` runs `commands.cleanup` in the lane's worktree (with
 `HYPERION_PROJECT`, `HYPERION_ITEM`, `HYPERION_BRANCH` and `HYPERION_WORKTREE` set), removes
-the worktree, appends a `close` line to the journal, removes the lane's record and settings
-from the state directory, and clears the item's Lane, which frees the slot. A failing cleanup, or a worktree with uncommitted work, stops it with nothing
-removed; `--force` goes past both. The branch is kept: it holds the pushed work. It can be
+the worktree, deletes the local branch when the lane's pull request merged at its tip or the
+branch has no commits beyond the base, appends a `close` line to the journal, removes the
+lane's record and settings from the state directory, and clears the item's Lane, which frees
+the slot. A failing cleanup, or a worktree with uncommitted work, stops it with nothing
+removed; `--force` goes past both. Any other local branch is kept and the output says why:
+`lane done` never force-deletes a branch and never touches a remote branch. It can be
 run again, and skips what is done. A lane this host has no record of claiming is refused
 without `--force`, which only frees the slot. It does not move the item on the board: by hand,
 after a merge, run `hyp board move <item> done` as well (the foreman's close step does both).
@@ -487,7 +490,7 @@ The foreman keeps every wait outside the agent (`plan.md`, "Agents never wait").
 and exits. Nothing here merges a pull request.
 
 ```sh
-rex do rex/foreman.lua project=DIR lane=rex/lane.lua model=MODEL --for 12h
+rex do rex/foreman.lua project=DIR lane=rex/lane.lua model=MODEL [max_claims=N] [until=TIME | hours=H] --for 12h
 ```
 
 Every `interval` seconds (default 60), and when a harness exits, the script reads the lanes
@@ -518,6 +521,24 @@ that has moved. `hyp claim` itself still does not fetch. A fetch that fails (no 
 App) is logged as `fetch failed, claiming from the checkout as it is` and the claim goes ahead;
 a stale base costs a rebase, a skipped claim costs a lane. A `dry=true` foreman only says it
 would fetch. Its time limit is 330 seconds, over fetch's own 5 minutes.
+
+**Pause and per-run budget.** Two guards stop new claims without touching running lanes (no
+lane's session is ever killed to enforce either):
+
+- `hyp foreman pause [-C dir] [--reason text]` writes `foreman.pause` in the project's state
+  directory (`$XDG_STATE_HOME/hyperion/<project>/foreman.pause`, mode 0600); `hyp foreman
+  resume [-C dir]` removes it. Neither needs a GitHub credential. While paused, `hyp status`
+  prints a leading pause line (`--json` stays the lane array), `hyp tick` withholds
+  `claim_next` (setting `claim_blocked: "paused"`), and `rex/foreman.lua` claims nothing;
+  running lanes go on, and once the pause is cleared the foreman claims again.
+- `max_claims=N` (at most `N` successful claims in one foreman run) and `until=TIME` (RFC 3339,
+  `YYYY-MM-DDTHH:MM`, or local `HH:MM`) or `hours=H` (resolved once at startup to an RFC 3339
+  end time) cap a run. Past either, `hyp foreman can-claim` and `hyp tick` withhold claiming
+  (`max_claims` or `until`), and the foreman logs that it will claim nothing more in this run
+  while continuing to watch running lanes. `hyp foreman can-claim [-C dir] [--claims n]
+  [--max-claims n] [--until time | --for dur] [--json]` runs the same decision from the
+  command line and writes nothing; `rex/foreman.lua` calls it before every claim (prior to
+  fetching or launching `lane.lua`) and fails closed on a damaged pause file.
 
 ### Looking at CI: `hyp watch <pr>`
 
@@ -632,7 +653,7 @@ In order:
    sandboxed or as another user (ADR 0003), which it does not provide.
 7. Pushes as `hyp push --force` does: first `commands.pre_pr`, if the project sets one, on the
    rebased branch (a failure puts the branch back, is journaled as `pre_pr_failed`, and is an
-   error, exit 1); then the App, a token that can only write contents, leased on
+   error, exit 1); then the App, a token that writes contents and reads pull requests, leased on
    what hyp last pushed, so a commit someone added to the pull request since is never dropped;
    it journals `push` (so the CI clock starts again) and updates the pull request.
 
@@ -689,12 +710,13 @@ directory of its own, removed after: the user's gh config is not read, since a s
 One tab-separated line per lane (an item whose Lane is set), by slot: item id, issue
 reference, board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, or
 `other-host` for a lane another host claimed), age of the last heartbeat, pull request, verdict,
-branch, title; `-` for nothing. `--json` prints objects, with the worktree and the reason.
+branch, title; `-` for nothing. When `foreman.pause` is set, a leading line shows the pause
+even when no lanes are running. `--json` prints lane objects, with the worktree and the reason.
 `--no-checks` reads only the board and the journal.
 
 ### What the foreman does: `hyp tick`
 
-`hyp tick [-C dir] --pane alive|exited|missing [--screen file|-] <item>` prints one step as JSON.
+`hyp tick [-C dir] --pane alive|exited|missing [--screen file|-] [--claims n] [--max-claims n] [--until time] <item>` prints one step as JSON.
 The pull request it looks at is the one the latest `push` entry of this run (after the latest
 claim) names, never one found by branch name, which an earlier run or a fork may have used, and
 "pushed" is that entry's commit, not a git ref an earlier run may have left. `hyp status`, which
@@ -821,6 +843,21 @@ hyp issue comment [-C dir] <n> --body-file f
   posted. `--reason` is `completed` or `not_planned`; left out, GitHub's default applies.
 - Exit 0 on success, 1 on a refusal or an error, 2 on bad usage (including a flag that belongs
   to another act, and an `edit` that changes nothing).
+
+## Pushing a branch: `hyp push`
+
+`hyp push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr]` pushes the
+checked-out branch as the GitHub App and opens a pull request if none is open. Before pushing,
+the push token (contents write, pull requests read, metadata read) looks up every pull request
+whose head is this branch, open or not, and refuses with nothing pushed when:
+
+- **the branch is the repository's default branch**;
+- **any pull request for the branch already merged** — always, even with `--force`, `--no-pr`
+  or `--reopen-pr`: the work is merged, so start a new branch from a fresh base;
+- **a pull request closed without merging** (and none is currently open), unless `--reopen-pr`
+  is passed;
+- **the branch adds no commits to the default branch** (when opening a pull request, i.e.
+  without `--no-pr`), because the pull request would be empty.
 
 ## Asking for a review
 

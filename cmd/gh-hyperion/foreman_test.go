@@ -418,3 +418,222 @@ func TestTickClosesAMergedLaneWhateverItsActivity(t *testing.T) {
 		})
 	}
 }
+
+func TestForemanPauseResumeStatusAndCanClaim(t *testing.T) {
+	e := newLaneEnv(t)
+	now := time.Date(2026, 12, 13, 10, 0, 0, 0, time.UTC)
+	clock = func() time.Time { return now }
+	t.Cleanup(func() { clock = time.Now })
+
+	// Initially not paused: can-claim allows, status does not mention paused.
+	code, out, errb := hyp("foreman", "can-claim", "-C", e.root, "--json")
+	if code != 0 {
+		t.Fatalf("can-claim initial: code %d, err %q", code, errb)
+	}
+	var d foreman.ClaimDecision
+	if err := json.Unmarshal([]byte(out), &d); err != nil || !d.Allow {
+		t.Fatalf("can-claim initial: %+v (%v) in %q", d, err, out)
+	}
+	if code, out, _ := hyp("status", "-C", e.root, "--no-checks"); code != 0 || strings.Contains(out, "paused") {
+		t.Fatalf("status unpaused: code %d, out %q", code, out)
+	}
+
+	// Pause from the command line: stored in the project's state directory.
+	code, out, errb = hyp("foreman", "pause", "-C", e.root, "--reason", "deploying release")
+	if code != 0 || !strings.Contains(out, "paused") || !strings.Contains(out, "deploying release") {
+		t.Fatalf("foreman pause: code %d, out %q, err %q", code, out, errb)
+	}
+	pauseFile := filepath.Join(e.jr.Root, "acme-widgets", "foreman.pause")
+	if _, err := os.Stat(pauseFile); err != nil {
+		t.Fatalf("pause file not in project state dir %s: %v", pauseFile, err)
+	}
+
+	// While paused: hyp status shows it (and keeps --json as an array of lanes).
+	clock = func() time.Time { return now.Add(4 * time.Minute) }
+	code, out, errb = hyp("status", "-C", e.root, "--no-checks")
+	if code != 0 || !strings.Contains(out, "paused") || !strings.Contains(out, "deploying release") || !strings.Contains(out, "4m ago") {
+		t.Fatalf("status while paused: code %d, out %q, err %q", code, out, errb)
+	}
+	if code, jout, jerr := hyp("status", "-C", e.root, "--no-checks", "--json"); code != 0 {
+		t.Fatalf("status --json while paused: code %d, err %q", code, jerr)
+	} else {
+		var rows []statusRow
+		if err := json.Unmarshal([]byte(jout), &rows); err != nil || len(rows) != 2 {
+			t.Fatalf("status --json must stay a lane array: err=%v out=%q", err, jout)
+		}
+	}
+
+	// While paused: can-claim stops claiming (both --json and plain text).
+	code, out, errb = hyp("foreman", "can-claim", "-C", e.root, "--json")
+	if code != 0 {
+		t.Fatalf("can-claim paused: code %d, err %q", code, errb)
+	}
+	if err := json.Unmarshal([]byte(out), &d); err != nil || d.Allow || d.StoppedBy != foreman.StopPaused {
+		t.Fatalf("can-claim paused: %+v (%v) in %q", d, err, out)
+	}
+	if code, out, errb := hyp("foreman", "can-claim", "-C", e.root); code != 0 || !strings.HasPrefix(out, "stop: paused") {
+		t.Fatalf("can-claim paused plain: code %d, out %q, err %q", code, out, errb)
+	}
+
+	// Clear the pause: status stops showing it, and can-claim allows again.
+	code, out, errb = hyp("foreman", "resume", "-C", e.root)
+	if code != 0 || !strings.Contains(out, "resumed") {
+		t.Fatalf("foreman resume: code %d, out %q, err %q", code, out, errb)
+	}
+	if code, out, _ := hyp("status", "-C", e.root, "--no-checks"); code != 0 || strings.Contains(out, "paused") {
+		t.Fatalf("status after resume: code %d, out %q", code, out)
+	}
+	if code, out, errb := hyp("foreman", "can-claim", "-C", e.root); code != 0 || out != "allow\n" {
+		t.Fatalf("can-claim after resume plain: code %d, out %q, err %q", code, out, errb)
+	}
+	code, out, errb = hyp("foreman", "can-claim", "-C", e.root, "--json")
+	if code != 0 {
+		t.Fatalf("can-claim after resume: code %d, err %q", code, errb)
+	}
+	if err := json.Unmarshal([]byte(out), &d); err != nil || !d.Allow {
+		t.Fatalf("can-claim after resume: %+v (%v) in %q", d, err, out)
+	}
+	// Repeating resume is clean.
+	if code, out, errb := hyp("foreman", "resume", "-C", e.root); code != 0 || !strings.Contains(out, "not paused") {
+		t.Fatalf("second resume: code %d, out %q, err %q", code, out, errb)
+	}
+
+	// A corrupt pause file fails closed in can-claim and status, and resume clears it.
+	if err := os.WriteFile(pauseFile, []byte("{broken\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, _ := hyp("foreman", "can-claim", "-C", e.root); code != 1 {
+		t.Fatalf("corrupt pause file can-claim: code %d, want 1", code)
+	}
+	if code, _, _ := hyp("status", "-C", e.root, "--no-checks"); code != 1 {
+		t.Fatalf("corrupt pause file status: code %d, want 1", code)
+	}
+	if code, out, errb := hyp("foreman", "resume", "-C", e.root); code != 0 || !strings.Contains(out, "resumed") {
+		t.Fatalf("resume corrupt pause file: code %d, out %q, err %q", code, out, errb)
+	}
+}
+
+func TestForemanBudgetAndTickObeyPauseAndLimits(t *testing.T) {
+	e := newLaneEnv(t)
+	now := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
+	clock = func() time.Time { return now }
+	t.Cleanup(func() { clock = time.Now })
+
+	head := e.commit(t)
+	e.pushed(t, head, 7)
+
+	tickArgs := func(extra ...string) foreman.Step {
+		t.Helper()
+		var out, errb bytes.Buffer
+		args := append([]string{"tick", "-C", e.root, "--pane", "alive", "--screen", "-"}, extra...)
+		args = append(args, "PVTI_claim0102")
+		if code := runWith(args, strings.NewReader("done\n"), &out, &errb); code != 0 {
+			t.Fatalf("tick %v: code %d, stderr %q", extra, code, &errb)
+		}
+		var s foreman.Step
+		if err := json.Unmarshal(out.Bytes(), &s); err != nil {
+			t.Fatalf("%v in %q", err, &out)
+		}
+		return s
+	}
+
+	// Pause: a running lane with red CI still wakes and is never killed.
+	if code, _, errb := hyp("foreman", "pause", "-C", e.root, "--reason", "hold"); code != 0 {
+		t.Fatalf("pause: code %d, err %q", code, errb)
+	}
+	e.beat(t, hook.Beat{Event: "Stop", Time: now})
+	s := tickArgs("--claims", "2", "--max-claims", "2", "--until", now.Add(-time.Minute).Format(time.RFC3339))
+	if s.Action != "wake" || s.Kind != "ci_failed" {
+		t.Fatalf("running lane while paused/over-budget should still wake: %+v", s)
+	}
+	for _, o := range s.Ops {
+		if o.Op == "close_pane" {
+			t.Fatalf("running lane session was killed: %+v", s.Ops)
+		}
+	}
+
+	// Merged while paused: lane closes, but claim_next is false.
+	e.gh.pr = "pr_merged.json"
+	s = tickArgs("--claims", "0", "--max-claims", "2", "--until", now.Add(time.Hour).Format(time.RFC3339))
+	if s.Action != "close" || s.ClaimNext || s.ClaimBlocked != foreman.StopPaused {
+		t.Fatalf("merged while paused: %+v", s)
+	}
+
+	// Resume: now within budget, so claim_next is true again.
+	if code, _, errb := hyp("foreman", "resume", "-C", e.root); code != 0 {
+		t.Fatalf("resume: code %d, err %q", code, errb)
+	}
+	s = tickArgs("--claims", "1", "--max-claims", "2", "--until", now.Add(time.Hour).Format(time.RFC3339))
+	if s.Action != "close" || !s.ClaimNext || s.ClaimBlocked != "" {
+		t.Fatalf("merged after resume within budget: %+v", s)
+	}
+
+	// Past claim-count budget: no claim.
+	s = tickArgs("--claims", "2", "--max-claims", "2", "--until", now.Add(time.Hour).Format(time.RFC3339))
+	if s.Action != "close" || s.ClaimNext || s.ClaimBlocked != foreman.StopMaxClaims {
+		t.Fatalf("merged past max-claims: %+v", s)
+	}
+
+	// Past end time budget: no claim.
+	s = tickArgs("--claims", "0", "--max-claims", "2", "--until", now.Format(time.RFC3339))
+	if s.Action != "close" || s.ClaimNext || s.ClaimBlocked != foreman.StopUntil {
+		t.Fatalf("merged past until: %+v", s)
+	}
+
+	// can-claim --for resolves an end time and blocks once the clock reaches it.
+	code, out, errb := hyp("foreman", "can-claim", "-C", e.root, "--for", "2h", "--max-claims", "3", "--claims", "1", "--json")
+	if code != 0 {
+		t.Fatalf("can-claim --for: code %d, err %q", code, errb)
+	}
+	var d foreman.ClaimDecision
+	if err := json.Unmarshal([]byte(out), &d); err != nil || !d.Allow || d.Remaining != 2 || !d.Until.Equal(now.Add(2*time.Hour)) {
+		t.Fatalf("can-claim --for: %+v (%v) in %q", d, err, out)
+	}
+	clock = func() time.Time { return now.Add(2 * time.Hour) }
+	code, out, errb = hyp("foreman", "can-claim", "-C", e.root, "--until", d.Until.Format(time.RFC3339), "--max-claims", "3", "--claims", "1", "--json")
+	if code != 0 {
+		t.Fatalf("can-claim past until: code %d, err %q", code, errb)
+	}
+	if err := json.Unmarshal([]byte(out), &d); err != nil || d.Allow || d.StoppedBy != foreman.StopUntil {
+		t.Fatalf("can-claim past until: %+v (%v) in %q", d, err, out)
+	}
+
+	// Bad usage exits 2.
+	for _, args := range [][]string{
+		{"foreman"},
+		{"foreman", "bogus"},
+		{"foreman", "pause", "extra"},
+		{"foreman", "resume", "extra"},
+		{"foreman", "can-claim", "--claims", "-1"},
+		{"foreman", "can-claim", "--max-claims", "-1"},
+		{"foreman", "can-claim", "--until", "2026-12-14T00:00:00Z", "--for", "1h"},
+		{"foreman", "can-claim", "--for", "0s"},
+		{"foreman", "can-claim", "--until", "not-a-time"},
+	} {
+		if code, _, _ := hyp(args...); code != 2 {
+			t.Errorf("%v: code %d, want 2", args, code)
+		}
+	}
+}
+
+// rex/foreman.lua must ask Go (`foreman can-claim`) before every claim, prior to fetching or
+// launching lane.lua.
+func TestForemanScriptChecksGateBeforeClaim(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("..", "..", "rex", "foreman.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	if !strings.Contains(src, `"foreman", "can-claim"`) {
+		t.Fatal("rex/foreman.lua must call `hyp foreman can-claim`")
+	}
+	start := strings.Index(src, "local function claim_one()")
+	if start < 0 {
+		t.Fatal("no claim_one in rex/foreman.lua")
+	}
+	body := src[start:]
+	gate, fetch, launch := strings.Index(body, "check_claim_gate("), strings.Index(body, "fetch_base()"), strings.Index(body, `"rex", "do", lane_script`)
+	if gate < 0 || fetch < 0 || launch < 0 || gate > fetch || fetch > launch {
+		t.Fatalf("claim_one must check_claim_gate before fetch_base and lane launch (gate=%d fetch=%d launch=%d)", gate, fetch, launch)
+	}
+}

@@ -29,7 +29,7 @@ const usage = `usage:
   gh-hyperion commits check-msg <file>
       Checks one commit message the same way, as the commit-msg hook does: exit 1 with
       the reason when it fails. Comment lines (#) and leading blank lines are ignored.
-` + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + planUsage + "\n" + automergeUsage + "\n" + issueUsage + "\n" + ghUsage
+` + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + nextUsage + "\n" + planUsage + "\n" + automergeUsage + "\n" + issueUsage + "\n" + ghUsage
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -79,10 +79,14 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return chokeCmd(args[1:], stdin, stdout, stderr)
 	case len(args) >= 1 && args[0] == "status":
 		return statusCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "next":
+		return nextCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "tick":
 		return tickCmd(args[1:], stdin, stdout, stderr)
 	case len(args) >= 1 && args[0] == "in-review":
 		return inReviewCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "foreman":
+		return foremanCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "plan":
 		return planCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "watch":
