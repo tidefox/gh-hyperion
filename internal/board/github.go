@@ -46,6 +46,7 @@ type GitHub struct {
 	options  map[string]string // status -> option ID in that field
 	lane     *laneField        // the Lane field, nil if the project has none
 	size     *laneField        // the Size field, nil if the project has none that holds text
+	priority *laneField        // the Priority field, nil if the project has none
 	tier     *laneField        // the Tier single-select field, nil if the project has none
 }
 
@@ -193,6 +194,22 @@ mutation UpdateIssue($issue: ID!, $body: String!) {
 }
 `
 
+const retitleDraftMutation = `
+mutation RetitleDraft($draft: ID!, $title: String!) {
+  updateProjectV2DraftIssue(input: {draftIssueId: $draft, title: $title}) {
+    draftIssue { id }
+  }
+}
+`
+
+const retitleIssueMutation = `
+mutation RetitleIssue($issue: ID!, $title: String!) {
+  updateIssue(input: {id: $issue, title: $title}) {
+    issue { id }
+  }
+}
+`
+
 const positionMutation = `
 mutation Position($project: ID!, $item: ID!, $after: ID) {
   updateProjectV2ItemPosition(input: {projectId: $project, itemId: $item, afterId: $after}) {
@@ -293,6 +310,9 @@ func Open(ctx context.Context, cfg Config) (*GitHub, error) {
 		// A number cannot hold a size such as "M": only text and select fields count.
 		if f.Name == "Size" && (f.DataType == "TEXT" || f.DataType == "SINGLE_SELECT") {
 			g.size = newField(f.ID, f.DataType, f.Options)
+		}
+		if f.Name == "Priority" && (f.DataType == "TEXT" || f.DataType == "NUMBER" || f.DataType == "SINGLE_SELECT") {
+			g.priority = newField(f.ID, f.DataType, f.Options)
 		}
 		if f.Name == "Tier" && f.DataType == "SINGLE_SELECT" {
 			g.tier = newField(f.ID, f.DataType, f.Options)
@@ -594,6 +614,34 @@ func (g *GitHub) Sizes() []string {
 	return append([]string(nil), DefaultSizes...)
 }
 
+// HasPriority implements Tracker.
+func (g *GitHub) HasPriority() bool { return g.priority != nil }
+
+// Priorities implements Tracker.
+func (g *GitHub) Priorities() []string {
+	if g.priority == nil || g.priority.dataType != "SINGLE_SELECT" {
+		return nil
+	}
+	return append([]string(nil), g.priority.names...)
+}
+
+// SetPriority implements Tracker. A single select takes the option of that name, ignoring
+// case; an empty priority clears the field.
+func (g *GitHub) SetPriority(ctx context.Context, item, priority string) (Item, error) {
+	if g.priority == nil {
+		return Item{}, fmt.Errorf("board %s: the project has no Priority field; add a text, number or single-select field named Priority", g.spec)
+	}
+	priority = strings.TrimSpace(priority)
+	if g.priority.dataType == "SINGLE_SELECT" {
+		for _, n := range g.priority.names {
+			if strings.EqualFold(n, priority) {
+				priority = n
+			}
+		}
+	}
+	return g.setField(ctx, item, "Priority", g.priority, priority)
+}
+
 // HasTier implements Tracker.
 func (g *GitHub) HasTier() bool { return g.tier != nil }
 
@@ -695,6 +743,40 @@ func (g *GitHub) SetBody(ctx context.Context, item, body string) (Item, error) {
 		return Item{}, fmt.Errorf("board %s: set body of %s: %w", g.spec, it.ID, err)
 	}
 	it.Body = body
+	return it, nil
+}
+
+// SetTitle implements Tracker. A draft is updated as a draft, an issue as an issue; anything
+// else is refused, and so is a title that is empty or has a line break.
+func (g *GitHub) SetTitle(ctx context.Context, item, title string) (Item, error) {
+	title = strings.TrimSpace(title)
+	if title == "" || strings.ContainsAny(title, "\r\n") {
+		return Item{}, fmt.Errorf("board %s: a title is one line and not empty", g.spec)
+	}
+	if len(title) > MaxTitle {
+		return Item{}, fmt.Errorf("board %s: a title is at most %d bytes, this one is %d", g.spec, MaxTitle, len(title))
+	}
+	it, err := g.find(ctx, item)
+	if err != nil {
+		return Item{}, err
+	}
+	var op, query string
+	var vars map[string]any
+	switch {
+	case it.ContentID == "":
+		return Item{}, fmt.Errorf("board %s: item %s has no content ID; it is not a draft or an issue", g.spec, it.ID)
+	case it.Kind == KindDraft:
+		op, query, vars = "RetitleDraft", retitleDraftMutation, map[string]any{"draft": it.ContentID, "title": title}
+	case it.Kind == KindIssue:
+		op, query, vars = "RetitleIssue", retitleIssueMutation, map[string]any{"issue": it.ContentID, "title": title}
+	default:
+		return Item{}, fmt.Errorf("board %s: item %s is a %s; only a draft or an issue has a title Hyperion may write", g.spec, it.ID, it.Kind)
+	}
+	var out json.RawMessage
+	if err := g.do(ctx, op, query, vars, &out); err != nil {
+		return Item{}, fmt.Errorf("board %s: set title of %s: %w", g.spec, it.ID, err)
+	}
+	it.Title = title
 	return it, nil
 }
 

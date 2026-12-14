@@ -698,3 +698,80 @@ func TestListReadsAuthor(t *testing.T) {
 		}
 	}
 }
+
+func TestSetPriority(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").On("Items", "plan-items.json").On("SetField", "set-priority-p0.json")
+	g := open(t, s, acme)
+	if !g.HasPriority() || !reflect.DeepEqual(g.Priorities(), []string{"P0", "P1", "P2"}) {
+		t.Fatalf("HasPriority = %v, Priorities = %v", g.HasPriority(), g.Priorities())
+	}
+	it, err := g.SetPriority(context.Background(), "PVTI_plan0001", " p0 ")
+	if err != nil || it.Priority != "P0" {
+		t.Fatalf("item = %+v, %v", it, err)
+	}
+	req, _ := s.Last("SetField")
+	if req.Vars["field"] != "PVTSSF_priority" || !reflect.DeepEqual(req.Vars["value"], map[string]any{"singleSelectOptionId": "opt_p0"}) {
+		t.Errorf("SetField vars = %v", req.Vars)
+	}
+}
+
+func TestSetPriorityRefusals(t *testing.T) {
+	for name, tc := range map[string]struct{ project, priority, want string }{
+		"unknown option": {"project.json", "P9", `no option "P9"`},
+		"no field":       {"project-no-priority.json", "P0", "no Priority field"},
+	} {
+		s := boardtest.New(t).On("Project", tc.project).On("Items", "plan-items.json")
+		g := open(t, s, acme)
+		_, err := g.SetPriority(context.Background(), "PVTI_plan0001", tc.priority)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, tc.want)
+		}
+		for _, r := range s.Requests() {
+			if r.Op == "SetField" {
+				t.Errorf("%s: a refused SetPriority still wrote", name)
+			}
+		}
+	}
+}
+
+func TestSetTitle(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").On("Items", "plan-items.json").
+		On("RetitleDraft", "retitle-draft.json").On("RetitleIssue", "retitle-issue.json")
+	g := open(t, s, acme)
+	ctx := context.Background()
+	it, err := g.SetTitle(ctx, "PVTI_plan0001", "  A new title ")
+	if err != nil || it.Title != "A new title" {
+		t.Fatalf("draft = %+v, %v", it, err)
+	}
+	req, _ := s.Last("RetitleDraft")
+	if !reflect.DeepEqual(req.Vars, map[string]any{"draft": "DI_plan0001", "title": "A new title"}) {
+		t.Errorf("RetitleDraft vars = %v", req.Vars)
+	}
+	if _, err := g.SetTitle(ctx, "acme/widgets#21", "Another"); err != nil {
+		t.Fatal(err)
+	}
+	req, _ = s.Last("RetitleIssue")
+	if !reflect.DeepEqual(req.Vars, map[string]any{"issue": "I_plan0002", "title": "Another"}) {
+		t.Errorf("RetitleIssue vars = %v", req.Vars)
+	}
+}
+
+func TestSetTitleRefusals(t *testing.T) {
+	s := boardtest.New(t).On("Project", "project.json").On("Items", "plan-items.json")
+	g := open(t, s, acme)
+	for name, tc := range map[string]struct{ item, title, want string }{
+		"empty":        {"PVTI_plan0001", "  ", "one line and not empty"},
+		"two lines":    {"PVTI_plan0001", "a\nb", "one line and not empty"},
+		"too long":     {"PVTI_plan0001", strings.Repeat("x", board.MaxTitle+1), "at most"},
+		"pull request": {"PVTI_plan0003", "x", "content ID"},
+	} {
+		if _, err := g.SetTitle(context.Background(), tc.item, tc.title); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: error = %v, want %q", name, err, tc.want)
+		}
+	}
+	for _, r := range s.Requests() {
+		if strings.HasPrefix(r.Op, "Retitle") {
+			t.Errorf("a refused SetTitle sent %s", r.Op)
+		}
+	}
+}

@@ -110,11 +110,21 @@ type Tracker interface {
 	// Sizes lists the values SetSize takes: a single select's options, DefaultSizes for a
 	// text field, nil when the project has no Size field to write.
 	Sizes() []string
+	// SetPriority writes the item's Priority field, as the project holds it: a single-select
+	// option (matched without regard to case), text or a number. The project must have one.
+	SetPriority(ctx context.Context, item, priority string) (Item, error)
+	// Priorities lists the values SetPriority takes: a single select's options, nil for a
+	// text or number field (any value goes) and when the project has no Priority field.
+	Priorities() []string
+	// HasPriority reports whether the board has a Priority field SetPriority can write.
+	HasPriority() bool
 	// SetTier writes the item's Tier single-select field (matched without regard to case),
 	// or clears it when tier is empty. The project must have a single-select Tier field.
 	SetTier(ctx context.Context, item, tier string) (Item, error)
 	// HasTier reports whether the board has a single-select Tier field SetTier can write.
 	HasTier() bool
+	// SetTitle replaces the title of a draft or an issue and returns the item with it.
+	SetTitle(ctx context.Context, item, title string) (Item, error)
 	// SetBody replaces the body of a draft or an issue and returns the item with it. The
 	// whole body is written: a caller edits the text it read and sends it back.
 	SetBody(ctx context.Context, item, body string) (Item, error)
@@ -137,6 +147,9 @@ var Tiers = []string{TierOwner, TierAuto}
 
 // MaxBody is GitHub's limit on the body of an issue, and so of a draft.
 const MaxBody = 65536
+
+// MaxTitle is GitHub's limit on the title of an issue, and so of a draft.
+const MaxTitle = 256
 
 // minPrefix is the shortest abbreviation of an item ID Find accepts; node IDs share their
 // first characters, so a shorter one would be a coincidence.
