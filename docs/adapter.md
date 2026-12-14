@@ -657,11 +657,11 @@ ADR 0012). `hyp credential get|store|erase` is git's credential helper for `http
 only: it needs the repository path (`credential.useHttpPath`), mints a token for that one
 repository with `contents` write and `metadata` read, and prints `username=x-access-token` and
 `password=<token>`; `erase` drops the cached token; `store` does nothing. `hyp token [-C dir]
-[-R owner/repo]` prints a token with `pull_requests` and `issues` write and `contents`,
+[-R owner/repo]` prints a token with `issues` write and `pull_requests`, `contents`,
 `checks`, `statuses`, `actions` and `metadata` read, for `scripts/gh-wrapper`; it will not print
 to a terminal. Tokens are cached in a 0700 directory as 0600 files until ten minutes before
 they expire and are never revoked on exit. `hyp doctor [-C dir]` prints one `ok` or `FAIL`
-line per rule (App ID and key, installation, `hyp` the only helper for github.com,
+line per rule (App ID and key, installation, `hyp` on `PATH` and the only helper for github.com,
 `useHttpPath`, the wrapper first on `PATH`), a `fix:` line under each failure, and exits 1 when
 any fails.
 

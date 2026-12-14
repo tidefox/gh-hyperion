@@ -25,6 +25,7 @@ func doctorHost(t *testing.T) (lane string, api *fakeAPI, gitconfig string) {
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(bin, "gh"), src, 0o755)
+	os.WriteFile(filepath.Join(bin, "hyp"), []byte("#!/bin/sh\n"), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	return lane, api, gitconfig
 }
@@ -39,7 +40,7 @@ func doctor(t *testing.T, lane string) (code int, out string) {
 func TestDoctorPassesOnAHostThatIsSetUp(t *testing.T) {
 	lane, _, _ := doctorHost(t)
 	code, out := doctor(t, lane)
-	if code != 0 || strings.Contains(out, "FAIL") || strings.Count(out, "ok ") != 5 {
+	if code != 0 || strings.Contains(out, "FAIL") || strings.Count(out, "ok ") != 6 {
 		t.Fatalf("code %d\n%s", code, out)
 	}
 }
@@ -91,6 +92,16 @@ func TestDoctorSaysWhatIsMissing(t *testing.T) {
 				os.WriteFile(g, []byte("[credential]\n\tuseHttpPath = true\n[credential \"https://github.com\"]\n\thelper = !hyp credential\n"), 0o644)
 			},
 			"", "", // this is fine: the setting applies to github.com too
+		},
+		"hyp not on PATH": {
+			func(t *testing.T, _ string) {
+				// PATH keeps the wrapper's directory but loses hyp.
+				bin := t.TempDir()
+				src, _ := os.ReadFile(filepath.Join("..", "..", "scripts", "gh-wrapper"))
+				os.WriteFile(filepath.Join(bin, "gh"), src, 0o755)
+				t.Setenv("PATH", bin+string(os.PathListSeparator)+"/usr/bin"+string(os.PathListSeparator)+"/bin")
+			},
+			"hyp is on PATH", "ln -s",
 		},
 		"no wrapper": {
 			func(t *testing.T, _ string) {

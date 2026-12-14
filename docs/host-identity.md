@@ -26,15 +26,16 @@ are `docs/adr/0012-host-app-identity.md`; this page is the setup.
    ln -s "$PWD/scripts/gh-wrapper" ~/.local/bin/gh     # ~/.local/bin before /usr/bin on PATH
    ```
 
-4. Run `hyp doctor` in a clone. It prints one `ok` or `FAIL` line per rule, with the fix under
+4. Put the binary on `PATH` as `hyp` (the helper and the wrapper call it by that name).
+5. Run `hyp doctor` in a clone. It prints one `ok` or `FAIL` line per rule, with the fix under
    each failure, and exit 1 when any fails.
 
 ## What each door does
 
 | Door | For | Token holds | Cannot |
 |---|---|---|---|
-| `hyp credential` | `git push`, `git fetch` | contents write, metadata read | open or merge a pull request; push `.github/workflows/` (the App has no workflows permission) |
-| `hyp token` (the wrapper) | `gh pr`, `gh issue`, `gh run`, `gh api` | pull requests and issues write; contents, checks, statuses, actions, metadata read | merge or push |
+| `hyp credential` | `git push`, `git fetch` | contents write, metadata read | approve a pull request; open one; push `.github/workflows/` (the App has no workflows permission). It could merge one that already meets the ruleset, as contents write allows |
+| `hyp token` (the wrapper) | `gh pr view`, `gh issue`, `gh run`, `gh api` | issues write; pull requests, contents, checks, statuses, actions, metadata read | approve, merge, push, open a pull request (use `hyp push`) |
 | `hyp gh -- ...` | scripts that must not write | the same reads, no write | write |
 | `hyp push` | a lane's branch and its pull request | minted per act, revoked after | push the default branch |
 

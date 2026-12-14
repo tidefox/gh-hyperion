@@ -28,15 +28,17 @@ const credentialUsage = `  gh-hyperion credential get|store|erase
       "get" mints a new one. "store" does nothing: nothing is kept but the cache.`
 
 // What each door asks of GitHub. gitPerms is what a push needs: contents write, and nothing
-// that opens a pull request, so a helper token cannot merge by way of the API (merging needs
-// pull requests write as well). tokenPerms is what the gh wrapper needs: it reads and writes
-// pull requests and issues, and reads contents, so GitHub itself refuses `gh pr merge` and
-// a push through it (merging a pull request needs contents write). Both are within what ADR 0003
-// gives the App, and neither holds workflows or administration.
+// else. Contents write is also what GitHub's merge endpoint asks (docs/adapter.md, "automerge"),
+// so a helper token could merge a pull request that already meets the ruleset; it holds no
+// pull requests write, so it cannot approve one. tokenPerms is what the gh wrapper needs to
+// read everything and write issues: pull requests stay read, so GitHub refuses an approval
+// (a review needs pull requests write), and contents stay read, so it refuses a merge and a
+// push. No token holds contents write and pull requests write together. Both are within what
+// ADR 0003 gives the App, and neither holds workflows or administration.
 var (
 	gitPerms   = map[string]string{"contents": "write", "metadata": "read"}
 	tokenPerms = map[string]string{
-		"pull_requests": "write", "issues": "write", "contents": "read", "metadata": "read",
+		"pull_requests": "read", "issues": "write", "contents": "read", "metadata": "read",
 		"checks": "read", "statuses": "read", "actions": "read",
 	}
 )

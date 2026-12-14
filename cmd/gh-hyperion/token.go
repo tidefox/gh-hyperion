@@ -14,8 +14,8 @@ import (
 const tokenUsage = `  gh-hyperion token [-C dir] [-R owner/repo]
       Prints an installation token of the GitHub App for one repository (-R, else origin of
       -C) and nothing else, for the gh wrapper: GH_TOKEN=$(hyp token) gh "$@". It holds
-      pull requests and issues write and contents, checks, statuses and actions read, so
-      GitHub refuses a merge and a push made with it. It is served from a private cache for
+      issues write and pull requests, contents, checks, statuses and actions read, so GitHub
+      refuses an approval, a merge and a push made with it. It is served from a private cache for
       up to about fifty minutes. It refuses to print to a terminal.`
 
 // tokenCmd is `hyp token`: a token for one process to put in GH_TOKEN. The write door is
