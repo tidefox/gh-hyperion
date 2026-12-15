@@ -230,7 +230,7 @@ func setup(t *testing.T) (lane, remote string, api *fakeAPI) {
 	api = &fakeAPI{t: t}
 	srv := httptest.NewServer(api)
 	t.Cleanup(srv.Close)
-	t.Setenv("HYPERION_APP_ID", "6169875")
+	t.Setenv("HYPERION_APP_ID", "123456")
 	t.Setenv("HYPERION_APP_KEY", keyPath)
 	t.Setenv(board.TokenEnv, "")
 	oldURL, oldAPI, oldBoardAPI, oldGh := pushURL, apiBase, boardAPI, ghToken

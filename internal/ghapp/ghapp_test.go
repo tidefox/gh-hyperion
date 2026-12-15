@@ -60,13 +60,13 @@ func TestParseKey(t *testing.T) {
 
 func TestJWT(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
-	a := &App{ID: "6169875", Key: key(t), Now: func() time.Time { return now }}
+	a := &App{ID: "123456", Key: key(t), Now: func() time.Time { return now }}
 	tok, err := a.JWT()
 	if err != nil {
 		t.Fatal(err)
 	}
 	claims := verify(t, tok)
-	want := map[string]any{"iss": "6169875", "iat": float64(now.Unix() - 60), "exp": float64(now.Unix() + 540)}
+	want := map[string]any{"iss": "123456", "iat": float64(now.Unix() - 60), "exp": float64(now.Unix() + 540)}
 	if !reflect.DeepEqual(claims, want) {
 		t.Fatalf("claims %v, want %v", claims, want)
 	}

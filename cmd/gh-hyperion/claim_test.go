@@ -761,7 +761,7 @@ func withFakeClaimApp(t *testing.T, inst string) *fakeAPI {
 		srv.Close()
 		apiBase = oldAPI
 	})
-	t.Setenv("HYPERION_APP_ID", "6169875")
+	t.Setenv("HYPERION_APP_ID", "123456")
 	t.Setenv("HYPERION_APP_KEY", keyPath)
 	return api
 }
