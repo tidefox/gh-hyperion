@@ -6,7 +6,7 @@
 ## Context
 
 ADR 0003 has Hyperion mint a token for each act, so no harness holds a credential. That fits a
-lane `hyp` drives. It does not fit the same host outside the factory: an operator's session in
+lane `hyp` drives. It does not fit the same host outside a lane: an operator's session in
 any harness (Claude Code, Codex, Agy, OpenCode) or a hand-typed shell runs plain `gh` and
 `git push`, finds no login, and stops. Making each harness learn `hyp push` and `hyp gh --`
 does not scale, and `hyp gh --` is read-only on purpose. The common pattern for agent identity

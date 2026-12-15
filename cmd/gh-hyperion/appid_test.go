@@ -53,11 +53,11 @@ func TestAppIDEnvWinsOverFile(t *testing.T) {
 }
 
 func TestAppIDFileWhenEnvUnset(t *testing.T) {
-	appIDConfig(t, " 6169875 \n")
+	appIDConfig(t, " 123456 \n")
 	t.Setenv("HYPERION_APP_ID", "")
 	id, err := appID()
-	if err != nil || id != "6169875" {
-		t.Fatalf("appID() = %q, %v; want 6169875", id, err)
+	if err != nil || id != "123456" {
+		t.Fatalf("appID() = %q, %v; want 123456", id, err)
 	}
 }
 
@@ -111,7 +111,7 @@ func TestAppIDDefaultsToHomeConfig(t *testing.T) {
 // The App-vs-board-token choice sees the file: with the ID only in the file, openGitHub
 // goes for the App (and fails on the missing key) instead of using the board token.
 func TestOpenGitHubChoosesAppFromFile(t *testing.T) {
-	path := appIDConfig(t, "6169875\n")
+	path := appIDConfig(t, "123456\n")
 	t.Setenv("HYPERION_APP_ID", "")
 	t.Setenv("HYPERION_APP_KEY", "")
 	t.Setenv(board.TokenEnv, boardtest.Token)
@@ -122,7 +122,7 @@ func TestOpenGitHubChoosesAppFromFile(t *testing.T) {
 }
 
 func TestClaimAppSlugSeesFile(t *testing.T) {
-	appIDConfig(t, "6169875\n")
+	appIDConfig(t, "123456\n")
 	t.Setenv("HYPERION_APP_ID", "")
 	t.Setenv("HYPERION_APP_KEY", "")
 	if _, err := claimAppSlug(context.Background(), "acme", "widgets"); err == nil || !strings.Contains(err.Error(), "app.pem") {
