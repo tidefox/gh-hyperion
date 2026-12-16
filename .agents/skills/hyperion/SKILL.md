@@ -87,7 +87,9 @@ in `cmd/gh-hyperion/gh.go` with a test; never widen to write.
 ## After the base moves ("out of date", "conflicts")
 
 Rebase and squash merges give the landed commits new SHAs, so the next PR shows the old
-copies as conflicts, and a required "up to date" rule blocks it even without one.
+copies as conflicts, and a required "up to date" rule blocks it even without one. Where the
+project lets a green PR merge behind its base, a branch that is only behind needs nothing:
+rebase on a conflict, since every push reruns CI.
 
 - `hyp fetch`, fast-forward the local default branch, then
   `git -c core.hooksPath=/dev/null rebase --onto origin/<default> <old base> <branch>`.
