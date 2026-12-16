@@ -13,6 +13,7 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/attribution"
+	"github.com/tidefox/gh-hyperion/internal/cmdenv"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -220,7 +221,7 @@ func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebase
 	}
 
 	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
-	out, code, timedOut := hook.ShellEnv(ctx, wt, a.Commands.Verify, lane.LaneEnv(os.Environ()), timeout)
+	out, code, timedOut := hook.ShellEnv(ctx, wt, a.Commands.Verify, cmdenv.Adapter(lane.LaneEnv(os.Environ())), timeout)
 	if code != 0 || timedOut {
 		why := fmt.Sprintf("exit code %d", code)
 		if timedOut {

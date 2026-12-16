@@ -14,6 +14,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/cmdenv"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
@@ -29,9 +30,11 @@ const (
 // it), its exit code, and whether the time ran out. Tests replace it.
 type Runner func(ctx context.Context, dir, command string, timeout time.Duration) (output string, code int, timedOut bool)
 
-// ShellRunner runs the command with sh -c, standard input closed.
+// ShellRunner runs the command with sh -c, standard input closed, in hyp's environment
+// without the HYPERION_ variables of the lane it runs in (cmdenv.Adapter): the adapter's
+// verify is the project's own code and must see what CI sees.
 func ShellRunner(ctx context.Context, dir, command string, timeout time.Duration) (string, int, bool) {
-	return Shell(ctx, dir, command, nil, timeout)
+	return ShellEnv(ctx, dir, command, cmdenv.Adapter(os.Environ()), timeout)
 }
 
 // Shell is ShellRunner with extra environment variables ("NAME=value") added to hyp's own.

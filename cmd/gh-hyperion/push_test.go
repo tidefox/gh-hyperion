@@ -428,7 +428,7 @@ func prePRLane(t *testing.T, prePR string) (laneDir string, jr *journal.Journal,
 // checkout, before anything is pushed; a pass changes nothing else.
 func TestPushRunsPrePR(t *testing.T) {
 	laneDir, jr, api := prePRLane(t, "pwd > ran.txt; env > env.txt")
-	t.Setenv("HYPERION_APP_ID_CHECK", "x") // anything in hyp's environment reaches the check, bar credentials
+	t.Setenv("PRE_PR_CHECK", "x") // anything in hyp's environment reaches the check, bar credentials and HYPERION_ variables
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
@@ -446,7 +446,7 @@ func TestPushRunsPrePR(t *testing.T) {
 			t.Errorf("the check saw %s", v)
 		}
 	}
-	if !strings.Contains(string(env), "HYPERION_APP_ID_CHECK=x") {
+	if !strings.Contains(string(env), "PRE_PR_CHECK=x") {
 		t.Errorf("the check lost the rest of the environment")
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_x")

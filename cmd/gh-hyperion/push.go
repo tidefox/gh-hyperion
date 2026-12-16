@@ -17,6 +17,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/attribution"
 	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/cmdenv"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -757,7 +758,8 @@ func (f *prePRFailure) message() string {
 // Outside a lane, or for a project that leaves pre_pr out, it does nothing. Like verify, it
 // is Hyperion's check and not the lane's: the adapter is read from the project's main
 // checkout named by the record in the state directory, never from the worktree the agent
-// controls, and the command runs with no GitHub credential in its environment. A failed
+// controls, and the command runs with no GitHub credential and no HYPERION_ variable in its
+// environment (cmdenv.Adapter), so it behaves as it does in CI. A failed
 // check returns a *prePRFailure; an error is a check that could not be set up, which stops
 // the push too.
 func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure, error) {
@@ -783,7 +785,7 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 	if command == "" {
 		return nil, nil
 	}
-	env := lane.LaneEnv(os.Environ())
+	env := cmdenv.Adapter(lane.LaneEnv(os.Environ()))
 	sha, err := push.Git(ctx, rec.Worktree, push.Env(os.Environ()), "rev-parse", "HEAD")
 	if err != nil {
 		return nil, err

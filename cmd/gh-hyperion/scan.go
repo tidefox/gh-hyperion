@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/cmdenv"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
@@ -37,7 +38,8 @@ const scanErrorOutput = 4000
 // non-zero or did not finish in time. The text is the command's standard input and
 // HYPERION_SCAN_KIND says what it is. The command is the adapter's, read at root (the
 // project's main checkout, never a lane's worktree: the lane could rewrite it), and runs
-// there with the lane's environment, which holds no GitHub credential. With no adapter, or
+// there with the lane's environment, which holds no GitHub credential, and without the
+// lane's HYPERION_ variables: of those only HYPERION_SCAN_KIND is set (cmdenv.Adapter). With no adapter, or
 // no scan key, every text passes. Callers scan before they mint a token, so a text that
 // fails reaches GitHub with nothing.
 func scanText(ctx context.Context, root string, a *adapter.Adapter, kind, text string) error {
@@ -47,7 +49,7 @@ func scanText(ctx context.Context, root string, a *adapter.Adapter, kind, text s
 	if a == nil || a.Commands.Scan == "" {
 		return nil
 	}
-	env := append(lane.LaneEnv(os.Environ()), "HYPERION_SCAN_KIND="+kind)
+	env := cmdenv.Adapter(lane.LaneEnv(os.Environ()), "HYPERION_SCAN_KIND="+kind)
 	out, code, timedOut := hook.ShellIn(ctx, root, a.Commands.Scan, env, scanTimeout, strings.NewReader(text))
 	if code == 0 && !timedOut {
 		return nil
