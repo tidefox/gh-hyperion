@@ -146,8 +146,8 @@ func AgySettings(worktree string) ([]byte, error) {
 }
 
 // ClaudeSettings is the settings file the lane's Claude Code session loads with --settings:
-// the three lane hooks, and the harness's own attribution switched off (the commit-msg hook
-// stamps the trailer instead, so it is not doubled). hyp is the path of this binary;
+// the three lane hooks, the harness's own attribution switched off (the commit-msg hook
+// stamps the trailer instead, so it is not doubled) and a status line that records the quota. hyp is the path of this binary;
 // stopSeconds is how long the harness lets the Stop hook run, which must be longer than the
 // verify command's own limit, so that hyp, not the harness, ends a slow verify and records it.
 //
@@ -169,6 +169,9 @@ func ClaudeSettings(hyp string, stopSeconds int, project, item string) ([]byte, 
 	}
 	settings := map[string]any{
 		"attribution": map[string]any{"commit": "", "pr": "", "sessionUrl": false},
+		// The status line is where Claude Code reports the account's quota: every lane records
+		// it for the pacing of claims (docs/adr/0013-subscription-pacing.md).
+		"statusLine": map[string]any{"type": "command", "command": shq(hyp) + " usage record --harness claude"},
 		"hooks": map[string]any{
 			"PreToolUse":   hook("*", cmd("no-wait")),
 			"PostToolUse":  hook("*", cmd("heartbeat")),
