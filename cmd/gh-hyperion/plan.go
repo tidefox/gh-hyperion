@@ -2,12 +2,15 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
@@ -84,7 +87,9 @@ func planCmd(args []string, stdout, stderr io.Writer) int {
 	if o.model == "" {
 		o.model = strings.TrimSpace(os.Getenv("HYPERION_PLANNER_MODEL"))
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), o.timeout+5*time.Minute)
+	sigCtx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	ctx, cancel := context.WithTimeout(sigCtx, o.timeout+5*time.Minute)
 	defer cancel()
 	rep, err := doPlan(ctx, o, stderr)
 	if err != nil {
@@ -147,6 +152,9 @@ func doPlan(ctx context.Context, o planOpts, stderr io.Writer) (planReport, erro
 	out := planner.Decide(ctx, in, planner.Options{
 		Runner: plannerRunner(), Model: o.model, BudgetUSD: o.budget, Timeout: o.timeout, Force: o.force, CachePath: cache,
 	})
+	if errors.Is(ctx.Err(), context.Canceled) {
+		return planReport{}, ctx.Err()
+	}
 	rep := planReport{Source: out.Plan.Source, Reason: out.Plan.Reason, Hash: out.Hash, Called: out.Called, Cached: out.Cached, DryRun: o.dry,
 		UpToDate: out.UpToDate, Order: []planOrdered{}, Acts: []planner.Act{}, Holds: out.Plan.Holds}
 	if out.UpToDate {

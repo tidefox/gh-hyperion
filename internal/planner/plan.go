@@ -89,16 +89,18 @@ func Decide(ctx context.Context, in Input, o Options) Outcome {
 	if err != nil {
 		return fallback(&Failure{TooLarge, err.Error()}, true)
 	}
-	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
+	callCtx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
 	out.Called = true
-	raw, err := o.Runner.Run(ctx, Request{System: prompt.System, Prompt: prompt.User, Schema: Schema, Model: o.Model, BudgetUSD: o.BudgetUSD})
+	raw, err := o.Runner.Run(callCtx, Request{System: prompt.System, Prompt: prompt.User, Schema: Schema, Model: o.Model, BudgetUSD: o.BudgetUSD})
 	if err != nil {
 		var f *Failure
 		if !errors.As(err, &f) {
 			f = &Failure{Errored, oneLine(err.Error())}
 		}
-		return fallback(f, true)
+		// A caller cancellation (such as SIGTERM stopping a background plan) is not a
+		// planner failure to cache for RetryAfter.
+		return fallback(f, !errors.Is(ctx.Err(), context.Canceled))
 	}
 	prop, err := Decode(raw)
 	if err != nil {
