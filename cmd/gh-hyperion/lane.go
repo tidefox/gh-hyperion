@@ -30,8 +30,10 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       beyond the base (anything else stays and says why; never force-deleted, never touches
       a remote branch), appends a "close" line to the journal, and clears the item's Lane
       on the board, which frees the slot. It can be run again: a step already done is
-      skipped. It does not move the item: after a merge, run "board move <item> done" too
-      (the foreman's close step does both).
+      skipped. When the lane's pull request merged at its tip, it also moves the item to
+      Done ("status Done"; an item already there is left alone, and a failed board write is
+      reported as "status not set: ..." without undoing the close). A lane closed any other
+      way, or with --force, keeps its Status: where that item goes is a person's decision.
       Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane record [-C dir] <item>
       Prints a claimed lane's record as JSON, from the state directory: what rex/lane.lua
@@ -187,13 +189,19 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 			return doneResult{}, err
 		}
 	}
+	merged := false
 	if res.Branch != "" {
-		finishBranch(ctx, repo, item, entries, base, &res, step, stderr)
+		merged = finishBranch(ctx, repo, item, entries, base, &res, step, stderr)
+	}
+	// A merged pull request finishes its item; anything else leaves the Status to a person.
+	closeFields := map[string]any{
+		"worktree": res.Worktree, "branch": res.Branch, "branch_deleted": res.BranchDeleted, "forced": force,
+	}
+	if merged && !force {
+		finishItem(ctx, t, item, closeFields, step)
 	}
 	if open {
-		if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClose, map[string]any{
-			"worktree": res.Worktree, "branch": res.Branch, "branch_deleted": res.BranchDeleted, "forced": force,
-		}); err != nil {
+		if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClose, closeFields); err != nil {
 			return doneResult{}, err
 		}
 		step("journal closed")
@@ -212,6 +220,24 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 		step("lane already free")
 	}
 	return res, nil
+}
+
+// finishItem moves the item of a lane whose pull request merged to Done. An item already
+// there is not written. A board write that fails does not undo the close: it is reported as
+// a step and recorded in fields, which the close's journal line carries.
+func finishItem(ctx context.Context, t board.Tracker, item board.Item, fields map[string]any, step func(string, ...any)) {
+	if item.Status == board.Done {
+		step("status already %s", board.Done)
+		fields["status"] = board.Done
+		return
+	}
+	if _, err := t.Move(ctx, item.ID, board.Done); err != nil {
+		step("status not set: %v", err)
+		fields["status_error"] = err.Error()
+		return
+	}
+	step("status %s", board.Done)
+	fields["status"] = board.Done
 }
 
 // finishWorktree runs the project's cleanup in a lane's worktree and removes it. A worktree
@@ -272,8 +298,9 @@ const prHeadQuery = `query($owner: String!, $name: String!, $number: Int!) {
 
 // finishBranch deletes the lane's local branch only when it has no commits beyond base or
 // its pull request merged with its head at the branch's tip. Anything else is kept with a
-// reason. Never force-deletes, never touches a remote branch.
-func finishBranch(ctx context.Context, repo lane.Repo, item board.Item, entries []journal.Entry, base string, res *doneResult, step func(string, ...any), stderr io.Writer) {
+// reason. Never force-deletes, never touches a remote branch. It reports whether the lane's
+// pull request merged at the branch's tip, which is what lets its item finish.
+func finishBranch(ctx context.Context, repo lane.Repo, item board.Item, entries []journal.Entry, base string, res *doneResult, step func(string, ...any), stderr io.Writer) (merged bool) {
 	branch := res.Branch
 	chk := lane.BranchCheck{
 		Base:     base,
@@ -290,18 +317,22 @@ func finishBranch(ctx context.Context, repo lane.Repo, item board.Item, entries 
 	d := lane.DecideBranch(chk)
 	if d.Gone {
 		step("branch %s %s", branch, d.Reason)
-		return
+		return false
 	}
 	if !d.Delete {
 		step("branch %s kept (%s)", branch, d.Reason)
-		return
+		return false
 	}
+	// Delete is true for a merged pull request at the tip, and for a branch with no commits
+	// beyond base, for which no pull request was read: only the first is a merge.
+	merged = chk.PR != nil && strings.EqualFold(chk.PR.State, "merged")
 	if err := repo.DeleteBranchAt(ctx, branch, chk.Tip); err != nil {
 		step("branch %s kept (could not delete: %v)", branch, err)
-		return
+		return merged
 	}
 	res.BranchDeleted = true
 	step("branch %s deleted (%s)", branch, d.Reason)
+	return merged
 }
 
 func fetchBranchPR(ctx context.Context, repo lane.Repo, item board.Item, entries []journal.Entry, base string, number int, stderr io.Writer) (*lane.BranchPR, error) {

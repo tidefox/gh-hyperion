@@ -43,7 +43,7 @@ gh-hyperion automerge 12                       # arm auto-merge, if the adapter 
 HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion claim   # pick from Ready, make a worktree, print the lane as JSON
 gh-hyperion brief <item>                       # write the lane's brief again
 gh-hyperion brief --me                         # brief the operator: what needs you, lanes, what changed since last time
-gh-hyperion lane done <item>                   # cleanup, remove the worktree, free the lane (the item stays where it is)
+gh-hyperion lane done <item>                   # cleanup, remove the worktree, free the lane (a merged pull request also moves the item to Done)
 rex do rex/lane.lua model=claude-sonnet-5-5    # claim, then open the lane in a Rex tab
 gh-hyperion watch 12                           # one look at a pull request's checks: a JSON verdict
 gh-hyperion status                             # the lanes, their pull request and verdict
