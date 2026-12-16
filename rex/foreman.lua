@@ -362,6 +362,8 @@ local budget_until = ""
 local want_claim = false
 local announced_stop = nil
 local announced_pause = nil
+local announced_quota = nil
+local announced_claim_quota = nil
 local announced_ff = nil
 
 local function status_args()
@@ -398,8 +400,22 @@ local function can_claim_args(initial)
   return hargs
 end
 
+local function quota_key(gate)
+  local q = gate and gate.quota
+  if q then
+    local state = "limit"
+    if q.missing then
+      state = "missing"
+    elseif q.stale then
+      state = "stale"
+    end
+    return tostring(q.pool or "") .. "|" .. tostring(q.window or "") .. "|" .. tostring(q.gate or "") .. "|" .. state
+  end
+  return tostring((gate and (gate.reason or gate.stopped_by)) or "quota")
+end
+
 -- check_claim_gate asks Go whether claiming is allowed right now (project pause, max_claims,
--- end time). Errors fail closed so a broken state file never causes a claim.
+-- end time, host quota gates). Errors fail closed so a broken state file never causes a claim.
 local function check_claim_gate()
   local gate, err = hyp_json(can_claim_args(false), { timeout = 30 })
   if gate == nil then
@@ -411,6 +427,10 @@ local function check_claim_gate()
       log("pause cleared; claiming resumed")
       announced_pause = nil
     end
+    if announced_quota ~= nil then
+      log("quota gates open; claiming resumed")
+      announced_quota = nil
+    end
     return true, nil
   end
   local why = tostring(gate.reason or gate.stopped_by or "blocked")
@@ -419,6 +439,14 @@ local function check_claim_gate()
     if announced_pause ~= pkey then
       log("not claiming: " .. why .. " (running lanes go on)")
       announced_pause = pkey
+    end
+  elseif gate.stopped_by == "quota" then
+    announced_pause = nil
+    announced_claim_quota = nil
+    local qkey = quota_key(gate)
+    if announced_quota ~= qkey then
+      log("not claiming: " .. why)
+      announced_quota = qkey
     end
   elseif announced_stop ~= gate.stopped_by then
     log("not claiming: " .. why .. "; claiming nothing more in this run (running lanes go on)")
@@ -504,19 +532,32 @@ local function claim_one()
   local r, err = run(argv, { timeout = 300 })
   if r == nil then
     want_claim = false
+    announced_claim_quota = nil
     log("claim failed: " .. tostring(err))
   elseif not r.ok then
     local msg = trim(r.stderr .. " " .. r.stdout):gsub("\n", " ")
     if msg:find("another claim or plan is running", 1, true) then
       -- Keep want_claim so the next tick tries again once the lock clears.
       log("not claiming yet: " .. msg)
+    elseif msg:find("(weekly pace)", 1, true) or msg:find("(window reserve)", 1, true) then
+      -- Keep want_claim so the next tick tries again once the quota gate opens.
+      local qkey = msg:match("pool%s+%S+:%s+%S+%s+%([^)]+%)") or msg
+      if announced_claim_quota ~= qkey then
+        log("not claiming: " .. msg)
+        announced_claim_quota = qkey
+      end
     else
       want_claim = false
+      announced_claim_quota = nil
       -- Nothing Ready, or every Ready item passed over, is a normal answer.
       log("nothing claimed: " .. msg)
     end
   else
     want_claim = false
+    if announced_claim_quota ~= nil then
+      log("quota gates open; claiming resumed")
+      announced_claim_quota = nil
+    end
     claims = claims + 1
     local count = max_claims and (" (" .. claims .. " of " .. max_claims .. " claims used)") or ""
     log("claimed: " .. trim(r.stdout):gsub("%s+", " ") .. count)
@@ -662,7 +703,7 @@ local function tick()
           local good, why = run_ops(step, ctx)
           if not good then
             log(row.item, "stopped: " .. tostring(why))
-          elseif step.claim_next or step.claim_blocked == "paused" then
+          elseif step.claim_next or step.claim_blocked == "paused" or step.claim_blocked == "quota" then
             want_claim = true
           elseif step.claim_blocked and step.claim_blocked ~= "" then
             if announced_stop ~= step.claim_blocked then
@@ -780,7 +821,7 @@ probe = rex.every(0.5, function()
     extra = extra .. ", " .. tostring(gate.reason or gate.stopped_by)
     if gate.stopped_by == "paused" then
       announced_pause = (gate.paused and (tostring(gate.paused.since or "") .. "|" .. tostring(gate.paused.reason or ""))) or tostring(gate.reason or "paused")
-    else
+    elseif gate.stopped_by ~= "quota" then
       announced_stop = gate.stopped_by
     end
   end
