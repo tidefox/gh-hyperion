@@ -514,6 +514,50 @@ func TestFileAt(t *testing.T) {
 	}
 }
 
+// A job's log is behind a redirect to a signed address on another host, which must never see
+// the token.
+func TestJobLog(t *testing.T) {
+	var blobAuth string
+	blob := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		blobAuth = r.Header.Get("Authorization")
+		fmt.Fprint(w, "step 1\n--- FAIL: TestA\n")
+	}))
+	defer blob.Close()
+	var gotAuth string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		switch r.URL.Path {
+		case "/repos/acme/widgets/actions/jobs/9001/logs":
+			// Another host name, as the real one is: Go compares names, not ports.
+			http.Redirect(w, r, strings.Replace(blob.URL, "127.0.0.1", "localhost", 1)+"/signed?sig=x", http.StatusFound)
+		case "/repos/acme/widgets/actions/jobs/9002/logs":
+			w.WriteHeader(410)
+			fmt.Fprint(w, `{"message": "Logs expired"}`)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer api.Close()
+	c := NewClient(api.URL, secret, nil)
+	ctx := context.Background()
+
+	rc, err := c.JobLog(ctx, "acme", "widgets", 9001)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(got) != "step 1\n--- FAIL: TestA\n" || gotAuth != "Bearer "+secret {
+		t.Errorf("got %q, auth %q", got, gotAuth)
+	}
+	if blobAuth != "" {
+		t.Errorf("the token went to the other host: %q", blobAuth)
+	}
+	if _, err := c.JobLog(ctx, "acme", "widgets", 9002); err == nil || !strings.Contains(err.Error(), "410") || !strings.Contains(err.Error(), "Logs expired") || strings.Contains(err.Error(), secret) {
+		t.Errorf("an expired log: %v", err)
+	}
+}
+
 // fakeIssues records each request and answers the issue calls.
 type fakeIssues struct {
 	reqs       []string // "METHOD path?query"

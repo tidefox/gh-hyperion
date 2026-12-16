@@ -341,6 +341,31 @@ func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]b
 	return data, nil
 }
 
+// JobLog opens the plain-text log of one Actions job (actions: read). GitHub answers with a
+// redirect to a signed address on another host; the HTTP client follows it and, as it does for
+// any redirect to another host, leaves the Authorization header behind. The caller reads the
+// body as a stream, since a log can run to megabytes, and closes it. A job whose log is gone
+// (expired, or still running) is an error that says what GitHub answered.
+func (c *Client) JobLog(ctx context.Context, owner, repo string, job int64) (io.ReadCloser, error) {
+	where := fmt.Sprintf("/repos/%s/%s/actions/jobs/%d/logs", esc(owner), esc(repo), job)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.api+where, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-GitHub-Api-Version", apiVersion)
+	req.Header.Set("Authorization", "Bearer "+c.bearer)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("GET %s: %w", where, err)
+	}
+	if resp.StatusCode/100 != 2 {
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+		return nil, fmt.Errorf("GET %s: %s: %s", where, resp.Status, apiError(data))
+	}
+	return resp.Body, nil
+}
+
 // PR is the part of a pull request Hyperion needs.
 type PR struct {
 	Number   int    `json:"number"`
