@@ -1474,10 +1474,10 @@ func TestClaimQuotaCountsCrossProjectLanesAndSkipsOtherHarnesses(t *testing.T) {
 	// does NOT count against the claude pool, and put a running claude lane in another project
 	// on this host so running(claude) = 1 -> cost = 0.14.
 	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
-	if err := lane.Save(e.jr, lane.Info{Project: "acme-widgets", Item: "PVTI_claim0104", Lane: "1", Harness: "agy"}); err != nil {
+	if err := lane.Save(e.jr, lane.Info{Project: "acme-widgets", Item: "PVTI_claim0104", Lane: "1", Harness: "agy", Worktree: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
-	if err := lane.Save(e.jr, lane.Info{Project: "other-project", Item: "PVTI_other01", Lane: "1", Harness: "claude"}); err != nil {
+	if err := lane.Save(e.jr, lane.Info{Project: "other-project", Item: "PVTI_other01", Lane: "1", Harness: "claude", Worktree: t.TempDir()}); err != nil {
 		t.Fatal(err)
 	}
 	// With running = 1 (cost = 0.14) and pace = 0.35: used = 0.22 => 0.22 + 0.14 = 0.36 > 0.35 -> refuses.

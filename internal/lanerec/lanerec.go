@@ -146,15 +146,32 @@ func writePrivate(path string, v any) error {
 // Save writes both copies of a lane's record: the state directory's, which decides, and the
 // worktree's, which is for reading.
 func Save(jr *journal.Journal, i Info) error {
+	if err := checkWorktree(i); err != nil {
+		return err
+	}
 	if err := WriteState(jr, i); err != nil {
 		return err
 	}
 	return WriteRecord(i)
 }
 
+// ErrWorktree means a lane record names no absolute worktree. A relative path would be
+// written under the process's working directory, wherever that happens to be.
+var ErrWorktree = errors.New("lane record needs an absolute worktree path")
+
+func checkWorktree(i Info) error {
+	if !filepath.IsAbs(i.Worktree) {
+		return fmt.Errorf("%w: %s/%s has %q", ErrWorktree, i.Project, i.Item, i.Worktree)
+	}
+	return nil
+}
+
 // WriteRecord writes the lane's .hyperion directory skeleton and the worktree's copy of
-// lane.json.
+// lane.json. It refuses a record whose worktree is empty or relative.
 func WriteRecord(i Info) error {
+	if err := checkWorktree(i); err != nil {
+		return err
+	}
 	d := filepath.Join(i.Worktree, Dir)
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return err

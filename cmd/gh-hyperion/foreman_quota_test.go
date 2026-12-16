@@ -201,7 +201,7 @@ func TestForemanCanClaimQuotaGates(t *testing.T) {
 			t.Fatal(err)
 		}
 		// Another project's agy lane must NOT count against claude.
-		if err := lane.Save(e.jr, lane.Info{Project: "other-project", Item: "PVTI_agy1", Harness: "agy", Lane: "1"}); err != nil {
+		if err := lane.Save(e.jr, lane.Info{Project: "other-project", Item: "PVTI_agy1", Harness: "agy", Lane: "1", Worktree: t.TempDir()}); err != nil {
 			t.Fatal(err)
 		}
 		code, out, errb := hyp("foreman", "can-claim", "-C", e.root, "--json")
@@ -214,7 +214,7 @@ func TestForemanCanClaimQuotaGates(t *testing.T) {
 		}
 
 		// Another project's claude lane DOES count and closes the gate.
-		if err := lane.Save(e.jr, lane.Info{Project: "other-project", Item: "PVTI_claude1", Harness: "claude", Lane: "2"}); err != nil {
+		if err := lane.Save(e.jr, lane.Info{Project: "other-project", Item: "PVTI_claude1", Harness: "claude", Lane: "2", Worktree: t.TempDir()}); err != nil {
 			t.Fatal(err)
 		}
 		code, out, errb = hyp("foreman", "can-claim", "-C", e.root, "--json")
