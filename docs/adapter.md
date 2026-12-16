@@ -78,7 +78,7 @@ A test parses this block, so the example is always a valid file.
 | `board` | string, **required** | | The GitHub Project as `owner/number`, for a user or an organization. Its Status field must offer Inbox, Ready, In progress, In review, Needs you and Done; `hyp board` checks this and names what is missing; `hyp board setup` makes it so |
 | `base` | string | `origin/main` | The ref a lane's branch starts from. No spaces |
 | `worktree` | string | `../<name>-{slug}` | A lane's worktree path, relative to the adapter's directory. `{slug}` is required, so two lanes never share a directory; `{type}` (the branch type, such as `feat`) is allowed; no other placeholder |
-| `max_lanes` | integer | `1` | Lanes that may run at once, 1 to 16 |
+| `max_lanes` | integer | `1` | Project ceiling on lanes that may run at once, 1 to 16. An operator may choose a smaller width (1 up to this ceiling) locally with `--max-lanes`, `HYPERION_MAX_LANES`, or `max_lanes=N` |
 
 ### `[commands]`
 
@@ -367,7 +367,11 @@ the order its items were added. It passes over, and says why for each:
 - an item that `depends_on` an item that is not Done;
 - anything that is not a draft or issue.
 
-It refuses outright when `project.max_lanes` lanes are running.
+It refuses outright when the effective lane width is full: `--max-lanes`, else
+`$HYPERION_MAX_LANES`, else `project.max_lanes`. The floor is `1` (pausing claims is
+`hyp foreman pause` or `claim=false`), and `project.max_lanes` is the project's ceiling: a
+value above it is an error naming both numbers, never a silent cap. The override comes only
+from the operator's flag or environment, never from a file in a worktree (ADR 0005).
 
 ## Planning: `hyp plan`
 
@@ -432,11 +436,13 @@ leaves the item in Inbox.
 
 ## Claiming a lane
 
-`hyp claim [--attended] [--self] [--model m] [--harness h] [--repo owner/name] [<item>]` does these, in this order.
+`hyp claim [--attended] [--self] [--model m] [--harness h] [--max-lanes n] [--repo owner/name] [<item>]` does these, in this order.
 Everything that can refuse comes first, before anything changes on GitHub.
 
-1. Load the adapter; check the board has a Lane field and `project.base` names a commit
-   (it does not fetch; run `git fetch` first).
+1. Load the adapter; resolve the effective lane width (`--max-lanes`, else
+   `$HYPERION_MAX_LANES`, else `project.max_lanes`; 1 to `project.max_lanes`); check the board
+   has a Lane field and `project.base` names a commit (it does not fetch; run `git fetch`
+   first).
 2. Take a lock on the project, so two claims on one host cannot pick the same item.
 3. Pick the item and its slot (above); choose a free branch `{type}/{slug}` (a numbered
    `-2`, `-3` if the name is taken) and worktree path from `project.worktree`; choose the
@@ -612,7 +618,7 @@ The foreman keeps every wait outside the agent (`plan.md`, "Agents never wait").
 and exits. Nothing here merges a pull request.
 
 ```sh
-rex do rex/foreman.lua project=DIR lane=rex/lane.lua model=MODEL [max_claims=N] [until=TIME | hours=H] --for 12h
+rex do rex/foreman.lua project=DIR lane=rex/lane.lua model=MODEL [max_lanes=N] [max_claims=N] [until=TIME | hours=H] --for 12h
 ```
 
 Every `interval` seconds (default 60), and when a harness exits, the script reads the lanes
@@ -855,12 +861,15 @@ directory of its own, removed after: the user's gh config is not read, since a s
 
 ### The lanes: `hyp status`
 
-One tab-separated line per lane (an item whose Lane is set), by slot: item id, issue
-reference, board status, lane, activity (`working`, `turn-ended`, `permission-prompt`,
-`operator` for an operator-run lane, or `other-host` for a lane another host claimed), age of the last heartbeat, pull request, verdict,
-branch, title; `-` for nothing. When `foreman.pause` is set, a leading line shows the pause
-even when no lanes are running. `--json` prints lane objects, with the worktree and the reason.
-`--no-checks` reads only the board and the journal.
+`hyp status [-C dir] [--max-lanes n] [--no-checks] [--json]` prints a leading line showing the
+number of running lanes and the width in force (`lanes: <running>/<width>`, with `(ceiling
+<project.max_lanes>)` when narrowed by `--max-lanes` or `$HYPERION_MAX_LANES`). When
+`foreman.pause` is set, a line shows the pause even when no lanes are running. Then one
+tab-separated line per lane (an item whose Lane is set), by slot: item id, issue reference,
+board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, `operator` for an
+operator-run lane, or `other-host` for a lane another host claimed), age of the last heartbeat,
+pull request, verdict, branch, title; `-` for nothing. `--json` prints lane objects (array),
+with the worktree and the reason. `--no-checks` reads only the board and the journal.
 
 ### The operator's brief: `hyp brief --me`
 

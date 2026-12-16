@@ -1,7 +1,7 @@
 -- foreman.lua: the one long-running piece of Hyperion. Lua 5.1, run with `rex do`.
 --
 --   rex do rex/foreman.lua project=DIR lane=PATH/TO/lane.lua [interval=60] [claim=true]
---                          [max_claims=N] [until=TIME | hours=H]
+--                          [max_lanes=N] [max_claims=N] [until=TIME | hours=H]
 --                          [attended=false] [plan=true] [model=MODEL] [hyp=hyp] [once=true] [dry=true]
 --                          --for 12h
 --
@@ -22,6 +22,7 @@
 --             harness has exited, and to claim the next item
 --   interval  seconds between ticks (default 60)
 --   claim      claim the next item after a lane's pull request merges (default true)
+--   max_lanes  at most N lanes running at once (1 to project.max_lanes; default $HYPERION_MAX_LANES, then adapter)
 --   max_claims at most N claims in this run; past it, running lanes go on and nothing more is claimed
 --   until      end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM local time)
 --   hours      claiming window in hours from startup (mutually exclusive with until)
@@ -79,6 +80,7 @@ local model = trim(args.model or os.getenv("HYPERION_MODEL"))
 local lane_script = args.lane
 local dry = truthy(args.dry)
 local once = truthy(args.once)
+local max_lanes = nil
 local max_claims = nil
 local until_arg = trim(args["until"])
 local hours_arg = trim(args.hours)
@@ -105,6 +107,13 @@ if interval < 5 then
 end
 if claim_next and not lane_script then
   die("claim=true needs lane=PATH (the path of rex/lane.lua); pass claim=false to only watch")
+end
+if args.max_lanes ~= nil and trim(args.max_lanes) ~= "" then
+  local n = tonumber(args.max_lanes)
+  if not n or n < 1 or math.floor(n) ~= n then
+    die("max_lanes must be a positive integer (up to project.max_lanes)")
+  end
+  max_lanes = n
 end
 if args.max_claims ~= nil and trim(args.max_claims) ~= "" then
   local n = tonumber(args.max_claims)
@@ -352,6 +361,15 @@ local announced_stop = nil
 local announced_pause = nil
 local announced_ff = nil
 
+local function status_args()
+  local hargs = { "status", "-C", project, "--no-checks", "--json" }
+  if max_lanes then
+    hargs[#hargs + 1] = "--max-lanes"
+    hargs[#hargs + 1] = tostring(max_lanes)
+  end
+  return hargs
+end
+
 local function can_claim_args(initial)
   local hargs = { "foreman", "can-claim", "-C", project, "--claims", tostring(claims), "--json" }
   if max_claims then
@@ -472,6 +490,9 @@ local function claim_one()
   if attended then
     argv[#argv + 1] = "attended=true"
   end
+  if max_lanes then
+    argv[#argv + 1] = "max_lanes=" .. tostring(max_lanes)
+  end
   if dry then
     log("  would claim the next item: " .. table.concat(argv, " "))
     want_claim = false
@@ -538,7 +559,7 @@ local function tick()
   end
   busy = true
   local ok, err = pcall(function()
-    local rows, serr = hyp_json({ "status", "-C", project, "--no-checks", "--json" })
+    local rows, serr = hyp_json(status_args())
     if rows == nil then
       log("status failed: " .. tostring(serr))
       return
@@ -653,7 +674,7 @@ probe = rex.every(0.5, function()
   if not selftest.seen then
     die("the terminal.child_exited event never arrived: the foreman cannot tell when a harness exits, so it will not run")
   end
-  local rows, serr = hyp_json({ "status", "-C", project, "--no-checks", "--json" })
+  local rows, serr = hyp_json(status_args())
   if rows == nil then
     die("cannot read the lanes: " .. tostring(serr))
   end
@@ -671,6 +692,9 @@ probe = rex.every(0.5, function()
     budget_until = gate["until"]
   end
   local extra = ""
+  if max_lanes then
+    extra = extra .. ", max " .. max_lanes .. " lanes"
+  end
   if max_claims then
     extra = extra .. ", max " .. max_claims .. " claims"
   end

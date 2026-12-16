@@ -106,6 +106,32 @@ func TestForemanAllowsRebaseOpWithLongTimeout(t *testing.T) {
 	}
 }
 
+func TestRexScriptsForwardMaxLanes(t *testing.T) {
+	laneSrc, err := os.ReadFile(filepath.Join("rex", "lane.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(laneSrc), `"--max-lanes"`) || !strings.Contains(string(laneSrc), "args.max_lanes") {
+		t.Fatal("rex/lane.lua must forward max_lanes as --max-lanes to hyp claim")
+	}
+
+	foremanSrc, err := os.ReadFile(filepath.Join("rex", "foreman.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(foremanSrc)
+	if !strings.Contains(src, "args.max_lanes") || !strings.Contains(src, `"--max-lanes"`) {
+		t.Fatal("rex/foreman.lua must pass max_lanes as --max-lanes to hyp status so startup validates against project.max_lanes")
+	}
+	start := strings.Index(src, "local function claim_one()")
+	if start < 0 {
+		t.Fatal("no claim_one in rex/foreman.lua")
+	}
+	if !strings.Contains(src[start:], `"max_lanes="`) {
+		t.Fatal("claim_one must forward max_lanes= to rex/lane.lua")
+	}
+}
+
 // Rex runs Lua 5.1, so its own interpreter is the syntax check. It needs a running Rex
 // server; without one the test skips, and the static check above still ran.
 func TestRexScriptsParse(t *testing.T) {
