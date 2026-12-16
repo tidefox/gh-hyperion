@@ -127,7 +127,8 @@ type Failing struct {
 	Conclusion string `json:"conclusion"`
 	Kind       string `json:"kind"`
 	URL        string `json:"url,omitempty"`
-	Log        string `json:"log,omitempty"` // a command that prints the failing log
+	Log        string `json:"log,omitempty"`    // a command that prints the failing log
+	JobID      int64  `json:"job_id,omitempty"` // the Actions job, whose log FailureLog reads
 	Title      string `json:"title,omitempty"`
 	Summary    string `json:"summary,omitempty"`
 }
@@ -335,6 +336,7 @@ func relevant(checks []Check) (counted, advisory []Check, all bool) {
 func failing(repo string, c Check, kind string) Failing {
 	f := Failing{Name: c.Name, Conclusion: c.Conclusion, Kind: kind, URL: c.URL, Title: clip(oneLine(c.Title), 200), Summary: clip(oneLine(c.Summary), 400)}
 	if c.JobID != 0 && repo != "" {
+		f.JobID = c.JobID
 		f.Log = fmt.Sprintf("gh run view --job %d --log-failed -R %s", c.JobID, repo)
 	}
 	return f
