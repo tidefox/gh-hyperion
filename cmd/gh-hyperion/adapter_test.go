@@ -2,11 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
 )
 
 // project makes a repository root holding an adapter, and a directory below it.
@@ -31,6 +36,7 @@ func project(t *testing.T, adapter string) (root, sub string) {
 const goodAdapter = "[project]\nboard = \"acme/3\"\nmax_lanes = 2\n\n[commands]\nverify = \"make verify\"\n"
 
 func TestAdapterCheckOK(t *testing.T) {
+	noBoardToken(t)
 	root, sub := project(t, goodAdapter)
 	var out, errb bytes.Buffer
 	if code := run([]string{"adapter", "check", "-C", sub}, &out, &errb); code != 0 {
@@ -43,6 +49,7 @@ func TestAdapterCheckOK(t *testing.T) {
 }
 
 func TestAdapterCheckJSON(t *testing.T) {
+	noBoardToken(t)
 	_, sub := project(t, goodAdapter)
 	var out, errb bytes.Buffer
 	if code := run([]string{"adapter", "check", "--json", "-C", sub}, &out, &errb); code != 0 {
@@ -97,5 +104,82 @@ func TestAdapterCheckUsage(t *testing.T) {
 		if code := run(args, &out, &errb); code != 2 {
 			t.Errorf("run(%q) = %d, want 2", args, code)
 		}
+	}
+}
+
+// adapterBoard gives adapter check a board token and a fake board, as a host that can read
+// the board has.
+func adapterBoard(t *testing.T, projectFile string) {
+	t.Helper()
+	oldAPI := boardAPI
+	boardAPI = boardtest.New(t).On("Project", projectFile).URL
+	t.Cleanup(func() { boardAPI = oldAPI })
+	t.Setenv(board.TokenEnv, boardtest.Token)
+}
+
+// noBoardToken makes a host with no board token, whatever the machine running the tests has.
+func noBoardToken(t *testing.T) {
+	t.Helper()
+	t.Setenv(board.TokenEnv, "")
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+}
+
+func TestAdapterCheckWarnsOfMissingLane(t *testing.T) {
+	_, sub := project(t, goodAdapter)
+	adapterBoard(t, "project-no-lane.json")
+	var out, errb bytes.Buffer
+	if code := run([]string{"adapter", "check", "-C", sub}, &out, &errb); code != 0 {
+		t.Fatalf("code %d, want 0 (a warning is not a failure); err %q", code, errb.String())
+	}
+	if !strings.Contains(out.String(), " ok (") {
+		t.Errorf("stdout %q lacks the ok line", out.String())
+	}
+	if !strings.Contains(errb.String(), "no Lane field") || !strings.Contains(errb.String(), "lanes cannot run") {
+		t.Errorf("stderr %q does not warn that lanes cannot run", errb.String())
+	}
+	// --json keeps standard output pure JSON.
+	out.Reset()
+	errb.Reset()
+	if code := run([]string{"adapter", "check", "--json", "-C", sub}, &out, &errb); code != 0 || !json.Valid(out.Bytes()) {
+		t.Fatalf("--json: code %d, out %q", code, out.String())
+	}
+	if !strings.Contains(errb.String(), "no Lane field") {
+		t.Errorf("--json: stderr %q lacks the warning", errb.String())
+	}
+}
+
+func TestAdapterCheckBoardWithLaneIsQuiet(t *testing.T) {
+	_, sub := project(t, goodAdapter)
+	adapterBoard(t, "project.json")
+	var out, errb bytes.Buffer
+	if code := run([]string{"adapter", "check", "-C", sub}, &out, &errb); code != 0 || errb.Len() != 0 {
+		t.Fatalf("code %d, err %q", code, errb.String())
+	}
+}
+
+// Without a token the check reads no board and says nothing of it.
+func TestAdapterCheckWithoutTokenSkipsTheBoard(t *testing.T) {
+	_, sub := project(t, goodAdapter)
+	noBoardToken(t)
+	oldGh := ghToken
+	ghToken = func(context.Context) (string, error) { return "", errors.New("gh must not run") }
+	t.Cleanup(func() { ghToken = oldGh })
+	var out, errb bytes.Buffer
+	if code := run([]string{"adapter", "check", "-C", sub}, &out, &errb); code != 0 || errb.Len() != 0 {
+		t.Fatalf("code %d, err %q", code, errb.String())
+	}
+}
+
+// A board that cannot be read is a note, not a failure of the adapter.
+func TestAdapterCheckUnreadableBoardIsANote(t *testing.T) {
+	_, sub := project(t, goodAdapter)
+	adapterBoard(t, "project.json")
+	t.Setenv(board.TokenEnv, "ghp_the_wrong_token")
+	var out, errb bytes.Buffer
+	if code := run([]string{"adapter", "check", "-C", sub}, &out, &errb); code != 0 {
+		t.Fatalf("code %d, err %q", code, errb.String())
+	}
+	if !strings.Contains(errb.String(), "board not checked") || strings.Contains(errb.String(), "ghp_the_wrong_token") {
+		t.Errorf("stderr %q", errb.String())
 	}
 }
