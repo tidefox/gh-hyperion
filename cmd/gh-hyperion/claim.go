@@ -20,6 +20,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
+	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
 const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model m] [--harness h] [--max-lanes n] [--repo owner/name] [<item>]
@@ -29,8 +30,10 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       claim.trusted_authors; passes over human-gated items (gates.human labels, on the issue
       or in the item's hyperion block) unless --attended; refuses when the effective lane
       width is full (--max-lanes, else $HYPERION_MAX_LANES, else project.max_lanes; 1 up to
-      project.max_lanes, which is the project's ceiling), and passes over an item whose
-      predicted paths overlap a running lane's.
+      project.max_lanes, which is the project's ceiling), passes over an item whose
+      predicted paths overlap a running lane's, and refuses when a host quota pool configured
+      for the chosen harness ($XDG_CONFIG_HOME/hyperion/pools.toml) would cross its weekly
+      pace or window reserve or lacks a fresh reading (ADR 0013).
       With <item> (an ID, or owner/name#12) it claims that Ready item instead of picking one.
       Then: draft to issue (in --repo, else the remote of project.base), git worktree add -b
       {type}/{slug} at the adapter's worktree, the lane's record and harness settings in the
@@ -228,6 +231,9 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		if info, err = lane.Harness(a.Harness.Order, o.model, info, hyp, lookPath); err != nil {
 			return lane.Info{}, err
 		}
+	}
+	if err := checkClaimQuota(jr, a.Project.Name, info.Harness, items, local, clock()); err != nil {
+		return lane.Info{}, err
 	}
 
 	// From here on the claim writes. A draft becomes an issue first: it is the one step that
@@ -486,4 +492,73 @@ func openLaneRecords(jr *journal.Journal, project string) ([]lane.Info, error) {
 		out = append(out, info)
 	}
 	return out, nil
+}
+
+// checkClaimQuota refuses the claim when any host quota pool configured for harness
+// ($XDG_CONFIG_HOME/hyperion/pools.toml) would cross its weekly pace or window reserve or
+// lacks a fresh reading (ADR 0013). When no pool is configured for harness, claims run
+// unpaced.
+func checkClaimQuota(jr *journal.Journal, project, harness string, items []board.Item, local []lane.Info, now time.Time) error {
+	cfgDir, err := configDir()
+	if err != nil {
+		return err
+	}
+	cfg, err := quota.LoadConfig(cfgDir)
+	if err != nil {
+		return err
+	}
+	if len(cfg.PoolsForHarness(harness)) == 0 {
+		return nil
+	}
+	running, err := countRunningForHarness(jr, project, items, local, harness)
+	if err != nil {
+		return err
+	}
+	_, err = quota.CheckHarness(jr.Root, cfg, harness, running, now)
+	return err
+}
+
+// countRunningForHarness counts open lanes drawing on harness's quota across this project's
+// board and every project's local lane records in this host's state directory. A local record
+// for another harness does not count; a running board item with no local record is counted
+// conservatively because the board does not record which harness runs it.
+func countRunningForHarness(jr *journal.Journal, project string, items []board.Item, local []lane.Info, harness string) (int, error) {
+	seen := make(map[string]bool, len(local))
+	count := 0
+	for _, rec := range local {
+		id := strings.TrimSpace(rec.Item)
+		if id != "" {
+			seen[id] = true
+		}
+		if rec.Harness == "" || rec.Harness == harness {
+			count++
+		}
+	}
+	for _, it := range items {
+		if it.Lane != "" && !seen[it.ID] {
+			count++
+		}
+	}
+	ents, err := os.ReadDir(jr.Root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return count, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("read host lanes: %w", err)
+	}
+	for _, e := range ents {
+		if !e.IsDir() || e.Name() == project {
+			continue
+		}
+		others, err := openLaneRecords(jr, e.Name())
+		if err != nil {
+			return 0, err
+		}
+		for _, rec := range others {
+			if rec.Harness == "" || rec.Harness == harness {
+				count++
+			}
+		}
+	}
+	return count, nil
 }

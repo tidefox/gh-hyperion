@@ -16,12 +16,14 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
 // private reports whether a file is readable and writable by its owner alone.
@@ -1315,3 +1317,230 @@ func TestClaimRefusesCorruptLocalLaneRecord(t *testing.T) {
 }
 
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }
+
+func writePoolsConfig(t *testing.T, body string) {
+	t.Helper()
+	cfg := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	dir := filepath.Join(cfg, "hyperion")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, quota.ConfigFileName), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setClaimClock(t *testing.T, now time.Time) {
+	t.Helper()
+	old := clock
+	clock = func() time.Time { return now }
+	t.Cleanup(func() { clock = old })
+}
+
+func TestClaimQuotaGatesRefuseBeforeGitHubWrites(t *testing.T) {
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	poolsBody, err := os.ReadFile(filepath.Join("..", "..", "testdata", "usage", "pools", "claude.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// claim-items.json has 1 running board lane (PVTI_claim0104), so cost = 0.07 * (1+1) = 0.14.
+	// Halfway through the week (84h until reset): pace = 0.70 * 0.5 = 0.35. Reserve limit = 1 - 0.20 = 0.80.
+	weeklyReset := now.Add(84 * time.Hour)
+	shortReset := now.Add(2 * time.Hour)
+	fresh := now.Add(-2 * time.Minute)
+	stale := now.Add(-15 * time.Minute)
+
+	cases := []struct {
+		name    string
+		windows map[string]quota.Window // nil writes no snapshot
+		want    []string
+	}{
+		{
+			name: "missing snapshot",
+			want: []string{"pool claude", "seven_day", "weekly pace", "missing usage snapshot"},
+		},
+		{
+			name: "ahead of weekly pace",
+			windows: map[string]quota.Window{
+				"seven_day": {Used: 0.22, ResetsAt: weeklyReset, SeenAt: fresh, Source: quota.ClaudeSource}, // 0.22 + 0.14 = 0.36 > 0.35
+				"five_hour": {Used: 0.10, ResetsAt: shortReset, SeenAt: fresh, Source: quota.ClaudeSource},
+			},
+			want: []string{"pool claude", "seven_day", "weekly pace", "exceeds 35.0% pace"},
+		},
+		{
+			name: "past window reserve",
+			windows: map[string]quota.Window{
+				"seven_day": {Used: 0.10, ResetsAt: weeklyReset, SeenAt: fresh, Source: quota.ClaudeSource},
+				"five_hour": {Used: 0.67, ResetsAt: shortReset, SeenAt: fresh, Source: quota.ClaudeSource}, // 0.67 + 0.14 = 0.81 > 0.80
+			},
+			want: []string{"pool claude", "five_hour", "window reserve", "exceeds 80.0% limit"},
+		},
+		{
+			name: "stale before reset",
+			windows: map[string]quota.Window{
+				"seven_day": {Used: 0.10, ResetsAt: weeklyReset, SeenAt: fresh, Source: quota.ClaudeSource},
+				"five_hour": {Used: 0.10, ResetsAt: shortReset, SeenAt: stale, Source: quota.ClaudeSource},
+			},
+			want: []string{"pool claude", "five_hour", "window reserve", "stale"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			setClaimClock(t, now)
+			writePoolsConfig(t, string(poolsBody))
+			e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+			if tc.windows != nil {
+				if err := quota.Write(e.jr.Root, "claude", tc.windows); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, out, errb := hyp("claim", "-C", e.root)
+			if code != 1 || out != "" {
+				t.Fatalf("code = %d, out = %q, stderr = %q; want 1 and empty stdout", code, out, errb)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(errb, w) {
+					t.Errorf("stderr lacks %q:\n%s", w, errb)
+				}
+			}
+			if w := e.writes(); len(w) != 0 {
+				t.Errorf("refused claim wrote to GitHub: %v", w)
+			}
+			wt := filepath.Join(e.wd, "acme-widgets-add-widget-export")
+			if fileExists(wt) {
+				t.Errorf("refused claim created worktree %s", wt)
+			}
+		})
+	}
+}
+
+func TestClaimQuotaAllowsAtPaceAndStalePastReset(t *testing.T) {
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	poolsBody, err := os.ReadFile(filepath.Join("..", "..", "testdata", "usage", "pools", "claude.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	weeklyReset := now.Add(84 * time.Hour) // 50% elapsed -> pace 0.35
+
+	t.Run("at weekly pace with 1 running lane", func(t *testing.T) {
+		setClaimClock(t, now)
+		writePoolsConfig(t, string(poolsBody))
+		e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+		// 1 running lane on board => cost = 0.14. 0.21 + 0.14 == 0.35 (at pace), 0.66 + 0.14 == 0.80 (at reserve).
+		if err := quota.Write(e.jr.Root, "claude", map[string]quota.Window{
+			"seven_day": {Used: 0.21, ResetsAt: weeklyReset, SeenAt: now.Add(-1 * time.Minute), Source: quota.ClaudeSource},
+			"five_hour": {Used: 0.66, ResetsAt: now.Add(2 * time.Hour), SeenAt: now.Add(-1 * time.Minute), Source: quota.ClaudeSource},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, errb := hyp("claim", "-C", e.root); code != 0 {
+			t.Fatalf("claim at pace failed: code %d, stderr %q", code, errb)
+		}
+	})
+
+	t.Run("stale past reset counts as 0 used", func(t *testing.T) {
+		setClaimClock(t, now)
+		writePoolsConfig(t, string(poolsBody))
+		e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+		// five_hour was 95% used 4h ago, reset 1h ago -> 0 used.
+		if err := quota.Write(e.jr.Root, "claude", map[string]quota.Window{
+			"seven_day": {Used: 0.10, ResetsAt: weeklyReset, SeenAt: now.Add(-1 * time.Minute), Source: quota.ClaudeSource},
+			"five_hour": {Used: 0.95, ResetsAt: now.Add(-1 * time.Hour), SeenAt: now.Add(-4 * time.Hour), Source: quota.ClaudeSource},
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, errb := hyp("claim", "-C", e.root); code != 0 {
+			t.Fatalf("claim with stale past-reset window failed: code %d, stderr %q", code, errb)
+		}
+	})
+}
+
+func TestClaimQuotaCountsCrossProjectLanesAndSkipsOtherHarnesses(t *testing.T) {
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	poolsBody, err := os.ReadFile(filepath.Join("..", "..", "testdata", "usage", "pools", "claude.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setClaimClock(t, now)
+	writePoolsConfig(t, string(poolsBody))
+
+	// Board has 1 running lane (PVTI_claim0104). Give it a local record on harness "agy" so it
+	// does NOT count against the claude pool, and put a running claude lane in another project
+	// on this host so running(claude) = 1 -> cost = 0.14.
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	if err := lane.Save(e.jr, lane.Info{Project: "acme-widgets", Item: "PVTI_claim0104", Lane: "1", Harness: "agy"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := lane.Save(e.jr, lane.Info{Project: "other-project", Item: "PVTI_other01", Lane: "1", Harness: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	// With running = 1 (cost = 0.14) and pace = 0.35: used = 0.22 => 0.22 + 0.14 = 0.36 > 0.35 -> refuses.
+	if err := quota.Write(e.jr.Root, "claude", map[string]quota.Window{
+		"seven_day": {Used: 0.22, ResetsAt: now.Add(84 * time.Hour), SeenAt: now, Source: quota.ClaudeSource},
+		"five_hour": {Used: 0.10, ResetsAt: now.Add(2 * time.Hour), SeenAt: now, Source: quota.ClaudeSource},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errb := hyp("claim", "-C", e.root)
+	if code != 1 || !strings.Contains(errb, "14.0% cost") {
+		t.Fatalf("expected cross-project running claude lane to produce 14.0%% cost refusal; got code %d, stderr %q", code, errb)
+	}
+	if w := e.writes(); len(w) != 0 {
+		t.Errorf("refused claim wrote to GitHub: %v", w)
+	}
+
+	// Remove the other project's claude lane: now running(claude) = 0 (since PVTI_claim0104 is agy),
+	// cost = 0.07, 0.22 + 0.07 = 0.29 <= 0.35 -> allowed!
+	if err := lanerec.RemoveState(e.jr, "other-project", "PVTI_other01"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errb := hyp("claim", "-C", e.root); code != 0 {
+		t.Fatalf("expected claim allowed when only running lane uses agy; code %d, stderr %q", code, errb)
+	}
+}
+
+func TestClaimQuotaUnpacedWhenHarnessHasNoPool(t *testing.T) {
+	poolsBody, err := os.ReadFile(filepath.Join("..", "..", "testdata", "usage", "pools", "claude.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	writePoolsConfig(t, string(poolsBody))
+	agyAdapter := claimAdapter + "\n[harness]\norder = [\"agy\"]\n"
+	e := newClaimEnv(t, agyAdapter, "claim-items.json", writeOps)
+	// No snapshot exists at all, yet agy has no pool configured so claim succeeds.
+	if code, _, errb := hyp("claim", "-C", e.root); code != 0 {
+		t.Fatalf("expected agy claim to be unpaced: code %d, stderr %q", code, errb)
+	}
+}
+
+func TestClaimQuotaRefusesInvalidPoolsConfig(t *testing.T) {
+	writePoolsConfig(t, "[pools.claude]\nharness = \"claude\"\nweekly_share = 2.0\nwindow_reserve = 0.2\n")
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	code, _, errb := hyp("claim", "-C", e.root)
+	if code != 1 || !strings.Contains(errb, "weekly_share") {
+		t.Fatalf("expected invalid pools.toml refusal, got code %d, stderr %q", code, errb)
+	}
+	if w := e.writes(); len(w) != 0 {
+		t.Errorf("refused claim wrote to GitHub: %v", w)
+	}
+}
+
+func TestClaimSelfAlsoEnforcesQuotaGates(t *testing.T) {
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	poolsBody, err := os.ReadFile(filepath.Join("..", "..", "testdata", "usage", "pools", "claude.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	setClaimClock(t, now)
+	writePoolsConfig(t, string(poolsBody))
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	code, _, errb := hyp("claim", "-C", e.root, "--self", "--harness", "claude-code")
+	if code != 1 || !strings.Contains(errb, "pool claude") || !strings.Contains(errb, "missing usage snapshot") {
+		t.Fatalf("expected --self claude-code claim to be gated by claude pool: code %d, stderr %q", code, errb)
+	}
+	if w := e.writes(); len(w) != 0 {
+		t.Errorf("refused --self claim wrote to GitHub: %v", w)
+	}
+}
