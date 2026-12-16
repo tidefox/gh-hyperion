@@ -10,7 +10,7 @@ import (
 
 // doctorHost is a host set up for Hyperion: App configured, helper and useHttpPath in the
 // user's git configuration, the gh wrapper first on PATH. Each test spoils one thing.
-func doctorHost(t *testing.T) (lane string, api *fakeAPI, gitconfig string) {
+func doctorHost(t *testing.T) (lane string, api *fakeAPI, gitconfig string, fakes *doctorFakes) {
 	t.Helper()
 	lane, api, _ = hostSetup(t)
 	root := t.TempDir()
@@ -27,7 +27,7 @@ func doctorHost(t *testing.T) (lane string, api *fakeAPI, gitconfig string) {
 	os.WriteFile(filepath.Join(bin, "gh"), src, 0o755)
 	os.WriteFile(filepath.Join(bin, "hyp"), []byte("#!/bin/sh\n"), 0o755)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
-	return lane, api, gitconfig
+	return lane, api, gitconfig, withRepoFakes(t, lane, api)
 }
 
 func doctor(t *testing.T, lane string) (code int, out string) {
@@ -38,9 +38,9 @@ func doctor(t *testing.T, lane string) (code int, out string) {
 }
 
 func TestDoctorPassesOnAHostThatIsSetUp(t *testing.T) {
-	lane, _, _ := doctorHost(t)
+	lane, _, _, _ := doctorHost(t)
 	code, out := doctor(t, lane)
-	if code != 0 || strings.Contains(out, "FAIL") || strings.Count(out, "ok ") != 6 {
+	if code != 0 || strings.Contains(out, "FAIL") || len(lines(out, "ok")) != 14 {
 		t.Fatalf("code %d\n%s", code, out)
 	}
 }
@@ -113,7 +113,7 @@ func TestDoctorSaysWhatIsMissing(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			lane, api, gitconfig := doctorHost(t)
+			lane, api, gitconfig, _ := doctorHost(t)
 			if name == "not installed" {
 				api.inst = "404"
 			}
@@ -145,7 +145,7 @@ func TestDoctorSaysWhatIsMissing(t *testing.T) {
 }
 
 func TestDoctorOutsideARepository(t *testing.T) {
-	_, _, _ = doctorHost(t)
+	_, _, _, _ = doctorHost(t)
 	code, out := doctor(t, t.TempDir())
 	if code != 1 || !strings.Contains(out, "FAIL  the App is installed") {
 		t.Fatalf("code %d\n%s", code, out)
@@ -153,7 +153,7 @@ func TestDoctorOutsideARepository(t *testing.T) {
 }
 
 func TestDoctorShowsNoToken(t *testing.T) {
-	lane, _, _ := doctorHost(t)
+	lane, _, _, _ := doctorHost(t)
 	_, out := doctor(t, lane)
 	if strings.Contains(out, fakeToken) {
 		t.Fatal("doctor printed a token")

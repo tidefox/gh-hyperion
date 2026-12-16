@@ -1,0 +1,4 @@
+[
+  {"type": "deletion", "ruleset_id": 1},
+  {"type": "pull_request", "ruleset_id": 1, "parameters": {"allowed_merge_methods": ["rebase"]}}
+]

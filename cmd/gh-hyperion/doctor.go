@@ -20,7 +20,12 @@ const doctorUsage = `  gh-hyperion doctor [-C dir]
       hyp on PATH, git's credential helper and useHttpPath, and the gh wrapper ahead of gh
       on PATH. One
       line per rule, "ok" or "FAIL", a "fix:" line under each FAIL; exit 1 when any fails.
-      It reads configuration and asks GitHub for the installation; it writes nothing.`
+      It then reads, as the App, the repository settings Hyperion relies on (auto-merge, the merge
+      method merge.auto names, the rules on the base branch and on a lane branch) and checks the
+      board token's project scope and that the board opens. A setting it cannot read is a FAIL.
+      Last, one "info" line per path a lane's harness loads from outside the repository (user
+      instruction files, skills and their links, plugins, settings, MCP configuration), with
+      whether the user can write it; those never fail the run. It writes nothing.`
 
 // ghWrapperMarker is the line of scripts/gh-wrapper that tells it from the real gh.
 const ghWrapperMarker = "hyperion-gh-wrapper"
@@ -59,13 +64,16 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 	line(err == nil, "the App's ID and key load", fmt.Sprint(err)+
 		"\nthe ID is on the App's settings page; the key is ~/.config/hyperion/app.pem (mode 600)")
 
-	switch remote, oerr := push.Origin(ctx, *dir); {
+	remote, oerr := push.Origin(ctx, *dir)
+	var inst int64
+	var ierr error
+	switch {
 	case err != nil:
 		line(false, "the App is installed on this repository", "load the App first")
 	case oerr != nil:
 		line(false, "the App is installed on this repository", fmt.Sprint(oerr)+"\nrun in a clone of the repository, or pass -C")
 	default:
-		_, ierr := app.Installation(ctx, remote.Owner, remote.Repo)
+		inst, ierr = app.Installation(ctx, remote.Owner, remote.Repo)
 		fix := ""
 		if ierr != nil {
 			fix = fmt.Sprint(ierr) + "\n" + app.Explain(ctx)
@@ -90,6 +98,8 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 	gh, lerr := exec.LookPath("gh")
 	line(lerr == nil && isGhWrapper(gh), "the first gh on PATH is the Hyperion wrapper",
 		"ln -s <this repository>/scripts/gh-wrapper ~/.local/bin/gh   # and put ~/.local/bin first on PATH")
+
+	doctorRepo(ctx, *dir, doctorAccess{app, err, remote, oerr, inst, ierr}, line, stdout, stderr)
 
 	if failed {
 		return 1
