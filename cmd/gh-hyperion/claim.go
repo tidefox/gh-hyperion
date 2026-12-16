@@ -21,13 +21,15 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
-const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model m] [--harness h] [--repo owner/name] [<item>]
+const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model m] [--harness h] [--max-lanes n] [--repo owner/name] [<item>]
       Claims the next item for a lane and prints the lane as JSON, for rex/lane.lua.
       Picks from the Ready column by priority, then board order (hyp plan sets it); claims
       only items authored by the repository owner, the App (when configured), or a login in
       claim.trusted_authors; passes over human-gated items (gates.human labels, on the issue
-      or in the item's hyperion block) unless --attended; refuses when project.max_lanes
-      lanes run, and passes over an item whose predicted paths overlap a running lane's.
+      or in the item's hyperion block) unless --attended; refuses when the effective lane
+      width is full (--max-lanes, else $HYPERION_MAX_LANES, else project.max_lanes; 1 up to
+      project.max_lanes, which is the project's ceiling), and passes over an item whose
+      predicted paths overlap a running lane's.
       With <item> (an ID, or owner/name#12) it claims that Ready item instead of picking one.
       Then: draft to issue (in --repo, else the remote of project.base), git worktree add -b
       {type}/{slug} at the adapter's worktree, the lane's record and harness settings in the
@@ -67,6 +69,8 @@ const claimWait = 5 * time.Minute
 type claimOpts struct {
 	dir, model, harness, repo, item string
 	attended, self                  bool
+	maxLanes                        int
+	maxLanesSet                     bool
 }
 
 func claimCmd(args []string, stdout, stderr io.Writer) int {
@@ -78,12 +82,18 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.self, "self", false, "the session running this command works the lane itself: nothing is launched and the foreman leaves the lane alone")
 	fs.StringVar(&o.model, "model", "", "the model the lane will run (default $HYPERION_MODEL)")
 	fs.StringVar(&o.harness, "harness", "", "with --self, the harness this session runs, as the trailer spells it: claude-code or agy (default $HYPERION_HARNESS)")
+	fs.IntVar(&o.maxLanes, "max-lanes", 0, "at most this many lanes running at once (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
 	fs.StringVar(&o.repo, "repo", "", "the repository a draft becomes an issue in, owner/name (default: the remote of project.base)")
 	rest, err := parseInterspersed(fs, args)
 	if err != nil || len(rest) > 1 {
 		fmt.Fprintln(stderr, "usage:\n"+claimUsage)
 		return 2
 	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "max-lanes" {
+			o.maxLanesSet = true
+		}
+	})
 	if len(rest) == 1 {
 		o.item = rest[0]
 	}
@@ -117,6 +127,10 @@ func printJSON(stdout, stderr io.Writer, name string, v any) int {
 // the board a failure takes the worktree back, so the item is Ready and claimable again.
 func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, error) {
 	a, adapterPath, err := loadProject(o.dir)
+	if err != nil {
+		return lane.Info{}, err
+	}
+	width, err := lane.ResolveMaxLanes(o.maxLanes, o.maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Project.MaxLanes)
 	if err != nil {
 		return lane.Info{}, err
 	}
@@ -156,7 +170,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	}
 	plan, err := lane.Pick(lane.PickInput{
 		Items:       items,
-		MaxLanes:    a.Project.MaxLanes,
+		MaxLanes:    width.Value,
 		Gates:       a.Gates.Human,
 		Attended:    o.attended,
 		Only:        o.item,

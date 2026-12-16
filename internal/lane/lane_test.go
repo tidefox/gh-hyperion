@@ -327,6 +327,73 @@ func TestPickLaneLimitAndSlots(t *testing.T) {
 	if p, err = Pick(PickInput{Items: []board.Item{a, run1, dup}, MaxLanes: 3}); err != nil || p.Slot != "2" {
 		t.Errorf("slot = %q, %v", p.Slot, err)
 	}
+	// More running lanes than a narrowed width still refuses cleanly.
+	if _, err := Pick(PickInput{Items: []board.Item{a, run1, run2}, MaxLanes: 1}); err == nil || !strings.Contains(err.Error(), "2 of 1 lanes are running") {
+		t.Fatalf("over narrowed width: %v", err)
+	}
+	// A non-positive width is refused.
+	if _, err := Pick(PickInput{Items: []board.Item{a}, MaxLanes: 0}); err == nil || !strings.Contains(err.Error(), "at least 1") {
+		t.Fatalf("zero max lanes: %v", err)
+	}
+}
+
+func TestResolveMaxLanes(t *testing.T) {
+	// Precedence: flag > env > adapter.
+	got, err := ResolveMaxLanes(0, false, "", 4)
+	if err != nil || got != (EffectiveMaxLanes{Value: 4, Ceiling: 4, Source: MaxLanesAdapter}) {
+		t.Fatalf("adapter default: %+v, %v", got, err)
+	}
+	got, err = ResolveMaxLanes(0, false, " 2 ", 4)
+	if err != nil || got != (EffectiveMaxLanes{Value: 2, Ceiling: 4, Source: MaxLanesEnvSrc}) {
+		t.Fatalf("env override: %+v, %v", got, err)
+	}
+	got, err = ResolveMaxLanes(3, true, "2", 4)
+	if err != nil || got != (EffectiveMaxLanes{Value: 3, Ceiling: 4, Source: MaxLanesFlag}) {
+		t.Fatalf("flag beats env: %+v, %v", got, err)
+	}
+	// Valid flag wins even when env is above the project's ceiling or malformed.
+	got, err = ResolveMaxLanes(2, true, "9", 4)
+	if err != nil || got != (EffectiveMaxLanes{Value: 2, Ceiling: 4, Source: MaxLanesFlag}) {
+		t.Fatalf("flag beats high env: %+v, %v", got, err)
+	}
+	got, err = ResolveMaxLanes(1, true, "nope", 4)
+	if err != nil || got != (EffectiveMaxLanes{Value: 1, Ceiling: 4, Source: MaxLanesFlag}) {
+		t.Fatalf("flag beats bad env: %+v, %v", got, err)
+	}
+	// Whitespace-only env falls through to the adapter.
+	got, err = ResolveMaxLanes(0, false, "   ", 3)
+	if err != nil || got != (EffectiveMaxLanes{Value: 3, Ceiling: 3, Source: MaxLanesAdapter}) {
+		t.Fatalf("blank env: %+v, %v", got, err)
+	}
+
+	// Refusals: above ceiling (names both numbers), below floor of 1, non-integer env.
+	for name, tc := range map[string]struct {
+		flagVal int
+		flagSet bool
+		envVal  string
+		ceiling int
+		wants   []string
+	}{
+		"flag above ceiling": {5, true, "", 2, []string{"--max-lanes", "5", "2", "project.max_lanes"}},
+		"env above ceiling":  {0, false, "5", 2, []string{MaxLanesEnv, "5", "2", "project.max_lanes"}},
+		"flag zero":          {0, true, "2", 4, []string{"--max-lanes", "at least 1", "0"}},
+		"flag negative":      {-1, true, "", 4, []string{"--max-lanes", "at least 1", "-1"}},
+		"env zero":           {0, false, "0", 4, []string{MaxLanesEnv, "at least 1", "0"}},
+		"env negative":       {0, false, "-2", 4, []string{MaxLanesEnv, "at least 1", "-2"}},
+		"env non-integer":    {0, false, "two", 4, []string{MaxLanesEnv, "integer", "two"}},
+		"bad ceiling":        {0, false, "", 0, []string{"project.max_lanes", "at least 1", "0"}},
+	} {
+		_, err := ResolveMaxLanes(tc.flagVal, tc.flagSet, tc.envVal, tc.ceiling)
+		if err == nil {
+			t.Errorf("%s: expected error", name)
+			continue
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: error %q missing %q", name, err, want)
+			}
+		}
+	}
 }
 
 func TestPickPathOverlap(t *testing.T) {
