@@ -6,7 +6,10 @@ project builds or what "safe" means there; it calls what the adapter names. The 
 [`plan.md`](plan.md); the machine-readable form is [`../schema/adapter.json`](../schema/adapter.json).
 
 Check a file with `hyp adapter check [-C dir]`. Every `hyp` command that needs the adapter
-checks it first and stops at the first error.
+checks it first and stops at the first error. When a board token is at hand (`$HYPERION_BOARD_TOKEN`
+or the `board-token` file; `gh` is not asked), `adapter check` also opens the board and warns on
+standard error if it has no Lane field, so lanes cannot run; a board it cannot read is a note.
+Neither changes the exit code.
 
 ## Where it lives
 
@@ -229,10 +232,11 @@ board and its issues do.
 | Status | single select, **required** | Inbox, Ready, In progress, In review, Needs you, Done |
 | Priority | single select, text or number | Claim order, best first: `P0`, `P1`, ... (`P` and a number), or `urgent`/`critical`, `high`, `medium`/`normal`, `low`, or a bare number. An unset or unknown value comes last |
 | Size | single select or text | Written by `hyp plan` (a single select needs the options it offers; a text field takes `XS`, `S`, `M`, `L` or `XL`). Number fields are not written. A board with no Size field is planned without sizes |
-| Lane | text, number or single select, **required to claim** | The slot a running lane holds, `1` to `max_lanes`. Hyperion writes it at claim and clears it at `hyp lane done`. A single select needs an option per slot. A board with no Lane field cannot run lanes, and `hyp claim` says so before it changes anything |
+| Lane | text, number or single select, **required** to run lanes | The slot a running lane holds, `1` to `max_lanes`. Hyperion writes it at claim and clears it at `hyp lane done`. A single select needs an option per slot. A board with no Lane field cannot run lanes: `hyp claim` says so before it changes anything, and `hyp board list` and `hyp adapter check` warn of it on standard error |
 | Tier | single select | `owner` or `auto`: written by `hyp push` for a lane's pull request from the pushed diff against the default branch's `CODEOWNERS` (`owner` when any touched path has a code owner, `auto` otherwise). A board with no single-select Tier field is left alone |
 
-An item is **running** while its Lane is set, whatever its status.
+Status and Lane are the two fields a board must have. An item is **running** while its Lane is
+set, whatever its status.
 
 ### Setting a board up
 

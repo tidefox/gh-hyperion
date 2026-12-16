@@ -356,3 +356,32 @@ func TestBoardSetupFailures(t *testing.T) {
 		t.Errorf("no token: code %d, err %q", code, errb)
 	}
 }
+
+// A board without a Lane field lists fine, but the setup step that missed it is told at once:
+// a warning on standard error, the list itself unchanged.
+func TestBoardListWarnsOfMissingLane(t *testing.T) {
+	_, sub := boardEnv(t)
+	boardAPI = boardtest.New(t).On("Project", "project-no-lane.json").OnItems().URL
+	code, out, errb := hyp("board", "list", "-C", sub)
+	if code != 0 {
+		t.Fatalf("code %d, err %q", code, errb)
+	}
+	if !strings.Contains(errb, "no Lane field") || !strings.Contains(errb, "lanes cannot run") {
+		t.Errorf("stderr %q does not warn that lanes cannot run", errb)
+	}
+	if out == "" || strings.Contains(out, "no Lane field") {
+		t.Errorf("stdout is not the plain list: %q", out)
+	}
+	// --json keeps standard output pure JSON.
+	_, out, errb = hyp("board", "list", "--json", "-C", sub)
+	if !json.Valid([]byte(out)) || !strings.Contains(errb, "no Lane field") {
+		t.Errorf("--json: out %q, err %q", out, errb)
+	}
+}
+
+func TestBoardListWithLaneDoesNotWarn(t *testing.T) {
+	_, sub := boardEnv(t)
+	if _, _, errb := hyp("board", "list", "-C", sub); errb != "" {
+		t.Errorf("stderr %q, want none", errb)
+	}
+}

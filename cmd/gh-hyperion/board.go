@@ -30,7 +30,8 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
       organization). Statuses: Inbox, Ready, In progress, In review, Needs you, Done;
       the project's Status field must offer all six. list prints one item per line,
       tab-separated, in board order: id, status, kind (draft, issue, pull_request),
-      issue reference, priority, size, lane, title; "-" stands for an empty field.
+      issue reference, priority, size, lane, title; "-" stands for an empty field. A board
+      with no Lane field lists, but list warns on standard error that lanes cannot run.
       add puts a draft in Inbox; move sets the status; convert turns a draft into an
       issue in the repository, as a lane claims it. add, move and convert print the
       item as list would. An <item> is an id from list (or a unique prefix of at least
@@ -161,6 +162,9 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "board "+name+":", err)
 		return 1
+	}
+	if name == "list" {
+		warnNoLane(stderr, "board list", t)
 	}
 	res, err := run(ctx, t, o, rest)
 	if err != nil {
@@ -301,6 +305,15 @@ func boardSetup(ctx context.Context, dir string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// warnNoLane says on w, as a warning that changes no exit code, when the board has no Lane
+// field: it lists and checks fine, but only a claim refuses it, so a setup that missed the
+// field would be found late.
+func warnNoLane(w io.Writer, cmd string, t board.Tracker) {
+	if !t.HasLane() {
+		fmt.Fprintf(w, "%s: warning: the board has no Lane field, so lanes cannot run (hyp claim refuses); add a text, number or single-select field named Lane, or run hyp board setup\n", cmd)
+	}
 }
 
 // loadProject loads the adapter at or above dir, naming every bad key if it is not valid.
