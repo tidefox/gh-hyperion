@@ -27,18 +27,21 @@
 --   until      end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM local time)
 --   hours      claiming window in hours from startup (mutually exclusive with until)
 --   attended   let that claim take a human-gated item (default false)
---   plan      run `hyp plan` on every tick, before a claim (default true); see below
+--   plan      run `hyp plan` off the tick's critical path (default true); see below
 --   model     the model for a claim (default $HYPERION_MODEL)
 --   once      run one tick and stop
 --   dry       print what each tick would do and run nothing
 --
--- The queue: each tick, after the lanes and before a claim, it runs `hyp plan`, which shapes
--- Inbox and orders Ready. Whether the queue changed is not decided here: `hyp plan` keeps the
+-- The queue: each tick, after the lanes, it polls any running `hyp plan` process and starts
+-- the next one as its own bounded background process (`rex.exec.start`), so a tick never
+-- waits for the planner. Whether the queue changed is not decided here: `hyp plan` keeps the
 -- answer to a queue by a hash of it, so a run on a queue it has planned makes no call and
 -- writes nothing, and it holds the claim lock from before the planner is asked until its
--- writes are done, so it never overlaps a claim or a plan run by hand (it then fails, and the
--- next tick tries again). It journals what it did (`plan`, `plan_fallback`, `shaped`). A
--- planner that is down gives a fallback and costs no tick: this script only logs the result.
+-- writes are done, so it never overlaps a claim or a plan run by hand. While a plan is
+-- running, the foreman keeps watching lanes, starts no second plan, and holds any pending
+-- claim until the plan finishes. It journals what it did (`plan`, `plan_fallback`, `shaped`).
+-- A planner that is down gives a fallback and costs no tick: this script only logs when a
+-- plan is running or finished.
 --
 -- Before a claim it fetches and fast-forwards the default branch with `hyp fetch --ff` (the
 -- App, a read-only token), so `project.base` and the main checkout's adapter are current. A
@@ -499,13 +502,21 @@ local function claim_one()
     return
   end
   local r, err = run(argv, { timeout = 300 })
-  want_claim = false
   if r == nil then
+    want_claim = false
     log("claim failed: " .. tostring(err))
   elseif not r.ok then
-    -- Nothing Ready, or every Ready item passed over, is a normal answer.
-    log("nothing claimed: " .. trim(r.stderr .. " " .. r.stdout):gsub("\n", " "))
+    local msg = trim(r.stderr .. " " .. r.stdout):gsub("\n", " ")
+    if msg:find("another claim or plan is running", 1, true) then
+      -- Keep want_claim so the next tick tries again once the lock clears.
+      log("not claiming yet: " .. msg)
+    else
+      want_claim = false
+      -- Nothing Ready, or every Ready item passed over, is a normal answer.
+      log("nothing claimed: " .. msg)
+    end
   else
+    want_claim = false
     claims = claims + 1
     local count = max_claims and (" (" .. claims .. " of " .. max_claims .. " claims used)") or ""
     log("claimed: " .. trim(r.stdout):gsub("%s+", " ") .. count)
@@ -516,19 +527,33 @@ local function claim_one()
   end
 end
 
--- plan_once runs `hyp plan` and logs what it did. It decides nothing: whether the queue
--- changed, and whether a claim or another plan is running, are `hyp plan`'s to say. The time
--- limit is over the planner's own 3 minutes plus the board writes, so a plan is not cut short.
+-- Background `hyp plan` state. A plan runs as its own bounded process (`rex.exec.start`) off
+-- the tick's critical path, so watching lanes and reacting to exits never wait on it. It
+-- decides nothing here: whether the queue changed, and whether a claim or another plan is
+-- running, are `hyp plan`'s to say (under the claim lock). The foreman starts at most one
+-- plan at a time, holds claims while one is running, and logs when it is running or finished.
+-- The time limit is over the planner's own 3 minutes plus the board writes.
 local PLAN_TIMEOUT = 480
+local plan_proc = nil
+local plan_running_logged = false
+local plan_wait_claim_logged = false
 
-local function plan_once()
-  if dry then
-    log("  would run: " .. hyp .. " plan (a dry run of the foreman asks no planner)")
+local function reap_plan()
+  local proc = plan_proc
+  local was_logged = plan_running_logged
+  plan_proc = nil
+  plan_running_logged = false
+  plan_wait_claim_logged = false
+  if proc == nil then
     return
   end
-  local r, err = run({ hyp, "plan", "-C", project, "--json" }, { timeout = PLAN_TIMEOUT })
+  local r, err = proc:wait()
   if r == nil then
     log("plan failed: " .. tostring(err))
+    return
+  end
+  if r.timed_out then
+    log("plan failed: timed out after " .. tostring(PLAN_TIMEOUT) .. "s")
     return
   end
   local v = decode(r.stdout)
@@ -541,11 +566,50 @@ local function plan_once()
     return
   end
   if v.up_to_date then
+    if was_logged then
+      log("plan finished: up to date")
+    end
     return -- this queue was planned and the plan carried out: nothing to do, nothing to say
   end
-  log("plan: " .. tostring(v.source) .. (v.called and ", one call" or ", no call") ..
+  log("plan finished: " .. tostring(v.source) .. (v.called and ", one call" or ", no call") ..
     ((v.reason and v.reason ~= "") and (", " .. v.reason) or "") .. "; " .. #(v.acts or {}) .. " writes, " ..
     tostring(v.failed or 0) .. " failed")
+end
+
+-- poll_plan checks any background `hyp plan` process without waiting: returns true while it
+-- is still running (logging once), or reaps and logs it once it has exited.
+local function poll_plan()
+  if plan_proc == nil then
+    return false
+  end
+  if plan_proc:running() then
+    if not plan_running_logged then
+      log("plan: running (pid " .. tostring(plan_proc.pid) .. ")")
+      plan_running_logged = true
+    end
+    return true
+  end
+  reap_plan()
+  return false
+end
+
+-- start_plan starts `hyp plan` as its own bounded background process if none is running.
+local function start_plan()
+  if dry then
+    log("  would run: " .. hyp .. " plan (a dry run of the foreman asks no planner)")
+    return
+  end
+  if plan_proc ~= nil then
+    return
+  end
+  local p, err = rex.exec.start({ hyp, "plan", "-C", project, "--json" }, { cwd = project, timeout = PLAN_TIMEOUT })
+  if p == nil then
+    log("plan failed: cannot run " .. hyp .. ": " .. tostring(err))
+    return
+  end
+  plan_proc = p
+  plan_running_logged = false
+  plan_wait_claim_logged = false
 end
 
 -- ---- one tick ----
@@ -610,15 +674,26 @@ local function tick()
         end
       end
     end
+    local plan_running = false
     if plan_queue then
-      plan_once()
+      plan_running = poll_plan()
     end
     if claim_next then
       if want_claim then
-        claim_one()
+        if plan_running then
+          if not plan_wait_claim_logged then
+            log("not claiming yet: waiting for running plan to finish")
+            plan_wait_claim_logged = true
+          end
+        else
+          claim_one()
+        end
       elseif budget_until ~= "" and announced_stop == nil then
         check_claim_gate()
       end
+    end
+    if plan_queue and not plan_running then
+      start_plan()
     end
   end)
   busy = false
@@ -714,6 +789,9 @@ probe = rex.every(0.5, function()
   started = true
   tick()
   if once then
+    if plan_proc ~= nil then
+      reap_plan()
+    end
     rex.stop(0)
     return
   end
