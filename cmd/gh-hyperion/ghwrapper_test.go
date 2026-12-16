@@ -154,3 +154,82 @@ func TestGhWrapperDoesNotCallItselfThroughALink(t *testing.T) {
 		t.Fatalf("code %d, stderr %q", code, errb)
 	}
 }
+
+func TestGhWrapperExplainsProjectCannotRunAsApp(t *testing.T) {
+	h := newWrapperHost(t)
+	code, errb := h.run(nil, "project", "view", "1", "--owner", "acme")
+	if code != 1 {
+		t.Fatalf("code %d, want 1; stderr %q", code, errb)
+	}
+	for _, want := range []string{
+		"gh project",
+		"GitHub App",
+		"user-owned projects",
+		"scope: project",
+		`GH_TOKEN="$(gh auth token)" gh project`,
+	} {
+		if !strings.Contains(errb, want) {
+			t.Errorf("stderr %q missing %q", errb, want)
+		}
+	}
+	if h.log("hyp") != "" {
+		t.Errorf("hyp was called: %q", h.log("hyp"))
+	}
+	if h.log("gh") != "" {
+		t.Errorf("real gh was called: %q", h.log("gh"))
+	}
+}
+
+func TestGhWrapperExplainsOtherUserOnlyCommandsCannotRunAsApp(t *testing.T) {
+	h := newWrapperHost(t)
+	for _, args := range [][]string{
+		{"gist", "list"},
+		{"codespace", "list"},
+		{"ssh-key", "list"},
+		{"gpg-key", "list"},
+		{"org", "list"},
+		{"status"},
+	} {
+		code, errb := h.run(nil, args...)
+		if code != 1 {
+			t.Errorf("%v: code %d, want 1; stderr %q", args, code, errb)
+		}
+		wantCmd := `GH_TOKEN="$(gh auth token)" gh ` + args[0]
+		if !strings.Contains(errb, "GitHub App") || !strings.Contains(errb, wantCmd) {
+			t.Errorf("%v: stderr %q missing explanation or %q", args, errb, wantCmd)
+		}
+		if h.log("hyp") != "" {
+			t.Errorf("%v: hyp was called: %q", args, h.log("hyp"))
+		}
+		if h.log("gh") != "" {
+			t.Errorf("%v: real gh was called: %q", args, h.log("gh"))
+		}
+	}
+}
+
+func TestGhWrapperAllowsUserOnlyCommandsWithTokenOrHelp(t *testing.T) {
+	h := newWrapperHost(t)
+	for _, tc := range []struct {
+		name string
+		env  []string
+		args []string
+	}{
+		{"GH_TOKEN project", []string{"GH_TOKEN=theirs"}, []string{"project", "view", "1"}},
+		{"GITHUB_TOKEN project", []string{"GITHUB_TOKEN=theirs"}, []string{"project", "view", "1"}},
+		{"GH_TOKEN gist", []string{"GH_TOKEN=theirs"}, []string{"gist", "list"}},
+		{"project --help", nil, []string{"project", "--help"}},
+		{"project view -h", nil, []string{"project", "view", "-h"}},
+	} {
+		code, errb := h.run(tc.env, tc.args...)
+		if code != 0 {
+			t.Fatalf("%s: code %d, stderr %q", tc.name, code, errb)
+		}
+		if h.log("hyp") != "" {
+			t.Errorf("%s: hyp was called: %q", tc.name, h.log("hyp"))
+		}
+		want := "args=" + strings.Join(tc.args, " ")
+		if !strings.HasSuffix(h.log("gh"), want) {
+			t.Errorf("%s: real gh ran as %q, want suffix %q", tc.name, h.log("gh"), want)
+		}
+	}
+}
