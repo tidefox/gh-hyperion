@@ -413,6 +413,10 @@ func TestClaimConvertFailureLeavesNothing(t *testing.T) {
 }
 
 func TestClaimTakesTheLock(t *testing.T) {
+	oldWait := lane.LockWait
+	lane.LockWait = 50 * time.Millisecond
+	t.Cleanup(func() { lane.LockWait = oldWait })
+
 	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
 	release, err := lane.Lock(filepath.Join(e.jr.Root, "acme-widgets", "claim.lock"))
 	if err != nil {

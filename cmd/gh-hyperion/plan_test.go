@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
@@ -371,6 +372,10 @@ func TestPlanReportsAFailedWriteAndLeavesTheItemInInbox(t *testing.T) {
 }
 
 func TestPlanRefusesWhileAClaimHoldsTheLock(t *testing.T) {
+	oldWait := lane.LockWait
+	lane.LockWait = 50 * time.Millisecond
+	t.Cleanup(func() { lane.LockWait = oldWait })
+
 	e := newPlanEnv(t, planAnswer, writeAll)
 	jr, _ := journal.New("")
 	release, err := lane.Lock(filepath.Join(jr.Root, "acme-widgets", "claim.lock"))

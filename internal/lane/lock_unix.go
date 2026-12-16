@@ -3,17 +3,33 @@
 package lane
 
 import (
+	"errors"
 	"fmt"
+	"io"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
+	"sync"
 	"syscall"
+	"time"
 )
 
+// LockWait is how long Lock waits for another claim or plan to finish before refusing.
+// Tests may shorten it.
+var LockWait = 60 * time.Second
+
+// lockPoll is the base interval between flock attempts while waiting.
+const lockPoll = 500 * time.Millisecond
+
 // Lock takes an exclusive lock on the file at path, creating it, and returns what releases
-// it. It fails at once if another process holds it: two claims at the same moment on one
-// host would otherwise pick the same item. The lock is the kernel's, so a crashed holder
-// frees it.
+// it. If another process holds it, Lock waits up to LockWait (polling with jitter and
+// noting once on stderr) before refusing: two claims at the same moment on one host would
+// otherwise pick the same item. The lock is the kernel's, so a crashed holder frees it.
 func Lock(path string) (release func(), err error) {
+	return lockWait(path, LockWait, lockPoll, os.Stderr)
+}
+
+func lockWait(path string, limit, poll time.Duration, notice io.Writer) (release func(), err error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return nil, err
 	}
@@ -21,9 +37,71 @@ func Lock(path string) (release func(), err error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
-		return nil, fmt.Errorf("another claim or plan is running for this project (lock %s)", path)
+	start := time.Now()
+	deadline := start.Add(limit)
+	announced := false
+	for {
+		err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+		if err == nil {
+			var once sync.Once
+			return func() {
+				once.Do(func() {
+					syscall.Flock(int(f.Fd()), syscall.LOCK_UN)
+					f.Close()
+				})
+			}, nil
+		}
+		if errors.Is(err, syscall.EINTR) {
+			continue
+		}
+		if !errors.Is(err, syscall.EWOULDBLOCK) && !errors.Is(err, syscall.EAGAIN) {
+			f.Close()
+			return nil, err
+		}
+		rem := time.Until(deadline)
+		if rem <= 0 {
+			waited := time.Since(start)
+			f.Close()
+			return nil, fmt.Errorf("another claim or plan is running for this project (lock %s) after waiting %s", path, formatLockWait(waited))
+		}
+		if !announced {
+			if notice != nil {
+				fmt.Fprintf(notice, "waiting for another claim or plan (lock %s)\n", path)
+			}
+			announced = true
+		}
+		sleep := jitteredPoll(poll)
+		if sleep > rem {
+			sleep = rem
+		}
+		time.Sleep(sleep)
 	}
-	return func() { syscall.Flock(int(f.Fd()), syscall.LOCK_UN); f.Close() }, nil
+}
+
+// jitteredPoll returns poll +/- 20% (floored at 1ms) so concurrent waiters do not wake in
+// lockstep.
+func jitteredPoll(poll time.Duration) time.Duration {
+	if poll <= 0 {
+		return time.Millisecond
+	}
+	span := poll / 5
+	if span <= 0 {
+		return poll
+	}
+	delta := time.Duration(rand.Int64N(2*int64(span)+1) - int64(span))
+	d := poll + delta
+	if d < time.Millisecond {
+		return time.Millisecond
+	}
+	return d
+}
+
+func formatLockWait(d time.Duration) string {
+	if d >= time.Second {
+		return d.Round(time.Second).String()
+	}
+	if d >= time.Millisecond {
+		return d.Round(time.Millisecond).String()
+	}
+	return d.String()
 }
