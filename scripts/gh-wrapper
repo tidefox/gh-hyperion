@@ -10,8 +10,10 @@
 #
 # Left alone: a command that needs no token (auth, help, version, config, completion, alias,
 # extension), and any run where GH_TOKEN or GITHUB_TOKEN is already set, which is how `hyp gh`
-# and a person with their own token reach the real gh. If no token can be minted, gh is not
-# run: hyp says why on standard error and this exits 1.
+# and a person with their own token reach the real gh. Commands an App installation token
+# cannot serve (project, gist, codespace, ssh-key, gpg-key, org, status) stop with an
+# explanation and the GH_TOKEN workaround unless a token or --help is passed. If no token can
+# be minted, gh is not run: hyp says why on standard error and this exits 1.
 # The real gh is the first `gh` on PATH that is not this file, so the wrapper never calls itself.
 set -u
 
@@ -40,6 +42,29 @@ esac
 if [ -n "${GH_TOKEN:-}" ] || [ -n "${GITHUB_TOKEN:-}" ]; then
 	exec "$real" "$@"
 fi
+
+case "${1:-}" in
+project | gist | codespace | ssh-key | gpg-key | org | status)
+	for a in "$@"; do
+		case $a in
+		--) break ;;
+		-h | --help) exec "$real" "$@" ;;
+		esac
+	done
+	cmd=$1
+	if [ "$cmd" = "project" ]; then
+		printf '%s\n' \
+			'gh wrapper: gh project cannot run as the GitHub App (the App cannot see user-owned projects)' \
+			'  run with your own token (scope: project):' \
+			'    GH_TOKEN="$(gh auth token)" gh project ...' >&2
+	else
+		printf 'gh wrapper: gh %s cannot run as the GitHub App (the App cannot serve user-account commands)\n' "$cmd" >&2
+		printf '  run with your own token:\n' >&2
+		printf '    GH_TOKEN="$(gh auth token)" gh %s ...\n' "$cmd" >&2
+	fi
+	exit 1
+	;;
+esac
 
 repo=${GH_REPO:-}
 prev=
