@@ -785,6 +785,10 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 	if command == "" {
 		return nil, nil
 	}
+	command, err = adapter.ExpandRoot(command, rec.Root)
+	if err != nil {
+		return nil, fmt.Errorf("commands.pre_pr: %w", err)
+	}
 	env := cmdenv.Adapter(lane.LaneEnv(os.Environ()))
 	sha, err := push.Git(ctx, rec.Worktree, push.Env(os.Environ()), "rev-parse", "HEAD")
 	if err != nil {

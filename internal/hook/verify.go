@@ -179,8 +179,10 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 	var timedOut bool
 	if a, err := loadAdapter(rec); err != nil {
 		output, code = "the adapter cannot be loaded, so verify cannot run:\n"+err.Error(), -1
+	} else if expanded, err := adapter.ExpandRoot(a.Commands.Verify, rec.Root); err != nil {
+		output, code = "commands.verify cannot be expanded:\n"+err.Error(), -1
 	} else {
-		command = a.Commands.Verify
+		command = expanded
 		timeout = time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
 		output, code, timedOut = run(ctx, rec.Worktree, command, timeout)
 	}
