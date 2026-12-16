@@ -41,6 +41,21 @@ type SweepOptions struct {
 	// RemoteHeads lists live refs/heads/* (branch -> SHA) on the remote. When nil, Sweep
 	// uses `git remote prune` and `git ls-remote --heads` directly against Remote.
 	RemoteHeads func(ctx context.Context) (map[string]string, error)
+	// Lanes are the open lane records of this project on this host, read from the state
+	// directory (never from a worktree). A worktree one of them names, on the branch it names,
+	// is closed through CloseLane, and Hyperion's own files in its .hyperion directory (see
+	// IsOwnFile) do not make it dirty.
+	Lanes []Info
+	// CloseLane finishes an open lane the way `hyp lane done` does: cleanup, worktree, branch,
+	// journal and slot. Sweep calls it only after its own checks pass. Nil treats every
+	// worktree as having no lane.
+	CloseLane func(ctx context.Context, in Info) (LaneClosed, error)
+}
+
+// LaneClosed says what CloseLane did.
+type LaneClosed struct {
+	BranchDeleted bool     `json:"branch_deleted,omitempty"`
+	Steps         []string `json:"steps,omitempty"` // one line per step, as lane done reports them
 }
 
 // SweepAction is the outcome for one swept item.
@@ -49,6 +64,8 @@ type SweepAction string
 const (
 	SweepRemoved      SweepAction = "removed"
 	SweepWouldRemove  SweepAction = "would remove"
+	SweepClosedLane   SweepAction = "closed lane"
+	SweepWouldClose   SweepAction = "would close lane"
 	SweepKept         SweepAction = "kept"
 	SweepRemoteMerged SweepAction = "remote-merged"
 	SweepPruned       SweepAction = "pruned"
@@ -63,6 +80,9 @@ type SweepItem struct {
 	Remote   string      `json:"remote,omitempty"`
 	PR       int         `json:"pr,omitempty"`
 	Reason   string      `json:"reason,omitempty"`
+	Slot     string      `json:"lane,omitempty"` // the slot of a lane that was or would be closed
+	Item     string      `json:"item,omitempty"` // the board item of that lane
+	Steps    []string    `json:"steps,omitempty"`
 }
 
 // SweepSummary counts each outcome in a SweepResult.
@@ -71,6 +91,8 @@ type SweepSummary struct {
 	Kept         int `json:"kept"`
 	RemoteMerged int `json:"remote_merged"`
 	Pruned       int `json:"pruned,omitempty"`
+	// LanesClosed counts the open lanes among those removed.
+	LanesClosed int `json:"lanes_closed,omitempty"`
 }
 
 // SweepResult is the full report returned by Repo.Sweep.
@@ -91,6 +113,8 @@ func (res SweepResult) Format(w io.Writer) {
 			} else if it.Branch != "" {
 				fmt.Fprintf(w, "%s  branch %s (%s)\n", it.Action, it.Branch, it.Reason)
 			}
+		case SweepClosedLane, SweepWouldClose:
+			fmt.Fprintf(w, "%s %s %s (%s)\n", it.Action, it.Slot, it.Item, it.Reason)
 		case SweepKept:
 			if it.Branch != "" && it.Worktree != "" {
 				fmt.Fprintf(w, "kept  branch %s and worktree %s (%s)\n", it.Branch, it.Worktree, it.Reason)
@@ -312,6 +336,14 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 		return prs, err
 	}
 
+	// An open lane is matched by the worktree its record names and the branch it names.
+	laneByWT := map[string]Info{}
+	if opts.CloseLane != nil {
+		for _, in := range opts.Lanes {
+			laneByWT[canonicalPath(in.Worktree)] = in
+		}
+	}
+
 	// Evaluate every candidate local branch (and its linked worktree, if any).
 	branches, err := r.listLocalBranches(ctx)
 	if err != nil {
@@ -323,8 +355,13 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 		}
 		wt, hasWT := wtByBranch[br.name]
 		wtPath := ""
+		var laneInfo Info
+		var laneClosed *LaneClosed
+		isLane := false
 		if hasWT {
 			wtPath = wt.Path
+			laneInfo, isLane = laneByWT[wt.Canonical]
+			isLane = isLane && laneInfo.Branch == br.name
 			if wt.Locked {
 				reason := "locked"
 				if wt.LockedReason != "" {
@@ -339,7 +376,7 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 				res.Summary.Kept++
 				continue
 			}
-			if clean, dirtyReason := CheckWorktreeClean(ctx, wt.Path); !clean {
+			if clean, dirtyReason := checkWorktreeClean(ctx, wt.Path, isLane); !clean {
 				res.Items = append(res.Items, SweepItem{
 					Action:   SweepKept,
 					Branch:   br.name,
@@ -365,14 +402,23 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 			continue
 		}
 
+		if isLane {
+			reason = fmt.Sprintf("pull request #%d merged at tip %s", prNum, shortHash(br.tip))
+		}
+
 		if opts.DryRun {
-			res.Items = append(res.Items, SweepItem{
+			item := SweepItem{
 				Action:   SweepWouldRemove,
 				Branch:   br.name,
 				Worktree: wtPath,
 				PR:       prNum,
 				Reason:   reason,
-			})
+			}
+			if isLane {
+				item.Action, item.Slot, item.Item = SweepWouldClose, laneInfo.Lane, laneInfo.Item
+				res.Summary.LanesClosed++
+			}
+			res.Items = append(res.Items, item)
 			res.Summary.Removed++
 			continue
 		}
@@ -402,8 +448,23 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 				res.Summary.Kept++
 				continue
 			}
-			// Never --force.
-			if err := r.RemoveWorktree(ctx, wt.Path, false); err != nil {
+			if isLane {
+				// The same code as `hyp lane done`, and never --force: the checks above are
+				// sweep's own, and lane done adds its cleanup, its journal and the slot.
+				closed, err := opts.CloseLane(ctx, laneInfo)
+				if err != nil {
+					res.Items = append(res.Items, SweepItem{
+						Action:   SweepKept,
+						Branch:   br.name,
+						Worktree: wtPath,
+						PR:       prNum,
+						Reason:   fmt.Sprintf("lane %s %s not closed: %v", laneInfo.Lane, laneInfo.Item, err),
+					})
+					res.Summary.Kept++
+					continue
+				}
+				laneClosed = &closed
+			} else if err := r.RemoveWorktree(ctx, wt.Path, false); err != nil { // never --force
 				res.Items = append(res.Items, SweepItem{
 					Action:   SweepKept,
 					Branch:   br.name,
@@ -416,8 +477,11 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 			}
 		}
 
-		// Delete the branch by update-ref naming the exact tip just verified.
-		if err := r.DeleteBranchExact(ctx, br.name, br.tip); err != nil {
+		// Delete the branch by update-ref naming the exact tip just verified, unless lane done
+		// already deleted it (it does when its own check of the pull request passes).
+		if laneClosed != nil && !r.BranchExists(ctx, br.name) {
+			// lane done deleted it
+		} else if err := r.DeleteBranchExact(ctx, br.name, br.tip); err != nil {
 			res.Items = append(res.Items, SweepItem{
 				Action: SweepKept,
 				Branch: br.name,
@@ -428,13 +492,18 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 			continue
 		}
 
-		res.Items = append(res.Items, SweepItem{
+		item := SweepItem{
 			Action:   SweepRemoved,
 			Branch:   br.name,
 			Worktree: wtPath,
 			PR:       prNum,
 			Reason:   reason,
-		})
+		}
+		if laneClosed != nil {
+			item.Action, item.Slot, item.Item, item.Steps = SweepClosedLane, laneInfo.Lane, laneInfo.Item, laneClosed.Steps
+			res.Summary.LanesClosed++
+		}
+		res.Items = append(res.Items, item)
 		res.Summary.Removed++
 	}
 
@@ -727,6 +796,13 @@ func gitNoPrompt(ctx context.Context, dir string, args ...string) (string, error
 // CheckWorktreeClean reports whether worktree has no tracked changes, no untracked files,
 // no in-progress git operation, and no ignored files other than plain build output.
 func CheckWorktreeClean(ctx context.Context, worktree string) (bool, string) {
+	return checkWorktreeClean(ctx, worktree, false)
+}
+
+// checkWorktreeClean is CheckWorktreeClean. With hasLane, the worktree has an open lane, and
+// Hyperion's own files in its .hyperion directory (IsOwnFile) are not work either; any other
+// file there is, and is named.
+func checkWorktreeClean(ctx context.Context, worktree string, hasLane bool) (bool, string) {
 	for _, op := range []string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"} {
 		p, err := Git(ctx, worktree, "rev-parse", "--git-path", op)
 		if err != nil {
@@ -764,6 +840,16 @@ func CheckWorktreeClean(ctx context.Context, worktree string) (bool, string) {
 		case "??":
 			return false, fmt.Sprintf("dirty (untracked: %s)", path)
 		case "!!":
+			if hasLane && (strings.TrimSuffix(path, "/") == Dir || strings.HasPrefix(path, Dir+"/")) {
+				stray, err := StrayFile(worktree)
+				if err != nil {
+					return false, fmt.Sprintf("dirty (cannot read %s: %v)", Dir, err)
+				}
+				if stray != "" {
+					return false, fmt.Sprintf("dirty (ignored file: %s)", stray)
+				}
+				continue
+			}
 			if !isPlainBuildOutput(path) {
 				return false, fmt.Sprintf("dirty (ignored file: %s)", path)
 			}
