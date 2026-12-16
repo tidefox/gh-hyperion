@@ -1,0 +1,9 @@
+{
+  "cwd": "/work/acme-widgets",
+  "session_id": "0f8e2c1a-5d3b-4c7e-9a61-2b4d8e7f1a03",
+  "model": {"id": "claude-sonnet-5-5", "display_name": "Sonnet"},
+  "workspace": {"current_dir": "/work/acme-widgets", "project_dir": "/work/acme-widgets", "added_dirs": []},
+  "version": "2.1.90",
+  "cost": {"total_cost_usd": 0, "total_duration_ms": 0, "total_lines_added": 0, "total_lines_removed": 0},
+  "context_window": {"total_input_tokens": 0, "total_output_tokens": 0, "context_window_size": 200000, "used_percentage": null, "remaining_percentage": null}
+}
