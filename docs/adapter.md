@@ -88,12 +88,32 @@ calls them; it does not parse them.
 | Key | Default | Meaning |
 |---|---|---|
 | `verify` | **required** | Must pass before a lane's turn ends as done |
-| `pre_pr` | none | A check `hyp push` runs before it pushes a lane's branch and opens its pull request. It runs in the lane's worktree, but from Hyperion and not the lane: the command is read from the adapter at the project's main checkout, never the worktree (ADR 0005), with no GitHub credential in its environment, and must finish within `deadlines.lane_turn_minutes`. A non-zero exit or a timeout stops the push: nothing is pushed and no pull request is opened or updated. It is journaled as `pre_pr_failed` with the end of the output, and the foreman wakes the lane to fix it (below). A project that leaves it out sees no change, and a push with `--no-pr`, or outside a lane, does not run it |
-| `scan` | none | A filter for the text Hyperion sends to GitHub that someone or something other than Hyperion wrote: a pull request's title and body, an issue's, a comment, a draft's title and body (`hyp push`, `hyp needs-you`, `hyp in-review`, `hyp issue`, `hyp board add`, `hyp board convert`, `hyp claim`; the list below says what is and is not covered). The text arrives on standard input, whole and unchanged. `HYPERION_SCAN_KIND` says which text it is: `pr_title`, `pr_body`, `issue_title`, `issue_body` or `comment`. It runs in the project's main checkout, never a lane's worktree, so it is the project's own code and not the lane's, with no GitHub credential in its environment (the lane's environment, as `pre_pr` has it), and must finish within 60 seconds. A non-zero exit or a timeout means the text is not posted; the end of its output is shown. It runs before any token is minted. A project that leaves it out sees no change. **Whose filter it is:** in a lane, the adapter is the project root's, named by the lane record, so the lane cannot change it. Outside a lane, it is the adapter of the repository at `-C`, and a directory with no adapter has no filter; so outside a lane the filter is the caller's own choice, the operator's tool, and not a boundary against the caller |
+| `pre_pr` | none | A check `hyp push` runs before it pushes a lane's branch and opens its pull request. It runs in the lane's worktree, but from Hyperion and not the lane: the command is read from the adapter at the project's main checkout, never the worktree (ADR 0005), with no GitHub credential and no `HYPERION_` variable in its environment, and must finish within `deadlines.lane_turn_minutes`. A non-zero exit or a timeout stops the push: nothing is pushed and no pull request is opened or updated. It is journaled as `pre_pr_failed` with the end of the output, and the foreman wakes the lane to fix it (below). A project that leaves it out sees no change, and a push with `--no-pr`, or outside a lane, does not run it |
+| `scan` | none | A filter for the text Hyperion sends to GitHub that someone or something other than Hyperion wrote: a pull request's title and body, an issue's, a comment, a draft's title and body (`hyp push`, `hyp needs-you`, `hyp in-review`, `hyp issue`, `hyp board add`, `hyp board convert`, `hyp claim`; the list below says what is and is not covered). The text arrives on standard input, whole and unchanged. `HYPERION_SCAN_KIND` says which text it is: `pr_title`, `pr_body`, `issue_title`, `issue_body` or `comment`. It runs in the project's main checkout, never a lane's worktree, so it is the project's own code and not the lane's, with no GitHub credential in its environment (the lane's environment, as `pre_pr` has it) and no `HYPERION_` variable but `HYPERION_SCAN_KIND`, and must finish within 60 seconds. A non-zero exit or a timeout means the text is not posted; the end of its output is shown. It runs before any token is minted. A project that leaves it out sees no change. **Whose filter it is:** in a lane, the adapter is the project root's, named by the lane record, so the lane cannot change it. Outside a lane, it is the adapter of the repository at `-C`, and a directory with no adapter has no filter; so outside a lane the filter is the caller's own choice, the operator's tool, and not a boundary against the caller |
 | `deliver` | none | Reserved, and **not run**: it is validated so a project may name it, but nothing in Hyperion hands a finished lane over, and what that would mean (which harness, what it may touch) is not decided. A decision to run it is its own change |
 | `cleanup` | none | Removes what a finished lane left behind |
 
 A key that is present must not be empty; leave it out instead.
+
+**The environment an adapter command gets.** `commands.verify` (the Stop hook's and the one
+`hyp rebase` runs), `commands.pre_pr` and `commands.scan` are the project's own code, and its
+tests may exercise its own Hyperion integration. So that they behave under a lane as they do
+in CI, each runs with hyp's environment minus:
+
+- every variable whose name starts with `HYPERION_`: the lane's (`HYPERION_HARNESS`,
+  `HYPERION_MODEL`), the operator's (`HYPERION_MAX_LANES`, `HYPERION_PLANNER_MODEL`) and the
+  credentials (`HYPERION_APP_ID`, `HYPERION_APP_KEY`, `HYPERION_BOARD_TOKEN`);
+- the GitHub credentials (`GH_TOKEN`, `GITHUB_TOKEN` and their enterprise forms), and the
+  variables that point git at another repository (`GIT_DIR`, `GIT_WORK_TREE`, and the like),
+  as for every act of a lane's code (ADR 0003). The Stop hook's verify already runs in the
+  lane's own environment, which has none of them.
+
+The allow-list is what hyp sets for one command on purpose, added after the removal:
+`HYPERION_SCAN_KIND` for `commands.scan` (the table below), and nothing for the others. No
+`HYPERION_` variable passes through from outside, and the adapter cannot ask for one. Anything
+else in the environment (`PATH`, `HOME`, `CI`, the project's own variables) is left as it is.
+`commands.cleanup` is not an adapter check: `hyp lane done` gives it `HYPERION_PROJECT`,
+`HYPERION_ITEM`, `HYPERION_BRANCH` and `HYPERION_WORKTREE` (see "Finishing a lane").
 
 **What `commands.scan` covers.** Each place Hyperion sends text it did not generate itself
 runs the filter first, before the text leaves:
@@ -802,8 +822,8 @@ In order:
    trailers stay; the committer of the replayed commits is the committer of the old head.
 5. Checks attribution over `origin/<default>..HEAD` with the adapter's `[attribution]`, as
    `hyp attribution check` does.
-6. Runs `commands.verify` in the worktree, with the credential variables left out of its
-   environment, within `deadlines.lane_turn_minutes`. It runs the lane's code as the user
+6. Runs `commands.verify` in the worktree, with the credential variables and every
+   `HYPERION_` variable left out of its environment (above), within `deadlines.lane_turn_minutes`. It runs the lane's code as the user
    that runs hyp, who can read the App key: like `hyp push`, this relies on lanes running
    sandboxed or as another user (ADR 0003), which it does not provide.
 7. Pushes as `hyp push --force` does: first `commands.pre_pr`, if the project sets one, on the
