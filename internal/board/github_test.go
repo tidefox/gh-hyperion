@@ -715,6 +715,36 @@ func TestSetPriority(t *testing.T) {
 	}
 }
 
+// A listing just after Add may lag the write and not show the draft yet. The writes that
+// follow go to the item Add returned until the board lists it; any other missing item is
+// still refused.
+func TestWritesToADraftJustAddedSurviveALaggingListing(t *testing.T) {
+	// The first two listings lack the draft (items-1 and items-2 are its two pages); the
+	// third has it.
+	s := boardtest.New(t).On("Project", "project.json").OnItems().
+		On("AddDraft", "add-draft.json").On("SetStatus", "set-status-inbox.json").On("SetField", "set-priority-p0.json")
+	g := open(t, s, acme)
+	ctx := context.Background()
+	it, err := g.Add(ctx, "Write the docs", "Cover the adapter.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.SetPriority(ctx, it.ID, "P0"); err != nil {
+		t.Fatalf("a field write on the draft just added: %v", err)
+	}
+	if _, err := g.SetSize(ctx, it.ID, "M"); err != nil {
+		t.Fatalf("a second write on the draft: %v", err)
+	}
+	for _, r := range s.Requests() {
+		if r.Op == "SetField" && r.Vars["item"] != it.ID {
+			t.Errorf("SetField vars = %v, want item %s", r.Vars, it.ID)
+		}
+	}
+	if _, err := g.SetPriority(ctx, "PVTI_lADOacme9999", "P0"); err == nil || !strings.Contains(err.Error(), "no item") {
+		t.Errorf("an item the board never listed: %v", err)
+	}
+}
+
 func TestSetPriorityRefusals(t *testing.T) {
 	for name, tc := range map[string]struct{ project, priority, want string }{
 		"unknown option": {"project.json", "P9", `no option "P9"`},

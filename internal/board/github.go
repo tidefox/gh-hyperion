@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 )
 
 // DefaultAPI is GitHub's GraphQL API.
@@ -48,6 +49,45 @@ type GitHub struct {
 	size     *laneField        // the Size field, nil if the project has none that holds text
 	priority *laneField        // the Priority field, nil if the project has none
 	tier     *laneField        // the Tier single-select field, nil if the project has none
+
+	// created holds the drafts this GitHub added, by ID, until a listing shows them. Project
+	// reads lag a write by a few seconds, so a listing just after Add may not have the draft
+	// yet; the item Add returned is the truth for it until the board catches up.
+	created *madeItems
+}
+
+// madeItems is a set of items safe for concurrent use. GitHub is copied by value, so the set
+// is behind a pointer that every copy shares.
+type madeItems struct {
+	mu    sync.Mutex
+	items map[string]Item
+}
+
+func (m *madeItems) put(it Item) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.items == nil {
+		m.items = map[string]Item{}
+	}
+	m.items[it.ID] = it
+}
+
+// resolve forgets every item the listing shows, then returns the item with this ID if it is
+// one that is still missing from the listing.
+func (m *madeItems) resolve(listed []Item, id string) (Item, bool) {
+	if m == nil {
+		return Item{}, false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, it := range listed {
+		delete(m.items, it.ID)
+	}
+	it, ok := m.items[id]
+	return it, ok
 }
 
 // laneField is a project field Hyperion writes (Lane, Size, Tier): text, a number, or a
@@ -260,7 +300,7 @@ func newGitHub(cfg Config) (*GitHub, error) {
 	if cfg.HTTP == nil {
 		cfg.HTTP = http.DefaultClient
 	}
-	return &GitHub{spec: cfg.Board, api: cfg.API, http: cfg.HTTP, token: cfg.Token}, nil
+	return &GitHub{spec: cfg.Board, api: cfg.API, http: cfg.HTTP, token: cfg.Token, created: &madeItems{}}, nil
 }
 
 // project reads the project and its fields.
@@ -530,6 +570,7 @@ func (g *GitHub) Add(ctx context.Context, title, body string) (Item, error) {
 	if err != nil {
 		return Item{}, fmt.Errorf("draft %s was added but is not in %s: %w", id, Inbox, err)
 	}
+	g.created.put(it)
 	return it, nil
 }
 
@@ -551,8 +592,14 @@ func (g *GitHub) find(ctx context.Context, ref string) (Item, error) {
 	if err != nil {
 		return Item{}, err
 	}
+	// Once the board lists a draft this GitHub added, the listing is the truth for it again.
+	made, isMade := g.created.resolve(items, strings.TrimSpace(ref))
 	it, err := Find(items, ref)
 	if err != nil {
+		// A draft this GitHub added, by the ID Add returned, that the board does not list yet.
+		if isMade {
+			return made, nil
+		}
 		return Item{}, fmt.Errorf("board %s: %w", g.spec, err)
 	}
 	return it, nil
