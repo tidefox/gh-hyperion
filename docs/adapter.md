@@ -872,8 +872,12 @@ refusal, a fetch or push that failed), 2 on bad usage.
 ### Reading GitHub without a login: `hyp gh`
 
 `hyp gh [-C dir] [-R owner/repo] -- <gh args...>` runs the `gh` CLI once with a short-lived,
-read-only installation token of the App, for scripts on a host with no `gh` login. The
-repository is `-R`, else origin of `-C`. The token is narrowed to that repository and to the
+read-only installation token of the App, for scripts on a host with no `gh` login. `-C` picks
+the Hyperion project directory (default `.`), which must hold a valid `.hyperion.toml`, and
+the repository is its `origin`; passing `-C <dir>` from another project's checkout reads that
+second project with a read-only token minted for it. A directory with no valid `.hyperion.toml`,
+or `-R` naming a repository other than `-C`'s `origin`, exits 2 with a refusal before a token
+is minted. The token is narrowed to that repository and to the
 read permissions the command needs, exists for one process, and is revoked when `gh` exits,
 whether `gh` succeeded, failed or was interrupted. The exit code is `gh`'s. On a host where the
 agent shares the user, a concurrent process of that user could read the token from `gh`'s

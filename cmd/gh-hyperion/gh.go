@@ -15,21 +15,25 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
 const ghUsage = `  gh-hyperion gh [-C dir] [-R owner/repo] -- <gh args...>
-      Runs the gh CLI once with a short-lived, read-only token of the GitHub App, for one
-      repository (-R, else origin of -C), for scripts on a host with no gh login. The token
-      is read-only, narrowed to that repository and the permissions the command needs,
-      exists for one process and is revoked when gh exits, however it exits. On a host where
-      the agent shares the user, a concurrent process could read it while gh runs; that is
-      why it is read-only. Allowed: pr view|list|checks|diff|status, issue view|list|status,
+      Runs the gh CLI once with a short-lived, read-only token of the GitHub App, for the
+      Hyperion project at -C (default .; must hold a valid .hyperion.toml), for scripts on
+      a host with no gh login. Pass -C <dir> from another checkout to read a second
+      Hyperion project; -R, when given, must match -C's origin. The token is read-only,
+      narrowed to that repository and the permissions the command needs, exists for one
+      process and is revoked when gh exits, however it exits. On a host where the agent
+      shares the user, a concurrent process could read it while gh runs; that is why it is
+      read-only. Allowed: pr view|list|checks|diff|status, issue view|list|status,
       label list, run list|view|download, workflow list|view, release list|view, repo view,
       and api <endpoint> (GET only: no -X other than GET, no -f -F --field --raw-field
-      --input, no graphql). Anything else, any --hostname, and a -R or --repo naming another
-      repository, exits 2 before a token is minted. The exit code is gh's.`
+      --input, no graphql). Anything else, a directory with no valid .hyperion.toml, any
+      --hostname, and a -R or --repo naming another repository, exits 2 before a token is
+      minted. The exit code is gh's.`
 
 // ghBin is the gh CLI; a test points it at a script.
 var ghBin = "gh"
@@ -234,8 +238,8 @@ func ghCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	fs := flag.NewFlagSet("gh", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	dir := fs.String("C", ".", "the repository, for its origin")
-	repoFlag := fs.String("R", "", "owner/repo, instead of origin")
+	dir := fs.String("C", ".", "the Hyperion project directory")
+	repoFlag := fs.String("R", "", "owner/repo (must match -C's origin)")
 	if split < 0 || split == len(args)-1 {
 		fmt.Fprintln(stderr, "usage:\n"+ghUsage)
 		return 2
@@ -248,20 +252,39 @@ func ghCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	var remote push.Remote
+	var wantRepo push.Remote
 	if *repoFlag != "" {
 		m := ghRepoName.FindStringSubmatch(*repoFlag)
 		if m == nil || m[2] == "." || m[2] == ".." {
 			fmt.Fprintf(stderr, "gh: -R %q is not owner/repo\n", *repoFlag)
 			return 2
 		}
-		remote = push.Remote{Owner: m[1], Repo: m[2]}
-	} else {
-		var err error
-		if remote, err = push.Origin(ctx, *dir); err != nil {
+		wantRepo = push.Remote{Owner: m[1], Repo: m[2]}
+	}
+	if _, _, err := adapter.Load(*dir); err != nil {
+		var nf *adapter.NotFoundError
+		var bad *adapter.Errors
+		switch {
+		case errors.As(err, &nf):
+			fmt.Fprintln(stderr, "gh:", ghRefuse("%v", err))
+			return 2
+		case errors.As(err, &bad):
+			fmt.Fprintln(stderr, "gh:", ghRefuse("invalid adapter: %v", err))
+			return 2
+		default:
 			fmt.Fprintln(stderr, "gh:", err)
 			return 1
 		}
+	}
+	remote, err := push.Origin(ctx, *dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "gh:", err)
+		return 1
+	}
+	if *repoFlag != "" && (!strings.EqualFold(wantRepo.Owner, remote.Owner) || !strings.EqualFold(wantRepo.Repo, remote.Repo)) {
+		fmt.Fprintln(stderr, "gh:", ghRefuse("-R %q does not match %s's repository %s/%s; pass -C <dir> for another Hyperion project",
+			*repoFlag, *dir, remote.Owner, remote.Repo))
+		return 2
 	}
 	perms, err := ghCheck(ghArgs, remote)
 	if err != nil {
