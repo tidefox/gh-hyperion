@@ -20,6 +20,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	quota "github.com/tidefox/gh-hyperion/internal/usage"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
@@ -27,7 +28,9 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       The lanes: every board item whose Lane is set. A leading line shows the running count
       and the lane width in force (--max-lanes, else $HYPERION_MAX_LANES, else
       project.max_lanes; when narrowed below project.max_lanes, the ceiling is shown too).
-      When the foreman is paused, a line shows the pause. Then one tab-separated line per
+      When the foreman is paused, a line shows the pause. When host quota pools are
+      configured ($XDG_CONFIG_HOME/hyperion/pools.toml), lines show each pool's windows
+      (use, pace or limit, reset) and the gates in force. Then one tab-separated line per
       lane, by slot: item id, issue reference, board status, lane, activity (working,
       turn-ended, permission-prompt, operator for an operator-run lane (hyp claim --self),
       which has no pane or heartbeat to judge, or other-host for a lane this host did not
@@ -63,8 +66,9 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       Whether the foreman may claim another item now ("allow" or "stop: <reason>"): checks
       the project's pause file, then --claims against --max-claims (0 means no limit), then
       now against --until (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM) or --for (a positive Go
-      duration resolved from now). --json prints the decision and the resolved RFC 3339 end
-      time. Writes nothing.`
+      duration resolved from now), then any host quota pools configured for the project's
+      harness ($XDG_CONFIG_HOME/hyperion/pools.toml, ADR 0013). --json prints the decision
+      and the resolved RFC 3339 end time. Writes nothing.`
 
 // foremanWait bounds one tick's reads.
 const foremanWait = 3 * time.Minute
@@ -224,6 +228,9 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	if rep.paused != nil {
 		fmt.Fprintf(stdout, "foreman: %s (no new claims; running lanes go on)\n", foreman.FormatPause(*rep.paused, rep.now))
 	}
+	for _, line := range formatQuotaStatus(rep.quotas) {
+		fmt.Fprintln(stdout, line)
+	}
 	for _, r := range rep.rows {
 		fmt.Fprintln(stdout, statusLine(r))
 	}
@@ -241,6 +248,7 @@ type statusReport struct {
 	rows     []statusRow
 	maxLanes lane.EffectiveMaxLanes
 	paused   *foreman.Pause
+	quotas   []quota.PoolCheck
 	now      time.Time
 }
 
@@ -262,6 +270,10 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 		return statusReport{}, err
 	}
 	items, err := e.t.List(ctx, "")
+	if err != nil {
+		return statusReport{}, err
+	}
+	quotas, err := statusQuotas(e.jr, e.a.Project.Name, items, e.now)
 	if err != nil {
 		return statusReport{}, err
 	}
@@ -294,7 +306,7 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 		rows = append(rows, r)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return laneRank(rows[i].Lane) < laneRank(rows[j].Lane) })
-	return statusReport{rows: rows, maxLanes: width, paused: paused, now: e.now}, nil
+	return statusReport{rows: rows, maxLanes: width, paused: paused, quotas: quotas, now: e.now}, nil
 }
 
 func laneRank(s string) int {
@@ -684,9 +696,25 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "foreman can-claim:", err)
 		return 1
 	}
-	d := foreman.CheckClaim(foreman.ClaimGateInput{
-		Paused: paused, Claims: claims, MaxClaims: maxClaims, Until: until, Now: now,
-	})
+	d := claimGateDecision{
+		ClaimDecision: foreman.CheckClaim(foreman.ClaimGateInput{
+			Paused: paused, Claims: claims, MaxClaims: maxClaims, Until: until, Now: now,
+		}),
+	}
+	if d.Allow {
+		ref, err := checkForemanQuota(jr, a, now)
+		if err != nil {
+			fmt.Fprintln(stderr, "foreman can-claim:", err)
+			return 1
+		}
+		if ref != nil {
+			chk := ref.Check
+			d.Allow = false
+			d.StoppedBy = stopQuota
+			d.Reason = formatQuotaRefusal(chk)
+			d.Quota = &chk
+		}
+	}
 	if asJSON {
 		return printJSON(stdout, stderr, "foreman can-claim", d)
 	}
@@ -696,4 +724,195 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "stop: %s\n", d.Reason)
 	}
 	return 0
+}
+
+const stopQuota = "quota"
+
+type claimGateDecision struct {
+	foreman.ClaimDecision
+	Quota *quota.WindowCheck `json:"quota,omitempty"`
+}
+
+// claimHarness picks the harness that hyp claim would run for order: the first installed
+// binary in order, falling back to the first entry so a host without the binary on PATH
+// still evaluates its configured quota pool.
+func claimHarness(order []string) string {
+	for _, h := range order {
+		if _, err := lookPath(h); err == nil {
+			return h
+		}
+	}
+	if len(order) > 0 {
+		return order[0]
+	}
+	return ""
+}
+
+// checkForemanQuota checks host quota pools for the harness a's next claim would use.
+// Returns (nil, nil) when unpaced or all gates are open, (*quota.RefusalError, nil) when a
+// gate is closed, or (nil, err) when pool configuration or local lane state cannot be read.
+func checkForemanQuota(jr *journal.Journal, a *adapter.Adapter, now time.Time) (*quota.RefusalError, error) {
+	cfgDir, err := configDir()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := quota.LoadConfig(cfgDir)
+	if err != nil {
+		return nil, err
+	}
+	harness := claimHarness(a.Harness.Order)
+	if harness == "" || len(cfg.PoolsForHarness(harness)) == 0 {
+		return nil, nil
+	}
+	local, err := openLaneRecords(jr, a.Project.Name)
+	if err != nil {
+		return nil, err
+	}
+	running, err := countRunningForHarness(jr, a.Project.Name, nil, local, harness)
+	if err != nil {
+		return nil, err
+	}
+	_, qerr := quota.CheckHarness(jr.Root, cfg, harness, running, now)
+	if qerr == nil {
+		return nil, nil
+	}
+	var ref *quota.RefusalError
+	if errors.As(qerr, &ref) {
+		return ref, nil
+	}
+	return nil, qerr
+}
+
+// statusQuotas evaluates every host quota pool configured in
+// $XDG_CONFIG_HOME/hyperion/pools.toml against its snapshot and the running lanes on this
+// host and board. No pools configured returns (nil, nil).
+func statusQuotas(jr *journal.Journal, project string, items []board.Item, now time.Time) ([]quota.PoolCheck, error) {
+	cfgDir, err := configDir()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := quota.LoadConfig(cfgDir)
+	if err != nil {
+		return nil, err
+	}
+	names := cfg.Names()
+	if len(names) == 0 {
+		return nil, nil
+	}
+	local, err := openLaneRecords(jr, project)
+	if err != nil {
+		return nil, err
+	}
+	runningByHarness := make(map[string]int, len(names))
+	checks := make([]quota.PoolCheck, 0, len(names))
+	for _, name := range names {
+		p := cfg.Pools[name]
+		running, ok := runningByHarness[p.Harness]
+		if !ok {
+			if running, err = countRunningForHarness(jr, project, items, local, p.Harness); err != nil {
+				return nil, err
+			}
+			runningByHarness[p.Harness] = running
+		}
+		checks = append(checks, quota.CheckPool(jr.Root, p, running, now))
+	}
+	return checks, nil
+}
+
+// formatQuotaRefusal formats a closed quota gate for foreman logs and can-claim output:
+// "<pool> <window> <n>% used, pace <m>%, resets <time>" for weekly pace, with parallel
+// forms for window reserve, stale readings and missing readings.
+func formatQuotaRefusal(w quota.WindowCheck) string {
+	if w.Missing {
+		return fmt.Sprintf("%s %s %s", w.Pool, w.Window, missingDetail(w.Reason))
+	}
+	if w.Stale {
+		if !w.ResetsAt.IsZero() {
+			return fmt.Sprintf("%s %s stale reading (%s old), resets %s",
+				w.Pool, w.Window, ago(w.Age), w.ResetsAt.UTC().Format(time.RFC3339))
+		}
+		return fmt.Sprintf("%s %s stale reading (%s old)", w.Pool, w.Window, ago(w.Age))
+	}
+	if w.Gate == quota.GateWeeklyPace {
+		return fmt.Sprintf("%s %s %s used, pace %s, resets %s",
+			w.Pool, w.Window, formatPct(w.Used), formatPct(w.Limit), w.ResetsAt.UTC().Format(time.RFC3339))
+	}
+	if w.ResetPassed {
+		return fmt.Sprintf("%s %s %s used, limit %s, reset passed",
+			w.Pool, w.Window, formatPct(w.Used), formatPct(w.Limit))
+	}
+	return fmt.Sprintf("%s %s %s used, limit %s, resets %s",
+		w.Pool, w.Window, formatPct(w.Used), formatPct(w.Limit), w.ResetsAt.UTC().Format(time.RFC3339))
+}
+
+// formatQuotaStatus formats each configured pool and its windows for hyp status.
+func formatQuotaStatus(checks []quota.PoolCheck) []string {
+	if len(checks) == 0 {
+		return nil
+	}
+	lines := make([]string, 0, len(checks)*3)
+	for _, c := range checks {
+		state := "open"
+		if !c.Allowed {
+			state = "closed"
+		}
+		lines = append(lines, fmt.Sprintf("quota %s (%s): %s (weekly share %s, window reserve %s, cost %s for %d running)",
+			c.Pool.Name, c.Pool.Harness, state,
+			formatPct(c.Pool.WeeklyShare), formatPct(c.Pool.WindowReserve),
+			formatPct(c.Cost), c.Running))
+		for _, w := range c.Windows {
+			lines = append(lines, formatQuotaWindowStatus(c.Pool, w))
+		}
+	}
+	return lines
+}
+
+func formatQuotaWindowStatus(p quota.Pool, w quota.WindowCheck) string {
+	state := "open"
+	if !w.Allowed {
+		state = "closed"
+	}
+	if w.Missing {
+		detail := missingDetail(w.Reason)
+		if w.Gate == quota.GateWindowReserve {
+			return fmt.Sprintf("  %-10s %s, limit %s [%s: %s]", w.Window, detail, formatPct(w.Limit), w.Gate, state)
+		}
+		return fmt.Sprintf("  %-10s %s [%s: %s]", w.Window, detail, w.Gate, state)
+	}
+	metric := "pace " + formatPct(w.Limit)
+	if w.Gate == quota.GateWindowReserve {
+		metric = "limit " + formatPct(w.Limit)
+	}
+	reset := "resets " + w.ResetsAt.UTC().Format(time.RFC3339)
+	if w.Gate == quota.GateWindowReserve && w.ResetPassed {
+		reset = "reset passed (" + w.ResetsAt.UTC().Format(time.RFC3339) + ")"
+	}
+	if w.Stale {
+		return fmt.Sprintf("  %-10s %s used, %s, %s [%s: closed, stale %s > %s]",
+			w.Window, formatPct(w.Used), metric, reset, w.Gate, ago(w.Age), ago(p.MaxAge))
+	}
+	return fmt.Sprintf("  %-10s %s used, %s, %s [%s: %s]",
+		w.Window, formatPct(w.Used), metric, reset, w.Gate, state)
+}
+
+func missingDetail(reason string) string {
+	switch {
+	case strings.Contains(reason, "missing usage snapshot"):
+		return "missing usage snapshot"
+	case strings.Contains(reason, "unreadable usage snapshot"):
+		return "unreadable usage snapshot"
+	default:
+		return "missing reading"
+	}
+}
+
+func formatPct(v float64) string {
+	if v == 0 {
+		return "0%"
+	}
+	s := fmt.Sprintf("%.1f", v*100)
+	if s == "-0.0" {
+		return "0%"
+	}
+	return strings.TrimSuffix(s, ".0") + "%"
 }
