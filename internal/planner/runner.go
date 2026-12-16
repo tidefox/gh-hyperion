@@ -189,6 +189,7 @@ func execProgram(ctx context.Context, dir string, env []string, stdin []byte, na
 	cmd.Stdin = bytes.NewReader(stdin)
 	var out capped
 	cmd.Stdout = &out
+	ownGroup(cmd)
 	cmd.WaitDelay = 5 * time.Second
 	err := cmd.Run()
 	return out.buf.Bytes(), err

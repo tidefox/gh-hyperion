@@ -135,3 +135,36 @@ func TestClaudeRunnerRunsAProgram(t *testing.T) {
 		t.Errorf("err = %v after %v", err, time.Since(start))
 	}
 }
+
+func TestClaudeRunnerKillsSubprocessGroupOnTimeout(t *testing.T) {
+	dir := t.TempDir()
+	pidFile := filepath.Join(dir, "child.pid")
+	script := filepath.Join(dir, "slow-with-child")
+	// Spawns a child sleep without exec so only process-group killing reaps it cleanly.
+	body := "#!/bin/sh\nsleep 30 &\necho $! > '" + pidFile + "'\nwait\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Skip(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, err := ClaudeRunner{Bin: script, Env: []string{"PATH=" + os.Getenv("PATH")}}.Run(ctx, req())
+	elapsed := time.Since(start)
+	var f *Failure
+	if !errors.As(err, &f) || f.Kind != Timeout {
+		t.Fatalf("err = %v, want Timeout", err)
+	}
+	if elapsed > 2*time.Second {
+		t.Fatalf("Run took %v to cancel subprocess group (expected < 2s)", elapsed)
+	}
+	raw, err := os.ReadFile(pidFile)
+	if err != nil {
+		t.Fatalf("read child pid: %v", err)
+	}
+	pidStr := strings.TrimSpace(string(raw))
+	// Confirm the spawned child is no longer running.
+	if err := exec.Command("kill", "-0", pidStr).Run(); err == nil {
+		_ = exec.Command("kill", "-9", pidStr).Run()
+		t.Fatalf("child process %s survived timeout", pidStr)
+	}
+}
