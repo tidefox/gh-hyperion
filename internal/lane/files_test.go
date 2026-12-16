@@ -473,8 +473,9 @@ func TestClaudeSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	var s struct {
-		Attr  map[string]any `json:"attribution"`
-		Hooks map[string][]struct {
+		Attr       map[string]any                 `json:"attribution"`
+		StatusLine struct{ Type, Command string } `json:"statusLine"`
+		Hooks      map[string][]struct {
 			Matcher string `json:"matcher"`
 			Hooks   []struct {
 				Type, Command string
@@ -491,6 +492,9 @@ func TestClaudeSettings(t *testing.T) {
 		if got := cmd(ev); got != q+" hook "+sub+" --project 'acme-widgets' --item 'PVTI_x'" {
 			t.Errorf("%s command = %q", ev, got)
 		}
+	}
+	if s.StatusLine.Type != "command" || s.StatusLine.Command != q+" usage record --harness claude" {
+		t.Errorf("statusLine = %+v", s.StatusLine)
 	}
 	if s.Hooks["Stop"][0].Hooks[0].Timeout != 1800 || s.Hooks["PreToolUse"][0].Matcher != "*" || s.Attr["commit"] != "" || s.Attr["pr"] != "" || s.Attr["sessionUrl"] != false {
 		t.Errorf("settings = %s", b)
