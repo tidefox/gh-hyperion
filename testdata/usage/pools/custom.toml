@@ -1,0 +1,9 @@
+[pools.claude]
+harness = "claude"
+weekly_share = 0.60
+window_reserve = 0.25
+per_lane = 0.05
+max_age = "15m"
+weekly_window = "weekly"
+short_window = "rolling"
+weekly_period = "168h"
