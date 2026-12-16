@@ -90,13 +90,27 @@ calls them; it does not parse them.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `verify` | **required** | Must pass before a lane's turn ends as done |
-| `pre_pr` | none | A check `hyp push` runs before it pushes a lane's branch and opens its pull request. It runs in the lane's worktree, but from Hyperion and not the lane: the command is read from the adapter at the project's main checkout, never the worktree (ADR 0005), with no GitHub credential and no `HYPERION_` variable in its environment, and must finish within `deadlines.lane_turn_minutes`. A non-zero exit or a timeout stops the push: nothing is pushed and no pull request is opened or updated. It is journaled as `pre_pr_failed` with the end of the output, and the foreman wakes the lane to fix it (below). A project that leaves it out sees no change, and a push with `--no-pr`, or outside a lane, does not run it |
+| `verify` | **required** | Must pass before a lane's turn ends as done. Runs in the lane's worktree; `{root}` expands to the project's main checkout (below) |
+| `pre_pr` | none | A check `hyp push` runs before it pushes a lane's branch and opens its pull request. It runs in the lane's worktree, but from Hyperion and not the lane: the command is read from the adapter at the project's main checkout, never the worktree (ADR 0005), `{root}` expands to the project's main checkout (below), with no GitHub credential and no `HYPERION_` variable in its environment, and must finish within `deadlines.lane_turn_minutes`. A non-zero exit or a timeout stops the push: nothing is pushed and no pull request is opened or updated. It is journaled as `pre_pr_failed` with the end of the output, and the foreman wakes the lane to fix it (below). A project that leaves it out sees no change, and a push with `--no-pr`, or outside a lane, does not run it |
 | `scan` | none | A filter for the text Hyperion sends to GitHub that someone or something other than Hyperion wrote: a pull request's title and body, an issue's, a comment, a draft's title and body (`hyp push`, `hyp needs-you`, `hyp in-review`, `hyp issue`, `hyp board add`, `hyp board convert`, `hyp claim`; the list below says what is and is not covered). The text arrives on standard input, whole and unchanged. `HYPERION_SCAN_KIND` says which text it is: `pr_title`, `pr_body`, `issue_title`, `issue_body` or `comment`. It runs in the project's main checkout, never a lane's worktree, so it is the project's own code and not the lane's, with no GitHub credential in its environment (the lane's environment, as `pre_pr` has it) and no `HYPERION_` variable but `HYPERION_SCAN_KIND`, and must finish within 60 seconds. A non-zero exit or a timeout means the text is not posted; the end of its output is shown. It runs before any token is minted. A project that leaves it out sees no change. **Whose filter it is:** in a lane, the adapter is the project root's, named by the lane record, so the lane cannot change it. Outside a lane, it is the adapter of the repository at `-C`, and a directory with no adapter has no filter; so outside a lane the filter is the caller's own choice, the operator's tool, and not a boundary against the caller |
 | `deliver` | none | Reserved, and **not run**: it is validated so a project may name it, but nothing in Hyperion hands a finished lane over, and what that would mean (which harness, what it may touch) is not decided. A decision to run it is its own change |
-| `cleanup` | none | Removes what a finished lane left behind |
+| `cleanup` | none | Removes what a finished lane left behind. Runs in the lane's worktree; `{root}` expands to the project's main checkout (below) |
 
 A key that is present must not be empty; leave it out instead.
+
+**Scripts from the main checkout (`{root}`).** `commands.pre_pr`, `commands.verify` and
+`commands.cleanup` all run with the lane's worktree as their working directory, so a relative
+path such as `scripts/scrub.sh` runs the lane's copy, which the agent can edit. Writing
+`{root}/scripts/scrub.sh` expands `{root}` to the resolved path of the project's main checkout
+while still running the command in the lane's worktree, so the script that runs is the
+operator's copy and not the lane's (while commands without `{root}`, such as a project's own
+test suite in `commands.verify`, still run the lane's code as before). `{root}` is shell-quoted
+for its quoting context when the path holds spaces or shell metacharacters. It is not expanded
+in `commands.scan` (which already runs in the main checkout) or `commands.deliver`. Every
+`{root}` reference must stand alone (for example `make -C {root} pre-pr`) or start a path
+inside the main checkout (`{root}/scripts/scrub.sh`): no path or word prefix before it, no
+suffix without `/`, no `..` path segment (checked when the adapter is parsed), and at run time
+no symlink along that path may be broken or resolve outside the main checkout.
 
 **The environment an adapter command gets.** `commands.verify` (the Stop hook's and the one
 `hyp rebase` runs), `commands.pre_pr` and `commands.scan` are the project's own code, and its
@@ -233,9 +247,11 @@ The project's policy for AI-assisted commits; see
   list is named with its index, as in `gates.human[1]`. A syntax or type error stops at the
   first and gives its line.
 - **Defaults are filled in after reading**, so a missing table is the same as an empty one.
-- The schema cannot state two rules, which only the Go check holds: `ci_start_minutes` must
-  not exceed `ci_minutes`, and the addresses of `bots`, the logins of `review.reviewers` and
-  `claim.trusted_authors`, and the slugs of `review.teams` are compared without regard to case.
+- The schema cannot state three rules, which only the Go check holds: `ci_start_minutes` must
+  not exceed `ci_minutes`, the addresses of `bots`, the logins of `review.reviewers` and
+  `claim.trusted_authors`, and the slugs of `review.teams` are compared without regard to case,
+  and `{root}` references in `commands.*` (allowed only in `pre_pr`, `verify` and `cleanup`,
+  with every named path staying inside the project's main checkout).
 - This document, the schema and the Go types change together; `internal/adapter`'s tests fail
   if they drift: the example here must parse, every schema property must be a field, and the
   schema and the Go check must agree on a table of valid and invalid files.

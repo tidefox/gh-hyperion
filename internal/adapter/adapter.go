@@ -22,6 +22,10 @@ import (
 // FileName is the adapter's name, in the project root.
 const FileName = ".hyperion.toml"
 
+// RootPlaceholder is the placeholder in commands.pre_pr, commands.verify and
+// commands.cleanup that Hyperion expands to the project's main checkout.
+const RootPlaceholder = "{root}"
+
 // Harnesses are the harnesses an adapter may list in harness.order.
 var Harnesses = []string{"claude", "agy"}
 
@@ -286,15 +290,29 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	if strings.TrimSpace(c.Verify) == "" {
 		bad("commands.verify", "is required: the command that must pass before a lane's turn ends as done")
 	}
-	for _, f := range []struct{ key, val string }{
-		{"commands.verify", c.Verify}, {"commands.pre_pr", c.PrePR}, {"commands.scan", c.Scan},
-		{"commands.deliver", c.Deliver}, {"commands.cleanup", c.Cleanup},
+	for _, f := range []struct {
+		key, val  string
+		allowRoot bool
+	}{
+		{"commands.verify", c.Verify, true}, {"commands.pre_pr", c.PrePR, true}, {"commands.scan", c.Scan, false},
+		{"commands.deliver", c.Deliver, false}, {"commands.cleanup", c.Cleanup, true},
 	} {
 		if strings.ContainsAny(f.val, "\n\r") {
 			bad(f.key, "must be one line")
 		}
 		if set(f.key) && f.key != "commands.verify" && strings.TrimSpace(f.val) == "" {
 			bad(f.key, "is set but empty; leave the key out instead")
+		}
+		if strings.Contains(f.val, RootPlaceholder) {
+			if !f.allowRoot {
+				if f.key == "commands.scan" {
+					bad(f.key, "%s is not expanded here; commands.scan already runs in the project root", RootPlaceholder)
+				} else {
+					bad(f.key, "%s is not expanded in %s", RootPlaceholder, f.key)
+				}
+			} else if _, err := parseRootRefs(f.val); err != nil {
+				bad(f.key, "%s", err)
+			}
 		}
 	}
 
@@ -392,4 +410,362 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	if t.HumanCoauthor != "" && !coauthPat.MatchString(t.HumanCoauthor) {
 		bad("attribution.human_coauthor", `must look like "Name <email>", got %q`, t.HumanCoauthor)
 	}
+}
+
+// ExpandRoot expands every {root} placeholder in command to the resolved path of root (the
+// project's main checkout), checking that every {root} starts a path and that every path
+// named under {root} stays inside root (lexically and after following symlinks). A command
+// with no {root} is returned unchanged.
+func ExpandRoot(command, root string) (string, error) {
+	if !strings.Contains(command, RootPlaceholder) {
+		return command, nil
+	}
+	refs, err := parseRootRefs(command)
+	if err != nil {
+		return "", err
+	}
+	if len(refs) == 0 {
+		return command, nil
+	}
+	if strings.TrimSpace(root) == "" {
+		return "", errors.New("cannot expand {root}: project root is empty")
+	}
+	absRoot, err := filepath.Abs(root)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve project root %q: %w", root, err)
+	}
+	realRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", fmt.Errorf("cannot resolve project root %q: %w", root, err)
+	}
+	st, err := os.Stat(realRoot)
+	if err != nil {
+		return "", fmt.Errorf("cannot stat project root %q: %w", root, err)
+	}
+	if !st.IsDir() {
+		return "", fmt.Errorf("project root %q is not a directory", root)
+	}
+	for _, r := range refs {
+		if err := checkPathWithinRoot(realRoot, r.tail); err != nil {
+			return "", err
+		}
+	}
+	var b strings.Builder
+	last := 0
+	for _, r := range refs {
+		b.WriteString(command[last:r.start])
+		b.WriteString(formatRootForQuote(realRoot, r.quote))
+		last = r.end
+	}
+	b.WriteString(command[last:])
+	return b.String(), nil
+}
+
+type rootRef struct {
+	start int
+	end   int
+	quote byte
+	tail  string
+}
+
+type subFrame struct {
+	quote  byte
+	parens int
+}
+
+func isWordSep(b byte) bool {
+	switch b {
+	case ' ', '\t', ';', '&', '|', '(', ')', '<', '>', '`', '\n', '\r':
+		return true
+	}
+	return false
+}
+
+func isPathStartSep(b byte) bool {
+	return isWordSep(b) || b == '=' || b == ':'
+}
+
+func isQuotedOp(b byte) bool {
+	switch b {
+	case ';', '&', '|', '(', ')', '<', '>', '`', ':', '\n', '\r':
+		return true
+	}
+	return false
+}
+
+func isDoubleQuoteEscapable(b byte) bool {
+	switch b {
+	case '\\', '"', '$', '`':
+		return true
+	}
+	return false
+}
+
+// parseRootRefs finds every unescaped {root} in cmd, tracking POSIX shell quoting and $(...)
+// command substitution, and checks each reference lexically: {root} must start a path, must
+// stand alone or be followed by '/', and any path under {root}/ must have no '..' segment.
+func parseRootRefs(cmd string) ([]rootRef, error) {
+	var refs []rootRef
+	var quote byte
+	var sub []subFrame
+	atPathStart := true
+
+	for i := 0; i < len(cmd); {
+		b := cmd[i]
+		if quote == 0 && b == '\\' {
+			atPathStart = false
+			if i+1 < len(cmd) {
+				i += 2
+			} else {
+				i++
+			}
+			continue
+		}
+		if quote == '"' && b == '\\' {
+			atPathStart = false
+			if i+1 < len(cmd) && isDoubleQuoteEscapable(cmd[i+1]) {
+				i += 2
+			} else {
+				i++
+			}
+			continue
+		}
+		if quote != '\'' && b == '$' && i+1 < len(cmd) && cmd[i+1] == '(' {
+			sub = append(sub, subFrame{quote: quote})
+			quote = 0
+			atPathStart = true
+			i += 2
+			continue
+		}
+		if quote == 0 && len(sub) > 0 {
+			if b == '(' {
+				sub[len(sub)-1].parens++
+				atPathStart = true
+				i++
+				continue
+			}
+			if b == ')' {
+				if sub[len(sub)-1].parens > 0 {
+					sub[len(sub)-1].parens--
+				} else {
+					quote = sub[len(sub)-1].quote
+					sub = sub[:len(sub)-1]
+				}
+				atPathStart = false
+				i++
+				continue
+			}
+		}
+		if quote == 0 && (b == '\'' || b == '"') {
+			quote = b
+			i++
+			continue
+		}
+		if quote != 0 && b == quote {
+			quote = 0
+			atPathStart = false
+			i++
+			continue
+		}
+		if strings.HasPrefix(cmd[i:], RootPlaceholder) {
+			if !atPathStart {
+				return nil, fmt.Errorf("%s must start a path, not follow another path or word", RootPlaceholder)
+			}
+			end := i + len(RootPlaceholder)
+			tail := scanRootTail(cmd, end, quote)
+			if err := checkLexicalTail(tail); err != nil {
+				return nil, err
+			}
+			refs = append(refs, rootRef{start: i, end: end, quote: quote, tail: tail})
+			atPathStart = false
+			i = end
+			continue
+		}
+		atPathStart = isPathStartSep(b)
+		i++
+	}
+	return refs, nil
+}
+
+// scanRootTail reads the unescaped remainder of the shell word (or quoted path) after {root}.
+func scanRootTail(cmd string, start int, quote byte) string {
+	var b strings.Builder
+	q := quote
+	for k := start; k < len(cmd); {
+		c := cmd[k]
+		switch q {
+		case '\'':
+			if c == '\'' {
+				q = 0
+				k++
+				continue
+			}
+			if isQuotedOp(c) || (b.Len() == 0 && (c == ' ' || c == '\t')) {
+				return strings.TrimRight(b.String(), " \t")
+			}
+			b.WriteByte(c)
+			k++
+		case '"':
+			if c == '"' {
+				q = 0
+				k++
+				continue
+			}
+			if c == '\\' && k+1 < len(cmd) && isDoubleQuoteEscapable(cmd[k+1]) {
+				b.WriteByte(cmd[k+1])
+				k += 2
+				continue
+			}
+			if isQuotedOp(c) || (b.Len() == 0 && (c == ' ' || c == '\t')) {
+				return strings.TrimRight(b.String(), " \t")
+			}
+			b.WriteByte(c)
+			k++
+		default:
+			if isWordSep(c) || c == ':' {
+				return b.String()
+			}
+			if c == '\'' || c == '"' {
+				q = c
+				k++
+				continue
+			}
+			if c == '\\' && k+1 < len(cmd) {
+				b.WriteByte(cmd[k+1])
+				k += 2
+				continue
+			}
+			b.WriteByte(c)
+			k++
+		}
+	}
+	return strings.TrimRight(b.String(), " \t")
+}
+
+func checkLexicalTail(tail string) error {
+	if tail == "" {
+		return nil
+	}
+	if strings.ContainsRune(tail, '\x00') {
+		return fmt.Errorf("path %q contains a null byte", RootPlaceholder+tail)
+	}
+	if !strings.HasPrefix(tail, "/") {
+		return fmt.Errorf("%s must stand alone or be followed by '/', got %q", RootPlaceholder, RootPlaceholder+tail)
+	}
+	rel := strings.TrimLeft(tail, "/")
+	if hasParentSegment(rel) {
+		return fmt.Errorf("path %q leaves the project root ('..' is not allowed)", RootPlaceholder+tail)
+	}
+	if i := strings.IndexAny(rel, " \t"); i >= 0 && hasParentSegment(rel[:i]) {
+		return fmt.Errorf("path %q leaves the project root ('..' is not allowed)", RootPlaceholder+tail)
+	}
+	return nil
+}
+
+func hasParentSegment(p string) bool {
+	for _, seg := range strings.Split(p, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	return false
+}
+
+// checkPathWithinRoot walks every existing component of tail under realRoot and refuses any
+// symlink that resolves outside realRoot or cannot be resolved.
+func checkPathWithinRoot(realRoot, tail string) error {
+	rel := strings.TrimLeft(tail, "/")
+	if rel == "" {
+		return nil
+	}
+	if err := walkWithinRoot(realRoot, rel, RootPlaceholder+tail); err != nil {
+		return err
+	}
+	if i := strings.IndexAny(rel, " \t"); i > 0 {
+		first := rel[:i]
+		if _, err := os.Lstat(filepath.Join(realRoot, filepath.FromSlash(rel))); errors.Is(err, os.ErrNotExist) {
+			if err := walkWithinRoot(realRoot, first, RootPlaceholder+"/"+first); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func walkWithinRoot(realRoot, rel, display string) error {
+	cur := realRoot
+	for _, seg := range strings.Split(rel, "/") {
+		if seg == "" || seg == "." {
+			continue
+		}
+		next := filepath.Join(cur, seg)
+		fi, err := os.Lstat(next)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("path %q cannot be checked: %w", display, err)
+		}
+		if fi.Mode()&os.ModeSymlink != 0 {
+			resolved, err := filepath.EvalSymlinks(next)
+			if err != nil {
+				return fmt.Errorf("path %q is a symlink that cannot be resolved inside the project root: %w", display, err)
+			}
+			if !isWithinRoot(realRoot, resolved) {
+				return fmt.Errorf("path %q resolves outside the project root (%s)", display, realRoot)
+			}
+			cur = resolved
+			continue
+		}
+		cur = next
+	}
+	return nil
+}
+
+func isWithinRoot(realRoot, target string) bool {
+	rel, err := filepath.Rel(realRoot, target)
+	if err != nil {
+		return false
+	}
+	if rel == "." {
+		return true
+	}
+	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func formatRootForQuote(realRoot string, quote byte) string {
+	switch quote {
+	case '\'':
+		return strings.ReplaceAll(realRoot, "'", `'\''`)
+	case '"':
+		var b strings.Builder
+		for i := 0; i < len(realRoot); i++ {
+			c := realRoot[i]
+			if isDoubleQuoteEscapable(c) {
+				b.WriteByte('\\')
+			}
+			b.WriteByte(c)
+		}
+		return b.String()
+	default:
+		if isShellSafePath(realRoot) {
+			return realRoot
+		}
+		return "'" + strings.ReplaceAll(realRoot, "'", `'\''`) + "'"
+	}
+}
+
+func isShellSafePath(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		ok := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+			c == '/' || c == '.' || c == '_' || c == '-'
+		if !ok {
+			return false
+		}
+	}
+	return true
 }

@@ -50,27 +50,27 @@
       "required": ["verify"],
       "properties": {
         "verify": {
-          "description": "Must pass before a lane's turn ends as done.",
+          "description": "Must pass before a lane's turn ends as done. Runs in the lane's worktree; {root} expands to the project's main checkout, and any {root} path must stay inside it (checked by internal/adapter).",
           "type": "string",
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
         },
         "pre_pr": {
-          "description": "Run by hyp push in a lane's worktree, from the adapter at the project's main checkout, before the branch is pushed and its pull request opened. A failure stops the push.",
+          "description": "Run by hyp push in a lane's worktree, from the adapter at the project's main checkout, before the branch is pushed and its pull request opened. {root} expands to the project's main checkout, and any {root} path must stay inside it (checked by internal/adapter). A failure stops the push.",
           "type": "string",
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
         },
         "scan": {
-          "description": "A filter for the text hyp sends to GitHub that it did not generate itself (a pull request's title and body, an issue's, a comment, a draft's title and body; docs/adapter.md lists what is covered). The text arrives on standard input and HYPERION_SCAN_KIND names it; it runs in the project's main checkout with no GitHub credential. A non-zero exit or a timeout means the text is not posted.",
+          "description": "A filter for the text hyp sends to GitHub that it did not generate itself (a pull request's title and body, an issue's, a comment, a draft's title and body; docs/adapter.md lists what is covered). The text arrives on standard input and HYPERION_SCAN_KIND names it; it runs in the project's main checkout with no GitHub credential ({root} is not expanded here). A non-zero exit or a timeout means the text is not posted.",
           "type": "string",
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
         },
         "deliver": {
-          "description": "Reserved for handing a finished lane over: a harness command or a shell command. Validated, and not run by Hyperion.",
+          "description": "Reserved for handing a finished lane over: a harness command or a shell command. Validated, and not run by Hyperion ({root} is not expanded here).",
           "type": "string",
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
         },
         "cleanup": {
-          "description": "Removes what a finished lane left behind.",
+          "description": "Removes what a finished lane left behind. Runs in the lane's worktree; {root} expands to the project's main checkout, and any {root} path must stay inside it (checked by internal/adapter).",
           "type": "string",
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
         }
