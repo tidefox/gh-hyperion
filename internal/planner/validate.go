@@ -15,9 +15,9 @@ type Input struct {
 	Items []board.Item // the whole board, in board order
 	Gates []string     // the adapter's gates.human
 	Sizes []string     // the values the board's Size field takes; none if it has no such field
-	// Tree is what the repository holds at project.base, for the check of predicted paths. It
-	// is not part of the question to the planner. Nil means it could not be read, and then no
-	// path can be shown to exist, so a proposal that shapes an item is rejected.
+	// Tree is what the repository holds at project.base, for the check of predicted paths and
+	// the directory list sent to the planner. Nil means it could not be read, and then no path
+	// can be shown to exist, so a proposal that shapes an item is rejected.
 	Tree Tree
 }
 

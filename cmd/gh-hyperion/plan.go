@@ -19,20 +19,21 @@ import (
 const planUsage = `  gh-hyperion plan [-C dir] [--dry-run] [--force] [--json] [--model m] [--budget-usd n] [--timeout d]
       Shapes Inbox and orders Ready. One call to the planner (claude -p --json-schema, no
       tools, no GitHub credential) per change of the queue: the answer is cached by a hash of
-      the queue, in the state directory, and a second run makes no call. The proposal is
-      checked in code before anything is written: an unknown item, a path outside the
-      repository or one that is not in it at project.base (it must exist, or be a new file
-      whose directory does), a dependency cycle or an Inbox item under a gates.human label
-      rejects all of it. A plan that passes shapes each item it names (its hyperion block, its Size) and
-      moves it from Inbox to Ready, then puts the Ready items in its order, which a claim
-      follows after Priority. Values a person already wrote are kept; labels are never
-      touched; a split or a question is only printed and the item stays where it is. When the
-      planner is not installed, times out, runs over --budget-usd, or answers wrongly, Ready
-      is ordered by priority, then age, Inbox is left alone, and the reason is printed and
-      journaled. --dry-run writes nothing to the board. --force ignores the cache. The model
-      is --model or $HYPERION_PLANNER_MODEL, else the harness's own. Exit 0 when a plan was
-      made (a fallback is a plan), 1 if a write failed or the board could not be read, 2 on
-      bad usage.`
+      the queue and the prompt version, in the state directory, and a second run makes no call.
+      The prompt includes the repository's directories at project.base (top two levels, capped;
+      paths only, no file contents) as data. The proposal is checked in code before anything is
+      written: an unknown item, a path outside the repository or one that is not in it at
+      project.base (it must exist, or be a new file whose directory does), a dependency cycle or
+      an Inbox item under a gates.human label rejects all of it. A plan that passes shapes each
+      item it names (its hyperion block, its Size) and moves it from Inbox to Ready, then puts
+      the Ready items in its order, which a claim follows after Priority. Values a person
+      already wrote are kept; labels are never touched; a split or a question is only printed
+      and the item stays where it is. When the planner is not installed, times out, runs over
+      --budget-usd, or answers wrongly, Ready is ordered by priority, then age, Inbox is left
+      alone, and the reason is printed and journaled. --dry-run writes nothing to the board.
+      --force ignores the cache. The model is --model or $HYPERION_PLANNER_MODEL, else the
+      harness's own. Exit 0 when a plan was made (a fallback is a plan), 1 if a write failed or
+      the board could not be read, 2 on bad usage.`
 
 // plannerRunner makes the Runner a plan calls; tests replace it.
 var plannerRunner = func() planner.Runner { return planner.ClaudeRunner{} }

@@ -386,8 +386,11 @@ every write is code.
 
 1. **Ask.** It lists the board and builds one prompt from the Inbox and Ready items (a draft or
    an issue, not in a lane; at most 60; body text cut at 3000 bytes), plus the other live
-   items as context for dependencies. Items are named `I1`, `I2`, ... in the prompt. The
-   text of an item is data in a JSON document; the system prompt says so. It runs
+   items as context for dependencies, and the repository's directories at `project.base` (top
+   two levels, capped at 200, taken from the same tree listing the check uses; paths only, no
+   file contents). Items are named `I1`, `I2`, ... in the prompt. The text of an item and the
+   directory names are data in a JSON document; the system prompt says so, and states the rule
+   that a predicted path must exist or be a new file in a directory that does. It runs
    `claude -p --output-format json --json-schema <schema/planner.json>` with no tools, no MCP
    server, no saved session, an empty working directory, the prompt on standard input, the
    board and GitHub credential variables removed, `--max-budget-usd` (default 1) and a timeout
@@ -420,7 +423,8 @@ every write is code.
 **One call per queue change.** The answer is kept in the state directory
 (`<project>/planner.cache`), keyed by a hash of the queue: each item's ID, title, text without
 its `hyperion` block, labels and Priority, the gates, the Size options, the model and the
-prompt version. The plan's own writes (status, block, Size, position) are not in the hash, so
+prompt version (changing the prompt or its input shape bumps the version and invalidates cached
+plans once). The plan's own writes (status, block, Size, position) are not in the hash, so
 the run after a plan makes no call; a claim, which takes an item out of the queue, or a
 person's edit does. Once a run has carried a plan out, the same queue is **up to date**: later
 runs print that and write and journal nothing, so a person's drag of an item or move back to
