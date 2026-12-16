@@ -15,8 +15,8 @@ Everything comes from `hyp` itself (`hyp status`, `hyp board list`, `hyp gh -- p
 
 | Command | Does |
 | --- | --- |
-| `/hyp` | open the pane, or close it if open |
-| `/hyp <dir>` | watch the project checked out at `<dir>` for this session, and open the pane |
+| `/hyp-pane` | open the pane, or close it if open |
+| `/hyp-pane <dir>` | watch the project checked out at `<dir>` for this session, and open the pane |
 
 ## Options
 
