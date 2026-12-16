@@ -1,0 +1,12 @@
+{
+  "billable": {
+    "UBUNTU": {
+      "total_ms": 180000,
+      "jobs": 1,
+      "job_runs": [
+        { "job_id": 4001, "duration_ms": 180000 }
+      ]
+    }
+  },
+  "run_duration_ms": 180000
+}
