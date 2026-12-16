@@ -760,7 +760,20 @@ to a terminal. Tokens are cached in a 0700 directory as 0600 files until ten min
 they expire and are never revoked on exit. `hyp doctor [-C dir]` prints one `ok` or `FAIL`
 line per rule (App ID and key, installation, `hyp` on `PATH` and the only helper for github.com,
 `useHttpPath`, the wrapper first on `PATH`), a `fix:` line under each failure, and exits 1 when
-any fails.
+any fails. With a valid adapter it goes on to the settings Hyperion relies on and that otherwise
+show only when a step fails, reading them as the App with a token of `metadata` read (revoked
+after): the repository allows auto-merge and the merge method `merge.auto` names, the base
+branch has a required status checks rule, no rule on it restricts its pull request merge
+methods to others than `merge.auto`, and no rule on a lane branch (`feat/...`) stops the App
+creating, updating or force-pushing it; and the board token's `project` scope (a classic
+token's `X-OAuth-Scopes`; a fine-grained token lists none and passes on the board opening) and
+that the board opens. GitHub may leave the merge settings out of an answer for the App's token
+(they need push access): doctor then asks with the board token, a user's, and a setting no
+token can read is a `FAIL`, never an `ok`. It last prints one `info` line for each path a lane's
+harness (each in `harness.order`) loads from outside the repository: user instruction files,
+settings, MCP configuration, skills (with where each link leads) and plugins, and whether the
+user running `hyp` can write it. Those never fail the run: that context is a known limit of
+what a lane is shown, so it is reported, not enforced.
 
 ### Retries: `hyp wake-decision <item> <kind>`
 
