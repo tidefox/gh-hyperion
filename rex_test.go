@@ -395,3 +395,368 @@ func TestLaneReopenTranscript(t *testing.T) {
 		}
 	})
 }
+
+func TestForemanLogsQuotaGateOnceStatic(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("rex", "foreman.lua"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(b)
+	for _, want := range []string{
+		`gate.stopped_by == "quota"`,
+		`announced_quota`,
+		`quota gates open; claiming resumed`,
+		`gate.stopped_by ~= "quota"`,
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("rex/foreman.lua missing %q", want)
+		}
+	}
+}
+
+// TestForemanQuotaGateLogOnceAndReopen runs the real rex/foreman.lua chunk under Rex's
+// Lua 5.1 interpreter with an in-memory stub rex table (no terminal windows opened):
+//   - when a lane merges and a quota gate closes, the foreman logs once
+//     "not claiming: <pool> <window> <n>% used, pace <m>%, resets <time>" and keeps running
+//     lanes untouched;
+//   - repeated ticks while the same gate remains closed log nothing (even if pace drifts);
+//   - when a different gate closes, it logs once for the new gate;
+//   - when the gates open, it logs once more and claims the next item.
+func TestForemanQuotaGateLogOnceAndReopen(t *testing.T) {
+	if _, err := exec.LookPath("rex"); err != nil {
+		t.Skip("rex is not installed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, "rex", "--autostart=false", "whoami").Run(); err != nil {
+		t.Skip("no Rex server is running:", err)
+	}
+
+	harness := `
+local real_json = rex.json
+local logs = {}
+local claims = 0
+local closed_panes = {}
+local tick_fn = nil
+local probe_fn = nil
+local exit_cb = nil
+local tick_num = 0
+
+local fake_rex = {
+  args = {
+    project = "/tmp/acme",
+    lane = "/tmp/lane.lua",
+    hyp = "hyp",
+    model = "claude-sonnet-5-5",
+    interval = 5,
+    plan = false,
+  },
+  json = real_json,
+  on = function(ev, fn)
+    if ev == "terminal.child_exited" then exit_cb = fn end
+  end,
+  session = {
+    new_window = function() return { window_id = "w0", block_ids = { "b0" } } end,
+    close_window = function() return true end,
+  },
+  layout = {
+    block = function(t) return t end,
+  },
+  every = function(sec, fn)
+    if sec == 0.5 then
+      probe_fn = fn
+      return { cancel = function() end }
+    end
+    tick_fn = fn
+    return { cancel = function() end }
+  end,
+  after = function(_, fn) fn() end,
+  sleep = function() end,
+  stop = function() end,
+  exec = function(argv)
+    if argv[1] == "rex" and argv[2] == "block" and argv[3] == "ls" then
+      return { ok = true, code = 0, stdout = '{"blocks":[{"label":"hyp:PVTI_1","block_id":"blk1"},{"label":"hyp:PVTI_2","block_id":"blk2"}]}', stderr = "" }
+    end
+    if argv[1] == "rex" and argv[2] == "block" and argv[3] == "call" then
+      return { ok = true, code = 0, stdout = '{"child":true}', stderr = "" }
+    end
+    if argv[1] == "rex" and argv[2] == "capture" then
+      return { ok = true, code = 0, stdout = "working\n", stderr = "" }
+    end
+    if argv[1] == "rex" and argv[2] == "block" and argv[3] == "close" then
+      closed_panes[#closed_panes + 1] = argv[4]
+      return { ok = true, code = 0, stdout = "", stderr = "" }
+    end
+    if argv[1] == "rex" and argv[2] == "do" and argv[3] == "/tmp/lane.lua" then
+      claims = claims + 1
+      return { ok = true, code = 0, stdout = '{"item":"PVTI_3","branch":"feat/next"}', stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "status" then
+      if tick_num == 0 or tick_num == 1 then
+        return { ok = true, code = 0, stdout = '[{"item":"PVTI_1","ref":"acme/widgets#1","host":"local"},{"item":"PVTI_2","ref":"acme/widgets#2","host":"local"}]', stderr = "" }
+      end
+      return { ok = true, code = 0, stdout = '[{"item":"PVTI_2","ref":"acme/widgets#2","host":"local"}]', stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "tick" then
+      local item = argv[#argv]
+      if item == "PVTI_1" and tick_num == 1 then
+        return { ok = true, code = 0, stdout = '{"item":"PVTI_1","action":"close","reason":"merged","claim_next":true,"ops":[{"op":"close_pane"}]}', stderr = "" }
+      end
+      return { ok = true, code = 0, stdout = '{"item":"' .. item .. '","action":"none","reason":"working","ops":[]}', stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "fetch" then
+      return { ok = true, code = 0, stdout = "", stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "foreman" and argv[3] == "can-claim" then
+      if tick_num == 0 then
+        -- Startup with a closed quota gate must not set announced_stop.
+        return { ok = true, code = 0, stdout = '{"allow":false,"stopped_by":"quota","reason":"claude seven_day 22% used, pace 35%, resets 2026-12-20T22:00:00Z","quota":{"pool":"claude","window":"seven_day","gate":"weekly pace"}}', stderr = "" }
+      elseif tick_num == 1 then
+        return { ok = true, code = 0, stdout = '{"allow":false,"stopped_by":"quota","reason":"claude seven_day 22% used, pace 35%, resets 2026-12-20T22:00:00Z","quota":{"pool":"claude","window":"seven_day","gate":"weekly pace"}}', stderr = "" }
+      elseif tick_num == 2 then
+        -- Same gate still closed with pace slightly higher: must NOT log again.
+        return { ok = true, code = 0, stdout = '{"allow":false,"stopped_by":"quota","reason":"claude seven_day 22% used, pace 35.5%, resets 2026-12-20T22:00:00Z","quota":{"pool":"claude","window":"seven_day","gate":"weekly pace"}}', stderr = "" }
+      elseif tick_num == 3 then
+        -- Different gate closes (window reserve): logs once for the new gate.
+        return { ok = true, code = 0, stdout = '{"allow":false,"stopped_by":"quota","reason":"claude five_hour 67% used, limit 80%, resets 2026-12-17T12:00:00Z","quota":{"pool":"claude","window":"five_hour","gate":"window reserve"}}', stderr = "" }
+      elseif tick_num == 4 then
+        -- Same window reserve still closed: must NOT log again.
+        return { ok = true, code = 0, stdout = '{"allow":false,"stopped_by":"quota","reason":"claude five_hour 67% used, limit 80%, resets 2026-12-17T12:00:00Z","quota":{"pool":"claude","window":"five_hour","gate":"window reserve"}}', stderr = "" }
+      else
+        -- Gates open: logs once more and claims again.
+        return { ok = true, code = 0, stdout = '{"allow":true,"reason":"ok"}', stderr = "" }
+      end
+    end
+    error("unexpected exec: " .. table.concat(argv, " "))
+  end,
+}
+
+local env = setmetatable({
+  rex = fake_rex,
+  print = function(s) logs[#logs + 1] = tostring(s) end,
+}, { __index = _G })
+
+local fn, err = loadfile(rex.args.path)
+if not fn then error(err, 0) end
+setfenv(fn, env)
+fn()
+
+-- Complete selftest and run tick 1 (called inside probe).
+exit_cb({ block_id = "b0" })
+tick_num = 0
+-- Startup calls can-claim (tick_num == 0), then runs tick 1. Advance tick_num on status? No, wrap tick_fn!
+-- Note: probe_fn calls can-claim once for startup (tick_num == 0), then calls tick() synchronously.
+-- Bump tick_num right before tick() by detecting status call #2.
+local status_calls = 0
+local orig_exec = fake_rex.exec
+fake_rex.exec = function(argv)
+  if argv[1] == "hyp" and argv[2] == "status" then
+    status_calls = status_calls + 1
+    if status_calls >= 2 then
+      tick_num = status_calls - 1
+    end
+  end
+  return orig_exec(argv)
+end
+
+probe_fn()
+for _ = 2, 6 do
+  tick_fn()
+end
+
+return { logs = logs, claims = claims, closed_panes = closed_panes }
+`
+	args := `{"path": "` + filepath.ToSlash(filepath.Join("rex", "foreman.lua")) + `"}`
+	out, err := exec.CommandContext(ctx, "rex", "--autostart=false", "do", "-e", harness, "--args", args, "--json").CombinedOutput()
+	if err != nil {
+		t.Fatalf("rex harness failed: %v\n%s", err, out)
+	}
+	var res struct {
+		Logs        []string `json:"logs"`
+		Claims      int      `json:"claims"`
+		ClosedPanes []string `json:"closed_panes"`
+	}
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatalf("decode harness output: %v\nraw: %s", err, out)
+	}
+
+	if res.Claims != 1 {
+		t.Errorf("claims = %d, want 1 (logs:\n%s)", res.Claims, strings.Join(res.Logs, "\n"))
+	}
+	// Only merged PVTI_1 (blk1) was closed; running PVTI_2 (blk2) was never stopped.
+	if !reflect.DeepEqual(res.ClosedPanes, []string{"blk1"}) {
+		t.Errorf("closed_panes = %v, want [blk1] (running lane must never be stopped)", res.ClosedPanes)
+	}
+
+	count := func(sub string) int {
+		n := 0
+		for _, l := range res.Logs {
+			if strings.Contains(l, sub) {
+				n++
+			}
+		}
+		return n
+	}
+	for _, tc := range []struct {
+		sub  string
+		want int
+	}{
+		{"not claiming: claude seven_day 22% used, pace 35%, resets 2026-12-20T22:00:00Z", 1},
+		{"not claiming: claude seven_day 22% used, pace 35.5%", 0},
+		{"not claiming: claude five_hour 67% used, limit 80%, resets 2026-12-17T12:00:00Z", 1},
+		{"quota gates open; claiming resumed", 1},
+		{"claimed:", 1},
+	} {
+		if got := count(tc.sub); got != tc.want {
+			t.Errorf("log count for %q = %d, want %d\nall logs:\n%s", tc.sub, got, tc.want, strings.Join(res.Logs, "\n"))
+		}
+	}
+}
+
+// TestForemanClaimFallbackQuotaGateLogOnce verifies the secondary path: when can-claim
+// allows (for instance because only another host's board lane pushed cost over the limit)
+// and lane.lua/hyp claim refuses on a quota gate, the foreman keeps want_claim set, logs
+// the refusal once across ticks, and logs once more when the claim succeeds.
+func TestForemanClaimFallbackQuotaGateLogOnce(t *testing.T) {
+	if _, err := exec.LookPath("rex"); err != nil {
+		t.Skip("rex is not installed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if err := exec.CommandContext(ctx, "rex", "--autostart=false", "whoami").Run(); err != nil {
+		t.Skip("no Rex server is running:", err)
+	}
+
+	harness := `
+local real_json = rex.json
+local logs = {}
+local lane_calls = 0
+local tick_fn = nil
+local probe_fn = nil
+local exit_cb = nil
+local status_calls = 0
+local tick_num = 0
+
+local fake_rex = {
+  args = {
+    project = "/tmp/acme",
+    lane = "/tmp/lane.lua",
+    hyp = "hyp",
+    model = "claude-sonnet-5-5",
+    interval = 5,
+    plan = false,
+  },
+  json = real_json,
+  on = function(ev, fn)
+    if ev == "terminal.child_exited" then exit_cb = fn end
+  end,
+  session = {
+    new_window = function() return { window_id = "w0", block_ids = { "b0" } } end,
+    close_window = function() return true end,
+  },
+  layout = { block = function(t) return t end },
+  every = function(sec, fn)
+    if sec == 0.5 then
+      probe_fn = fn
+      return { cancel = function() end }
+    end
+    tick_fn = fn
+    return { cancel = function() end }
+  end,
+  after = function(_, fn) fn() end,
+  sleep = function() end,
+  stop = function() end,
+  exec = function(argv)
+    if argv[1] == "rex" and argv[2] == "block" and argv[3] == "ls" then
+      return { ok = true, code = 0, stdout = '{"blocks":[{"label":"hyp:PVTI_1","block_id":"blk1"}]}', stderr = "" }
+    end
+    if argv[1] == "rex" and argv[2] == "block" and argv[3] == "call" then
+      return { ok = true, code = 0, stdout = '{"child":true}', stderr = "" }
+    end
+    if argv[1] == "rex" and argv[2] == "capture" then
+      return { ok = true, code = 0, stdout = "working\n", stderr = "" }
+    end
+    if argv[1] == "rex" and argv[2] == "block" and argv[3] == "close" then
+      return { ok = true, code = 0, stdout = "", stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "status" then
+      status_calls = status_calls + 1
+      if status_calls >= 2 then tick_num = status_calls - 1 end
+      if tick_num <= 1 then
+        return { ok = true, code = 0, stdout = '[{"item":"PVTI_1","ref":"acme/widgets#1","host":"local"}]', stderr = "" }
+      end
+      return { ok = true, code = 0, stdout = '[]', stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "tick" then
+      return { ok = true, code = 0, stdout = '{"item":"PVTI_1","action":"close","reason":"merged","claim_next":true,"ops":[{"op":"close_pane"}]}', stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "foreman" and argv[3] == "can-claim" then
+      return { ok = true, code = 0, stdout = '{"allow":true,"reason":"ok"}', stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "fetch" then
+      return { ok = true, code = 0, stdout = "", stderr = "" }
+    end
+    if argv[1] == "rex" and argv[2] == "do" and argv[3] == "/tmp/lane.lua" then
+      lane_calls = lane_calls + 1
+      if lane_calls <= 2 then
+        return { ok = false, code = 1, stdout = "", stderr = "claim: pool claude: seven_day (weekly pace): 22.0% used + 14.0% cost (36.0%) exceeds 35.0% pace (resets 2026-12-20T22:00:00Z)" }
+      end
+      return { ok = true, code = 0, stdout = '{"item":"PVTI_2","branch":"feat/next"}', stderr = "" }
+    end
+    error("unexpected exec: " .. table.concat(argv, " "))
+  end,
+}
+
+local env = setmetatable({
+  rex = fake_rex,
+  print = function(s) logs[#logs + 1] = tostring(s) end,
+}, { __index = _G })
+
+local fn, err = loadfile(rex.args.path)
+if not fn then error(err, 0) end
+setfenv(fn, env)
+fn()
+exit_cb({ block_id = "b0" })
+probe_fn()
+for _ = 2, 4 do
+  tick_fn()
+end
+return { logs = logs, lane_calls = lane_calls }
+`
+	args := `{"path": "` + filepath.ToSlash(filepath.Join("rex", "foreman.lua")) + `"}`
+	out, err := exec.CommandContext(ctx, "rex", "--autostart=false", "do", "-e", harness, "--args", args, "--json").CombinedOutput()
+	if err != nil {
+		t.Fatalf("rex harness failed: %v\n%s", err, out)
+	}
+	var res struct {
+		Logs      []string `json:"logs"`
+		LaneCalls int      `json:"lane_calls"`
+	}
+	if err := json.Unmarshal(out, &res); err != nil {
+		t.Fatalf("decode harness output: %v\nraw: %s", err, out)
+	}
+	if res.LaneCalls != 3 {
+		t.Errorf("lane_calls = %d, want 3 (logs:\n%s)", res.LaneCalls, strings.Join(res.Logs, "\n"))
+	}
+	count := func(sub string) int {
+		n := 0
+		for _, l := range res.Logs {
+			if strings.Contains(l, sub) {
+				n++
+			}
+		}
+		return n
+	}
+	for _, tc := range []struct {
+		sub  string
+		want int
+	}{
+		{"not claiming: claim: pool claude: seven_day (weekly pace)", 1},
+		{"quota gates open; claiming resumed", 1},
+		{"claimed:", 1},
+	} {
+		if got := count(tc.sub); got != tc.want {
+			t.Errorf("log count for %q = %d, want %d\nall logs:\n%s", tc.sub, got, tc.want, strings.Join(res.Logs, "\n"))
+		}
+	}
+}
