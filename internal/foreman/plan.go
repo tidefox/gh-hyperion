@@ -104,6 +104,9 @@ type Failure struct {
 	Head   string `json:"head"`
 	Reason string `json:"reason"`
 	Output string `json:"output"`
+	// Log is the end of the failing jobs' logs. The caller fills it in, once, before it
+	// journals the failure: planning reads no logs.
+	Log string `json:"log,omitempty"`
 }
 
 // WakeText is what a woken lane is told. It is fixed text: what failed is in the brief that

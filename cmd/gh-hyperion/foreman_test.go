@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -877,5 +878,74 @@ func TestStatusShowsWidthInForce(t *testing.T) {
 		if code != 1 || !strings.Contains(errb, "4") || !strings.Contains(errb, "2") || !strings.Contains(errb, "project.max_lanes") {
 			t.Errorf("%s: code %d, stderr %q", name, code, errb)
 		}
+	}
+}
+
+// A wake carries why CI failed: the bounded end of the failing job's log is journaled once,
+// and the brief the wake rewrites shows it.
+func TestTickJournalsTheFailedJobsLogTail(t *testing.T) {
+	e := newLaneEnv(t)
+	head := e.commit(t)
+	e.pushed(t, head, 7)
+	e.beat(t, hook.Beat{Event: "Stop"})
+	if s := e.tick(t, "alive", "done\n"); s.Action != "wake" || s.Kind != "ci_failed" {
+		t.Fatalf("red: %+v", s)
+	}
+	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	last := es[len(es)-1]
+	log, _ := last.Fields["log"].(string)
+	if last.Kind != "failure" || log == "" {
+		t.Fatalf("journal tail %+v", last)
+	}
+	for _, want := range []string{"--- FAIL: TestWidgetExport", "export_test.go:41: exported 2 widgets, want 3", "##[error]Process completed with exit code 1."} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the journaled log lacks %q:\n%s", want, log)
+		}
+	}
+	for _, not := range []string{"FIRST-LINE-MARKER", "TestWidget001", "Post job cleanup", "2026-12-12T", "\x1b"} {
+		if strings.Contains(log, not) {
+			t.Errorf("the journaled log holds %q:\n%s", not, log)
+		}
+	}
+	if len(log) > 4000 || strings.Count(log, "\n") > 70 {
+		t.Errorf("the journaled log is %d bytes and %d lines, not bounded", len(log), strings.Count(log, "\n"))
+	}
+	if !strings.Contains(last.Fields["output"].(string), "gh run view --job 9001") {
+		t.Errorf("the output no longer names the check: %v", last.Fields["output"])
+	}
+
+	// The brief shows the tail, fenced, apart from the check summary.
+	brief := lane.Brief(lane.BriefInput{Item: board.Item{Title: "acme item"}, Lane: e.info, Journal: es})
+	for _, want := range []string{"--- FAIL: TestWidgetExport", "build"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("the brief lacks %q:\n%s", want, brief)
+		}
+	}
+	if strings.Contains(brief, "FIRST-LINE-MARKER") {
+		t.Error("the brief holds the start of the log")
+	}
+
+	// Ticking again, before the wake lands, neither journals nor downloads the log again.
+	e.tick(t, "alive", "done\n")
+	if es2, _ := e.jr.Read("acme-widgets", "PVTI_claim0102"); countKind(es2, "failure") != 1 || e.gh.logFetches != 1 {
+		t.Errorf("failure journaled %d times, log read %d times", countKind(es2, "failure"), e.gh.logFetches)
+	}
+}
+
+// A log that cannot be read (expired, or no right to read it) never holds back a wake.
+func TestTickWakesWhenTheLogIsGone(t *testing.T) {
+	e := newLaneEnv(t)
+	e.gh.noLogs = true
+	head := e.commit(t)
+	e.pushed(t, head, 7)
+	e.beat(t, hook.Beat{Event: "Stop"})
+	if s := e.tick(t, "alive", "done\n"); s.Action != "wake" || s.Kind != "ci_failed" {
+		t.Fatalf("red: %+v", s)
+	}
+	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
+	last := es[len(es)-1]
+	log, _ := last.Fields["log"].(string)
+	if last.Kind != "failure" || !strings.Contains(log, "build") || !strings.Contains(log, "log unavailable") || !strings.Contains(log, "410") {
+		t.Fatalf("journal tail %+v", last)
 	}
 }
