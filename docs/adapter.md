@@ -1196,3 +1196,21 @@ In a lane, each push that opens or updates a pull request (including a forced pu
   (`push: warning: tier was not set: ...`) and a `tier_error` field on the lane's `push`
   journal entry, leaving `Tier` as it was, and the exit code is 0. A write that succeeds prints
   `push: tier <owner|auto>` and records `tier` on that entry.
+
+## Checking fix commits: `hyp commits check-fix`
+
+`hyp commits check-fix [-C dir] <base> <head>` checks that each non-merge `fix` commit in
+`base..head` carries tests that fail without its fix, turning the "failing test first" rule
+(`AGENTS.md`) into a check a person or CI can run:
+
+- For each non-merge commit whose conventional-commit type is `fix`, it checks the commit out
+  in a temporary worktree (leaving the caller's checkout untouched and removing the worktree
+  when done), restores the commit's non-test files to their state in the commit's parent
+  (keeping `*_test.go` files and `testdata/` fixtures at the commit), and runs `go test` on
+  the Go packages the commit touched.
+- At least one test must fail. A `fix` commit with no test file changed, or whose tests pass
+  without the fix, fails the check, naming its SHA on standard output (exit 1).
+- A `fix` commit whose touched packages cannot be built without the fix (for example, when its
+  test references a new symbol or package added by the fix) is reported on standard output,
+  not failed.
+- Exit 0 when no `fix` commit fails, 1 when any fails, 2 on bad usage or a tool error.

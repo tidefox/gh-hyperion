@@ -21,6 +21,7 @@ go install github.com/tidefox/gh-hyperion/cmd/gh-hyperion@latest
 
 gh-hyperion attribution check --bots-file .github/hyperion-bots.txt origin/main HEAD
 gh-hyperion commits check origin/main HEAD
+gh-hyperion commits check-fix origin/main HEAD  # check that fix commits' tests fail without the fix
 gh-hyperion adapter check -C path/to/project   # checks .hyperion.toml
 gh-hyperion board list --status ready          # the project's board (HYPERION_BOARD_TOKEN, ~/.config/hyperion/board-token or gh login)
 gh-hyperion board add --title "Write the docs" --body-file notes.md
