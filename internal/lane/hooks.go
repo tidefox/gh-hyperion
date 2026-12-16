@@ -45,18 +45,18 @@ func InstallHooks(ctx context.Context, worktree string, o HookOpts) error {
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(worktree, Dir, "hooks")
+	dir := filepath.Join(worktree, Dir, HooksDir)
 	if filepath.Clean(orig) == dir {
 		return nil // already installed
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	bots := filepath.Join(worktree, Dir, "bots.txt")
+	bots := filepath.Join(worktree, Dir, FileBots)
 	if err := os.WriteFile(bots, []byte("# authors whose commits get the trailer (attribution.bots)\n"+strings.Join(o.Bots, "\n")+"\n"), 0o644); err != nil {
 		return err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "stamp"), commitMsgScript, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, HookStamp), commitMsgScript, 0o755); err != nil {
 		return err
 	}
 	var w strings.Builder
@@ -69,7 +69,7 @@ func InstallHooks(ctx context.Context, worktree string, o HookOpts) error {
 	if o.Hyp != "" {
 		fmt.Fprintf(&w, "HYPERION_HYP=${HYPERION_HYP:-%s}\nexport HYPERION_HYP\n", shq(o.Hyp))
 	}
-	fmt.Fprintf(&w, "%s \"$@\" || exit\n", shq(filepath.Join(dir, "stamp")))
+	fmt.Fprintf(&w, "%s \"$@\" || exit\n", shq(filepath.Join(dir, HookStamp)))
 	fmt.Fprintf(&w, "if [ -x %[1]s ]; then exec %[1]s \"$@\"; fi\nexit 0\n", shq(filepath.Join(orig, "commit-msg")))
 	if err := os.WriteFile(filepath.Join(dir, "commit-msg"), []byte(w.String()), 0o755); err != nil {
 		return err
@@ -79,7 +79,7 @@ func InstallHooks(ctx context.Context, worktree string, o HookOpts) error {
 	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
 	for _, e := range ents {
 		n := e.Name()
-		if n == "commit-msg" || strings.HasSuffix(n, ".sample") || e.IsDir() {
+		if n == "commit-msg" || !gitHooks[n] || e.IsDir() {
 			continue
 		}
 		if st, err := os.Stat(filepath.Join(orig, n)); err != nil || st.Mode()&0o111 == 0 {

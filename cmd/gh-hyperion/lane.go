@@ -46,6 +46,12 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       uses --force (deletes branches by update-ref at the verified tip). Also prunes stale
       worktrees and remote tracking refs on origin, and lists (never deletes) remote
       branches whose pull request merged at the remote head.
+      A worktree that holds an open lane (a lane record in the state directory names it) is
+      closed as "lane done" would, under the same checks: Hyperion's own files in its
+      .hyperion directory are not work (the brief, the record copy, the hooks and their
+      .gitignore), any other file there is, and so is any of them in a worktree with no
+      lane record. Closing frees the lane's slot and closes its journal too; the output
+      says "closed lane <slot> <item>".
       Exit 0 on success, 1 on error, 2 on bad usage.`
 
 // cleanupWait bounds the adapter's cleanup command.
@@ -396,7 +402,7 @@ func laneSweepCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupWait+3*time.Minute)
 	defer cancel()
 	res, err := doLaneSweep(ctx, dir, dryRun, stderr)
 	if err != nil {
@@ -422,6 +428,8 @@ func doLaneSweep(ctx context.Context, dir string, dryRun bool, stderr io.Writer)
 
 	var base string
 	var protected []string
+	var lanes []lane.Info
+	var warnings []string
 	a, _, err := loadProject(dir)
 	var notFound *adapter.NotFoundError
 	switch {
@@ -429,6 +437,12 @@ func doLaneSweep(ctx context.Context, dir string, dryRun bool, stderr io.Writer)
 		base = a.Project.Base
 		if b := baseBranchName(ctx, topDir, base); b != "" {
 			protected = append(protected, b)
+		}
+		// The open lanes of this host: a worktree one of them names is closed as a lane.
+		if jr, err := journal.New(""); err != nil {
+			warnings = append(warnings, "lanes not closed, the state directory is unreadable: "+err.Error())
+		} else if lanes, err = openLaneRecords(jr, a.Project.Name); err != nil {
+			warnings = append(warnings, "lanes not closed: "+err.Error())
 		}
 	case errors.As(err, &notFound):
 		// Sweep works in any git repository with an origin remote, even without .hyperion.toml.
@@ -467,7 +481,19 @@ func doLaneSweep(ctx context.Context, dir string, dryRun bool, stderr io.Writer)
 			return fetchRemoteHeads(ctx, rem, gh)
 		},
 	}
-	return repo.Sweep(ctx, opts)
+	if len(lanes) > 0 {
+		opts.Lanes = lanes
+		opts.CloseLane = func(ctx context.Context, in lane.Info) (lane.LaneClosed, error) {
+			res, err := doLaneDone(ctx, dir, in.Item, false, stderr)
+			if err != nil {
+				return lane.LaneClosed{}, err
+			}
+			return lane.LaneClosed{BranchDeleted: res.BranchDeleted, Steps: res.Steps}, nil
+		}
+	}
+	res, err := repo.Sweep(ctx, opts)
+	res.Warnings = append(warnings, res.Warnings...)
+	return res, err
 }
 
 func baseBranchName(ctx context.Context, dir, base string) string {

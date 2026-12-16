@@ -124,7 +124,7 @@ func Brief(in BriefInput) string {
 // (A symlink swapped in between the check and the write is not stopped; the sandbox is.)
 func WriteBrief(worktree, text string) (string, error) {
 	d := filepath.Join(worktree, Dir)
-	p := filepath.Join(d, "brief.md")
+	p := filepath.Join(d, FileBrief)
 	if err := os.MkdirAll(d, 0o755); err != nil {
 		return "", err
 	}
