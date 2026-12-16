@@ -106,6 +106,39 @@ func TestBoardApplyYesLeavesTheBoardAsAsked(t *testing.T) {
 	}
 }
 
+// GitHub Projects reads lag a write by a few seconds: the first listing after a draft is
+// added does not show it yet. Every write to the new draft must still land, by the ID the
+// add returned, and so must the writes after it.
+func TestBoardApplyWritesToANewDraftThatTheBoardDoesNotListYet(t *testing.T) {
+	s, sub, _ := shapeEnv(t)
+	// The listing that opens the command, then two that lack the new draft, then one that has it.
+	s.Reset("Items").On("Items", "shape-items.json", "shape-items.json", "shape-items.json", "shape-items-added.json")
+	set := `{"changes": [
+  {"op": "add", "key": "z", "title": "Warm the cache on start", "priority": "P1", "size": "S"},
+  {"op": "block", "item": "PVTI_shapeA", "by": "z"},
+  {"op": "edit", "item": "PVTI_shapeB", "priority": "P0"}
+]}`
+	code, out, errb := hyp("board", "apply", "--yes", "-C", sub, writeText(t, set))
+	if code != 0 || errb != "" || !strings.Contains(out, "applied: ") {
+		t.Fatalf("code %d, out %q, err %q", code, out, errb)
+	}
+	fields := map[any][]any{} // item -> field IDs written
+	for _, r := range s.Requests() {
+		if r.Op == "SetField" {
+			fields[r.Vars["item"]] = append(fields[r.Vars["item"]], r.Vars["field"])
+		}
+	}
+	if want := []any{"PVTSSF_priority", "PVTSSF_size"}; !reflect.DeepEqual(fields["PVTI_lADOacme0008"], want) {
+		t.Errorf("the new draft's fields = %v, want %v", fields["PVTI_lADOacme0008"], want)
+	}
+	if !reflect.DeepEqual(fields["PVTI_shapeB"], []any{"PVTSSF_priority"}) {
+		t.Errorf("the edit of B did not land after the new draft's writes: %v", fields)
+	}
+	if req, ok := s.Last("UpdateDraft"); !ok || !strings.Contains(req.Vars["body"].(string), "PVTI_lADOacme0008") {
+		t.Errorf("the block on A did not land: %v", req)
+	}
+}
+
 func TestBoardApplyRefusesAndWritesNothing(t *testing.T) {
 	for name, tc := range map[string]struct{ set, want string }{
 		"a cycle": {`{"op": "block", "item": "PVTI_shapeA", "by": "PVTI_shapeB"}, {"op": "block", "item": "PVTI_shapeB", "by": "PVTI_shapeA"}`,
