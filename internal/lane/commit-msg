@@ -7,7 +7,8 @@
 # HYPERION_MODEL are both set (the lane sets them when it starts the harness).
 # HYPERION_TRAILER names the trailer (default Assisted-by). HYPERION_HUMAN_COAUTHOR, when set,
 # adds the supervising human as Co-authored-by.
-# Existing identical lines are not repeated, so an amend does not double them.
+# Existing identical lines are not repeated, and a repeat already in the message is dropped,
+# so an amend does not double them.
 #
 # A bot's commit names no co-author but the supervising human: an AI tool is named in the
 # trailer, never as Co-authored-by (a harness adds such a line by default). So, for a bot's
@@ -54,8 +55,13 @@ bots=${HYPERION_BOTS_FILE:-$(git rev-parse --show-toplevel)/.github/hyperion-bot
 email=$(git var GIT_AUTHOR_IDENT | sed -n 's/.*<\([^>]*\)>.*/\1/p')
 sed 's/#.*//' "$bots" | tr -d ' \t' | grep -qixF -- "$email" || exit 0
 
-# Drop every Co-authored-by line (any case); the human's is added back below.
-kept=$(grep -iv '^co-authored-by:' "$msg" || true)
+# Drop every Co-authored-by line (any case); the human's is added back below. A repeat of an
+# identical trailer line is dropped too, so an amend (or a template) that wrote the line again
+# leaves it once.
+kept=$(grep -iv '^co-authored-by:' "$msg" | HYPERION_KEY="${HYPERION_TRAILER:-Assisted-by}" awk '
+	BEGIN { key = tolower(ENVIRON["HYPERION_KEY"]) ":" }
+	index(tolower($0), key) == 1 && seen[$0]++ { next }
+	{ print }' || true)
 printf '%s\n' "$kept" >"$msg"
 
 set --
