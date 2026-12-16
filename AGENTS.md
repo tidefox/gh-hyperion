@@ -44,6 +44,8 @@ adapter file (`.hyperion.toml`). The design and build order are in `docs/plan.md
   approves and merges. Never merge, approve, or change `.github/workflows/` (GitHub refuses
   the App's push there; ask the owner).
 - `go vet ./... && go test ./...` before every push; add a failing test first for a bug fix.
+  Put a new feature's tests in a file of their own (`foreman_status_test.go`), not at the end
+  of a shared one: parallel lanes appending to one file is where they conflict.
 - Keep the adapter contract (`docs/adapter.md`, once written) and the code in step: change
   both in one PR.
 - Commits by the bot account need an `Assisted-by: <harness>:<model>` trailer and no
