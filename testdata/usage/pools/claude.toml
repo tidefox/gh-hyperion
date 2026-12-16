@@ -1,0 +1,5 @@
+# Minimal host pool config: per_lane (0.07) and max_age (10m) take their defaults.
+[pools.claude]
+harness = "claude"
+weekly_share = 0.70
+window_reserve = 0.20

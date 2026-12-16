@@ -1,0 +1,11 @@
+[pools.claude]
+harness = "claude"
+weekly_share = 0.70
+window_reserve = 0.20
+
+[pools.agy]
+harness = "agy"
+weekly_share = 0.80
+window_reserve = 0.15
+per_lane = 0.06
+max_age = "5m"
