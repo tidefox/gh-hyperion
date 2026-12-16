@@ -107,7 +107,7 @@ export async function renderPane($: EngineInterface, e: PaneRender, blockBackgro
       ? { text: `● ${lanes.length} LANE${lanes.length === 1 ? '' : 'S'}`, color: 'success' }
       : { text: '○ IDLE', color: 'inactive' }
   const polled = snap.polledAt ? `asked ${ago(t - snap.polledAt)} ago` : 'asking…'
-  const sub = snap.project ? `${snap.project.name} · ${polled}` : 'no .hyperion.toml here: /hyp <dir>'
+  const sub = snap.project ? `${snap.project.name} · ${polled}` : 'no .hyperion.toml here: /hyp-pane <dir>'
 
   // The track under the header: a comet crosses it while the foreman runs.
   const track = width - 2

@@ -74,7 +74,7 @@ function hyp($: EngineInterface, dir: string, args: string[]) {
     )
 }
 
-/** The project: the dir /hyp set, else the option, else the session's folder; its root and the adapter's name. */
+/** The project: the dir /hyp-pane set, else the option, else the session's folder; its root and the adapter's name. */
 async function project($: EngineInterface): Promise<Snapshot['project']> {
   const dir = (await read($, projectDir)) || opts.project || (await $.session.cwd())
   const root = (await sh($, ROOT_SCRIPT, [dir])).stdout.trim()
@@ -173,15 +173,15 @@ export const register: Register = (on, raw) => {
 
   on('session.start', async ($, e, next) => {
     await $.command.register({
-      name: 'hyp',
-      description: 'hyperion: toggle the pane of the foreman, lanes, pull requests, board and journal; /hyp <dir> watches that project',
+      name: 'hyp-pane',
+      description: 'hyperion: toggle the pane of the foreman, lanes, pull requests, board and journal; /hyp-pane <dir> watches that project',
       immediate: true,
     })
     $.clock.every(FRAME_MS, () => void tick($))
     return next(e)
   })
 
-  on('command.run', { command: 'hyp' }, async ($, e) => {
+  on('command.run', { command: 'hyp-pane' }, async ($, e) => {
     const dir = e.args.trim()
     if (dir) {
       await update($, projectDir, () => dir)

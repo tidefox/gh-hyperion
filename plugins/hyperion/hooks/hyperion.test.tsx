@@ -138,7 +138,7 @@ test('with no project it says how to point it at one', async ($, on) => {
   on('clock.now', () => ({ value: 0 }))
   on('config.list', () => ({ value: [] }))
   const ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
-  expect((await ui.find({ type: 'Text', text: /hyp <dir>/ }))?.text).toMatch(/\.hyperion\.toml/)
+  expect((await ui.find({ type: 'Text', text: /hyp-pane <dir>/ }))?.text).toMatch(/\.hyperion\.toml/)
   expect((await ui.find({ type: 'Text', text: /IDLE/ }))?.text).toMatch(/IDLE/)
   await ui.unmount()
 })
