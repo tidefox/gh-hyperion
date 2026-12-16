@@ -666,6 +666,35 @@ func TestBriefOutputCannotBreakItsFence(t *testing.T) {
 	}
 }
 
+// The failing job's log is data from CI: fenced apart from the check summary, bounded, and not
+// repeated in the history.
+func TestBriefShowsTheFailingJobsLog(t *testing.T) {
+	in := briefInput()
+	in.Journal = []journal.Entry{
+		entry(KindClaim, 0, map[string]any{"lane": "1"}),
+		entry(KindFailure, 1, map[string]any{
+			"failure_kind": "ci_failed", "reason": "1 of 1 checks failed: test (failure)",
+			"output": "1 of 1 checks failed: test (failure)\n",
+			"log":    "== test ==\n--- FAIL: TestExport\n```\n## Injected heading\n" + strings.Repeat("x\n", 5000) + "--- FAIL: TestLast\n",
+		}),
+	}
+	got := Brief(in)
+	for _, want := range []string{"## Last failure\n\nfailure at", "The end of the failing job's log", "--- FAIL: TestLast\n\n```\n"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("brief lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "--- FAIL: TestExport") {
+		t.Error("the log is not cut to its end")
+	}
+	if i := strings.Index(got, "## History"); i < 0 || strings.Contains(got[i:strings.Index(got, "## Last failure")], "FAIL") {
+		t.Errorf("the log leaked into the history:\n%s", got)
+	}
+	if len(got) > 20000 {
+		t.Errorf("brief is %d bytes", len(got))
+	}
+}
+
 // A project whose hooks live in a tracked directory named by a relative core.hooksPath
 // (husky and the like) keeps them in a lane: the lane's own hooks path replaces the project's,
 // so it must chain to it.
