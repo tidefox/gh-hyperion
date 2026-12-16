@@ -43,7 +43,8 @@ GitHub deletes the branch when its pull request merges; then `git fetch --prune`
 - A decision that is hard to reverse needs an ADR in the same pull request
   ([`docs/adr/0002-repo-governance.md`](docs/adr/0002-repo-governance.md)).
 - A pull request from a fork waits for a maintainer to approve its CI run.
-- Review threads must be resolved, and the branch up to date with `main`, before merge.
+- Review threads must be resolved before merge. A green branch may merge behind `main` without
+  a rerun; CI runs again on `main` after the merge (ADR 0015).
 
 ## Bot credentials (maintainers)
 

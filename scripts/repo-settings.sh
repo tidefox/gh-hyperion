@@ -43,8 +43,8 @@ want "$branch: pull request required, 1+ approval, stale approvals dismissed, co
 want "$branch: pull request merged by rebase only, threads resolved" \
 	'any(.[]; .type == "pull_request" and .parameters.allowed_merge_methods == ["rebase"]
 		and .parameters.required_review_thread_resolution)' "$rules"
-want "$branch: branch up to date before merge" \
-	'any(.[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy)' "$rules"
+want "$branch: may merge behind $branch, without a rerun (ADR 0015)" \
+	'any(.[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy == false)' "$rules"
 want "$branch: linear history" 'any(.[]; .type == "required_linear_history")' "$rules"
 want "$branch: no force push" 'any(.[]; .type == "non_fast_forward")' "$rules"
 want "$branch: no deletion" 'any(.[]; .type == "deletion")' "$rules"
