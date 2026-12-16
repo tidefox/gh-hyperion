@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/hook"
@@ -157,7 +158,11 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 	}
 
 	if res.Worktree != "" {
-		if err := finishWorktree(ctx, a.Commands.Cleanup, a.Project.Name, item.ID, repo, &res, force, step, stderr); err != nil {
+		root := repo.Dir
+		if rec, err := lane.ReadState(jr, a.Project.Name, item.ID); err == nil && rec.Root != "" {
+			root = rec.Root
+		}
+		if err := finishWorktree(ctx, a.Commands.Cleanup, root, a.Project.Name, item.ID, repo, &res, force, step, stderr); err != nil {
 			return doneResult{}, err
 		}
 	}
@@ -190,7 +195,7 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 
 // finishWorktree runs the project's cleanup in a lane's worktree and removes it. A worktree
 // that is already gone is skipped, so the command can be run again.
-func finishWorktree(ctx context.Context, cleanup, project, item string, repo lane.Repo, res *doneResult, force bool, step func(string, ...any), stderr io.Writer) error {
+func finishWorktree(ctx context.Context, cleanup, root, project, item string, repo lane.Repo, res *doneResult, force bool, step func(string, ...any), stderr io.Writer) error {
 	wt := res.Worktree
 	if _, err := os.Stat(wt); err != nil {
 		step("worktree %s already gone", wt)
@@ -198,7 +203,11 @@ func finishWorktree(ctx context.Context, cleanup, project, item string, repo lan
 		return nil
 	}
 	if cleanup != "" {
-		out, code, timedOut := hook.Shell(ctx, wt, cleanup, []string{
+		expanded, err := adapter.ExpandRoot(cleanup, root)
+		if err != nil {
+			return fmt.Errorf("commands.cleanup: %w", err)
+		}
+		out, code, timedOut := hook.Shell(ctx, wt, expanded, []string{
 			"HYPERION_PROJECT=" + project, "HYPERION_ITEM=" + item, "HYPERION_BRANCH=" + res.Branch, "HYPERION_WORKTREE=" + wt,
 		}, cleanupWait)
 		if code != 0 || timedOut {
@@ -207,12 +216,12 @@ func finishWorktree(ctx context.Context, cleanup, project, item string, repo lan
 				why = "it did not finish in " + cleanupWait.String()
 			}
 			if !force {
-				return fmt.Errorf("cleanup `%s` failed (%s); fix it and run again, or use --force:\n%s", cleanup, why, out)
+				return fmt.Errorf("cleanup `%s` failed (%s); fix it and run again, or use --force:\n%s", expanded, why, out)
 			}
-			fmt.Fprintf(stderr, "lane done: cleanup `%s` failed (%s); going on, --force:\n%s\n", cleanup, why, out)
+			fmt.Fprintf(stderr, "lane done: cleanup `%s` failed (%s); going on, --force:\n%s\n", expanded, why, out)
 			step("cleanup failed (%s), forced past", why)
 		} else {
-			step("cleanup ran: %s", cleanup)
+			step("cleanup ran: %s", expanded)
 		}
 	}
 	if _, err := os.Stat(wt); err != nil { // a cleanup such as `make clean-worktrees` may remove it itself

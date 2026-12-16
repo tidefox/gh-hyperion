@@ -8,6 +8,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
@@ -99,7 +100,11 @@ func doBrief(ctx context.Context, dir, ref string) (text, path string, err error
 		return "", "", fmt.Errorf("%s: %w", lane.Describe(item), err)
 	}
 	info.Ref, info.URL = item.Ref(), item.URL
-	text = lane.Brief(lane.BriefInput{Item: item, Spec: spec, Lane: info, Verify: a.Commands.Verify, Journal: entries})
+	verifyCmd, err := adapter.ExpandRoot(a.Commands.Verify, info.Root)
+	if err != nil {
+		return "", "", fmt.Errorf("commands.verify: %w", err)
+	}
+	text = lane.Brief(lane.BriefInput{Item: item, Spec: spec, Lane: info, Verify: verifyCmd, Journal: entries})
 	return text, info.Brief, nil
 }
 

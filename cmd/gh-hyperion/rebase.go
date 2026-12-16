@@ -140,6 +140,10 @@ func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebase
 	if err != nil {
 		return rebaseResult{}, fmt.Errorf("the adapter cannot be loaded: %w", err)
 	}
+	verifyCmd, err := adapter.ExpandRoot(a.Commands.Verify, rec.Root)
+	if err != nil {
+		return rebaseResult{}, fmt.Errorf("commands.verify: %w", err)
+	}
 	wt := rec.Worktree
 	branch, err := push.Branch(ctx, wt)
 	if err != nil {
@@ -221,13 +225,13 @@ func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebase
 	}
 
 	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
-	out, code, timedOut := hook.ShellEnv(ctx, wt, a.Commands.Verify, cmdenv.Adapter(lane.LaneEnv(os.Environ())), timeout)
+	out, code, timedOut := hook.ShellEnv(ctx, wt, verifyCmd, cmdenv.Adapter(lane.LaneEnv(os.Environ())), timeout)
 	if code != 0 || timedOut {
 		why := fmt.Sprintf("exit code %d", code)
 		if timedOut {
 			why = "it did not finish within " + timeout.String()
 		}
-		return fail(foreman.KindVerifyFailed, fmt.Sprintf("`%s` fails after rebasing onto origin/%s (%s): run `git rebase origin/%s` to reproduce it, fix it, and end the turn", a.Commands.Verify, def, why, def), out, nil)
+		return fail(foreman.KindVerifyFailed, fmt.Sprintf("`%s` fails after rebasing onto origin/%s (%s): run `git rebase origin/%s` to reproduce it, fix it, and end the turn", verifyCmd, def, why, def), out, nil)
 	}
 
 	// The same push a lane's turn gets, forced and leased on what hyp last pushed. A failed
