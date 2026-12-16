@@ -48,8 +48,17 @@ func readLines(t *testing.T, path string) []string {
 	return strings.Split(strings.TrimRight(string(b), "\n"), "\n")
 }
 
+func writeGhAdapter(t *testing.T, dir string) {
+	t.Helper()
+	const body = "[project]\nboard = \"acme/3\"\n[commands]\nverify = \"true\"\n"
+	if err := os.WriteFile(filepath.Join(dir, ".hyperion.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestGhRunsWithAReadOnlyTokenForOneProcess(t *testing.T) {
 	lane, _, api := setup(t)
+	writeGhAdapter(t, lane)
 	rec := fakeGh(t)
 	// What a script's own environment might hold, and gh must not get.
 	t.Setenv("GH_TOKEN", "parent-token")
@@ -129,11 +138,12 @@ func realPath(t *testing.T, p string) string {
 }
 
 func TestGhExitCodeIsGhsAndTheTokenIsStillRevoked(t *testing.T) {
-	_, _, api := setup(t)
+	lane, _, api := setup(t)
+	writeGhAdapter(t, lane)
 	fakeGh(t)
 	t.Setenv("FAKE_EXIT", "3")
 	var out, errb bytes.Buffer
-	if code := run([]string{"gh", "-R", "acme/widgets", "--", "issue", "list"}, &out, &errb); code != 3 {
+	if code := run([]string{"gh", "-C", lane, "-R", "acme/widgets", "--", "issue", "list"}, &out, &errb); code != 3 {
 		t.Fatalf("code %d, want gh's 3 (err %s)", code, &errb)
 	}
 	want := []map[string]any{{"issues": "read", "metadata": "read"}}
@@ -143,12 +153,13 @@ func TestGhExitCodeIsGhsAndTheTokenIsStillRevoked(t *testing.T) {
 }
 
 func TestGhMissingBinaryRevokes(t *testing.T) {
-	_, _, api := setup(t)
+	lane, _, api := setup(t)
+	writeGhAdapter(t, lane)
 	old := ghBin
 	ghBin = filepath.Join(t.TempDir(), "no-such-gh")
 	t.Cleanup(func() { ghBin = old })
 	var out, errb bytes.Buffer
-	if code := run([]string{"gh", "-R", "acme/widgets", "--", "repo", "view"}, &out, &errb); code != 127 {
+	if code := run([]string{"gh", "-C", lane, "-R", "acme/widgets", "--", "repo", "view"}, &out, &errb); code != 127 {
 		t.Fatalf("code %d, err %s", code, &errb)
 	}
 	if api.revoked != 1 {
@@ -157,7 +168,8 @@ func TestGhMissingBinaryRevokes(t *testing.T) {
 }
 
 func TestGhInterruptRevokes(t *testing.T) {
-	_, _, api := setup(t)
+	lane, _, api := setup(t)
+	writeGhAdapter(t, lane)
 	rec := fakeGh(t)
 	t.Setenv("FAKE_SLEEP", "1")
 	go func() {
@@ -170,7 +182,7 @@ func TestGhInterruptRevokes(t *testing.T) {
 		}
 	}()
 	var out, errb bytes.Buffer
-	code := run([]string{"gh", "-R", "acme/widgets", "--", "run", "list"}, &out, &errb)
+	code := run([]string{"gh", "-C", lane, "-R", "acme/widgets", "--", "run", "list"}, &out, &errb)
 	if code != 128+int(syscall.SIGINT) {
 		t.Fatalf("code %d, want 130 (err %s)", code, &errb)
 	}
@@ -180,7 +192,8 @@ func TestGhInterruptRevokes(t *testing.T) {
 }
 
 func TestGhRefusals(t *testing.T) {
-	_, _, api := setup(t)
+	lane, _, api := setup(t)
+	writeGhAdapter(t, lane)
 	rec := fakeGh(t)
 	for _, c := range []string{
 		"auth status", "auth token", "pr create", "pr merge 5", "pr review 5", "issue create", "issue close 5",
@@ -200,7 +213,7 @@ func TestGhRefusals(t *testing.T) {
 		"api repos/x -R other/repo",
 	} {
 		var out, errb bytes.Buffer
-		args := append([]string{"gh", "-R", "acme/widgets", "--"}, strings.Fields(c)...)
+		args := append([]string{"gh", "-C", lane, "-R", "acme/widgets", "--"}, strings.Fields(c)...)
 		if code := run(args, &out, &errb); code != 2 {
 			t.Errorf("%q: code %d, want 2", c, code)
 		}
