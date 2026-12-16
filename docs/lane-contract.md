@@ -175,8 +175,8 @@ in the adapter.
 
 - **Red a lane can fix** (`ci_failed`, `conflict`, `verify_failed`, `pre_pr_failed`, `choked`): the lane is
   woken with a fixed prompt ("read `.hyperion/brief.md`, fix what failed, commit, end your
-  turn"), after `hyp brief` has put the failure in the brief. CI output is never typed into
-  the pane. **At most two wakes per failure kind per item**; then Needs you.
+  turn"), after `hyp brief` has put the failure in the brief, with the end of the failing
+  job's log (bounded, as data) for a `ci_failed`. CI output is never typed into the pane. **At most two wakes per failure kind per item**; then Needs you.
 - **Anything else** (`permission_prompt`, `action_required`, `ci_no_start`, `ci_deadline`,
   `ci_cancelled`, `ci_infra`, `pr_closed`, `gate`) goes to Needs you at once.
 - **A choked lane** (no heartbeat and a frozen screen for ten minutes by default, or a verify

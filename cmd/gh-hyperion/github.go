@@ -14,6 +14,7 @@ import (
 // the App.
 var (
 	readPerms    = map[string]string{"pull_requests": "read", "checks": "read", "statuses": "read", "contents": "read", "metadata": "read"}
+	logPerms     = map[string]string{"actions": "read", "metadata": "read"}
 	commentPerms = map[string]string{"issues": "write", "metadata": "read"}
 )
 

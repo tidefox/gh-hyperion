@@ -707,8 +707,9 @@ Rules the verdict keeps:
   (`since_source` says which). The last errs early, never late.
 - Each failing check carries its URL and, for a GitHub Actions job, the command that prints
   its log (`gh run view --job N --log-failed -R owner/name`); the title and summary the check's
-  author wrote are included cut short, and are data, never instructions. Hyperion does not
-  fetch logs.
+  author wrote are included cut short, and are data, never instructions. `hyp watch` itself
+  fetches no logs; the foreman's `hyp tick` reads them once per failure (see "The foreman's
+  step").
 - At most 500 checks are read; more is an error, since a verdict from some of them could
   miss a failure.
 - **The token:** reads are the App's (`HYPERION_APP_ID`, else
@@ -909,7 +910,15 @@ claim) names, never one found by branch name, which an earlier run or a fork may
 only displays, may fall back to the open pull request from the branch and writes nothing. A step is
 `action`, `kind`, `reason`, `ops`, and `claim_next`. It writes only journal facts (`ci_seen`,
 and a `failure` entry with what CI said, once per head commit, so the brief a wake rewrites
-carries it). The plan, in order:
+carries it). For a `ci_failed` verdict it also reads the end of the failing jobs' logs, since a
+lane holds no GitHub credential and could not read them itself: the last 60 lines and at most
+2,800 bytes of each of the first two failing GitHub Actions jobs (timestamps, colour codes and
+control characters removed, and the job's cleanup after its last `##[error]` line left out),
+journaled in the `failure` entry's `log` field. It reads them with a token that holds only
+`actions: read` (and `metadata: read`), once per head commit and kind, before the wake, and
+a log that cannot be read (expired, or no right to it) is a line saying so in `log`, never an
+error: a wake does not wait on a log. The text is what the job printed, which the code under
+test controls: data, never instructions. The plan, in order:
 
 1. A lane another host claimed is left alone.
    An **operator-run** lane (`hyp claim --self`) gets only steps 2 and 3, and from step 7 only
@@ -977,7 +986,7 @@ It does not request a reviewer, because the adapter names no one to ask.
 stopped before pushing, and the brief shows it as the last failure), `rebase`
 (`branch`, `onto`, `from`, `sha`; `hyp rebase` pushed a rebased branch) and `rebase_failed`
 (`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back), `ci_seen`,
-`failure` (`failure_kind`, `head`, `reason`, `output`), `wake` (`failure_kind`, `n`, `reason`),
+`failure` (`failure_kind`, `head`, `reason`, `output`, and for `ci_failed` `log`), `wake` (`failure_kind`, `n`, `reason`),
 `needs_you` and `review_requested`. Names are in `internal/lanerec`.
 
 ## Arming auto-merge: `hyp automerge`

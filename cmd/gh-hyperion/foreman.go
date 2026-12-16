@@ -45,7 +45,8 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       pane or heartbeat); a merged pull request still closes it, and green CI still moves it
       to In review. It reads the board, the journal, the heartbeat, the pane's text (--screen,
       for choke detection), the project's pause file and the pull request's checks; it writes
-      only journal facts (ci_seen, failure). Never merges; an item under a gates.human label
+      only journal facts (ci_seen, failure: for a ci_failed, with the end of the failing jobs'
+      logs, read once, as a token with actions: read). Never merges; an item under a gates.human label
       is never advanced; never kills a lane to enforce a pause or budget. rex/foreman.lua runs
       it once per lane per tick.
   gh-hyperion in-review [-C dir] [--pr url] [--json] <item>
@@ -449,6 +450,9 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	}
 	step := foreman.Plan(f)
 	if r := step.Record; r != nil {
+		if f.PR != nil && f.PR.Kind == watch.KindCIFailed && r.Kind == watch.KindCIFailed && !failureRecorded(l.Entries, *r) {
+			r.Log = e.failureLog(ctx, item, *f.PR, stderr)
+		}
 		if err := recordFailure(e, item.ID, *r, l.Entries); err != nil {
 			return foreman.Step{}, err
 		}
@@ -456,15 +460,44 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	return step, nil
 }
 
+// failureLog reads the end of the failing jobs' logs for a failure about to be journaled. The
+// lane holds no GitHub credential, so this is how it learns why CI failed. It is read once per
+// failure, with a token that holds only actions: read, and never decides anything: a log that
+// cannot be read is a line in the journal, not an error, since a wake does not wait on it.
+func (e *laneEnv) failureLog(ctx context.Context, item board.Item, v watch.Verdict, stderr io.Writer) string {
+	owner, name, ok := strings.Cut(item.Repo, "/")
+	if !ok {
+		return ""
+	}
+	gh, err := openGitHub(ctx, owner, name, logPerms, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "tick: no failure log:", err)
+		return "(log unavailable: " + oneLine(err.Error(), 200) + ")"
+	}
+	defer gh.Close()
+	return watch.FailureLog(ctx, gh.Client, v)
+}
+
+// failureRecorded says whether this failure, of this head commit and kind, is already in the
+// journal since the lane's latest claim.
+func failureRecorded(entries []journal.Entry, r foreman.Failure) bool {
+	last, ok := lastEntry(entries, lanerec.KindFailure)
+	return ok && last.Fields["head"] == r.Head && last.Fields["failure_kind"] == r.Kind && last.Time.After(claimTime(entries))
+}
+
 // recordFailure journals what CI said, once per head commit and kind, so the brief the wake
 // rewrites carries it.
 func recordFailure(e *laneEnv, item string, r foreman.Failure, entries []journal.Entry) error {
-	if last, ok := lastEntry(entries, lanerec.KindFailure); ok && last.Fields["head"] == r.Head && last.Fields["failure_kind"] == r.Kind && last.Time.After(claimTime(entries)) {
+	if failureRecorded(entries, r) {
 		return nil
 	}
-	_, err := e.jr.Append(e.a.Project.Name, item, lanerec.KindFailure, map[string]any{
+	fields := map[string]any{
 		"failure_kind": r.Kind, "head": r.Head, "reason": oneLine(r.Reason, 300), "output": r.Output,
-	})
+	}
+	if r.Log != "" {
+		fields["log"] = r.Log
+	}
+	_, err := e.jr.Append(e.a.Project.Name, item, lanerec.KindFailure, fields)
 	return err
 }
 

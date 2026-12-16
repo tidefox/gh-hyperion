@@ -30,6 +30,8 @@ type fakeGitHub struct {
 	failPR      bool
 	failComment bool
 	head        string // replaces the fixtures' head commit, abc123, when set
+	noLogs      bool   // job logs answer 410, as GitHub's do once they expire
+	logFetches  int    // job logs read, which is once per new failure, never once per tick
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -72,6 +74,21 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if f.head != "" {
 			data = []byte(strings.ReplaceAll(string(data), "abc123", f.head))
+		}
+		w.Write(data)
+	case r.Method == "GET" && r.URL.Path == "/repos/acme/widgets/actions/jobs/9001/logs":
+		// GitHub answers with a redirect to a signed address on another host.
+		f.logFetches++
+		if f.noLogs {
+			w.WriteHeader(410)
+			fmt.Fprint(w, `{"message": "Logs expired"}`)
+			return
+		}
+		http.Redirect(w, r, "/blob/job_9001.log", http.StatusFound)
+	case r.Method == "GET" && r.URL.Path == "/blob/job_9001.log":
+		data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "watch", "job_9001.log"))
+		if err != nil {
+			f.t.Error(err)
 		}
 		w.Write(data)
 	case r.Method == "POST" && strings.HasSuffix(r.URL.Path, "/comments"):
