@@ -1,9 +1,11 @@
 package planner
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/tidefox/gh-hyperion/internal/lane"
@@ -55,4 +57,36 @@ func (t Tree) check(raw, clean string) string {
 		return fmt.Sprintf("%q does not exist at project.base and neither does its directory %q", clean, parent)
 	}
 	return ""
+}
+
+// Dirs returns the directories in t down to maxDepth levels (1 is top-level directories
+// only, 2 adds their children), sorted, and at most limit of them. When capped, shallower
+// directories are kept ahead of deeper ones.
+func (t Tree) Dirs(maxDepth, limit int) []string {
+	if maxDepth <= 0 || limit <= 0 || len(t) == 0 {
+		return nil
+	}
+	var dirs []string
+	for name, isDir := range t {
+		if !isDir || name == "" || name == "." {
+			continue
+		}
+		if strings.Count(name, "/")+1 <= maxDepth {
+			dirs = append(dirs, name)
+		}
+	}
+	if len(dirs) == 0 {
+		return nil
+	}
+	if len(dirs) > limit {
+		slices.SortFunc(dirs, func(a, b string) int {
+			if c := cmp.Compare(strings.Count(a, "/"), strings.Count(b, "/")); c != 0 {
+				return c
+			}
+			return cmp.Compare(a, b)
+		})
+		dirs = dirs[:limit]
+	}
+	slices.Sort(dirs)
+	return dirs
 }
