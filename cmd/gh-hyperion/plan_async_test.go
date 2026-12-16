@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/planner"
 )
 
@@ -38,6 +39,10 @@ func (b *blockingRunner) Run(ctx context.Context, _ planner.Request) (json.RawMe
 // running inside hyp plan, neither a concurrent hyp claim nor a second hyp plan can run
 // beside it; once it finishes, the lock is released and the next run sees the queue up to date.
 func TestPlanHoldsClaimLockAgainstConcurrentClaimAndPlan(t *testing.T) {
+	oldWait := lane.LockWait
+	lane.LockWait = 50 * time.Millisecond
+	t.Cleanup(func() { lane.LockWait = oldWait })
+
 	e := newPlanEnv(t, planAnswer, writeAll)
 	br := &blockingRunner{
 		started: make(chan struct{}),
@@ -63,12 +68,12 @@ func TestPlanHoldsClaimLockAgainstConcurrentClaimAndPlan(t *testing.T) {
 		t.Fatal("planner did not start")
 	}
 
-	// A concurrent hyp plan refuses immediately on claim.lock without calling the planner again.
+	// A concurrent hyp plan refuses on claim.lock after the wait limit without calling the planner again.
 	code, _, errb := hyp("plan", "-C", e.sub)
 	if code != 1 || !strings.Contains(errb, "another claim or plan is running") {
 		t.Errorf("concurrent plan: code %d, err %q", code, errb)
 	}
-	// A concurrent hyp claim also refuses immediately on claim.lock.
+	// A concurrent hyp claim also refuses on claim.lock after the wait limit.
 	code, _, errb = hyp("claim", "-C", e.sub, "--model", "test-model")
 	if code != 1 || !strings.Contains(errb, "another claim or plan is running") {
 		t.Errorf("concurrent claim: code %d, err %q", code, errb)
