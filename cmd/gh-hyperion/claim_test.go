@@ -1193,4 +1193,125 @@ func TestClaimMaxLanesPrecedenceAndLimits(t *testing.T) {
 	}
 }
 
+func issueNodeWithBody(id, title string, number int, priority, body, authorJSON string) string {
+	return fmt.Sprintf(`{
+		"id": %q, "type": "ISSUE", "isArchived": false, "createdAt": "2026-12-01T09:00:00Z",
+		"content": {
+			"contentId": "I_%s", "title": %q, "body": %q,
+			"number": %d, "url": "https://github.com/acme/widgets/issues/%d",
+			"repository": {"nameWithOwner": "acme/widgets"}, "labels": {"nodes": []},
+			"author": %s
+		},
+		"status": {"name": "Ready"}, "priority": {"name": %q}, "size": null, "lane": null
+	}`, id, id, title, body, number, number, authorJSON, priority)
+}
+
+// GitHub Projects reads can lag a few seconds behind a write. A second claim that runs before
+// the board lists the first claim's Lane and Status writes must still count the host's own
+// open lane records: it must not take the same item, the same slot, or an overlapping item,
+// and must refuse once max_lanes is reached.
+func TestClaimCountsLocalLanesWhenBoardLags(t *testing.T) {
+	owner := `{"login":"acme","__typename":"User"}`
+	bodyA := "First.\n\n```hyperion\npaths = [\"internal/alpha\"]\n```\n"
+	bodyOverlap := "Overlaps alpha.\n\n```hyperion\npaths = [\"internal/alpha/sub.go\"]\n```\n"
+	bodyB := "Second.\n\n```hyperion\npaths = [\"internal/beta\"]\n```\n"
+	bodyC := "Third.\n\n```hyperion\npaths = [\"internal/gamma\"]\n```\n"
+
+	// The fake board never updates its Items response between claims, simulating read lag.
+	staleItems := claimItemsDoc(
+		issueNodeWithBody("PVTI_lag01", "feat(alpha): First item", 101, "P0", bodyA, owner),
+		issueNodeWithBody("PVTI_lag02", "feat(alpha): Overlapping item", 102, "P0", bodyOverlap, owner),
+		issueNodeWithBody("PVTI_lag03", "feat(beta): Second item", 103, "P1", bodyB, owner),
+		issueNodeWithBody("PVTI_lag04", "feat(gamma): Third item", 104, "P2", bodyC, owner),
+	)
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json")
+		s.Reset("Items").OnRaw("Items", 200, staleItems)
+	})
+
+	// First claim takes PVTI_lag01 into slot 1.
+	code, out1, errb1 := hyp("claim", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("first claim: code %d, stderr %q", code, errb1)
+	}
+	var first lane.Info
+	if err := json.Unmarshal([]byte(out1), &first); err != nil {
+		t.Fatalf("first claim JSON: %v in %q", err, out1)
+	}
+	if first.Item != "PVTI_lag01" || first.Lane != "1" {
+		t.Fatalf("first claim = %+v, want PVTI_lag01 in lane 1", first)
+	}
+
+	// Second bare claim against the same stale board must skip PVTI_lag01 (already in lane 1)
+	// and PVTI_lag02 (overlaps lane 1), and claim PVTI_lag03 into slot 2.
+	code, out2, errb2 := hyp("claim", "-C", e.root)
+	if code != 0 {
+		t.Fatalf("second claim: code %d, stderr %q", code, errb2)
+	}
+	var second lane.Info
+	if err := json.Unmarshal([]byte(out2), &second); err != nil {
+		t.Fatalf("second claim JSON: %v in %q", err, out2)
+	}
+	if second.Item != "PVTI_lag03" || second.Lane != "2" {
+		t.Fatalf("second claim = %+v, want PVTI_lag03 in lane 2", second)
+	}
+	for _, want := range []string{"acme/widgets#101", "already in lane 1", "acme/widgets#102", "paths overlap lane 1"} {
+		if !strings.Contains(errb2, want) {
+			t.Errorf("second claim stderr missing %q:\n%s", want, errb2)
+		}
+	}
+
+	// Third claim must refuse because max_lanes (2) is full, without writing to the board.
+	writesBefore := len(e.writes())
+	code, _, errb3 := hyp("claim", "-C", e.root)
+	if code != 1 || !strings.Contains(errb3, "2 of 2 lanes are running") {
+		t.Fatalf("third claim: code %d, stderr %q", code, errb3)
+	}
+	if len(e.writes()) != writesBefore {
+		t.Errorf("refused third claim wrote to the board: %v", e.writes()[writesBefore:])
+	}
+}
+
+func TestClaimNamedItemRefusedWhenLocalLaneExists(t *testing.T) {
+	owner := `{"login":"acme","__typename":"User"}`
+	bodyA := "First.\n\n```hyperion\npaths = [\"internal/alpha\"]\n```\n"
+	staleItems := claimItemsDoc(
+		issueNodeWithBody("PVTI_lag01", "feat(alpha): First item", 101, "P0", bodyA, owner),
+	)
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", func(s *boardtest.Server) {
+		s.On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json")
+		s.Reset("Items").OnRaw("Items", 200, staleItems)
+	})
+
+	if code, _, errb := hyp("claim", "-C", e.root, "acme/widgets#101"); code != 0 {
+		t.Fatalf("first claim: code %d, stderr %q", code, errb)
+	}
+	writesBefore := len(e.writes())
+	code, _, errb := hyp("claim", "-C", e.root, "acme/widgets#101")
+	if code != 1 || !strings.Contains(errb, "already in lane 1") {
+		t.Fatalf("second named claim: code %d, stderr %q", code, errb)
+	}
+	if len(e.writes()) != writesBefore {
+		t.Errorf("refused second named claim wrote to the board: %v", e.writes()[writesBefore:])
+	}
+}
+
+func TestClaimRefusesCorruptLocalLaneRecord(t *testing.T) {
+	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+	p, err := lanerec.StatePath(e.jr, "acme-widgets", "PVTI_corrupt01")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	code, _, errb := hyp("claim", "-C", e.root)
+	if code != 1 || !strings.Contains(errb, "PVTI_corrupt01.lane.json") {
+		t.Fatalf("corrupt record: code %d, stderr %q", code, errb)
+	}
+	if w := e.writes(); len(w) != 0 {
+		t.Errorf("corrupt record wrote to the board: %v", w)
+	}
+}
+
 func fileExists(p string) bool { _, err := os.Stat(p); return err == nil }

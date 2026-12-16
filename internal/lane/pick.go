@@ -66,6 +66,7 @@ func ResolveMaxLanes(flagVal int, flagSet bool, envVal string, ceiling int) (Eff
 // PickInput is what the claim decides from.
 type PickInput struct {
 	Items    []board.Item // the whole board, in board order
+	Local    []Info       // open lane records on this host (*.lane.json), which do not lag the board
 	MaxLanes int          // effective lane width in force (1 to project.max_lanes)
 	Gates    []string     // the adapter's gates.human: labels a human decides on
 	Attended bool         // a human is here, so gated items may be claimed
@@ -167,6 +168,7 @@ func Pick(in PickInput) (Plan, error) {
 	if in.MaxLanes < 1 {
 		return Plan{}, fmt.Errorf("max lanes must be at least 1, got %d", in.MaxLanes)
 	}
+	in.Items = mergeLocal(in.Items, in.Local)
 	running := Running(in.Items)
 	if len(running) >= in.MaxLanes {
 		var names []string
@@ -346,4 +348,68 @@ func conflicts(aID string, a Spec, bID string, b Spec) bool {
 		}
 	}
 	return false
+}
+
+// mergeLocal overlays the host's open lane records onto the board listing without mutating
+// items. GitHub Projects reads can lag a few seconds behind a write, so an item claimed
+// moments ago may still appear Ready with no Lane on the board; its local record does not
+// lag. An item with an open record is running, holds its slot, and contributes its paths and
+// conflicts_with to overlap checks. A local record whose item is absent from the listing is
+// still counted with empty paths (which conservatively overlap everything).
+func mergeLocal(items []board.Item, local []Info) []board.Item {
+	if len(local) == 0 {
+		return items
+	}
+	merged := append([]board.Item(nil), items...)
+	idx := make(map[string]int, len(merged))
+	for i, it := range merged {
+		idx[it.ID] = i
+	}
+	for _, rec := range local {
+		id := strings.TrimSpace(rec.Item)
+		if id == "" {
+			continue
+		}
+		slot := strings.TrimSpace(rec.Lane)
+		if i, ok := idx[id]; ok {
+			if slot != "" {
+				merged[i].Lane = slot
+			} else if merged[i].Lane == "" {
+				merged[i].Lane = "local"
+			}
+			if merged[i].Title == "" && rec.Title != "" {
+				merged[i].Title = rec.Title
+			}
+			if merged[i].Number == 0 {
+				applyRef(&merged[i], rec.Ref)
+			}
+			continue
+		}
+		if slot == "" {
+			slot = "local"
+		}
+		it := board.Item{
+			ID:     id,
+			Title:  rec.Title,
+			Status: board.InProgress,
+			Lane:   slot,
+		}
+		applyRef(&it, rec.Ref)
+		idx[id] = len(merged)
+		merged = append(merged, it)
+	}
+	return merged
+}
+
+// applyRef parses "owner/name#12" into it.Repo and it.Number when well-formed.
+func applyRef(it *board.Item, ref string) {
+	repo, numStr, ok := strings.Cut(strings.TrimSpace(ref), "#")
+	if !ok || repo == "" {
+		return
+	}
+	n, err := strconv.Atoi(numStr)
+	if err != nil || n < 1 {
+		return
+	}
+	it.Repo, it.Number = repo, n
 }

@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,8 +169,13 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	if err != nil {
 		return lane.Info{}, err
 	}
+	local, err := openLaneRecords(jr, a.Project.Name)
+	if err != nil {
+		return lane.Info{}, err
+	}
 	plan, err := lane.Pick(lane.PickInput{
 		Items:       items,
+		Local:       local,
 		MaxLanes:    width.Value,
 		Gates:       a.Gates.Human,
 		Attended:    o.attended,
@@ -449,4 +455,35 @@ func undoClaim(ctx context.Context, repo lane.Repo, jr *journal.Journal, info la
 		return fmt.Errorf("%w (and %s)", cause, strings.Join(notes, "; "))
 	}
 	return fmt.Errorf("%w (the claim was undone: the worktree and branch are gone)", cause)
+}
+
+// openLaneRecords reads every open lane record (<item>.lane.json) for project in this host's
+// state directory. Under the claim lock, these records are authoritative for lanes started on
+// this host and do not lag behind GitHub Projects reads. A record removed concurrently by
+// `lane done` is skipped; an unreadable or malformed record fails closed.
+func openLaneRecords(jr *journal.Journal, project string) ([]lane.Info, error) {
+	dir := filepath.Join(jr.Root, project)
+	ents, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read local lanes: %w", err)
+	}
+	var out []lane.Info
+	for _, e := range ents {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), lanerec.StateExt) {
+			continue
+		}
+		item := strings.TrimSuffix(e.Name(), lanerec.StateExt)
+		info, err := lanerec.ReadState(jr, project, item)
+		if errors.Is(err, lanerec.ErrNoState) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read local lane %s: %w", e.Name(), err)
+		}
+		out = append(out, info)
+	}
+	return out, nil
 }
