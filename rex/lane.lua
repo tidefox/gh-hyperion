@@ -1,6 +1,6 @@
 -- lane.lua: open one lane in Rex. Lua 5.1, run with `rex do`.
 --
---   rex do rex/lane.lua [project=DIR] [model=MODEL] [item=REF] [attended=true] [hyp=hyp]
+--   rex do rex/lane.lua [project=DIR] [model=MODEL] [item=REF] [attended=true] [max_lanes=N] [hyp=hyp]
 --   rex do rex/lane.lua reopen=ITEM_ID [project=DIR] [hyp=hyp] [prompt=TEXT] [dry=true]
 --
 -- The first form claims an item with `hyp claim` (docs/adapter.md has what that does) and
@@ -8,7 +8,8 @@
 -- directory `rex do` was run in. model defaults to $HYPERION_MODEL; it is the model the
 -- harness runs, and the commit trailer names it, so one of the two must be set. item names
 -- one Ready item to claim (an ID, or owner/name#12) instead of the pick; attended lets a
--- human-gated item through.
+-- human-gated item through; max_lanes sets the effective lane width (1 to project.max_lanes,
+-- overriding $HYPERION_MAX_LANES).
 --
 -- The second form reopens a lane that is already claimed, after Rex or the harness exited:
 -- the harness resumes its session. It only works for claude. It reads the lane from
@@ -71,6 +72,10 @@ local function claim()
   local argv = { hyp, "claim", "-C", dir, "--model", model }
   if truthy(args.attended) then
     argv[#argv + 1] = "--attended"
+  end
+  if args.max_lanes ~= nil and trim(args.max_lanes) ~= "" then
+    argv[#argv + 1] = "--max-lanes"
+    argv[#argv + 1] = trim(args.max_lanes)
   end
   if args.item then
     argv[#argv + 1] = tostring(args.item)
