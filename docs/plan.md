@@ -101,6 +101,33 @@ Go types and the examples in step.
   body may carry a fenced `hyperion` block (predicted paths, type, labels, a done-when check);
   `docs/adapter.md` defines it.
 
+## The front door: one conversation, then the factory
+
+Status: proposed. The operator talks to one session, not to every lane. `/hyp-goal` is that
+session, in any harness that has a shell and the skill:
+
+1. **Intake.** The operator states a goal. The session questions it until the goal has an
+   outcome, a scope and the checks that would prove it done, then writes a short spec.
+2. **Slice.** It proposes a change set (`schema/board-changes.json`): thin vertical slices,
+   each one lane's work, ordered with `block`, each with the Ready contract below. A slice
+   that changes architecture says so.
+3. **One yes.** `hyp board apply` shows the diff; the operator's yes writes it and promotes the
+   batch. It is still the operator's promotion, said once for the batch.
+4. **Leave.** The session ends. The foreman runs the slices in code and spends no tokens
+   while it waits; `/hyp-brief` reports when the operator looks again.
+
+The front door is not a coordinator: it proposes and the operator decides, as with the
+planner (`docs/adr/0007-planner-proposes-code-applies.md`). It runs on the strongest model
+because it is short and rare; lanes run on cheaper ones from a fresh context.
+
+### The Ready contract
+
+An item enters Ready only with, in its `hyperion` block: acceptance criteria, predicted
+paths, a done-when check the lane can run, a Size and a class (`routine` or
+`architecture`, "Autonomy" below). `hyp board apply` refuses to promote an item without them
+and `hyp claim` refuses to claim one. A lane that runs without the operator starts from a
+contract, not a guess.
+
 ## Workflow of one item
 
 ```
@@ -113,7 +140,7 @@ Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait 
                                      +--choked / permission prompt / unclear --------> Needs you
 ```
 
-1. **Capture:** a human or an agent adds a draft.
+1. **Capture:** a human or an agent adds a draft, or the front door adds a sliced batch.
 2. **Shape:** the planner proposes size, predicted paths, a done-when check, dependencies and
    conflicts. Code validates the result, then the item moves to Ready. `hyp plan` does it
    (`docs/adr/0007-planner-proposes-code-applies.md`, `docs/adapter.md`, "Planning").
@@ -180,12 +207,72 @@ never comes back.
 
 The foreman learns state from hooks, GitHub and the screen, never from the agent's own claim.
 
+## Pacing on a subscription
+
+Status: proposed (`docs/adr/0013-subscription-pacing.md`). Hyperion runs on the operator's
+subscriptions, not on a metered account, and not as a lights-out factory: lanes run while the
+operator's host is up, in their working hours, and the operator checks in as they would on
+any work. A subscription has fixed quotas that reset and that the operator's own sessions
+share, so the foreman paces against them.
+
+- **Pools are the host's, not a project's.** Each subscription is a pool, named in host config
+  (`$XDG_CONFIG_HOME/hyperion/`), shared by every project on the host. A project's adapter
+  may at most ask for a share. The usage ledger lives in the state directory, beside the
+  journals.
+- **The weekly quota governs.** The factory spends its share of the week evenly: a claim waits
+  while the week's use is ahead of a pace line that rises with the share of the week gone.
+  A quiet day leaves room for the next; a heavy one makes the next wait.
+- **The short window keeps a reserve.** Within the provider's rolling window, `hyp claim`
+  leaves a reserve for the operator's own sessions. Every number is a host setting; none is
+  written into code.
+- **A claim must fit.** `hyp claim` estimates the item's cost from the journal (usage per lane,
+  by Size and class) and refuses when it does not fit the day's allowance or the window
+  minus the reserve. The refusal is a reason in the brief, like a path overlap.
+- **A limit is a state, not a failure.** When the foreman sees a harness's usage-limit message,
+  it parks the lane (`parked`, with the reset time), spends no wake and pings no one, and
+  resumes the session after the reset.
+- **Read the quota where the harness reports it; estimate only what it does not.** A harness
+  that reports its quota (a status line, a usage command) gives the account's own reading,
+  which counts the operator's sessions too; it is the source, normalized into one harness-free
+  reading. The journal's estimates (cost per lane, by Size and class) predict what a claim will
+  spend, and stand in for a pool with no reading. A reading that is missing or stale refuses
+  the claim; it never counts as plenty.
+- **Fewer tokens per merged change:** small slices, a brief ordered from stable to volatile so
+  a prompt cache hits, scripts before any model review, two wakes at most, one planner call per
+  queue change, and nothing that waits spends tokens.
+
 ## Verification before CI
 
 The lane plugin's Stop hook runs the adapter's `verify` command. The turn can't end as "done"
 until it passes, or until 2 tries, after which it ends as "failed" with the output. An optional
 second-opinion step (another harness reviews the diff) runs before a human sees the PR. Keep PRs
 small: the planner proposes a split above about 400 changed lines.
+
+Proposed stages, in order: `verify` (the lane's Stop hook), the item's done-when check,
+`hygiene` (a deterministic script: no unrelated files, no commented-out code, no weakened or
+deleted tests, no new lint suppressions), then the second opinion
+(`docs/adr/0010-second-opinion-stage.md`), which sees only the diff and the spec. Scripts run
+first, so a model reviews only a diff that is already clean.
+
+## Autonomy: proof for routine work, people for architecture
+
+Status: proposed (`docs/adr/0014-proof-and-architecture-gates.md`). The operator is asked
+where the project's direction is decided, not at every step.
+
+- **Proof is evidence in the journal, keyed to the head commit:** verify passed, the
+  done-when check ran and passed, hygiene passed, the second opinion passed or was skipped
+  with a reason. A bug fix adds a test that failed before the fix. The agent's own account
+  counts for nothing. The pull request body gets the proof as deterministic lines.
+- **A routine item with full proof goes ahead with no question:** claim, lane, push, CI, In
+  review. The operator reviews and merges. A project that wants proof to be enough to merge
+  opts into auto-merge (`docs/adr/0008-auto-merge.md`) under its own branch rules.
+- **Architecture is decided by a person and an agent together.** Code, not a model, marks an
+  item `architecture` from its predicted paths (the adapter names them: ADRs, schemas, the
+  adapter contract, dependency manifests, package boundaries) or from its class. Such an item
+  gets a spec gate before Ready: the agent writes the design or a proposed ADR, and the
+  operator settles it with the agent before any code. A lane whose diff touches an
+  architecture path it did not predict stops and goes to Needs you.
+- A model can raise an item to `architecture`, never lower it.
 
 ## Attribution
 
@@ -260,6 +347,12 @@ a headless JSON mode for the planner.
 | 2 | Antigravity CLI (`agy`) | `-p`, `--json-schema`, model and effort flags; `--mode auto --settings <state>/<project>/<item>.settings.json --prompt-interactive` starts a lane (auto mode: nobody answers a permission prompt; per-session `trustedWorkspaces` trusts only the lane's worktree without touching `agy`'s own `settings.json`, removed at `lane done`). Started without hooks (its contract is unverified), so the heartbeat falls back to the screen hash |
 | later | OpenCode, Codex CLI | Adapter slot kept. Use each model vendor's own harness where one exists |
 
+Proposed: harnesses by role rather than one order. The front door, lanes, the second opinion
+and the planner each name a harness, a model and a pacing pool, so the scarcest model goes to
+the short, rare work (the front door, review) and lanes spread across subscriptions. Skills stay
+in the open `SKILL.md` form, installed into each harness, so the front door runs wherever there
+is a shell.
+
 ## Rex as the driver
 
 Facts the design depends on: Lua 5.1; `io.popen` and `os.execute` are blocked, so commands go
@@ -325,7 +418,21 @@ scripts/     scrub.sh (gitleaks, deny list and attribution before push)
    or a question. Exit: a queue of
    unshaped drafts goes to Ready with no hand edits, and a wrong or missing planner answer
    changes nothing but the order.
-6. **Two lanes, unattended**, on items the project marks safe for that, within a usage budget.
+6. **Two lanes, operator nearby**: in working hours, on routine items with the Ready contract,
+   within the pacing budget. The operator checks in rather than watches.
+
+Proposed next, in this order:
+
+7. **Ready contract:** `apply` and `claim` refuse an item without it.
+8. **Front door:** the `/hyp-goal` skill, intake to a promoted batch in one yes.
+9. **Pacing:** host pools, the weekly allowance, the window reserve, the claim's fit check and
+   the `parked` state (ADR 0013).
+10. **Proof and architecture gates:** hygiene, the done-when check and the second opinion as
+    stages; proof lines in the pull request; the architecture class and its spec gate (ADR 0014).
+11. **The factory measures itself:** `hyp stats` (merged changes per week of quota, the
+    operator's share against the factory's, first-push green rate, rework). A retro proposes
+    one rule change and the number it should move.
+12. **Harnesses by role.**
 
 ## Open questions
 
@@ -333,4 +440,7 @@ scripts/     scrub.sh (gitleaks, deny list and attribution before push)
   `project`-only token can also convert a draft into an issue (it creates one in the repository)
   is unchecked against the live API.
 - Usage budget source: how the foreman reads remaining agent usage before opening a lane.
+  Proposed answer (ADR 0013): the harness's own quota reading where it has one, normalized;
+  the journal's estimates where it has none; limit messages seen in panes as the last word.
+  Each harness's reading needs a parser built from a real sample, never a guessed layout.
 - Whether drafts stay out of the Issues tab in practice (check once in the UI).
