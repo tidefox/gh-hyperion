@@ -1,6 +1,6 @@
 [project]
 name      = "gh-hyperion"
-board     = "tidefox/4"
+board     = "tidefox/2"
 base      = "origin/main"
 worktree  = "../gh-hyperion-{slug}"
 max_lanes = 2
