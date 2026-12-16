@@ -86,10 +86,13 @@ func (i Item) Ref() string {
 }
 
 // Tracker is a board of work. Every method that takes an item takes a reference as Find reads
-// it. Implementations return the item as it is after the act.
+// it. Implementations return the item as it is after the act; callers should trust that
+// returned value (or local authoritative state) rather than assuming an immediate List
+// reflects a write from moments ago, as GitHub Projects reads can lag a few seconds behind a
+// write.
 type Tracker interface {
 	// List returns the items, in board order, with the given status, or all of them if
-	// status is empty.
+	// status is empty. Results may lag recent writes by a few seconds.
 	List(ctx context.Context, status string) ([]Item, error)
 	// Add puts a new draft item on the board, with status Inbox.
 	Add(ctx context.Context, title, body string) (Item, error)

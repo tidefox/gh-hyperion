@@ -745,6 +745,32 @@ func TestWritesToADraftJustAddedSurviveALaggingListing(t *testing.T) {
 	}
 }
 
+// A draft just added and then converted before the listing catches up must remember its new
+// issue kind and content ID so a follow-up SetBody updates the issue, not the deleted draft.
+func TestConvertUpdatesTrackedDraftBeforeListingCatchesUp(t *testing.T) {
+	converted := `{"data":{"convertProjectV2DraftIssueItemToIssue":{"item":{"id":"PVTI_lADOacme0008","type":"ISSUE","isArchived":false,"createdAt":"2026-04-01T12:00:00Z","content":{"contentId":"I_new99","title":"Write the docs","body":"Cover the adapter.","number":99,"url":"https://github.com/acme/widgets/issues/99","repository":{"nameWithOwner":"acme/widgets"},"labels":{"nodes":[]}},"status":{"name":"Inbox"},"priority":null,"size":null,"lane":null}}}}`
+	s := boardtest.New(t).On("Project", "project.json").OnItems().
+		On("AddDraft", "add-draft.json").On("SetStatus", "set-status-inbox.json").
+		On("Repo", "repo.json").OnRaw("Convert", 200, converted).
+		OnRaw("UpdateIssue", 200, `{"data":{"updateIssue":{"issue":{"id":"I_new99"}}}}`)
+	g := open(t, s, acme)
+	ctx := context.Background()
+	it, err := g.Add(ctx, "Write the docs", "Cover the adapter.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Convert(ctx, it.ID, "acme/widgets"); err != nil {
+		t.Fatalf("Convert: %v", err)
+	}
+	if _, err := g.SetBody(ctx, it.ID, "Updated body."); err != nil {
+		t.Fatalf("SetBody after Convert: %v", err)
+	}
+	req, ok := s.Last("UpdateIssue")
+	if !ok || req.Vars["issue"] != "I_new99" {
+		t.Fatalf("UpdateIssue = %+v (ok=%v), want issue I_new99", req.Vars, ok)
+	}
+}
+
 func TestSetPriorityRefusals(t *testing.T) {
 	for name, tc := range map[string]struct{ project, priority, want string }{
 		"unknown option": {"project.json", "P9", `no option "P9"`},

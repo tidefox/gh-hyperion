@@ -35,7 +35,8 @@ type Config struct {
 
 // GitHub is a Tracker over a GitHub Project (v2): a project owned by a user or an
 // organization, read and written through the GraphQL API. Its String method never shows the
-// token.
+// token. Project reads can lag a few seconds behind a write; mutations return the updated
+// item directly, and newly added drafts are tracked by ID until a listing catches up.
 type GitHub struct {
 	spec     Spec
 	api      string
@@ -73,6 +74,20 @@ func (m *madeItems) put(it Item) {
 		m.items = map[string]Item{}
 	}
 	m.items[it.ID] = it
+}
+
+// update replaces an already-tracked item with the latest value returned by a mutation, so
+// follow-up writes (such as Convert then SetBody) see the updated kind and content ID before
+// a listing catches up.
+func (m *madeItems) update(it Item) {
+	if m == nil {
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, ok := m.items[it.ID]; ok {
+		m.items[it.ID] = it
+	}
 }
 
 // resolve forgets every item the listing shows, then returns the item with this ID if it is
@@ -619,7 +634,9 @@ func (g *GitHub) setStatus(ctx context.Context, id, status string) (Item, error)
 	if out.Update.Item == nil {
 		return Item{}, fmt.Errorf("board %s: set status %s: no item came back", g.spec, status)
 	}
-	return out.Update.Item.item(), nil
+	it := out.Update.Item.item()
+	g.created.update(it)
+	return it, nil
 }
 
 // HasLane implements Tracker.
@@ -760,7 +777,9 @@ func (g *GitHub) setField(ctx context.Context, item, name string, lf *laneField,
 	if w == nil {
 		return Item{}, fmt.Errorf("board %s: set %s of %s: no item came back", g.spec, strings.ToLower(name), it.ID)
 	}
-	return w.item(), nil
+	got := w.item()
+	g.created.update(got)
+	return got, nil
 }
 
 // SetBody implements Tracker. A draft is updated as a draft, an issue as an issue (which
@@ -790,6 +809,7 @@ func (g *GitHub) SetBody(ctx context.Context, item, body string) (Item, error) {
 		return Item{}, fmt.Errorf("board %s: set body of %s: %w", g.spec, it.ID, err)
 	}
 	it.Body = body
+	g.created.update(it)
 	return it, nil
 }
 
@@ -824,6 +844,7 @@ func (g *GitHub) SetTitle(ctx context.Context, item, title string) (Item, error)
 		return Item{}, fmt.Errorf("board %s: set title of %s: %w", g.spec, it.ID, err)
 	}
 	it.Title = title
+	g.created.update(it)
 	return it, nil
 }
 
@@ -882,7 +903,9 @@ func (g *GitHub) Convert(ctx context.Context, item, repo string) (Item, error) {
 	if out.Convert.Item == nil {
 		return Item{}, fmt.Errorf("board %s: convert %s: no item came back", g.spec, it.ID)
 	}
-	return out.Convert.Item.item(), nil
+	got := out.Convert.Item.item()
+	g.created.update(got)
+	return got, nil
 }
 
 // do sends one GraphQL operation and decodes its data. Errors carry GitHub's own messages,
