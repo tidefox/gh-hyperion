@@ -23,15 +23,18 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
-const foremanUsage = `  gh-hyperion status [-C dir] [--no-checks] [--json]
-      The lanes: every board item whose Lane is set. One tab-separated line each, by slot:
-      item id, issue reference, board status, lane, activity (working, turn-ended,
-      permission-prompt, operator for an operator-run lane (hyp claim --self), which has no
-      pane or heartbeat to judge, or other-host for a lane this host did not claim), age of the last
-      heartbeat, pull request, verdict (pending, green, red, no-start, deadline, merged,
-      closed), branch, title; "-" stands for nothing. When the foreman is paused, a leading
-      line shows the pause. --no-checks leaves the pull request and verdict out, so nothing
-      but the board is read. --json prints lane objects. It writes nothing.
+const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks] [--json]
+      The lanes: every board item whose Lane is set. A leading line shows the running count
+      and the lane width in force (--max-lanes, else $HYPERION_MAX_LANES, else
+      project.max_lanes; when narrowed below project.max_lanes, the ceiling is shown too).
+      When the foreman is paused, a line shows the pause. Then one tab-separated line per
+      lane, by slot: item id, issue reference, board status, lane, activity (working,
+      turn-ended, permission-prompt, operator for an operator-run lane (hyp claim --self),
+      which has no pane or heartbeat to judge, or other-host for a lane this host did not
+      claim), age of the last heartbeat, pull request, verdict (pending, green, red,
+      no-start, deadline, merged, closed), branch, title; "-" stands for nothing.
+      --no-checks leaves the pull request and verdict out, so nothing but the board is read.
+      --json prints lane objects (array). It writes nothing.
   gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-]
                    [--claims n] [--max-claims n] [--until time] <item>
       What the foreman does next for one lane, as JSON: an action (none, push, rebase, wake,
@@ -82,6 +85,10 @@ func openLaneEnv(ctx context.Context, dir string) (*laneEnv, error) {
 	if err != nil {
 		return nil, err
 	}
+	return openLaneEnvFor(ctx, a, p)
+}
+
+func openLaneEnvFor(ctx context.Context, a *adapter.Adapter, adapterPath string) (*laneEnv, error) {
 	t, err := openTracker(ctx, a)
 	if err != nil {
 		return nil, err
@@ -90,7 +97,7 @@ func openLaneEnv(ctx context.Context, dir string) (*laneEnv, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &laneEnv{a: a, root: filepath.Dir(p), t: t, jr: jr, now: clock()}, nil
+	return &laneEnv{a: a, root: filepath.Dir(adapterPath), t: t, jr: jr, now: clock()}, nil
 }
 
 // localLane is what this host knows of a lane it claimed.
@@ -185,18 +192,26 @@ type statusRow struct {
 func statusCmd(args []string, stdout, stderr io.Writer) int {
 	var dir string
 	var noChecks, asJSON bool
+	var maxLanes int
+	var maxLanesSet bool
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.IntVar(&maxLanes, "max-lanes", 0, "effective lane width to show (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
 	fs.BoolVar(&noChecks, "no-checks", false, "do not look at pull requests")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
 		return 2
 	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "max-lanes" {
+			maxLanesSet = true
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), foremanWait)
 	defer cancel()
-	rep, err := doStatus(ctx, dir, noChecks, stderr)
+	rep, err := doStatus(ctx, dir, maxLanes, maxLanesSet, noChecks, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "status:", err)
 		return 1
@@ -204,6 +219,7 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	if asJSON {
 		return printJSON(stdout, stderr, "status", rep.rows)
 	}
+	fmt.Fprintln(stdout, formatLanesHeader(len(rep.rows), rep.maxLanes))
 	if rep.paused != nil {
 		fmt.Fprintf(stdout, "foreman: %s (no new claims; running lanes go on)\n", foreman.FormatPause(*rep.paused, rep.now))
 	}
@@ -213,14 +229,30 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-type statusReport struct {
-	rows   []statusRow
-	paused *foreman.Pause
-	now    time.Time
+func formatLanesHeader(running int, width lane.EffectiveMaxLanes) string {
+	if width.Value < width.Ceiling {
+		return fmt.Sprintf("lanes: %d/%d (ceiling %d)", running, width.Value, width.Ceiling)
+	}
+	return fmt.Sprintf("lanes: %d/%d", running, width.Value)
 }
 
-func doStatus(ctx context.Context, dir string, noChecks bool, stderr io.Writer) (statusReport, error) {
-	e, err := openLaneEnv(ctx, dir)
+type statusReport struct {
+	rows     []statusRow
+	maxLanes lane.EffectiveMaxLanes
+	paused   *foreman.Pause
+	now      time.Time
+}
+
+func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChecks bool, stderr io.Writer) (statusReport, error) {
+	a, p, err := loadProject(dir)
+	if err != nil {
+		return statusReport{}, err
+	}
+	width, err := lane.ResolveMaxLanes(maxLanes, maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Project.MaxLanes)
+	if err != nil {
+		return statusReport{}, err
+	}
+	e, err := openLaneEnvFor(ctx, a, p)
 	if err != nil {
 		return statusReport{}, err
 	}
@@ -261,7 +293,7 @@ func doStatus(ctx context.Context, dir string, noChecks bool, stderr io.Writer) 
 		rows = append(rows, r)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return laneRank(rows[i].Lane) < laneRank(rows[j].Lane) })
-	return statusReport{rows: rows, paused: paused, now: e.now}, nil
+	return statusReport{rows: rows, maxLanes: width, paused: paused, now: e.now}, nil
 }
 
 func laneRank(s string) int {

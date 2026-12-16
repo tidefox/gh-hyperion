@@ -280,14 +280,15 @@ func TestStatus(t *testing.T) {
 		t.Fatalf("code %d, err %q", code, errb)
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
-	if len(lines) != 2 {
+	if len(lines) != 3 {
 		t.Fatalf("lines %q", lines)
 	}
-	// Lane 1 is on the board but not claimed here; lane 2 is ours.
+	// Leading line shows lanes running and width in force; then lane 1 (other host) and lane 2 (ours).
+	want0 := "lanes: 2/2"
 	want1 := "PVTI_claim0104\tacme/widgets#12\tIn progress\t1\tother-host\t-\t-\t-\t-\tRunning board work"
 	want2 := "PVTI_claim0102\tacme/widgets#31\tIn progress\t2\tworking\t3m\t-\t-\t" + e.info.Branch + "\tfeat(export): Add widget export"
-	if lines[0] != want1 || lines[1] != want2 {
-		t.Fatalf("got\n%s\nwant\n%s\n%s", out, want1, want2)
+	if lines[0] != want0 || lines[1] != want1 || lines[2] != want2 {
+		t.Fatalf("got\n%s\nwant\n%s\n%s\n%s", out, want0, want1, want2)
 	}
 	if e.gh.queries != 0 {
 		t.Error("--no-checks read GitHub")
@@ -818,13 +819,63 @@ func TestStatusShowsAnOperatorLaneAsOperatorRun(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(out), "\n")
 	want := "PVTI_claim0102\tacme/widgets#31\tIn progress\t2\toperator\t-\t-\t-\t" + e.info.Branch + "\tfeat(export): Add widget export"
-	if len(lines) != 2 || lines[1] != want {
-		t.Fatalf("got\n%s\nwant last line\n%s", out, want)
+	if len(lines) != 3 || lines[0] != "lanes: 2/2" || lines[2] != want {
+		t.Fatalf("got\n%s\nwant header lanes: 2/2 and last line\n%s", out, want)
 	}
 	// choke says the same, instead of calling a lane with no pane or hooks stalled.
 	for _, screen := range []string{"a", "a", "a"} {
 		if code, out, errb := hyp("choke", "-C", e.root, "--screen-hash", screen, "PVTI_claim0102"); code != 0 || strings.TrimSpace(out) != "operator" {
 			t.Fatalf("choke: code %d, %q, %q", code, out, errb)
+		}
+	}
+}
+
+func TestStatusShowsWidthInForce(t *testing.T) {
+	e := newLaneEnv(t) // adapter has max_lanes = 2; 2 lanes running
+
+	// Env narrows below the ceiling: header shows both width and ceiling.
+	t.Setenv(lane.MaxLanesEnv, "1")
+	code, out, errb := hyp("status", "-C", e.root, "--no-checks")
+	if code != 0 {
+		t.Fatalf("env=1: code %d, err %q", code, errb)
+	}
+	if first := strings.Split(out, "\n")[0]; first != "lanes: 2/1 (ceiling 2)" {
+		t.Errorf("env=1 header = %q, want %q", first, "lanes: 2/1 (ceiling 2)")
+	}
+
+	// Flag overrides env: --max-lanes 2 over HYPERION_MAX_LANES=1.
+	code, out, errb = hyp("status", "-C", e.root, "--no-checks", "--max-lanes", "2")
+	if code != 0 {
+		t.Fatalf("flag=2 over env=1: code %d, err %q", code, errb)
+	}
+	if first := strings.Split(out, "\n")[0]; first != "lanes: 2/2" {
+		t.Errorf("flag=2 header = %q, want %q", first, "lanes: 2/2")
+	}
+
+	// --json stays a lane array even when width is narrowed.
+	code, jout, jerr := hyp("status", "-C", e.root, "--no-checks", "--json")
+	if code != 0 {
+		t.Fatalf("json env=1: code %d, err %q", code, jerr)
+	}
+	var rows []statusRow
+	if err := json.Unmarshal([]byte(jout), &rows); err != nil || len(rows) != 2 {
+		t.Fatalf("json env=1 must stay a lane array: err=%v out=%q", err, jout)
+	}
+
+	// Above ceiling is an error naming both numbers (both plain and --json, for foreman startup).
+	for name, tc := range map[string]struct {
+		env  string
+		args []string
+	}{
+		"flag above ceiling": {"", []string{"--max-lanes", "4"}},
+		"env above ceiling":  {"4", nil},
+		"json above ceiling": {"", []string{"--max-lanes", "4", "--json"}},
+	} {
+		t.Setenv(lane.MaxLanesEnv, tc.env)
+		args := append([]string{"status", "-C", e.root, "--no-checks"}, tc.args...)
+		code, _, errb := hyp(args...)
+		if code != 1 || !strings.Contains(errb, "4") || !strings.Contains(errb, "2") || !strings.Contains(errb, "project.max_lanes") {
+			t.Errorf("%s: code %d, stderr %q", name, code, errb)
 		}
 	}
 }

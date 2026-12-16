@@ -80,6 +80,7 @@ func newClaimEnvOn(t *testing.T, adapterToml, project, items string, ops ...func
 	t.Setenv("HYPERION_APP_ID", "")
 	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
 	t.Setenv("HYPERION_MODEL", "claude-sonnet-5-5")
+	t.Setenv(lane.MaxLanesEnv, "")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
 	t.Setenv("GIT_CONFIG_SYSTEM", os.DevNull)
 
@@ -1095,6 +1096,99 @@ func TestClaimSelfRefusesAnUnnamedOrUnknownHarness(t *testing.T) {
 		}
 		if w := e.writes(); len(w) != 0 {
 			t.Errorf("%+v: writes before the refusal: %v", tc, w)
+		}
+	}
+}
+
+func TestClaimMaxLanesPrecedenceAndLimits(t *testing.T) {
+	// claim-items.json has 1 running lane (slot 1); claimAdapter sets project.max_lanes = 2.
+
+	// 1. HYPERION_MAX_LANES=1 narrows below the adapter's 2 and refuses a second claim.
+	{
+		e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+		t.Setenv(lane.MaxLanesEnv, "1")
+		code, _, errb := hyp("claim", "-C", e.root)
+		if code != 1 || !strings.Contains(errb, "1 of 1 lanes are running") {
+			t.Fatalf("env=1: code %d, stderr %q", code, errb)
+		}
+		if w := e.writes(); len(w) != 0 {
+			t.Errorf("env=1 wrote to the board: %v", w)
+		}
+	}
+
+	// 2. --max-lanes 2 overrides HYPERION_MAX_LANES=1 and claims slot 2.
+	{
+		e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+		t.Setenv(lane.MaxLanesEnv, "1")
+		code, out, errb := hyp("claim", "-C", e.root, "--max-lanes", "2")
+		if code != 0 {
+			t.Fatalf("flag=2 over env=1: code %d, stderr %q", code, errb)
+		}
+		var info lane.Info
+		if err := json.Unmarshal([]byte(out), &info); err != nil || info.Lane != "2" {
+			t.Fatalf("flag=2 over env=1: lane=%q err=%v out=%q", info.Lane, err, out)
+		}
+	}
+
+	// 3. --max-lanes 1 overrides HYPERION_MAX_LANES=2 and refuses a second claim.
+	{
+		e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+		t.Setenv(lane.MaxLanesEnv, "2")
+		code, _, errb := hyp("claim", "-C", e.root, "--max-lanes", "1")
+		if code != 1 || !strings.Contains(errb, "1 of 1 lanes are running") {
+			t.Fatalf("flag=1 over env=2: code %d, stderr %q", code, errb)
+		}
+		if w := e.writes(); len(w) != 0 {
+			t.Errorf("flag=1 over env=2 wrote to the board: %v", w)
+		}
+	}
+
+	// 4. --max-lanes 2 wins even when HYPERION_MAX_LANES is above the project's ceiling.
+	{
+		e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+		t.Setenv(lane.MaxLanesEnv, "5")
+		code, out, errb := hyp("claim", "-C", e.root, "--max-lanes", "2")
+		if code != 0 {
+			t.Fatalf("flag=2 over env=5: code %d, stderr %q", code, errb)
+		}
+		var info lane.Info
+		if err := json.Unmarshal([]byte(out), &info); err != nil || info.Lane != "2" {
+			t.Fatalf("flag=2 over env=5: lane=%q err=%v out=%q", info.Lane, err, out)
+		}
+	}
+
+	// 5. Above the project's ceiling is refused naming both numbers; below 1 or non-integer refused.
+	for name, tc := range map[string]struct {
+		env      string
+		args     []string
+		wantCode int
+		wants    []string
+	}{
+		"flag above ceiling": {"", []string{"--max-lanes", "5"}, 1, []string{"5", "2", "project.max_lanes"}},
+		"env above ceiling":  {"5", nil, 1, []string{lane.MaxLanesEnv, "5", "2", "project.max_lanes"}},
+		"flag zero":          {"2", []string{"--max-lanes", "0"}, 1, []string{"--max-lanes", "at least 1", "0"}},
+		"flag negative":      {"", []string{"--max-lanes", "-1"}, 1, []string{"--max-lanes", "at least 1", "-1"}},
+		"flag non-integer":   {"", []string{"--max-lanes", "two"}, 2, []string{"usage:"}},
+		"env zero":           {"0", nil, 1, []string{lane.MaxLanesEnv, "at least 1", "0"}},
+		"env non-integer":    {"two", nil, 1, []string{lane.MaxLanesEnv, "integer", "two"}},
+	} {
+		e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
+		t.Setenv(lane.MaxLanesEnv, tc.env)
+		args := append([]string{"claim", "-C", e.root}, tc.args...)
+		code, _, errb := hyp(args...)
+		if code != tc.wantCode {
+			t.Errorf("%s: code %d, want %d (stderr %q)", name, code, tc.wantCode, errb)
+		}
+		for _, want := range tc.wants {
+			if !strings.Contains(errb, want) {
+				t.Errorf("%s: stderr %q missing %q", name, errb, want)
+			}
+		}
+		if w := e.writes(); len(w) != 0 {
+			t.Errorf("%s: wrote to the board: %v", name, w)
+		}
+		if ents, _ := os.ReadDir(e.wd); len(ents) != 1 {
+			t.Errorf("%s: created worktree files: %v", name, ents)
 		}
 	}
 }

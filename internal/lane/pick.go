@@ -11,10 +11,62 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/board"
 )
 
+// MaxLanesEnv is the environment variable that sets an operator's lane width for a session.
+const MaxLanesEnv = "HYPERION_MAX_LANES"
+
+// MaxLanesSource names where the effective lane width came from.
+type MaxLanesSource string
+
+const (
+	MaxLanesFlag    MaxLanesSource = "flag"
+	MaxLanesEnvSrc  MaxLanesSource = "env"
+	MaxLanesAdapter MaxLanesSource = "adapter"
+)
+
+// EffectiveMaxLanes is the lane width in force, together with the project's ceiling from
+// the adapter and the source that chose it.
+type EffectiveMaxLanes struct {
+	Value   int
+	Ceiling int
+	Source  MaxLanesSource
+}
+
+// ResolveMaxLanes resolves the effective lane width in precedence order: flag (--max-lanes),
+// then environment (HYPERION_MAX_LANES), then the adapter's project.max_lanes (the project's
+// ceiling). The floor is 1, and any value above ceiling is an error naming both numbers.
+func ResolveMaxLanes(flagVal int, flagSet bool, envVal string, ceiling int) (EffectiveMaxLanes, error) {
+	if ceiling < 1 {
+		return EffectiveMaxLanes{}, fmt.Errorf("project.max_lanes must be at least 1, got %d", ceiling)
+	}
+	if flagSet {
+		if flagVal < 1 {
+			return EffectiveMaxLanes{}, fmt.Errorf("--max-lanes must be at least 1, got %d", flagVal)
+		}
+		if flagVal > ceiling {
+			return EffectiveMaxLanes{}, fmt.Errorf("--max-lanes %d exceeds project.max_lanes (%d)", flagVal, ceiling)
+		}
+		return EffectiveMaxLanes{Value: flagVal, Ceiling: ceiling, Source: MaxLanesFlag}, nil
+	}
+	if s := strings.TrimSpace(envVal); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil {
+			return EffectiveMaxLanes{}, fmt.Errorf("%s must be an integer, got %q", MaxLanesEnv, s)
+		}
+		if n < 1 {
+			return EffectiveMaxLanes{}, fmt.Errorf("%s must be at least 1, got %d", MaxLanesEnv, n)
+		}
+		if n > ceiling {
+			return EffectiveMaxLanes{}, fmt.Errorf("%s=%d exceeds project.max_lanes (%d)", MaxLanesEnv, n, ceiling)
+		}
+		return EffectiveMaxLanes{Value: n, Ceiling: ceiling, Source: MaxLanesEnvSrc}, nil
+	}
+	return EffectiveMaxLanes{Value: ceiling, Ceiling: ceiling, Source: MaxLanesAdapter}, nil
+}
+
 // PickInput is what the claim decides from.
 type PickInput struct {
 	Items    []board.Item // the whole board, in board order
-	MaxLanes int          // the adapter's project.max_lanes
+	MaxLanes int          // effective lane width in force (1 to project.max_lanes)
 	Gates    []string     // the adapter's gates.human: labels a human decides on
 	Attended bool         // a human is here, so gated items may be claimed
 	Only     string       // a reference to the one item to claim, as board.Find reads it; empty to pick
@@ -33,7 +85,7 @@ type Skip struct {
 type Plan struct {
 	Item    board.Item // the item to claim
 	Spec    Spec       // what its body says
-	Slot    string     // the lane number it takes, "1" to max_lanes
+	Slot    string     // the lane number it takes, "1" to effective max lanes
 	Skipped []Skip     // Ready items passed over, in pick order
 }
 
@@ -112,6 +164,9 @@ func Less(a, b board.Item) bool {
 // not overlap a running lane's, and a free lane slot to put it in. It refuses when
 // max_lanes lanes are running. Passed-over items come back in the plan or in the NoneError.
 func Pick(in PickInput) (Plan, error) {
+	if in.MaxLanes < 1 {
+		return Plan{}, fmt.Errorf("max lanes must be at least 1, got %d", in.MaxLanes)
+	}
 	running := Running(in.Items)
 	if len(running) >= in.MaxLanes {
 		var names []string
