@@ -12,13 +12,14 @@
 -- overriding $HYPERION_MAX_LANES).
 --
 -- The second form reopens a lane that is already claimed, after Rex or the harness exited:
--- the harness resumes its session. It only works for claude. It reads the lane from
--- `hyp lane record`, which answers from the state directory: the worktree is the agent's, so
--- nothing about how to start the harness (the command, the credentials to remove, the hook
--- settings) is read from it. prompt=TEXT is the first thing the
--- resumed session is told (the foreman uses it to wake a lane whose harness has exited). With
--- dry=true it opens nothing and returns what it would have opened, which is how to try the
--- script without a claim.
+-- the harness resumes its session, or starts fresh with the claim's launch command when the
+-- session has no transcript yet (for example after exiting at the folder-trust prompt). It
+-- only works for claude. It reads the lane from `hyp lane record`, which answers from the
+-- state directory: the worktree is the agent's, so nothing about how to start the harness
+-- (the command, the credentials to remove, the hook settings) is read from it. prompt=TEXT is
+-- the first thing the resumed session is told (the foreman uses it to wake a lane whose
+-- harness has exited). With dry=true it opens nothing and returns what it would have opened,
+-- which is how to try the script without a claim.
 --
 -- The result is a table: item, ref, branch, worktree, lane, harness, block_id, window_id.
 -- The tab's pane is labelled "hyp:<item id>", which is how the foreman finds it. The pane
@@ -113,9 +114,65 @@ local function reopen(item)
   return decode(r.stdout, "the output of hyp lane record")
 end
 
+local function claude_config_dir()
+  local dir = os.getenv("CLAUDE_CONFIG_DIR")
+  if dir and dir ~= "" then
+    return (dir:gsub("([^/])/+$", "%1"))
+  end
+  local home = os.getenv("HOME")
+  if home and home ~= "" then
+    return (home:gsub("([^/])/+$", "%1")) .. "/.claude"
+  end
+  return nil
+end
+
+-- claude_project_slug matches Claude Code's project directory name under projects/.
+local function claude_project_slug(dir)
+  local clean = tostring(dir or ""):gsub("([^/])/+$", "%1")
+  return (clean:gsub("[^A-Za-z0-9%-]", "-"))
+end
+
+local function file_exists(path)
+  local f = io.open(path, "r")
+  if f == nil then
+    return false
+  end
+  f:close()
+  return true
+end
+
+-- has_transcript reports whether Claude has written a transcript for info.session in
+-- info.worktree's project directory. A harness that exited before the session began has none,
+-- so --resume would fail.
+local function has_transcript(info)
+  local base = claude_config_dir()
+  if not base or not info.session or info.session == "" or not info.worktree or info.worktree == "" then
+    return false
+  end
+  local file = info.session .. ".jsonl"
+  local slug = claude_project_slug(info.worktree)
+  if file_exists(base .. "/projects/" .. slug .. "/" .. file) then
+    return true
+  end
+  -- Worktrees under a symlinked parent (such as /var -> /private/var) are stored by Claude
+  -- under the physical path.
+  local r = rex.exec({ "pwd", "-P" }, { cwd = info.worktree })
+  if r ~= nil and r.ok then
+    local phys = trim(r.stdout)
+    if phys ~= "" then
+      local phys_slug = claude_project_slug(phys)
+      if phys_slug ~= slug and file_exists(base .. "/projects/" .. phys_slug .. "/" .. file) then
+        return true
+      end
+    end
+  end
+  return false
+end
+
 -- command is what to run in the pane. A new lane starts the harness with the argument
--- vector claim printed. A reopened claude lane resumes its session instead, with the same
--- model and settings, and no new prompt.
+-- vector claim printed. A reopened claude lane resumes its session with the same model and
+-- settings when a transcript exists, or starts fresh with the claim's launch argv when none
+-- exists yet.
 local function command(info, reopening)
   local launch = info.launch or {}
   local argv = launch.argv
@@ -130,6 +187,9 @@ local function command(info, reopening)
   end
   if info.harness ~= "claude" then
     fail("only a claude lane can be reopened; this one runs " .. tostring(info.harness))
+  end
+  if not has_transcript(info) then
+    return argv
   end
   local out = { "claude", "--resume", info.session, "--model", info.model }
   if info.settings and info.settings ~= "" then
