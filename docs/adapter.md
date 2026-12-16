@@ -678,17 +678,22 @@ opens and closes a throwaway pane and waits for the exit event, because a misspe
 fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
 the panes again on every tick, so it may be stopped and started at any time.
 
-**The queue.** After the lanes and before a claim, each tick runs `hyp plan -C DIR --json`
-(`plan=false` turns it off; a `dry=true` foreman only says it would). The script does not decide
-whether the queue changed: `hyp plan` does, by the hash of the queue (see "Planning"), so a tick
-on a queue it has planned makes no call, writes nothing and journals nothing, and a changed
-queue gets one call. Because a plan holds the claim lock from before the planner is asked until
-its writes are done, a tick never plans while a claim or another plan is running: `hyp plan`
-fails and the next tick tries again. The foreman logs one line per plan that did something (its
-source, whether it called the planner, the writes and how many failed) and a failed run; the
-journal is `hyp plan`'s own (`plan`, `plan_fallback`, `shaped`, `plan_held`). A planner that
-is down is a fallback, not an error, and is asked again after ten minutes at the earliest. Its
-time limit is 8 minutes, over the planner's own timeout and the board writes.
+**The queue.** After watching the lanes, each tick polls any running `hyp plan -C DIR --json`
+process and starts the next one as its own bounded background process (`rex.exec.start`,
+`plan=false` turns it off; a `dry=true` foreman only says it would), so a tick never waits for
+the planner while watching lanes or reacting to harness exits. The script does not decide
+whether the queue changed: `hyp plan` does, by the hash of the queue (see "Planning"), so a run
+on a queue it has planned makes no call, writes nothing and journals nothing, and a changed queue
+gets one call. Because a plan holds the claim lock from before the planner is asked until its
+writes are done, a plan never runs beside a claim or another plan: while a background plan is
+running the foreman starts no second plan and holds any pending claim until the next tick after
+it finishes (and if a claim hits a plan run by hand, the lock refuses it and the foreman retries
+on the next tick). The foreman logs when a plan is still running across a tick, one line when a
+plan finishes (its source, whether it called the planner, the writes and how many failed; or
+`up to date` if it had logged as running) and any failed run; the journal is `hyp plan`'s own
+(`plan`, `plan_fallback`, `shaped`, `plan_held`). A planner that is down is a fallback, not an
+error, and is asked again after ten minutes at the earliest. Its time limit is 8 minutes, over
+the planner's own timeout and the board writes.
 
 **The base.** Before a claim, the foreman runs `hyp fetch --ff -C DIR` (the App, a read-only
 token), so `project.base` and the main checkout (which holds the adapter that governs every
