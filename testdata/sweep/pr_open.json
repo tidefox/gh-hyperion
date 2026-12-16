@@ -1,0 +1,19 @@
+{
+  "data": {
+    "repository": {
+      "defaultBranchRef": { "name": "main" },
+      "pullRequests": {
+        "pageInfo": { "hasNextPage": false, "endCursor": "" },
+        "nodes": [
+          {
+            "number": 43,
+            "state": "OPEN",
+            "url": "https://github.com/acme/widgets/pull/43",
+            "headRefOid": "HEAD_SHA",
+            "isCrossRepository": false
+          }
+        ]
+      }
+    }
+  }
+}

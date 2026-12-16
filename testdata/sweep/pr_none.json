@@ -1,0 +1,11 @@
+{
+  "data": {
+    "repository": {
+      "defaultBranchRef": { "name": "main" },
+      "pullRequests": {
+        "pageInfo": { "hasNextPage": false, "endCursor": "" },
+        "nodes": []
+      }
+    }
+  }
+}

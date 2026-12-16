@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -17,6 +18,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/push"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
@@ -34,7 +36,17 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
   gh-hyperion lane record [-C dir] <item>
       Prints a claimed lane's record as JSON, from the state directory: what rex/lane.lua
       reopens a lane from (the command, the variables to remove, the settings). <item> is
-      the board item's ID. Never reads the worktree, which the agent controls.`
+      the board item's ID. Never reads the worktree, which the agent controls.
+  gh-hyperion lane sweep [-C dir] [--dry-run] [--json]
+      Removes local branches and their worktrees whose GitHub pull request merged at the
+      exact local tip (with no open PR for the branch) and whose worktree is clean (no
+      tracked or untracked change, and no ignored file other than plain build output).
+      Everything else is kept with its reason; fails closed on GitHub errors. Never touches
+      the main checkout, the worktree the command runs in, or the default branch, and never
+      uses --force (deletes branches by update-ref at the verified tip). Also prunes stale
+      worktrees and remote tracking refs on origin, and lists (never deletes) remote
+      branches whose pull request merged at the remote head.
+      Exit 0 on success, 1 on error, 2 on bad usage.`
 
 // cleanupWait bounds the adapter's cleanup command.
 const cleanupWait = 10 * time.Minute
@@ -42,6 +54,9 @@ const cleanupWait = 10 * time.Minute
 func laneCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "record" {
 		return laneRecordCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "sweep" {
+		return laneSweepCmd(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "done" {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
@@ -343,4 +358,211 @@ func hasClaim(entries []journal.Entry) bool {
 		}
 	}
 	return false
+}
+
+var sweepReadPerms = map[string]string{"pull_requests": "read", "contents": "read", "metadata": "read"}
+
+const sweepRepoQuery = `query($owner: String!, $name: String!) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef { name }
+  }
+}`
+
+const sweepBranchPRsQuery = `query($owner: String!, $name: String!, $branch: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(headRefName: $branch, states: [OPEN, CLOSED, MERGED], first: 100, after: $after, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number
+        state
+        url
+        headRefOid
+        isCrossRepository
+      }
+    }
+  }
+}`
+
+func laneSweepCmd(args []string, stdout, stderr io.Writer) int {
+	var dir string
+	var dryRun, asJSON bool
+	fs := flag.NewFlagSet("lane sweep", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the repository")
+	fs.BoolVar(&dryRun, "dry-run", false, "print what would be removed or pruned without changing git state")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 0 {
+		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	defer cancel()
+	res, err := doLaneSweep(ctx, dir, dryRun, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane sweep:", err)
+		return 1
+	}
+	for _, w := range res.Warnings {
+		fmt.Fprintln(stderr, "lane sweep: warning:", w)
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "lane sweep", res)
+	}
+	res.Format(stdout)
+	return 0
+}
+
+func doLaneSweep(ctx context.Context, dir string, dryRun bool, stderr io.Writer) (lane.SweepResult, error) {
+	topDir, err := lane.Git(ctx, dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return lane.SweepResult{}, err
+	}
+	repo := lane.Repo{Dir: topDir}
+
+	var base string
+	var protected []string
+	a, _, err := loadProject(dir)
+	var notFound *adapter.NotFoundError
+	switch {
+	case err == nil:
+		base = a.Project.Base
+		if b := baseBranchName(ctx, topDir, base); b != "" {
+			protected = append(protected, b)
+		}
+	case errors.As(err, &notFound):
+		// Sweep works in any git repository with an origin remote, even without .hyperion.toml.
+	default:
+		return lane.SweepResult{}, err
+	}
+
+	var rem push.Remote
+	if base != "" {
+		rem, err = repo.Remote(ctx, base)
+	} else {
+		rem, err = push.Origin(ctx, topDir)
+	}
+	if err != nil {
+		return lane.SweepResult{}, err
+	}
+
+	gh, err := openGitHub(ctx, rem.Owner, rem.Repo, sweepReadPerms, stderr)
+	if err != nil {
+		return lane.SweepResult{}, err
+	}
+	defer gh.Close()
+
+	defBranch := fetchDefaultBranch(ctx, gh, rem.Owner, rem.Repo)
+
+	opts := lane.SweepOptions{
+		WorkDir:           dir,
+		DefaultBranch:     defBranch,
+		ProtectedBranches: protected,
+		Remote:            "origin",
+		DryRun:            dryRun,
+		LookupPRs: func(ctx context.Context, branch string) ([]lane.SweepPR, error) {
+			return fetchSweepBranchPRs(ctx, gh, rem.Owner, rem.Repo, branch)
+		},
+		RemoteHeads: func(ctx context.Context) (map[string]string, error) {
+			return fetchRemoteHeads(ctx, rem, gh)
+		},
+	}
+	return repo.Sweep(ctx, opts)
+}
+
+func baseBranchName(ctx context.Context, dir, base string) string {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return ""
+	}
+	if rem, b, ok := strings.Cut(base, "/"); ok && rem != "" && b != "" {
+		if _, err := lane.Git(ctx, dir, "remote", "get-url", rem); err == nil {
+			return b
+		}
+	}
+	return base
+}
+
+func fetchDefaultBranch(ctx context.Context, gh *gitHub, owner, name string) string {
+	var data struct {
+		Repository *struct {
+			DefaultBranchRef *struct {
+				Name string `json:"name"`
+			} `json:"defaultBranchRef"`
+		} `json:"repository"`
+	}
+	if err := gh.GraphQL(ctx, sweepRepoQuery, map[string]any{"owner": owner, "name": name}, &data); err != nil {
+		return ""
+	}
+	if data.Repository == nil || data.Repository.DefaultBranchRef == nil {
+		return ""
+	}
+	return data.Repository.DefaultBranchRef.Name
+}
+
+func fetchSweepBranchPRs(ctx context.Context, gh *gitHub, owner, name, branch string) ([]lane.SweepPR, error) {
+	const maxPages = 5
+	var out []lane.SweepPR
+	var after any
+	for page := 0; page < maxPages; page++ {
+		var data struct {
+			Repository *struct {
+				PullRequests struct {
+					PageInfo struct {
+						HasNextPage bool   `json:"hasNextPage"`
+						EndCursor   string `json:"endCursor"`
+					} `json:"pageInfo"`
+					Nodes []struct {
+						Number            int    `json:"number"`
+						State             string `json:"state"`
+						URL               string `json:"url"`
+						HeadRefOid        string `json:"headRefOid"`
+						IsCrossRepository bool   `json:"isCrossRepository"`
+					} `json:"nodes"`
+				} `json:"pullRequests"`
+			} `json:"repository"`
+		}
+		vars := map[string]any{"owner": owner, "name": name, "branch": branch, "after": after}
+		if err := gh.GraphQL(ctx, sweepBranchPRsQuery, vars, &data); err != nil {
+			return nil, err
+		}
+		if data.Repository == nil {
+			return nil, fmt.Errorf("no repository %s/%s", owner, name)
+		}
+		for _, n := range data.Repository.PullRequests.Nodes {
+			out = append(out, lane.SweepPR{
+				Number:    n.Number,
+				State:     n.State,
+				Head:      n.HeadRefOid,
+				URL:       n.URL,
+				CrossRepo: n.IsCrossRepository,
+			})
+		}
+		if !data.Repository.PullRequests.PageInfo.HasNextPage {
+			return out, nil
+		}
+		after = data.Repository.PullRequests.PageInfo.EndCursor
+	}
+	return nil, fmt.Errorf("%s/%s has more than %d pull requests for branch %s", owner, name, maxPages*100, branch)
+}
+
+// fetchRemoteHeads lists refs/heads/* on remote using a throwaway directory so the token
+// never enters a git process that reads the repository's config or hooks (ADR 0003).
+func fetchRemoteHeads(ctx context.Context, rem push.Remote, gh *gitHub) (map[string]string, error) {
+	tmp, err := os.MkdirTemp("", "hyp-sweep-*")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(tmp)
+	url := pushURL(rem)
+	var cfg [][2]string
+	if strings.HasPrefix(url, "https://github.com/") {
+		cfg = append(cfg, [2]string{"http.https://github.com/.extraheader", gh.GitAuthHeader()})
+	}
+	env := push.Env(os.Environ(), cfg...)
+	out, err := push.Git(ctx, tmp, env, "ls-remote", "--heads", url)
+	if err != nil {
+		return nil, err
+	}
+	return lane.ParseLSRemoteHeads(out), nil
 }
