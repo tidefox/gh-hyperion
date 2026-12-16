@@ -615,7 +615,10 @@ so the trailer the commit-msg hook adds is not doubled. The Stop hook's `timeout
 `deadlines.lane_turn_minutes` in seconds plus 120: verify's own limit is the shorter one, so
 `hyp` ends a slow verify and records it before the harness would kill it. A hook that cannot read its input, its
 journal or its record never blocks the agent: it says so on standard error and exits 0. The
-exception is a verify whose record is gone: that cannot pass.
+exception is a verify whose record is gone: that cannot pass. Claude Code stores folder trust
+in `$CLAUDE_CONFIG_DIR/.claude.json` (else `~/.claude.json`), outside `--settings`: on a new
+repository, run `claude` once by hand and accept the folder-trust prompt before unattended lanes
+start (`hyp doctor` checks this and never marks folders trusted on its own).
 The `agy` harness is started with `--settings` pointing to its state-directory settings file,
 which sets `trustedWorkspaces` to the lane's own worktree alone (per-session, never written
 to `agy`'s own `settings.json`, removed by `hyp lane done`), and without hook settings: its
@@ -769,7 +772,11 @@ creating, updating or force-pushing it; and the board token's `project` scope (a
 token's `X-OAuth-Scopes`; a fine-grained token lists none and passes on the board opening) and
 that the board opens. GitHub may leave the merge settings out of an answer for the App's token
 (they need push access): doctor then asks with the board token, a user's, and a setting no
-token can read is a `FAIL`, never an `ok`. It last prints one `info` line for each path a lane's
+token can read is a `FAIL`, never an `ok`. When `claude` is in `harness.order`, it also checks
+that Claude Code has accepted the folder-trust prompt for the repository (`hasTrustDialogAccepted`
+in `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`), failing with the fix to run
+`claude` once in the repository by hand and never marking a folder trusted on its own (`agy`
+carries per-session `trustedWorkspaces` and needs no pre-trust). It last prints one `info` line for each path a lane's
 harness (each in `harness.order`) loads from outside the repository: user instruction files,
 settings, MCP configuration, skills (with where each link leads) and plugins, and whether the
 user running `hyp` can write it. Those never fail the run: that context is a known limit of

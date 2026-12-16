@@ -40,7 +40,7 @@ func doctor(t *testing.T, lane string) (code int, out string) {
 func TestDoctorPassesOnAHostThatIsSetUp(t *testing.T) {
 	lane, _, _, _ := doctorHost(t)
 	code, out := doctor(t, lane)
-	if code != 0 || strings.Contains(out, "FAIL") || len(lines(out, "ok")) != 14 {
+	if code != 0 || strings.Contains(out, "FAIL") || len(lines(out, "ok")) != 15 {
 		t.Fatalf("code %d\n%s", code, out)
 	}
 }

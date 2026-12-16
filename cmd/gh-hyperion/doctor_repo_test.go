@@ -113,8 +113,12 @@ func withRepoFakes(t *testing.T, lane string, api http.Handler) *doctorFakes {
 	if err := os.WriteFile(filepath.Join(lane, ".hyperion.toml"), []byte(doctorAdapter), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("HOME", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	writeClaudeConfig(t, filepath.Join(home, ".claude.json"), map[string]map[string]any{
+		lane: {"hasTrustDialogAccepted": true},
+	})
 
 	scopes := "project, read:user"
 	fake := &repoFake{t: t, next: api, repo: "repo-ok.json", user: "repo-ok.json", rules: "rules-ok.json", lane: "lane-rules-ok.json", scopes: &scopes}
@@ -156,6 +160,7 @@ func TestDoctorReportsHealthyRepositorySettings(t *testing.T) {
 		"the rules on a lane branch let the App create, update and force-push it",
 		"the board token has the project scope",
 		"the board acme/3 is reachable",
+		"claude trusts ",
 	} {
 		found := false
 		for _, l := range lines(out, "ok") {
@@ -375,7 +380,7 @@ func TestDoctorListsAgentContextOutsideTheRepository(t *testing.T) {
 	for _, want := range []string{
 		"claude: " + filepath.Join(home, ".claude", "CLAUDE.md") + " (writable)",
 		"claude: " + filepath.Join(home, ".claude", "settings.json") + " (read-only)",
-		"claude: " + filepath.Join(home, ".claude.json") + " (absent",
+		"claude: " + filepath.Join(home, ".claude.json") + " (writable)",
 		"claude: " + filepath.Join(home, ".claude", "skills", "hyperion") + " -> " + shared + " (writable)",
 		"agy: " + filepath.Join(home, ".gemini", "config", "skills.json") + " (writable)",
 		"agy: " + filepath.Join(home, ".gemini", "GEMINI.md") + " (absent",

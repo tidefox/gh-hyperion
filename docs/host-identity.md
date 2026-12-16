@@ -27,8 +27,12 @@ are `docs/adr/0012-host-app-identity.md`; this page is the setup.
    ```
 
 4. Put the binary on `PATH` as `hyp` (the helper and the wrapper call it by that name).
-5. Run `hyp doctor` in a clone. It prints one `ok` or `FAIL` line per rule, with the fix under
-   each failure, and exit 1 when any fails.
+5. On a new repository that runs Claude Code (`claude` in `harness.order`), open `claude` once
+   in the repository by hand and accept its folder-trust prompt. Hyperion never marks folders
+   trusted on its own; `agy` uses per-session `trustedWorkspaces` and needs no pre-trust.
+6. Run `hyp doctor` in a clone. It prints one `ok` or `FAIL` line per rule (including whether
+   Claude Code trusts the repository), with the fix under each failure, and exits 1 when any
+   fails.
 
 ## What each door does
 
