@@ -1,0 +1,49 @@
+{
+  "total_count": 4,
+  "jobs": [
+    {
+      "id": 2001,
+      "run_id": 1001,
+      "run_attempt": 1,
+      "name": "lint",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-10T10:00:10Z",
+      "completed_at": "2026-12-10T10:00:55Z",
+      "labels": ["ubuntu-latest"]
+    },
+    {
+      "id": 2002,
+      "run_id": 1001,
+      "run_attempt": 1,
+      "name": "test",
+      "status": "completed",
+      "conclusion": "failure",
+      "started_at": "2026-12-10T10:00:10Z",
+      "completed_at": "2026-12-10T10:02:50Z",
+      "labels": ["ubuntu-latest"]
+    },
+    {
+      "id": 2003,
+      "run_id": 1001,
+      "run_attempt": 1,
+      "name": "docs",
+      "status": "completed",
+      "conclusion": "skipped",
+      "started_at": "2026-12-10T10:00:10Z",
+      "completed_at": "2026-12-10T10:00:10Z",
+      "labels": ["ubuntu-latest"]
+    },
+    {
+      "id": 2004,
+      "run_id": 1001,
+      "run_attempt": 2,
+      "name": "test",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-10T10:10:00Z",
+      "completed_at": "2026-12-10T10:11:45Z",
+      "labels": ["ubuntu-latest"]
+    }
+  ]
+}

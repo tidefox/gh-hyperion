@@ -1,0 +1,20 @@
+{
+  "billable": {
+    "UBUNTU": {
+      "total_ms": 120000,
+      "jobs": 2,
+      "job_runs": [
+        { "job_id": 3001, "duration_ms": 120000 },
+        { "job_id": 3003, "duration_ms": 0 }
+      ]
+    },
+    "MACOS": {
+      "total_ms": 240000,
+      "jobs": 1,
+      "job_runs": [
+        { "job_id": 3002, "duration_ms": 240000 }
+      ]
+    }
+  },
+  "run_duration_ms": 250000
+}
