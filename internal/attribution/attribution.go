@@ -154,3 +154,26 @@ func Check(p Policy, commits []Commit) []Violation {
 	}
 	return out
 }
+
+// Duplicates returns a warning for each trailer line a commit's trailer block repeats
+// identically (key compared without case), in commit order. It is not a violation: the
+// commit passes Check, but a rebase-merge keeps the repeat and removing it later takes a
+// force push, so it is reported before the push.
+func Duplicates(commits []Commit) []Violation {
+	var out []Violation
+	for _, c := range commits {
+		seen := map[string]string{} // identity -> the key as first written
+		reported := map[string]bool{}
+		for _, t := range Trailers(c.Message) {
+			id := strings.ToLower(t.Key) + ": " + t.Value
+			switch {
+			case seen[id] == "":
+				seen[id] = t.Key
+			case !reported[id]:
+				reported[id] = true
+				out = append(out, Violation{SHA: c.SHA, Reason: fmt.Sprintf("trailer written twice: %s: %s", seen[id], t.Value)})
+			}
+		}
+	}
+	return out
+}

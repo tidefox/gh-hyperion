@@ -211,6 +211,10 @@ func attributionCheck(args []string, stdout, stderr io.Writer) int {
 	for _, v := range bad {
 		fmt.Fprintln(stdout, v)
 	}
+	// A repeated trailer is not a violation, but it is cheaper to amend before the push.
+	for _, v := range attribution.Duplicates(commits) {
+		fmt.Fprintln(stdout, "warning: "+v.String())
+	}
 	if len(bad) > 0 {
 		return 1
 	}
