@@ -19,6 +19,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
@@ -58,14 +59,31 @@ func (a doctorAccess) why() string {
 // is a FAIL, never an ok. It then lists the agent context a lane loads from outside the
 // repository, which never fails the run.
 func doctorRepo(ctx context.Context, dir string, acc doctorAccess, line doctorLine, stdout, stderr io.Writer) {
-	a, _, err := loadProject(dir)
+	a, path, err := loadProject(dir)
 	line(err == nil, "the adapter loads", fmt.Sprint(err)+"\nrun hyp adapter check in the project, or pass -C")
 	if err != nil {
 		return
 	}
 	repoSettings(ctx, a, acc, line, stderr)
 	boardSettings(ctx, a, line)
+	harnessTrust(ctx, filepath.Dir(path), a.Harness.Order, line)
 	agentContext(a.Harness.Order, stdout)
+}
+
+// harnessTrust checks that each harness in order needing folder trust ahead of time has
+// already trusted root, without ever marking a folder trusted on its own.
+func harnessTrust(ctx context.Context, root string, order []string, line doctorLine) {
+	home, _ := os.UserHomeDir()
+	for _, st := range lane.CheckHarnessTrust(ctx, order, root, os.Getenv, home) {
+		fix := st.Reason
+		if st.Fix != "" {
+			if fix != "" {
+				fix += "\n"
+			}
+			fix += st.Fix
+		}
+		line(st.Trusted, st.Harness+" trusts "+st.Repo, fix)
+	}
 }
 
 // repoFacts is the part of GET /repos/{owner}/{repo} doctor reads. A setting GitHub does

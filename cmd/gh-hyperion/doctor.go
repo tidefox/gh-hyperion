@@ -21,8 +21,10 @@ const doctorUsage = `  gh-hyperion doctor [-C dir]
       on PATH. One
       line per rule, "ok" or "FAIL", a "fix:" line under each FAIL; exit 1 when any fails.
       It then reads, as the App, the repository settings Hyperion relies on (auto-merge, the merge
-      method merge.auto names, the rules on the base branch and on a lane branch) and checks the
-      board token's project scope and that the board opens. A setting it cannot read is a FAIL.
+      method merge.auto names, the rules on the base branch and on a lane branch), checks the
+      board token's project scope and that the board opens, and checks that any harness in
+      harness.order needing folder trust ahead of time (Claude Code) has already trusted this
+      repository. A setting it cannot read is a FAIL.
       Last, one "info" line per path a lane's harness loads from outside the repository (user
       instruction files, skills and their links, plugins, settings, MCP configuration), with
       whether the user can write it; those never fail the run. It writes nothing.`
