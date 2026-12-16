@@ -212,9 +212,14 @@ what is done. For a lane another host holds, `--force` frees the slot and touche
 worktree. Uncommitted work in a worktree that `lane done` removes is gone, so a lane
 commits what it wants kept.
 
-`lane done` never moves the item: it also ends a lane that is abandoned. The foreman's close
-step moves a merged item to Done first. By hand, after a
-merge, run `hyp board move <item> done` as well, or the item stays In review.
+`lane done` moves the item to Done only when the lane's pull request merged at the branch's
+tip (it prints `status Done`; an item already there is not written). A lane closed any other
+way, or with `--force`, keeps its Status, since `lane done` also ends a lane that is
+abandoned and where that item goes is a person's decision. A board write that fails is
+reported (`status not set: ...`) and journaled on the close line, and the close stands: move
+the item by hand with `hyp board move <item> done`. `lane sweep` closes a merged lane the
+same way. The foreman's close step still moves the item first; `lane done` then finds it
+in Done and writes nothing.
 
 ## What a lane must not rely on
 

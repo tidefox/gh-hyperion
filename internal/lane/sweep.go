@@ -115,6 +115,9 @@ func (res SweepResult) Format(w io.Writer) {
 			}
 		case SweepClosedLane, SweepWouldClose:
 			fmt.Fprintf(w, "%s %s %s (%s)\n", it.Action, it.Slot, it.Item, it.Reason)
+			for _, step := range it.Steps {
+				fmt.Fprintf(w, "  %s\n", step)
+			}
 		case SweepKept:
 			if it.Branch != "" && it.Worktree != "" {
 				fmt.Fprintf(w, "kept  branch %s and worktree %s (%s)\n", it.Branch, it.Worktree, it.Reason)
