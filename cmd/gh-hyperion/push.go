@@ -44,10 +44,13 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       if the project sets one, reads the title and the body (before any token exists); if it
       fails, nothing is pushed. In a lane the scan is the project root's; outside one it
       is the adapter at -C, or none, so there it is the caller's choice, not a boundary.
-      An open pull request is not rewritten. With review.reviewers or review.teams in the
-      adapter (read like pre_pr), push asks them to review when it opens a pull request and
-      again each time it updates one, forced or not, never the App or the author; a request
-      that fails is a warning and the push stands. In a lane, when opening or updating a
+      An open pull request is not rewritten. If the worktree holds a non-empty
+      .hyperion/review-reply.md (a regular file, never a symlink), push scans it with
+      commands.scan (comment) before any token, posts it as a pull-request comment from the
+      App after updating the pull request, and removes the file once posted. With
+      review.reviewers or review.teams in the adapter (read like pre_pr), push asks them to
+      review when it opens a pull request and again each time it updates one, forced or not,
+      never the App or the author; a request that fails is a warning and the push stands. In a lane, when opening or updating a
       pull request, push also sets the item's Tier field on the board to "owner" if the
       pushed diff touches a path owned in the default branch's CODEOWNERS and "auto"
       otherwise (a board without a Tier field is left alone; a failure is a warning and the
@@ -138,8 +141,12 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	}
 	// What the pull request says is settled before anything leaves this machine, so a lane
 	// record that cannot be read stops the push and not just its description.
+	var replyText, replyPath string
 	if !noPR {
 		if body, err = laneBody(dir, remote, body); err != nil {
+			return err
+		}
+		if replyText, replyPath, err = readReviewReply(dir); err != nil {
 			return err
 		}
 	}
@@ -155,9 +162,15 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 			pushed.prePR, pushed.branch = fail, branch
 			return errors.New(fail.message())
 		}
-		// The title and the body are what GitHub will show, so the project's filter sees
-		// them, once, as they will be sent: the project's command, before any token.
-		if err := scanTexts(ctx, dir, []string{scanPRTitle, scanPRBody}, []string{title, body}); err != nil {
+		// The title, body and any review reply are what GitHub will show, so the project's
+		// filter sees them, once, as they will be sent: the project's command, before any token.
+		scanK := []string{scanPRTitle, scanPRBody}
+		scanT := []string{title, body}
+		if replyText != "" {
+			scanK = append(scanK, scanComment)
+			scanT = append(scanT, replyText)
+		}
+		if err := scanTexts(ctx, dir, scanK, scanT); err != nil {
 			return err
 		}
 	}
@@ -196,8 +209,13 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	}
 
 	// Opening a pull request reads both branches: without contents read, GitHub answers
-	// "not all refs are readable". Read only: this token cannot push.
-	pr, err := app.Mint(ctx, inst.ID, remote.Repo, map[string]string{"pull_requests": "write", "contents": "read", "metadata": "read"})
+	// "not all refs are readable". Read only: this token cannot push. Posting a review reply
+	// comment also needs issues write.
+	prPerms := map[string]string{"pull_requests": "write", "contents": "read", "metadata": "read"}
+	if replyText != "" {
+		prPerms["issues"] = "write"
+	}
+	pr, err := app.Mint(ctx, inst.ID, remote.Repo, prPerms)
 	if err != nil {
 		return err
 	}
@@ -215,6 +233,17 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	} else {
 		pushed.pr, pushed.url = open.Number, open.URL
 		fmt.Fprintf(stdout, "push: updated #%d %s\n", open.Number, open.URL)
+	}
+	if replyText != "" {
+		if err := pr.Comment(ctx, remote.Owner, remote.Repo, open.Number, replyText); err != nil {
+			pushed.reviewReplyErr = err.Error()
+			return fmt.Errorf("review reply was not posted on #%d (left %s in place): %w", open.Number, replyPath, err)
+		}
+		pushed.reviewReply = true
+		if err := removeReviewReply(replyPath); err != nil {
+			fmt.Fprintf(stderr, "push: warning: review reply posted on #%d, but %s could not be removed: %v\n", open.Number, replyPath, err)
+		}
+		fmt.Fprintf(stdout, "push: posted review reply on #%d\n", open.Number)
 	}
 	// The commits are up, so the reviewers are asked again: one who has reviewed is not told of
 	// a new push by GitHub unless asked.
@@ -1050,6 +1079,96 @@ func revoke(c *ghapp.Client, cmd string, stderr io.Writer) {
 	}
 }
 
+// maxReviewReplyBytes bounds .hyperion/review-reply.md to GitHub's comment size limit.
+const maxReviewReplyBytes = 65536
+
+// readReviewReply reads .hyperion/review-reply.md for dir (using the lane's worktree from
+// the state directory when inside a lane). Missing or empty files return ("", "", nil).
+// Symlinks and non-regular files are refused so an agent cannot exfiltrate files outside
+// the worktree into a pull-request comment.
+func readReviewReply(dir string) (text, path string, err error) {
+	baseDir := dir
+	if jr, jerr := journal.New(""); jerr == nil {
+		if rec, rerr := lanerec.FindState(jr, dir); rerr == nil && rec.Worktree != "" {
+			baseDir = rec.Worktree
+		}
+	}
+	hdir := filepath.Join(baseDir, lanerec.Dir)
+	hst, err := os.Lstat(hdir)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if hst.Mode()&os.ModeSymlink != 0 {
+		return "", "", fmt.Errorf("%s is a symlink; refusing to read %s through it", hdir, lanerec.FileReviewReply)
+	}
+	if !hst.IsDir() {
+		return "", "", nil
+	}
+	p := filepath.Join(hdir, lanerec.FileReviewReply)
+	st, err := os.Lstat(p)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", nil
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if st.Mode()&os.ModeSymlink != 0 {
+		return "", "", fmt.Errorf("%s is a symlink; refusing to read review reply through it", p)
+	}
+	if !st.Mode().IsRegular() {
+		return "", "", fmt.Errorf("%s is not a regular file", p)
+	}
+	if st.Size() > maxReviewReplyBytes {
+		return "", "", fmt.Errorf("%s exceeds %d bytes", p, maxReviewReplyBytes)
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", "", err
+	}
+	text = strings.TrimSpace(string(b))
+	if text == "" {
+		return "", "", nil
+	}
+	return text, p, nil
+}
+
+// hasReviewReply reports whether worktree holds a regular, non-empty .hyperion/review-reply.md.
+// Any error or symlink returns false (fail closed).
+func hasReviewReply(worktree string) bool {
+	if worktree == "" {
+		return false
+	}
+	hdir := filepath.Join(worktree, lanerec.Dir)
+	hst, err := os.Lstat(hdir)
+	if err != nil || hst.Mode()&os.ModeSymlink != 0 || !hst.IsDir() {
+		return false
+	}
+	p := filepath.Join(hdir, lanerec.FileReviewReply)
+	st, err := os.Lstat(p)
+	if err != nil || st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() || st.Size() == 0 || st.Size() > maxReviewReplyBytes {
+		return false
+	}
+	b, err := os.ReadFile(p)
+	return err == nil && strings.TrimSpace(string(b)) != ""
+}
+
+func removeReviewReply(path string) error {
+	st, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if st.Mode()&os.ModeSymlink != 0 || !st.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", path)
+	}
+	return os.Remove(path)
+}
+
 // pushRecord is what a push did, for the journal.
 type pushRecord struct {
 	sha, branch, url string
@@ -1057,6 +1176,8 @@ type pushRecord struct {
 	prePR            *prePRFailure // commands.pre_pr stopped the push
 	reviewers        []string      // who review was requested from, users and "team <slug>"
 	reviewErr        string        // why review was not requested, when it was wanted and failed
+	reviewReply      bool          // .hyperion/review-reply.md was posted as a pull-request comment
+	reviewReplyErr   string        // why .hyperion/review-reply.md was not posted
 	tier             string        // review tier written on the board ("owner" or "auto")
 	tierErr          string        // why tier was not set, when computing or writing it failed
 }
@@ -1084,6 +1205,12 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 		}
 		if p.reviewErr != "" {
 			fields["review_error"] = clipText(p.reviewErr, 500)
+		}
+		if p.reviewReply {
+			fields["review_reply"] = true
+		}
+		if p.reviewReplyErr != "" {
+			fields["review_reply_error"] = clipText(p.reviewReplyErr, 500)
 		}
 		if p.tier != "" {
 			fields["tier"] = p.tier
