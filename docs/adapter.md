@@ -64,6 +64,9 @@ teams     = ["maintainers"]              # team slugs in the repository's organi
 [claim]
 trusted_authors = ["dana"]               # extra logins whose items hyp claim may claim
 
+[context]
+extra = ["docs/agent-rules/**"]          # extra agent-context globs, read from the default branch
+
 [labels]
 file = ".github/labels.yml"              # reviewed label file for hyp labels sync
 
@@ -236,6 +239,21 @@ a lane's brief.
 |---|---|---|---|
 | `trusted_authors` | list of logins | `[]` | Extra GitHub logins whose items `hyp claim` may claim, in addition to the repository owner and the App (the installation's bot login). Each is a GitHub login (letters, digits and single `-`, at most 39), optionally ending in `[bot]` for a bot account; none repeats (case aside). A user login never matches a bot, and a `[bot]` login only matches a bot |
 
+### `[context]`
+
+Extra repository-relative globs for agent-context files, added on top of Hyperion's built-in
+set (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/**`, `.agents/**`, `.gemini/**`,
+`.hyperion.toml`, `.mcp.json`, and the other supported harness paths); see
+[`adr/0017-agent-context-trust.md`](adr/0017-agent-context-trust.md).
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `extra` | list of globs | `[]` | Additional repository-relative globs to include in the agent-context file set. Single-line, no leading or trailing spaces, no leading `!`, `/` or `\`, no `..` segment, valid glob syntax, and no duplicates |
+
+The key is read from `.hyperion.toml` on the repository's default branch through GitHub,
+never from a lane's worktree or the local checkout (as `merge.auto`, ADR 0008). The adapter
+can only add globs; it can never remove or negate any built-in glob.
+
 ### `[labels]`
 
 Where `hyp labels sync` reads the repository's reviewed label taxonomy when no file argument is
@@ -265,12 +283,13 @@ The project's policy for AI-assisted commits; see
   list is named with its index, as in `gates.human[1]`. A syntax or type error stops at the
   first and gives its line.
 - **Defaults are filled in after reading**, so a missing table is the same as an empty one.
-- The schema cannot state four rules, which only the Go check holds: `ci_start_minutes` must
+- The schema cannot state five rules, which only the Go check holds: `ci_start_minutes` must
   not exceed `ci_minutes`, the addresses of `bots`, the logins of `review.reviewers` and
   `claim.trusted_authors`, and the slugs of `review.teams` are compared without regard to case,
   `{root}` references in `commands.*` (allowed only in `pre_pr`, `verify` and `cleanup`,
-  with every named path staying inside the project's main checkout), and that `labels.file`
-  stays inside the project root (relative, with no `..` segment).
+  with every named path staying inside the project's main checkout), that `labels.file`
+  stays inside the project root (relative, with no `..` segment), and that `context.extra`
+  stays inside the project root (no `..` segment) with valid glob syntax.
 - This document, the schema and the Go types change together; `internal/adapter`'s tests fail
   if they drift: the example here must parse, every schema property must be a field, and the
   schema and the Go check must agree on a table of valid and invalid files.
@@ -528,15 +547,25 @@ Everything that can refuse comes first, before anything changes on GitHub.
    `-2`, `-3` if the name is taken) and worktree path from `project.worktree`; choose the
    harness (the first of `harness.order` that is installed) and check the model, which is
    `--model` or `$HYPERION_MODEL` and is required, because the attribution trailer names it.
-4. A draft becomes an issue, in `--repo`, else the repository of `project.base`'s remote.
+4. Check agent-context files ([`adr/0017-agent-context-trust.md`](adr/0017-agent-context-trust.md)),
+   before the first change on GitHub: read `[context] extra` from `.hyperion.toml` on the
+   default branch through GitHub, compare the agent-context files on `project.base` against
+   the default branch's (refusing before any change on GitHub if they differ), and check
+   provenance for each file's last commit on the default branch (either a merged pull request
+   into the default branch with a code-owner `APPROVED` review on the final head against
+   `CODEOWNERS` of the base before the merge, or an owner's verified signature, never
+   `web-flow`). Provenance is cached by commit SHA in the state directory. An API error
+   refuses the claim (fail closed). If provenance does not hold, the claim refuses, the item
+   moves to Needs you naming the file and commit, and `context_refused` is journaled.
+5. A draft becomes an issue, in `--repo`, else the repository of `project.base`'s remote.
    An item that is already an issue is not converted again.
-5. `git worktree add --no-track -b {type}/{slug} <path> <base>`.
-6. Write the lane's record and harness settings to the state directory, and the brief, a
+6. `git worktree add --no-track -b {type}/{slug} <path> <base>`.
+7. Write the lane's record and harness settings to the state directory, and the brief, a
    copy of the record and the attribution hook into the worktree's `.hyperion/` (below).
-7. Set Lane to the slot and Status to In progress, and append a `claim` line to the journal.
+8. Set Lane to the slot and Status to In progress, and append a `claim` line to the journal.
 
-If anything after step 5 fails, the worktree and branch are removed, the lane is freed and a
-`claim_aborted` line is journaled; the item is Ready again, as an issue if step 4 ran. The
+If anything after step 6 fails, the worktree and branch are removed, the lane is freed and a
+`claim_aborted` line is journaled; the item is Ready again, as an issue if step 5 ran. The
 command prints the lane as JSON (`hyp claim` is what `rex/lane.lua` runs): item, ref, lane,
 branch, worktree, root (the project's main checkout, where the adapter is read from), brief,
 session, settings, harness, model, `mode` (set to `operator` for a `--self` lane, else absent),
