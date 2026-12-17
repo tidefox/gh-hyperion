@@ -106,14 +106,29 @@ func CheckHarness(stateRoot string, cfg Config, harness string, running int, now
 }
 
 // CheckPool reads pool's snapshot under stateRoot and evaluates both ADR 0013 gates against
-// it. A missing or unreadable snapshot refuses both gates and never counts as plenty.
+// it. For a pool with count budgets and no registered push or poll source for its harness, it
+// first fills count windows from the host's journals (never overwriting a push or poll
+// reading). A missing, unreadable or damaged snapshot or journal refuses both gates and never
+// counts as plenty.
 func CheckPool(stateRoot string, pool Pool, running int, now time.Time) PoolCheck {
 	pool = pool.withDefaults()
 	if running < 0 {
 		running = 0
 	}
 	cost := pool.PerLane * float64(running+1)
-	snap, err := Read(stateRoot, pool.Name)
+	var (
+		snap Snapshot
+		err  error
+	)
+	if pool.HasCountBudget() {
+		if _, live := LiveSourceFor(pool.Harness); !live {
+			snap, err = RecordCount(stateRoot, pool, now)
+		} else {
+			snap, err = Read(stateRoot, pool.Name)
+		}
+	} else {
+		snap, err = Read(stateRoot, pool.Name)
+	}
 	if err != nil {
 		detail := fmt.Sprintf("unreadable usage snapshot: %v", err)
 		if errors.Is(err, fs.ErrNotExist) {

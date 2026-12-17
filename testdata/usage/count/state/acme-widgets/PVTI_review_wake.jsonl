@@ -1,0 +1,4 @@
+{"time":"2026-12-16T09:00:00Z","kind":"claim","fields":{"harness":"agy","lane":"2"}}
+{"time":"2026-12-16T10:00:00Z","kind":"review_requested","fields":{"pr":11}}
+{"time":"2026-12-16T15:00:00Z","kind":"wake","fields":{"failure_kind":"conflict"}}
+{"time":"2026-12-16T15:30:00Z","kind":"close","fields":{"forced":false}}

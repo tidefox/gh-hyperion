@@ -1,0 +1,14 @@
+[pools.agy]
+harness = "agy"
+weekly_share = 0.70
+window_reserve = 0.20
+
+[pools.agy.windows.seven_day]
+lane_hours = 10
+reset = "2026-12-21T00:00:00Z"
+used = 0.40
+used_at = "2026-12-17T08:00:00Z"
+
+[pools.agy.windows.five_hour]
+lane_hours = 2
+reset = "2026-12-17T10:00:00Z"

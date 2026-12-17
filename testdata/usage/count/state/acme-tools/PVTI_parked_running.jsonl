@@ -1,0 +1,3 @@
+{"time":"2026-12-17T09:30:00Z","kind":"claim","fields":{"harness":"agy","lane":"1"}}
+{"time":"2026-12-17T10:30:00Z","kind":"parked","fields":{"pool":"agy"}}
+{"time":"2026-12-17T11:30:00Z","kind":"resumed","fields":{"pool":"agy"}}

@@ -15,8 +15,67 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 	"time"
 )
+
+// SourceKind says how a quota reading is obtained. Push and poll sources from the harness
+// itself replace count estimates (docs/adr/0013-subscription-pacing.md).
+type SourceKind string
+
+const (
+	SourcePush  SourceKind = "push"
+	SourcePoll  SourceKind = "poll"
+	SourceCount SourceKind = "count"
+)
+
+// Source describes a quota source registered in this package.
+type Source struct {
+	Name    string     // written to Window.Source (e.g. "claude-statusline", "count")
+	Harness string     // harness it reads ("claude", "agy"), or "" for fallback sources like count
+	Kind    SourceKind // SourcePush, SourcePoll, or SourceCount
+}
+
+var (
+	sourcesMu sync.RWMutex
+	sources   []Source
+)
+
+// RegisterSource registers a quota source. Calling it again with the same Name replaces the
+// earlier entry.
+func RegisterSource(s Source) {
+	sourcesMu.Lock()
+	defer sourcesMu.Unlock()
+	for i, prev := range sources {
+		if prev.Name == s.Name {
+			sources[i] = s
+			return
+		}
+	}
+	sources = append(sources, s)
+}
+
+// Sources returns a copy of every registered quota source.
+func Sources() []Source {
+	sourcesMu.RLock()
+	defer sourcesMu.RUnlock()
+	out := make([]Source, len(sources))
+	copy(out, sources)
+	return out
+}
+
+// LiveSourceFor returns the registered push or poll source for harness, if any.
+// Once a harness has a live source, it replaces count for that harness.
+func LiveSourceFor(harness string) (Source, bool) {
+	sourcesMu.RLock()
+	defer sourcesMu.RUnlock()
+	for _, s := range sources {
+		if s.Harness == harness && (s.Kind == SourcePush || s.Kind == SourcePoll) {
+			return s, true
+		}
+	}
+	return Source{}, false
+}
 
 // Window is one quota window of a pool as last seen: how much of it is used, when it resets
 // and when and from where the reading came.
@@ -107,9 +166,10 @@ func Read(root, pool string) (Snapshot, error) {
 }
 
 // Write records windows in the pool's snapshot: each replaces the window of its name, and the
-// pool's other windows stay as last seen (their SeenAt tells how old they are). It refuses an
-// invalid window before touching the file, and replaces the file whole, so a reader sees the
-// old snapshot or the new one, never half of one.
+// pool's other windows stay as last seen (their SeenAt tells how old they are). A count
+// estimate never overwrites a window from a push or poll source, while a push or poll reading
+// always replaces a count window. It refuses an invalid window before touching the file, and
+// replaces the file whole, so a reader sees the old snapshot or the new one, never half of one.
 //
 // There is no lock: two sessions of one account report the same quota, so of two writers
 // racing the later reading wins and the loss is a reading a moment older. The file is not
@@ -118,6 +178,17 @@ func Write(root, pool string, windows map[string]Window) error {
 	if len(windows) == 0 {
 		return nil
 	}
+	if !namePat.MatchString(pool) {
+		return fmt.Errorf("usage: pool name %q is not a lowercase word (letters, digits, . _ -)", pool)
+	}
+	for name, w := range windows {
+		if !namePat.MatchString(name) {
+			return fmt.Errorf("usage: window name %q is not a lowercase word", name)
+		}
+		if err := w.Validate(); err != nil {
+			return fmt.Errorf("usage: window %s: %w", name, err)
+		}
+	}
 	next := Snapshot{Pool: pool, Windows: map[string]Window{}}
 	// An old snapshot that cannot be read is replaced, not carried: what it held is gone.
 	if old, err := Read(root, pool); err == nil {
@@ -125,8 +196,16 @@ func Write(root, pool string, windows map[string]Window) error {
 			next.Windows[name] = w
 		}
 	}
+	changed := false
 	for name, w := range windows {
+		if prev, ok := next.Windows[name]; ok && w.Source == CountSource && prev.Source != CountSource {
+			continue
+		}
 		next.Windows[name] = w
+		changed = true
+	}
+	if !changed {
+		return nil
 	}
 	if err := next.validate(); err != nil {
 		return fmt.Errorf("usage: %w", err)
