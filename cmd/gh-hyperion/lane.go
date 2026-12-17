@@ -54,7 +54,14 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       .gitignore), any other file there is, and so is any of them in a worktree with no
       lane record. Closing frees the lane's slot and closes its journal too; the output
       says "closed lane <slot> <item>".
-      Exit 0 on success, 1 on error, 2 on bad usage.`
+      Exit 0 on success, 1 on error, 2 on bad usage.
+  gh-hyperion lane park [-C dir] --pool p --reset-at rfc3339 [--harness h] [--reason text] [--screen-hash h] [--json] <item>
+      Journals a usage-limit park ("parked") for a lane so the foreman waits for the reset
+      without spending a wake or posting on GitHub, and holds back new claims on that pool
+      until --reset-at (ADR 0013). Repeatable for the same pool and reset time.
+  gh-hyperion lane resume [-C dir] [--pool p] [--reset-at rfc3339] [--json] <item>
+      Journals "resumed" for a parked lane once the foreman has resumed its session after
+      the usage-limit reset. Repeatable.`
 
 // cleanupWait bounds the adapter's cleanup command.
 const cleanupWait = 10 * time.Minute
@@ -65,6 +72,12 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "sweep" {
 		return laneSweepCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "park" {
+		return laneParkCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "resume" {
+		return laneResumeCmd(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "done" {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
@@ -125,6 +138,120 @@ func laneRecordCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return printJSON(stdout, stderr, "lane record", rec)
+}
+
+func laneParkCmd(args []string, stdout, stderr io.Writer) int {
+	var dir, pool, resetStr, harness, reason, screenHash string
+	var asJSON bool
+	fs := flag.NewFlagSet("lane park", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.StringVar(&pool, "pool", "", "the quota pool that hit its limit")
+	fs.StringVar(&resetStr, "reset-at", "", "when the usage limit resets (RFC 3339)")
+	fs.StringVar(&harness, "harness", "", "the lane's harness")
+	fs.StringVar(&reason, "reason", "", "the limit message seen in the pane")
+	fs.StringVar(&screenHash, "screen-hash", "", "the hash of the pane when parked")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 1 || strings.TrimSpace(pool) == "" || strings.TrimSpace(resetStr) == "" {
+		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
+		return 2
+	}
+	resetAt, err := time.Parse(time.RFC3339, strings.TrimSpace(resetStr))
+	if err != nil {
+		fmt.Fprintln(stderr, "lane park: invalid --reset-at:", err)
+		return 2
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane park:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "lane park:", err)
+		return 1
+	}
+	jr.Now = clock
+	p := foreman.Park{
+		Pool:       strings.TrimSpace(pool),
+		Harness:    strings.TrimSpace(harness),
+		ResetAt:    resetAt.UTC(),
+		Reason:     oneLine(reason, 300),
+		ScreenHash: strings.TrimSpace(screenHash),
+	}
+	recorded, err := foreman.RecordPark(jr, a.Project.Name, rest[0], p)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane park:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "lane park", struct {
+			Item     string `json:"item"`
+			Pool     string `json:"pool"`
+			ResetAt  string `json:"reset_at"`
+			Recorded bool   `json:"recorded"`
+		}{Item: rest[0], Pool: p.Pool, ResetAt: p.ResetAt.Format(time.RFC3339), Recorded: recorded})
+	}
+	if recorded {
+		fmt.Fprintf(stdout, "%s parked on pool %s until %s\n", rest[0], p.Pool, p.ResetAt.Format(time.RFC3339))
+	} else {
+		fmt.Fprintf(stdout, "%s is already parked on pool %s until %s\n", rest[0], p.Pool, p.ResetAt.Format(time.RFC3339))
+	}
+	return 0
+}
+
+func laneResumeCmd(args []string, stdout, stderr io.Writer) int {
+	var dir, pool, resetStr string
+	var asJSON bool
+	fs := flag.NewFlagSet("lane resume", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.StringVar(&pool, "pool", "", "the quota pool that reset")
+	fs.StringVar(&resetStr, "reset-at", "", "the reset time that passed (RFC 3339)")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 1 {
+		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
+		return 2
+	}
+	var resetAt time.Time
+	if strings.TrimSpace(resetStr) != "" {
+		if resetAt, err = time.Parse(time.RFC3339, strings.TrimSpace(resetStr)); err != nil {
+			fmt.Fprintln(stderr, "lane resume: invalid --reset-at:", err)
+			return 2
+		}
+		resetAt = resetAt.UTC()
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane resume:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "lane resume:", err)
+		return 1
+	}
+	jr.Now = clock
+	recorded, err := foreman.RecordResume(jr, a.Project.Name, rest[0], strings.TrimSpace(pool), resetAt)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane resume:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "lane resume", struct {
+			Item     string `json:"item"`
+			Pool     string `json:"pool,omitempty"`
+			Recorded bool   `json:"recorded"`
+		}{Item: rest[0], Pool: strings.TrimSpace(pool), Recorded: recorded})
+	}
+	if recorded {
+		fmt.Fprintf(stdout, "%s resumed\n", rest[0])
+	} else {
+		fmt.Fprintf(stdout, "%s is not parked\n", rest[0])
+	}
+	return 0
 }
 
 // doneResult says what `lane done` did.

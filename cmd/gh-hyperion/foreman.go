@@ -32,7 +32,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       configured ($XDG_CONFIG_HOME/hyperion/pools.toml), lines show each pool's windows
       (use, pace or limit, reset) and the gates in force. Then one tab-separated line per
       lane, by slot: item id, issue reference, board status, lane, activity (working,
-      turn-ended, permission-prompt, operator for an operator-run lane (hyp claim --self),
+      turn-ended, permission-prompt, parked, operator for an operator-run lane (hyp claim --self),
       which has no pane or heartbeat to judge, or other-host for a lane this host did not
       claim), age of the last heartbeat, pull request, verdict (pending, green, red,
       no-start, deadline, merged, closed), branch, title; "-" stands for nothing.
@@ -41,7 +41,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
   gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-]
                    [--claims n] [--max-claims n] [--until time] <item>
       What the foreman does next for one lane, as JSON: an action (none, push, rebase, wake,
-      needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
+      park, resume, needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
       commands, keys and text for the pane, a session reopen, a pane close), stopping at the
       first that fails. An operator-run lane gets none of the acts that touch its session (no
       wake, reopen, keys, pane close, push or rebase, and no choke or Needs you for want of a
@@ -111,6 +111,7 @@ type localLane struct {
 	Local    bool
 	Worktree string
 	Branch   string
+	Harness  string
 	Beat     *hook.Beat
 }
 
@@ -124,6 +125,10 @@ func (e *laneEnv) local(item board.Item) (localLane, error) {
 		l.Local = true
 		l.Worktree, _ = claim.Fields["worktree"].(string)
 		l.Branch, _ = claim.Fields["branch"].(string)
+		l.Harness, _ = claim.Fields["harness"].(string)
+		if rec, err := lanerec.ReadState(e.jr, e.a.Project.Name, item.ID); err == nil && rec.Harness != "" {
+			l.Harness = rec.Harness
+		}
 	}
 	switch b, err := hook.ReadBeat(e.jr, e.a.Project.Name, item.ID); {
 	case err == nil:
@@ -442,12 +447,29 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	}
 
 	if !f.Operator { // an operator-run lane has no pane or heartbeat to read
-		hash := ""
+		f.Harness = l.Harness
+		if f.Harness != "" {
+			if cfgDir, cerr := configDir(); cerr == nil {
+				if cfg, lerr := quota.LoadConfig(cfgDir); lerr == nil {
+					if pools := harnessPools(cfg, f.Harness); len(pools) > 0 {
+						f.Pool = pools[0]
+					}
+				}
+			}
+			if f.Pool == "" {
+				f.Pool = f.Harness
+			}
+		}
+		f.Screen = text
 		if text != "" {
-			hash = foreman.HashScreen(text)
+			f.ScreenHash = foreman.HashScreen(text)
+		}
+		chokeText, chokeHash := "", ""
+		if pane == foreman.PaneAlive {
+			chokeText, chokeHash = text, f.ScreenHash
 		}
 		turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
-		if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, hash, text, chokeWindow, turnLimit, e.now); err != nil {
+		if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, chokeHash, chokeText, chokeWindow, turnLimit, e.now); err != nil {
 			return foreman.Step{}, err
 		}
 	}
@@ -726,7 +748,56 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-const stopQuota = "quota"
+const (
+	stopQuota                 = "quota"
+	gateParked quota.GateKind = "parked"
+)
+
+// harnessPools returns the pool names governing harness: every pool configured for harness
+// in cfg, or the single default pool named after harness when none is configured.
+func harnessPools(cfg quota.Config, harness string) []string {
+	if harness == "" {
+		return nil
+	}
+	configured := cfg.PoolsForHarness(harness)
+	if len(configured) == 0 {
+		return []string{harness}
+	}
+	names := make([]string, len(configured))
+	for i, p := range configured {
+		names[i] = p.Name
+	}
+	return names
+}
+
+// checkParkedPools reports whether any pool governing harness is currently parked waiting
+// for a usage-limit reset at now (ADR 0013).
+func checkParkedPools(jr *journal.Journal, cfg quota.Config, harness string, now time.Time) (*quota.RefusalError, error) {
+	for _, pool := range harnessPools(cfg, harness) {
+		p, parked, err := foreman.PoolParked(jr, pool, now)
+		if err != nil {
+			return nil, err
+		}
+		if parked {
+			resetAt := p.ResetAt.UTC()
+			chk := quota.WindowCheck{
+				Pool:     pool,
+				Window:   "limit",
+				Gate:     gateParked,
+				Allowed:  false,
+				ResetsAt: resetAt,
+				Reason:   fmt.Sprintf("pool %s: limit (%s): waiting for reset at %s", pool, gateParked, resetAt.Format(time.RFC3339)),
+			}
+			return &quota.RefusalError{
+				Pool:   pool,
+				Window: chk.Window,
+				Gate:   gateParked,
+				Check:  chk,
+			}, nil
+		}
+	}
+	return nil, nil
+}
 
 type claimGateDecision struct {
 	foreman.ClaimDecision
@@ -761,7 +832,13 @@ func checkForemanQuota(jr *journal.Journal, a *adapter.Adapter, now time.Time) (
 		return nil, err
 	}
 	harness := claimHarness(a.Harness.Order)
-	if harness == "" || len(cfg.PoolsForHarness(harness)) == 0 {
+	if harness == "" {
+		return nil, nil
+	}
+	if ref, err := checkParkedPools(jr, cfg, harness, now); err != nil || ref != nil {
+		return ref, err
+	}
+	if len(cfg.PoolsForHarness(harness)) == 0 {
 		return nil, nil
 	}
 	local, err := openLaneRecords(jr, a.Project.Name)
@@ -823,6 +900,9 @@ func statusQuotas(jr *journal.Journal, project string, items []board.Item, now t
 // "<pool> <window> <n>% used, pace <m>%, resets <time>" for weekly pace, with parallel
 // forms for window reserve, stale readings and missing readings.
 func formatQuotaRefusal(w quota.WindowCheck) string {
+	if w.Gate == gateParked {
+		return fmt.Sprintf("%s parked until %s", w.Pool, w.ResetsAt.UTC().Format(time.RFC3339))
+	}
 	if w.Missing {
 		return fmt.Sprintf("%s %s %s", w.Pool, w.Window, missingDetail(w.Reason))
 	}

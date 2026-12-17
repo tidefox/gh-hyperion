@@ -511,6 +511,11 @@ func checkClaimQuota(jr *journal.Journal, project, harness string, items []board
 	if err != nil {
 		return err
 	}
+	if ref, err := checkParkedPools(jr, cfg, harness, now); err != nil {
+		return err
+	} else if ref != nil {
+		return ref
+	}
 	if len(cfg.PoolsForHarness(harness)) == 0 {
 		return nil
 	}

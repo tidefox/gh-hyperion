@@ -408,6 +408,8 @@ local function quota_key(gate)
       state = "missing"
     elseif q.stale then
       state = "stale"
+    elseif q.gate == "parked" then
+      state = tostring(q.resets_at or "parked")
     end
     return tostring(q.pool or "") .. "|" .. tostring(q.window or "") .. "|" .. tostring(q.gate or "") .. "|" .. state
   end
@@ -539,7 +541,7 @@ local function claim_one()
     if msg:find("another claim or plan is running", 1, true) then
       -- Keep want_claim so the next tick tries again once the lock clears.
       log("not claiming yet: " .. msg)
-    elseif msg:find("(weekly pace)", 1, true) or msg:find("(window reserve)", 1, true) then
+    elseif msg:find("(weekly pace)", 1, true) or msg:find("(window reserve)", 1, true) or msg:find("(parked)", 1, true) then
       -- Keep want_claim so the next tick tries again once the quota gate opens.
       local qkey = msg:match("pool%s+%S+:%s+%S+%s+%([^)]+%)") or msg
       if announced_claim_quota ~= qkey then
@@ -679,7 +681,7 @@ local function tick()
         local block = map["hyp:" .. row.item]
         local state = pane_state(block)
         local screen = ""
-        if state == "alive" then
+        if state == "alive" or state == "exited" then
           screen = capture(block)
         end
         local targs = { "tick", "-C", project, "--pane", state, "--screen", "-", "--claims", tostring(claims) }
