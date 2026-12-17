@@ -139,6 +139,7 @@ type nextLane struct {
 	PR              int    `json:"pr,omitempty"`
 	Verdict         string `json:"verdict,omitempty"`
 	VerdictReason   string `json:"verdict_reason,omitempty"`
+	Review          string `json:"review,omitempty"`
 	Gated           string `json:"gated,omitempty"`
 	Title           string `json:"title"`
 	Error           string `json:"error,omitempty"`
@@ -387,12 +388,12 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 			if ls.prNum > 0 {
 				nl.PR = ls.prNum
 				if v, ok := verdicts[ls.prNum]; ok {
-					nl.Verdict, nl.VerdictReason = v.Verdict, oneLine(v.Reason, 200)
+					nl.Verdict, nl.VerdictReason, nl.Review = v.Verdict, oneLine(v.Reason, 200), v.Review
 				} else if v, verr := fetchLaneVerdict(ctx, e, gh, owner+"/"+repoName, it, ls.local, ls.prNum, stderr); verr != nil {
 					nl.Error = oneLine(verr.Error(), 200)
 				} else if v != nil {
 					verdicts[ls.prNum] = v
-					nl.Verdict, nl.VerdictReason = v.Verdict, oneLine(v.Reason, 200)
+					nl.Verdict, nl.VerdictReason, nl.Review = v.Verdict, oneLine(v.Reason, 200), v.Review
 				}
 			}
 		}
@@ -440,7 +441,7 @@ func readLocalReadOnly(jr *journal.Journal, project string, item board.Item) (lo
 func fillLastSign(nl *nextLane, l localLane, now time.Time) {
 	var baseline time.Time
 	for i := len(l.Entries) - 1; i >= 0; i-- {
-		if l.Entries[i].Kind == lanerec.KindClaim || l.Entries[i].Kind == lanerec.KindWake {
+		if l.Entries[i].Kind == lanerec.KindClaim || l.Entries[i].Kind == lanerec.KindWake || l.Entries[i].Kind == lanerec.KindReviewWake {
 			baseline = l.Entries[i].Time
 			break
 		}
@@ -886,10 +887,18 @@ func decideNext(rep nextReport, items []board.Item, a *adapter.Adapter) []nextAc
 				Lane:    pr.Lane,
 			})
 		case "changes-requested":
+			l, inLane := laneByPR[pr.Number]
+			if inLane && l.Host == "local" && l.Activity != foreman.StateOperator && rep.Foreman.Running {
+				continue
+			}
+			why := "changes were requested on the pull request"
+			if inLane && l.Activity == foreman.StateOperator {
+				why = "changes were requested on the pull request (operator lane)"
+			}
 			acts = append(acts, nextAction{
 				Kind:    "changes-requested",
 				Summary: fmt.Sprintf("address review feedback on PR #%d (%s)", pr.Number, pr.Title),
-				Why:     "changes were requested on the pull request",
+				Why:     why,
 				Item:    pr.Item,
 				Ref:     pr.Ref,
 				PR:      pr.Number,
@@ -1052,8 +1061,13 @@ func printNext(w io.Writer, r nextReport) {
 			}
 			if l.PR > 0 {
 				prPart := fmt.Sprintf("PR #%d", l.PR)
-				if l.Verdict != "" {
+				switch {
+				case l.Verdict != "" && l.Review == watch.ReviewChangesRequested:
+					prPart += " (" + l.Verdict + ", changes requested)"
+				case l.Verdict != "":
 					prPart += " (" + l.Verdict + ")"
+				case l.Review == watch.ReviewChangesRequested:
+					prPart += " (changes requested)"
 				}
 				parts = append(parts, prPart)
 			}

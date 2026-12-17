@@ -21,17 +21,19 @@ import (
 // token (the board token): a pull request's checks, the pull request of a branch, and issue
 // comments. Responses are canned files in testdata/watch.
 type fakeGitHub struct {
-	t           *testing.T
-	mu          sync.Mutex
-	pr          string // the file answering a pull request query
-	branch      string // the file answering a branch query
-	comments    []string
-	queries     int
-	failPR      bool
-	failComment bool
-	head        string // replaces the fixtures' head commit, abc123, when set
-	noLogs      bool   // job logs answer 410, as GitHub's do once they expire
-	logFetches  int    // job logs read, which is once per new failure, never once per tick
+	t              *testing.T
+	mu             sync.Mutex
+	pr             string // the file answering a pull request query
+	branch         string // the file answering a branch query
+	reviews        string // optional file under testdata/watch answering a reviews query
+	defaultAdapter string // optional .hyperion.toml content on the default branch (404 when empty)
+	comments       []string
+	queries        int
+	failPR         bool
+	failComment    bool
+	head           string // replaces the fixtures' head commit, abc123, when set
+	noLogs         bool   // job logs answer 410, as GitHub's do once they expire
+	logFetches     int    // job logs read, which is once per new failure, never once per tick
 }
 
 func newFakeGitHub(t *testing.T) *fakeGitHub {
@@ -63,6 +65,8 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		file := f.pr
 		if strings.Contains(req.Query, "pullRequests(") {
 			file = f.branch
+		} else if strings.Contains(req.Query, "reviews(") && f.reviews != "" {
+			file = f.reviews
 		} else if f.failPR {
 			w.WriteHeader(502)
 			fmt.Fprint(w, `{"message": "Bad Gateway"}`)
@@ -76,6 +80,15 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			data = []byte(strings.ReplaceAll(string(data), "abc123", f.head))
 		}
 		w.Write(data)
+	case r.Method == "GET" && r.URL.Path == "/repos/acme/widgets":
+		fmt.Fprint(w, `{"default_branch": "main"}`)
+	case r.Method == "GET" && r.URL.Path == "/repos/acme/widgets/contents/.hyperion.toml":
+		if f.defaultAdapter == "" {
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"message": "Not Found"}`)
+			return
+		}
+		fmt.Fprint(w, f.defaultAdapter)
 	case r.Method == "GET" && r.URL.Path == "/repos/acme/widgets/actions/jobs/9001/logs":
 		// GitHub answers with a redirect to a signed address on another host.
 		f.logFetches++
