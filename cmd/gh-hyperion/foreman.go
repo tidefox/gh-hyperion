@@ -43,7 +43,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
   gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-]
                    [--claims n] [--max-claims n] [--until time] <item>
       What the foreman does next for one lane, as JSON: an action (none, push, rebase, wake,
-      park, resume, needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
+      escalate, park, resume, needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
       commands, keys and text for the pane, a session reopen, a pane close), stopping at the
       first that fails. An operator-run lane gets none of the acts that touch its session (no
       wake, reopen, keys, pane close, push or rebase, and no choke or Needs you for want of a
@@ -111,13 +111,16 @@ func openLaneEnvFor(ctx context.Context, a *adapter.Adapter, adapterPath string)
 
 // localLane is what this host knows of a lane it claimed.
 type localLane struct {
-	Entries  []journal.Entry
-	Local    bool
-	Worktree string
-	Branch   string
-	Base     string
-	Harness  string
-	Beat     *hook.Beat
+	Entries    []journal.Entry
+	Local      bool
+	Worktree   string
+	Branch     string
+	Base       string
+	Harness    string
+	Model      string
+	ModelClass string
+	Routed     bool
+	Beat       *hook.Beat
 }
 
 func (e *laneEnv) local(item board.Item) (localLane, error) {
@@ -132,6 +135,20 @@ func (e *laneEnv) local(item board.Item) (localLane, error) {
 		l.Branch, _ = claim.Fields["branch"].(string)
 		l.Base, _ = claim.Fields["base"].(string)
 		l.Harness, _ = claim.Fields["harness"].(string)
+		l.Model, _ = claim.Fields["model"].(string)
+		l.ModelClass, _ = claim.Fields["model_class"].(string)
+		l.Routed, _ = claim.Fields["routed"].(bool)
+		for _, en := range foreman.Run(l.Entries) {
+			if en.Kind != lanerec.KindEscalate {
+				continue
+			}
+			if m, _ := en.Fields["to_model"].(string); m != "" {
+				l.Model = m
+			}
+			if c, _ := en.Fields["to_class"].(string); c != "" {
+				l.ModelClass = c
+			}
+		}
 		if rec, err := lanerec.ReadState(e.jr, e.a.Project.Name, item.ID); err == nil {
 			if rec.Harness != "" {
 				l.Harness = rec.Harness
@@ -139,6 +156,18 @@ func (e *laneEnv) local(item board.Item) (localLane, error) {
 			if rec.Base != "" {
 				l.Base = rec.Base
 			}
+			if rec.Model != "" {
+				l.Model = rec.Model
+			}
+			if rec.ModelClass != "" {
+				l.ModelClass = rec.ModelClass
+			}
+			if rec.Routed {
+				l.Routed = true
+			}
+		}
+		if strings.EqualFold(l.ModelClass, lanerec.ModelClassPinned) {
+			l.Routed = false
 		}
 	}
 	switch b, err := hook.ReadBeat(e.jr, e.a.Project.Name, item.ID); {
@@ -497,7 +526,11 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	if err != nil {
 		return foreman.Step{}, err
 	}
-	f := foreman.Facts{Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch, Entries: l.Entries, Pane: pane, Now: e.now, AutoRebase: e.a.Rebase.Auto, ClaimGate: budget}
+	f := foreman.Facts{
+		Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch,
+		Entries: l.Entries, Pane: pane, Now: e.now, AutoRebase: e.a.Rebase.Auto, ClaimGate: budget,
+		Routed: l.Routed, Model: l.Model, ModelClass: l.ModelClass, Models: e.a.Models,
+	}
 	if !l.Local {
 		return foreman.Plan(f), nil
 	}

@@ -65,12 +65,13 @@ end
 -- claim runs `hyp claim` and returns the lane it printed.
 local function claim()
   local model = trim(args.model or os.getenv("HYPERION_MODEL"))
-  if model == "" then
-    fail("no model: pass model=MODEL or set HYPERION_MODEL (the commit trailer names the model that ran)")
-  end
   local hyp = args.hyp or "hyp"
   local dir = project_dir()
-  local argv = { hyp, "claim", "-C", dir, "--model", model }
+  local argv = { hyp, "claim", "-C", dir }
+  if model ~= "" then
+    argv[#argv + 1] = "--model"
+    argv[#argv + 1] = model
+  end
   if truthy(args.attended) then
     argv[#argv + 1] = "--attended"
   end
@@ -184,6 +185,16 @@ local function command(info, reopening)
   end
   if not reopening then
     return argv
+  end
+  if truthy(args.fresh) then
+    local out = {}
+    for i, v in ipairs(argv) do
+      out[i] = v
+    end
+    if args.prompt and tostring(args.prompt) ~= "" and #out > 0 then
+      out[#out] = tostring(args.prompt)
+    end
+    return out
   end
   if info.harness ~= "claude" then
     fail("only a claude lane can be reopened; this one runs " .. tostring(info.harness))
