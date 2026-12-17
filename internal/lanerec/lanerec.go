@@ -293,6 +293,7 @@ const (
 	KindClaim          = "claim"           // a lane was claimed: worktree, branch, session, harness, and mode "operator" for an operator-run lane
 	KindClaimAborted   = "claim_aborted"   // a claim failed after it began, and its worktree was taken back
 	KindContextRefused = "context_refused" // a claim refused because agent-context files differed from the default branch, lacked provenance, or could not be verified
+	KindContextGated   = "context_gated"   // hyp push gated a pull request whose diff touched agent-context files: sha, branch, pr, url, files, label (or label_error)
 	KindVerifyFailed   = "verify_failed"   // the Stop hook ran the verify command and it failed: try, output
 	KindVerifyPassed   = "verify_passed"   // ...and it passed
 	KindFailure        = "failure"         // a try budget ran out: reason, output
