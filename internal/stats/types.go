@@ -42,10 +42,10 @@ type Review struct {
 type FirstPushOutcome string
 
 const (
-	FirstPushNone    FirstPushOutcome = ""
-	FirstPushGreen   FirstPushOutcome = "green"
+	FirstPushNone     FirstPushOutcome = ""
+	FirstPushGreen    FirstPushOutcome = "green"
 	FirstPushNotGreen FirstPushOutcome = "not_green"
-	FirstPushPending FirstPushOutcome = "pending"
+	FirstPushPending  FirstPushOutcome = "pending"
 )
 
 // Report is the complete factory metrics report for one project and reporting period.
