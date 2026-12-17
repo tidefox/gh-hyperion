@@ -29,6 +29,9 @@ const RootPlaceholder = "{root}"
 // Harnesses are the harnesses an adapter may list in harness.order.
 var Harnesses = []string{"claude", "agy"}
 
+// DefaultLabelsFile is the default path for labels.file, relative to the project root.
+const DefaultLabelsFile = ".github/labels.yml"
+
 // Limits of the numeric keys.
 const (
 	MaxLanesLimit = 16
@@ -47,6 +50,7 @@ type Adapter struct {
 	Rebase      Rebase      `toml:"rebase" json:"rebase"`
 	Review      Review      `toml:"review" json:"review"`
 	Claim       Claim       `toml:"claim" json:"claim"`
+	Labels      Labels      `toml:"labels" json:"labels"`
 }
 
 // Project says where work is kept and where lanes run.
@@ -122,6 +126,11 @@ type Claim struct {
 	TrustedAuthors []string `toml:"trusted_authors" json:"trusted_authors"` // GitHub user or bot logins
 }
 
+// Labels configures repository label synchronisation (hyp labels sync).
+type Labels struct {
+	File string `toml:"file" json:"file"` // path to the reviewed label file, relative to the project root
+}
+
 // Defaults are the values of the keys a file may leave out. Name and Worktree depend on the
 // project's directory and are filled in by Parse.
 func Defaults() Adapter {
@@ -133,6 +142,7 @@ func Defaults() Adapter {
 		Attribution: Attribution{Enabled: true, Trailer: "Assisted-by", Bots: []string{}},
 		Review:      Review{Reviewers: []string{}, Teams: []string{}},
 		Claim:       Claim{TrustedAuthors: []string{}},
+		Labels:      Labels{File: DefaultLabelsFile},
 	}
 }
 
@@ -409,6 +419,12 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	}
 	if t.HumanCoauthor != "" && !coauthPat.MatchString(t.HumanCoauthor) {
 		bad("attribution.human_coauthor", `must look like "Name <email>", got %q`, t.HumanCoauthor)
+	}
+
+	if f := a.Labels.File; strings.TrimSpace(f) == "" || strings.ContainsAny(f, "\r\n\x00") {
+		bad("labels.file", "must be a single-line path, got %q", f)
+	} else if filepath.IsAbs(f) || strings.HasPrefix(f, "/") || strings.HasPrefix(f, "\\") || hasParentSegment(filepath.ToSlash(f)) {
+		bad("labels.file", "must be a relative path inside the project root, got %q", f)
 	}
 }
 

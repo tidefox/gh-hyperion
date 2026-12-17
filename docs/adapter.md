@@ -64,6 +64,9 @@ teams     = ["maintainers"]              # team slugs in the repository's organi
 [claim]
 trusted_authors = ["dana"]               # extra logins whose items hyp claim may claim
 
+[labels]
+file = ".github/labels.yml"              # reviewed label file for hyp labels sync
+
 [attribution]
 enabled        = true
 trailer        = "Assisted-by"           # value "<harness>:<model>", one line per tool
@@ -227,6 +230,15 @@ a lane's brief.
 |---|---|---|---|
 | `trusted_authors` | list of logins | `[]` | Extra GitHub logins whose items `hyp claim` may claim, in addition to the repository owner and the App (the installation's bot login). Each is a GitHub login (letters, digits and single `-`, at most 39), optionally ending in `[bot]` for a bot account; none repeats (case aside). A user login never matches a bot, and a `[bot]` login only matches a bot |
 
+### `[labels]`
+
+Where `hyp labels sync` reads the repository's reviewed label taxonomy when no file argument is
+given.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `file` | string | `.github/labels.yml` | Path to the reviewed YAML label file, relative to the project root. Must be one line and stay inside the project root (no leading `/` or `..` segments) |
+
 ### `[attribution]`
 
 The project's policy for AI-assisted commits; see
@@ -247,11 +259,12 @@ The project's policy for AI-assisted commits; see
   list is named with its index, as in `gates.human[1]`. A syntax or type error stops at the
   first and gives its line.
 - **Defaults are filled in after reading**, so a missing table is the same as an empty one.
-- The schema cannot state three rules, which only the Go check holds: `ci_start_minutes` must
+- The schema cannot state four rules, which only the Go check holds: `ci_start_minutes` must
   not exceed `ci_minutes`, the addresses of `bots`, the logins of `review.reviewers` and
   `claim.trusted_authors`, and the slugs of `review.teams` are compared without regard to case,
-  and `{root}` references in `commands.*` (allowed only in `pre_pr`, `verify` and `cleanup`,
-  with every named path staying inside the project's main checkout).
+  `{root}` references in `commands.*` (allowed only in `pre_pr`, `verify` and `cleanup`,
+  with every named path staying inside the project's main checkout), and that `labels.file`
+  stays inside the project root (relative, with no `..` segment).
 - This document, the schema and the Go types change together; `internal/adapter`'s tests fail
   if they drift: the example here must parse, every schema property must be a field, and the
   schema and the Go check must agree on a table of valid and invalid files.

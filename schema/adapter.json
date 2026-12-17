@@ -193,6 +193,19 @@
         }
       }
     },
+    "labels": {
+      "description": "Repository label taxonomy synced by hyp labels sync.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": {
+          "description": "Path to the reviewed YAML label file, relative to the project root (must stay inside the project root, checked by internal/adapter).",
+          "type": "string",
+          "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$",
+          "default": ".github/labels.yml"
+        }
+      }
+    },
     "attribution": {
       "description": "The project's policy for AI-assisted commits (docs/adr/0001-ai-attribution.md).",
       "type": "object",
