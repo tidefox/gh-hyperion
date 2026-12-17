@@ -290,13 +290,14 @@ func findRecord(dir string) (Info, string, error) {
 
 // The journal entry kinds lanes write (docs/plan.md, "Memory"). The brief reads them back.
 const (
-	KindClaim        = "claim"         // a lane was claimed: worktree, branch, session, harness, and mode "operator" for an operator-run lane
-	KindClaimAborted = "claim_aborted" // a claim failed after it began, and its worktree was taken back
-	KindVerifyFailed = "verify_failed" // the Stop hook ran the verify command and it failed: try, output
-	KindVerifyPassed = "verify_passed" // ...and it passed
-	KindFailure      = "failure"       // a try budget ran out: reason, output
-	KindWake         = "wake"          // the foreman woke the lane: reason
-	KindClose        = "close"         // `lane done` finished: the lane is free
+	KindClaim          = "claim"           // a lane was claimed: worktree, branch, session, harness, and mode "operator" for an operator-run lane
+	KindClaimAborted   = "claim_aborted"   // a claim failed after it began, and its worktree was taken back
+	KindContextRefused = "context_refused" // a claim refused because agent-context files differed from the default branch, lacked provenance, or could not be verified
+	KindVerifyFailed   = "verify_failed"   // the Stop hook ran the verify command and it failed: try, output
+	KindVerifyPassed   = "verify_passed"   // ...and it passed
+	KindFailure        = "failure"         // a try budget ran out: reason, output
+	KindWake           = "wake"            // the foreman woke the lane: reason
+	KindClose          = "close"           // `lane done` finished: the lane is free
 
 	// The foreman's own entries (docs/adapter.md, "The foreman").
 	KindPush         = "push"             // hyp push put a head commit on GitHub: sha, pr, url, and reviewers or review_error when review was wanted
