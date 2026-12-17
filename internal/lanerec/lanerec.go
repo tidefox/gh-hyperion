@@ -41,29 +41,38 @@ const FileReviewReply = "review-reply.md"
 // Info describes a lane. It is what `hyp claim` prints for lane.lua, and what a lane's hooks
 // read back from the state directory to find their project, item and project root.
 type Info struct {
-	Project  string `json:"project"` // the adapter's project.name: the journal's directory
-	Item     string `json:"item"`    // the board item's ID: the journal's file
-	Title    string `json:"title"`
-	Ref      string `json:"ref"` // owner/name#12
-	URL      string `json:"url"`
-	Lane     string `json:"lane"` // the slot, "1" to max_lanes
-	Size     string `json:"size,omitempty"`
-	Branch   string `json:"branch"`
-	Base     string `json:"base"`
-	Root     string `json:"root"`     // absolute path of the project's main checkout: where the adapter is read from
-	Worktree string `json:"worktree"` // absolute path
-	Brief    string `json:"brief"`    // absolute path of .hyperion/brief.md
-	Settings string `json:"settings"` // absolute path of the harness hook settings, in the state directory; "" for a harness with none
-	Session  string `json:"session"`  // the harness session ID, a UUID
-	Harness  string `json:"harness"`  // claude or agy
-	Model    string `json:"model"`
-	Mode     string `json:"mode,omitempty"` // "operator" for a lane the operator's own session works (hyp claim --self); "" for one the foreman launches
-	Launch   Launch `json:"launch"`
+	Project    string `json:"project"` // the adapter's project.name: the journal's directory
+	Item       string `json:"item"`    // the board item's ID: the journal's file
+	Title      string `json:"title"`
+	Ref        string `json:"ref"` // owner/name#12
+	URL        string `json:"url"`
+	Lane       string `json:"lane"` // the slot, "1" to max_lanes
+	Size       string `json:"size,omitempty"`
+	Branch     string `json:"branch"`
+	Base       string `json:"base"`
+	Root       string `json:"root"`     // absolute path of the project's main checkout: where the adapter is read from
+	Worktree   string `json:"worktree"` // absolute path
+	Brief      string `json:"brief"`    // absolute path of .hyperion/brief.md
+	Settings   string `json:"settings"` // absolute path of the harness hook settings, in the state directory; "" for a harness with none
+	Session    string `json:"session"`  // the harness session ID, a UUID
+	Harness    string `json:"harness"`  // claude or agy
+	Model      string `json:"model"`
+	ModelClass string `json:"model_class,omitempty"` // small, medium, large, or pinned
+	Mode       string `json:"mode,omitempty"`        // "operator" for a lane the operator's own session works (hyp claim --self); "" for one the foreman launches
+	Launch     Launch `json:"launch"`
 }
 
 // ModeOperator is Info.Mode of a lane that nothing launches and the foreman leaves alone: the
 // session that claimed it works it (docs/adapter.md, "Claiming a lane").
 const ModeOperator = "operator"
+
+// Model classes recorded on a lane record and its journal entries.
+const (
+	ModelClassSmall  = "small"
+	ModelClassMedium = "medium"
+	ModelClassLarge  = "large"
+	ModelClassPinned = "pinned"
+)
 
 // Operator reports whether the lane is operator-run.
 func (i Info) Operator() bool { return i.Mode == ModeOperator }
@@ -291,7 +300,7 @@ func findRecord(dir string) (Info, string, error) {
 
 // The journal entry kinds lanes write (docs/plan.md, "Memory"). The brief reads them back.
 const (
-	KindClaim          = "claim"           // a lane was claimed: worktree, branch, session, harness, model, size, usage snapshot, and mode "operator" for an operator-run lane
+	KindClaim          = "claim"           // a lane was claimed: worktree, branch, session, harness, model, model_class, size, usage snapshot, and mode "operator" for an operator-run lane
 	KindClaimAborted   = "claim_aborted"   // a claim failed after it began, and its worktree was taken back
 	KindContextRefused = "context_refused" // a claim refused because agent-context files differed from the default branch, lacked provenance, or could not be verified
 	KindContextGated   = "context_gated"   // hyp push gated a pull request whose diff touched agent-context files: sha, branch, pr, url, files, label (or label_error)
@@ -299,7 +308,7 @@ const (
 	KindVerifyPassed   = "verify_passed"   // ...and it passed
 	KindFailure        = "failure"         // a try budget ran out: reason, output
 	KindWake           = "wake"            // the foreman woke the lane: reason
-	KindClose          = "close"           // `lane done` finished: the lane is free; carries usage snapshot and measured cost when snapshots are present
+	KindClose          = "close"           // `lane done` finished: the lane is free; carries harness, model, model_class, ci_attempts, wakes, turns, plus usage snapshot and measured cost when snapshots are present
 
 	// The foreman's own entries (docs/adapter.md, "The foreman").
 	KindPush         = "push"             // hyp push put a head commit on GitHub: sha, pr, url, and reviewers or review_error when review was wanted
@@ -318,3 +327,107 @@ const (
 // MaxVerifyTries is how many times the Stop hook runs the verify command before a turn
 // ends as failed.
 const MaxVerifyTries = 2
+
+// RunSummary captures the model identity and activity counts of one lane run (from its
+// latest claim through close): harness, model, model_class (or "pinned"), CI attempts,
+// wakes and turns.
+type RunSummary struct {
+	Harness    string `json:"harness,omitempty"`
+	Model      string `json:"model,omitempty"`
+	ModelClass string `json:"model_class,omitempty"`
+	CIAttempts int    `json:"ci_attempts"`
+	Wakes      int    `json:"wakes"`
+	Turns      int    `json:"turns"`
+}
+
+// SummarizeRun computes a RunSummary for the lane's latest run (from its latest claim entry
+// up to close or claim_aborted). Each push counts as a CI attempt, as does any ci_seen for a
+// commit SHA not already pushed; each wake and review_wake counts as a wake (usage-limit
+// parks and resumes are not wakes); turns counts the initial turn from claim plus each wake,
+// or completed Stop-hook turns (verify_passed and verify failures) when higher.
+func SummarizeRun(entries []journal.Entry) RunSummary {
+	start := -1
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Kind == KindClaim {
+			start = i
+			break
+		}
+	}
+	if start < 0 {
+		return RunSummary{}
+	}
+	claim := entries[start]
+	out := RunSummary{
+		Harness:    strField(claim.Fields, "harness"),
+		Model:      strField(claim.Fields, "model"),
+		ModelClass: strField(claim.Fields, "model_class"),
+	}
+	if out.ModelClass == "" && out.Model != "" {
+		out.ModelClass = ModelClassPinned
+	}
+	seenSHAs := map[string]bool{}
+	verifyEnds := 0
+	for _, e := range entries[start+1:] {
+		if e.Kind == KindClose || e.Kind == KindClaimAborted {
+			break
+		}
+		switch e.Kind {
+		case KindPush:
+			out.CIAttempts++
+			if sha := strField(e.Fields, "sha"); sha != "" {
+				seenSHAs[sha] = true
+			}
+		case KindCISeen:
+			sha := strField(e.Fields, "sha")
+			if sha == "" || !seenSHAs[sha] {
+				out.CIAttempts++
+				if sha != "" {
+					seenSHAs[sha] = true
+				}
+			}
+		case KindWake, KindReviewWake:
+			out.Wakes++
+		case KindVerifyPassed:
+			verifyEnds++
+		case KindFailure:
+			// Verify failures end a Stop-hook turn and carry no failure_kind or head;
+			// CI failures carry failure_kind and head and do not end a harness turn.
+			if strField(e.Fields, "failure_kind") == "" && strField(e.Fields, "head") == "" {
+				verifyEnds++
+			}
+		}
+	}
+	out.Turns = 1 + out.Wakes
+	if verifyEnds > out.Turns {
+		out.Turns = verifyEnds
+	}
+	return out
+}
+
+// ApplyFields writes the summary's fields onto a journal entry's Fields map (such as a
+// lane's close entry).
+func (s RunSummary) ApplyFields(fields map[string]any) {
+	if fields == nil {
+		return
+	}
+	if s.Harness != "" {
+		fields["harness"] = s.Harness
+	}
+	if s.Model != "" {
+		fields["model"] = s.Model
+	}
+	if s.ModelClass != "" {
+		fields["model_class"] = s.ModelClass
+	}
+	fields["ci_attempts"] = s.CIAttempts
+	fields["wakes"] = s.Wakes
+	fields["turns"] = s.Turns
+}
+
+func strField(fields map[string]any, key string) string {
+	if fields == nil {
+		return ""
+	}
+	s, _ := fields[key].(string)
+	return strings.TrimSpace(s)
+}
