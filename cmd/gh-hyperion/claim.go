@@ -21,6 +21,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/planner"
 	"github.com/tidefox/gh-hyperion/internal/push"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
@@ -184,6 +185,70 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	if err != nil {
 		return lane.Info{}, err
 	}
+	var (
+		chosenHarness string
+		chosenModel   lane.ModelChoice
+		modelPicked   bool
+		routeLoaded   bool
+		routeCO       *agentctx.Codeowners
+		routeFiles    []string
+		quotaPolled   bool
+	)
+	var allowItem func(board.Item, lane.Spec) (string, error)
+	if !o.self {
+		allowItem = func(it board.Item, spec lane.Spec) (string, error) {
+			if strings.TrimSpace(o.model) != "" {
+				if err := lane.CheckModel(o.model); err != nil {
+					return "", err
+				}
+			}
+			if chosenHarness == "" {
+				h, err := lane.PickHarness(a.Harness.Order, lookPath)
+				if err != nil {
+					return "", err
+				}
+				chosenHarness = h
+			}
+			if !routeLoaded && (lane.IsModelAuto(o.model) || a.Models.Route) {
+				routeLoaded = true
+				routeCO, routeFiles = loadRouteRepoContext(ctx, root, a.Project.Base)
+			}
+			choice, err := lane.ResolveModel(lane.ModelInput{
+				PinnedModel:   o.model,
+				Harness:       chosenHarness,
+				Models:        a.Models,
+				ItemLabels:    it.Labels,
+				SpecLabels:    spec.Labels,
+				ProposedClass: spec.ModelClass,
+				Route: lane.RouteInput{
+					Size:       it.Size,
+					Type:       lane.TypeOf(it.Title, spec),
+					ItemClass:  spec.Class,
+					Paths:      spec.Paths,
+					Codeowners: routeCO,
+					RepoFiles:  routeFiles,
+				},
+			})
+			if err != nil {
+				return "", err
+			}
+			if choice.Routed && choice.Class == lane.ModelClassLarge && a.Models.LargeMinRemaining > 0 {
+				skipRef, qerr := checkLargeClaimQuota(ctx, jr, a.Project.Name, chosenHarness, choice.Model, it.Size, a.Models.LargeMinRemaining, items, local, clock(), &quotaPolled, stderr)
+				if qerr != nil {
+					return "", qerr
+				}
+				if skipRef != nil {
+					if o.item != "" {
+						return "", skipRef
+					}
+					return skipRef.Error(), nil
+				}
+			}
+			chosenModel = choice
+			modelPicked = true
+			return "", nil
+		}
+	}
 	plan, err := lane.Pick(lane.PickInput{
 		Items:                items,
 		Local:                local,
@@ -193,6 +258,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		Only:                 o.item,
 		AllowAuthor:          authorTrust(rem.Owner, appSlug, a.Claim.TrustedAuthors),
 		RequireReadyContract: true,
+		AllowItem:            allowItem,
 	})
 	if err != nil {
 		return lane.Info{}, err
@@ -224,9 +290,10 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		Project: a.Project.Name, Item: item.ID, Title: item.Title, Lane: plan.Slot, Size: item.Size, Branch: branch, Base: a.Project.Base,
 		Root: root, Worktree: wt, Brief: filepath.Join(wt, lane.Dir, "brief.md"), Session: session,
 	}
+	var choice lane.ModelChoice
 	if o.self {
 		// No harness to start, so no binary to find and no hook settings to write.
-		choice, err := lane.ResolveModel(lane.ModelInput{
+		choice, err = lane.ResolveModel(lane.ModelInput{
 			Self:        true,
 			PinnedModel: o.model,
 		})
@@ -238,26 +305,42 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 			return lane.Info{}, err
 		}
 	} else {
-		if strings.TrimSpace(o.model) != "" {
-			if err := lane.CheckModel(o.model); err != nil {
+		if !modelPicked {
+			if strings.TrimSpace(o.model) != "" {
+				if err := lane.CheckModel(o.model); err != nil {
+					return lane.Info{}, err
+				}
+			}
+			chosenHarness, err = lane.PickHarness(a.Harness.Order, lookPath)
+			if err != nil {
+				return lane.Info{}, err
+			}
+			if lane.IsModelAuto(o.model) || a.Models.Route {
+				routeCO, routeFiles = loadRouteRepoContext(ctx, root, a.Project.Base)
+			}
+			chosenModel, err = lane.ResolveModel(lane.ModelInput{
+				PinnedModel:   o.model,
+				Harness:       chosenHarness,
+				Models:        a.Models,
+				ItemLabels:    item.Labels,
+				SpecLabels:    plan.Spec.Labels,
+				ProposedClass: plan.Spec.ModelClass,
+				Route: lane.RouteInput{
+					Size:       item.Size,
+					Type:       typ,
+					ItemClass:  plan.Spec.Class,
+					Paths:      plan.Spec.Paths,
+					Codeowners: routeCO,
+					RepoFiles:  routeFiles,
+				},
+			})
+			if err != nil {
 				return lane.Info{}, err
 			}
 		}
-		chosenHarness, err := lane.PickHarness(a.Harness.Order, lookPath)
-		if err != nil {
-			return lane.Info{}, err
-		}
-		choice, err := lane.ResolveModel(lane.ModelInput{
-			PinnedModel: o.model,
-			Harness:     chosenHarness,
-			Models:      a.Models,
-			ItemLabels:  item.Labels,
-			SpecLabels:  plan.Spec.Labels,
-		})
-		if err != nil {
-			return lane.Info{}, err
-		}
+		choice = chosenModel
 		info.ModelClass = choice.Class
+		info.Routed = choice.Routed
 		if lane.WantsSettings([]string{chosenHarness}) {
 			// Outside every worktree: the harness reads this file again on a resume, and the agent
 			// must not be able to take its hooks out of it.
@@ -269,7 +352,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 			return lane.Info{}, err
 		}
 	}
-	if err := checkClaimQuota(ctx, jr, a.Project.Name, info.Harness, info.Model, item.Size, items, local, clock(), stderr); err != nil {
+	if err := checkClaimQuotaWithPoll(ctx, jr, a.Project.Name, info.Harness, info.Model, item.Size, items, local, clock(), !quotaPolled, stderr); err != nil {
 		return lane.Info{}, err
 	}
 	if err := verifyClaimContext(ctx, a, root, jr, app, inst, rem, stderr); err != nil {
@@ -304,6 +387,12 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		"lane": info.Lane, "branch": branch, "worktree": wt, "base": a.Project.Base, "ref": info.Ref,
 		"session": session, "harness": info.Harness, "model": info.Model, "model_class": info.ModelClass,
 		"attended": o.attended,
+	}
+	if info.Routed {
+		claim["routed"] = true
+		if choice.RouteReason != "" {
+			claim["route_reason"] = choice.RouteReason
+		}
 	}
 	if info.Size != "" {
 		claim["size"] = info.Size
@@ -699,6 +788,65 @@ func openLaneRecords(jr *journal.Journal, project string) ([]lane.Info, error) {
 	return out, nil
 }
 
+// loadRouteRepoContext reads CODEOWNERS and the file list at baseRef for deterministic
+// model-class routing. Missing CODEOWNERS or git read failures return nil so routing falls
+// back cleanly to Size, ADR paths, architecture class, and docs/chore rules.
+func loadRouteRepoContext(ctx context.Context, root, baseRef string) (*agentctx.Codeowners, []string) {
+	cleanGit := push.Env(os.Environ(), [2]string{"core.hooksPath", "/dev/null"}, [2]string{"core.fsmonitor", "false"})
+	var co *agentctx.Codeowners
+	if data, ok, err := readCodeownersAt(ctx, root, cleanGit, baseRef); err == nil && ok {
+		co = agentctx.ParseCodeowners(data)
+	}
+	var files []string
+	if co != nil && co.Present {
+		if tree, err := planner.ReadTree(ctx, root, baseRef); err == nil {
+			files = tree.Files()
+		}
+	}
+	return co, files
+}
+
+// checkLargeClaimQuota evaluates the routed large-class remaining-quota floor for harness.
+// Returns (skipRef, nil) when normal ADR 0013 pacing gates are open but remaining quota is
+// below minRemainingPct (so Pick can pass over the large item and let small ones through),
+// or (nil, err) when a general pacing gate, parked pool, or config error stops all claims.
+func checkLargeClaimQuota(ctx context.Context, jr *journal.Journal, project, harness, model, size string, minRemainingPct int, items []board.Item, local []lane.Info, now time.Time, polled *bool, stderr io.Writer) (*quota.RefusalError, error) {
+	if minRemainingPct <= 0 {
+		return nil, nil
+	}
+	cfgDir, err := configDir()
+	if err != nil {
+		return nil, err
+	}
+	cfg, err := quota.LoadConfig(cfgDir)
+	if err != nil {
+		return nil, err
+	}
+	if ref, err := checkParkedPools(jr, cfg, harness, now); err != nil {
+		return nil, err
+	} else if ref != nil {
+		return nil, ref
+	}
+	if len(cfg.PoolsForHarness(harness)) == 0 {
+		return nil, nil
+	}
+	if !*polled {
+		*polled = true
+		if err := quota.PollHarness(ctx, jr.Root, cfg, harness, model, now); err != nil {
+			fmt.Fprintf(stderr, "claim: usage poll (%s): %v\n", harness, err)
+		}
+	}
+	running, err := countRunningForHarness(jr, project, items, local, harness)
+	if err != nil {
+		return nil, err
+	}
+	checks, err := quota.CheckHarnessFor(jr.Root, cfg, harness, running, quota.CostTarget{Size: size, Model: model}, now)
+	if err != nil {
+		return nil, err
+	}
+	return quota.CheckLargeQuota(checks, float64(minRemainingPct)/100.0), nil
+}
+
 // checkClaimQuota refuses the claim when any host quota pool configured for harness
 // ($XDG_CONFIG_HOME/hyperion/pools.toml) would cross its weekly pace or window reserve or
 // lacks a fresh reading (ADR 0013). For harnesses with a poll source (such as agy), it polls
@@ -706,6 +854,10 @@ func openLaneRecords(jr *journal.Journal, project string) ([]lane.Info, error) {
 // unparseable read writes nothing so the staleness or missing rule refuses the claim. When
 // no pool is configured for harness, claims run unpaced.
 func checkClaimQuota(ctx context.Context, jr *journal.Journal, project, harness, model, size string, items []board.Item, local []lane.Info, now time.Time, stderr io.Writer) error {
+	return checkClaimQuotaWithPoll(ctx, jr, project, harness, model, size, items, local, now, true, stderr)
+}
+
+func checkClaimQuotaWithPoll(ctx context.Context, jr *journal.Journal, project, harness, model, size string, items []board.Item, local []lane.Info, now time.Time, doPoll bool, stderr io.Writer) error {
 	cfgDir, err := configDir()
 	if err != nil {
 		return err
@@ -722,8 +874,10 @@ func checkClaimQuota(ctx context.Context, jr *journal.Journal, project, harness,
 	if len(cfg.PoolsForHarness(harness)) == 0 {
 		return nil
 	}
-	if err := quota.PollHarness(ctx, jr.Root, cfg, harness, model, now); err != nil {
-		fmt.Fprintf(stderr, "claim: usage poll (%s): %v\n", harness, err)
+	if doPoll {
+		if err := quota.PollHarness(ctx, jr.Root, cfg, harness, model, now); err != nil {
+			fmt.Fprintf(stderr, "claim: usage poll (%s): %v\n", harness, err)
+		}
 	}
 	running, err := countRunningForHarness(jr, project, items, local, harness)
 	if err != nil {
