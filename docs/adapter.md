@@ -337,10 +337,12 @@ one problem, with every reason listed and nothing written:
 - an item that is not a draft or issue, is not in Inbox or Ready, or is in a lane;
 - a **cycle** of blocks, counting the blocks the board already holds and those the set adds;
 - a blocker that is **Done**, or is not on the board, or an item that waits on itself;
-- a promotion with no `said`, of an item that is not in Inbox, or of one a human gate holds
-  (`[gates] human`, read from its labels and its block, as a claim reads them), whatever the
-  order of the acts; and any edit whose new body would open or close a human gate, since a
-  body's `hyperion` block can carry labels: a person changes a gate;
+- a promotion with no `said`, of an item that is not in Inbox, of one that does not satisfy
+  the Ready contract (missing `acceptance`, `paths`, `done_when` or `class` in its `hyperion`
+  block, or an empty `Size` field on the board, judged on the item as the set leaves it), or
+  of one a human gate holds (`[gates] human`, read from its labels and its block, as a claim
+  reads them), whatever the order of the acts; and any edit whose new body would open or close
+  a human gate, since a body's `hyperion` block can carry labels: a person changes a gate;
 - a Priority or Size the board's field does not offer, or a field the board lacks;
 - a body whose `hyperion` block cannot be read, a body over 65536 bytes, a title over one line
   or 256 bytes, an unknown field or a field the act does not take.
@@ -370,31 +372,43 @@ for the board.
 ### The item's `hyperion` block
 
 A draft or issue may carry one fenced block in its body, whose info string is `hyperion` and
-whose content is TOML. Every key is optional; a body with no block is the same as an empty one.
+whose content is TOML. Every key is optional on an Inbox item; a body with no block is the
+same as an empty one. Entering Ready (`hyp board apply` with `promote`) and being claimed
+(`hyp claim`) enforce the **Ready contract** below.
 
 ````
 ```hyperion
-type      = "feat"                                # commit and branch type; default: the title's, else feat
-paths     = ["internal/export/", "docs/export.md"]  # predicted paths
-labels    = ["risk:high"]                         # labels the item carries or will carry
-done_when = "acme export prints a CSV"            # the check that says it is done
-depends_on     = ["PVTI_xxxx"]                    # items (board item IDs) that must be Done first
-conflicts_with = ["PVTI_yyyy"]                    # items this must never run beside
+type       = "feat"                                 # commit and branch type; default: the title's, else feat
+class      = "routine"                              # routine or architecture (Ready contract)
+acceptance = ["export writes one row per widget"]   # acceptance criteria (Ready contract)
+paths      = ["internal/export/", "docs/export.md"] # predicted paths (Ready contract)
+labels     = ["risk:high"]                          # labels the item carries or will carry
+done_when  = "acme export prints a CSV"             # the check that says it is done (Ready contract)
+depends_on     = ["PVTI_xxxx"]                      # items (board item IDs) that must be Done first
+conflicts_with = ["PVTI_yyyy"]                      # items this must never run beside
 ```
 ````
 
 | Key | Meaning |
 |---|---|
 | `type` | One of the conventional-commit types (`feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, `revert`). It names the branch, `{type}/{slug}`. Without it the title's own prefix (`fix(board): ...`) is used, else `feat` |
-| `paths` | Where the work is expected to touch: files or directories, relative to the repository root, no globs, no `..`. A path stands for itself and everything below it |
+| `class` | `routine` or `architecture` (`docs/adr/0014-proof-and-architecture-gates.md`). Required by the Ready contract |
+| `acceptance` | Non-empty acceptance criteria (at most 50 entries, 1000 bytes each). Required by the Ready contract |
+| `paths` | Where the work is expected to touch: files or directories, relative to the repository root, no globs, no `..`. A path stands for itself and everything below it. Required by the Ready contract |
 | `labels` | A draft has no labels, since GitHub holds labels on issues only. Labels here count as the item's own when the claim checks `gates.human`; an issue's real labels count too |
-| `done_when` | Quoted in the brief as the lane's finish line |
+| `done_when` | Quoted in the brief as the lane's finish line. Required by the Ready contract |
 | `depends_on` | Board item IDs (as `board list` prints them) that must be Done before a claim picks this item. An item that is not on the board any more (archived once done) is not waited for |
 | `conflicts_with` | Board item IDs this item must never run beside, whatever the paths say. It holds from either side: a running lane that names the claimed item blocks it too |
 
 The block is read strictly: an unknown key, a second block, a block never closed or a bad
 value makes the claim pass the item over and say why. A block inside another fenced code
 block (an example in a longer fence) is not read.
+
+**Ready contract.** An item enters Ready only with all five fields present: `acceptance`,
+`paths`, `done_when` and `class` (`routine` or `architecture`) in its `hyperion` block, and a
+non-empty `Size` field on the board (`docs/plan.md`, "The Ready contract"). `hyp board apply`
+refuses a `promote` of an item without them, naming the missing fields, and `hyp claim`
+refuses to claim one before any change on GitHub. `--attended` does not bypass the contract.
 
 **Path overlap.** Two lanes never run at once if their `paths` could touch the same file:
 `internal/x` and `internal/x/y.go` overlap, `internal/x` and `internal/xy` do not, and `.`
@@ -415,6 +429,9 @@ the order its items were added. It passes over, and says why for each:
 - an item gated by a `gates.human` label (compared without regard to case), unless
   `--attended`;
 - an item whose `hyperion` block cannot be read;
+- an item missing any Ready contract field (`acceptance`, `paths`, `done_when` or `class` in
+  its `hyperion` block, or an empty `Size` field on the board; `--attended` does not bypass
+  it);
 - an item whose paths overlap a running lane's, or that names, or is named by, a running
   lane's item in `conflicts_with`;
 - an item that `depends_on` an item that is not Done;

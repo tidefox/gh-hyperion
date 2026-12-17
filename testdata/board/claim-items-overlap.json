@@ -46,7 +46,7 @@
             "createdAt": "2026-12-02T09:00:00Z",
             "content": {
               "title": "Touches the board",
-              "body": "Body text.\n\n```hyperion\npaths = [\"internal/board/github.go\"]\n```\n",
+              "body": "Body text.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"board update is tested\"]\npaths = [\"internal/board/github.go\"]\ndone_when = \"go test ./internal/board\"\n```\n",
               "author": {
                 "login": "acme",
                 "__typename": "User"
@@ -58,7 +58,9 @@
             "priority": {
               "name": "P1"
             },
-            "size": null,
+            "size": {
+              "name": "S"
+            },
             "lane": null
           }
         ]
