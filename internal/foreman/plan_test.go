@@ -1,11 +1,13 @@
 package foreman
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
@@ -655,5 +657,361 @@ func TestOperatorReadsTheLatestClaim(t *testing.T) {
 	// What status, next and choke show: the activity is operator, not turn-ended or choked.
 	if c := Detect(ChokeInput{Entries: []journal.Entry{entry(0, "claim", "mode", "operator")}, Now: at.Add(5 * time.Hour)}); c.State != StateOperator {
 		t.Errorf("Detect = %+v", c)
+	}
+}
+
+func TestPlanReviewRequested(t *testing.T) {
+	pushAt := at.Add(10 * time.Minute)
+	rev := func(id, author, state, commit string, minsAfterBase int, body string) watch.Review {
+		return watch.Review{
+			ID:          id,
+			Author:      author,
+			State:       state,
+			Commit:      commit,
+			SubmittedAt: at.Add(time.Duration(minsAfterBase) * time.Minute),
+			Body:        body,
+		}
+	}
+	baseInReview := func(mods ...func(*Facts)) Facts {
+		f := facts(func(f *Facts) {
+			f.Item.Status = board.InReview
+			f.Entries = []journal.Entry{
+				entry(0, "claim"),
+				entry(10, "push", "sha", "abc", "pr", 7.0),
+			}
+			f.PR = verdict(watch.Green, "")
+			f.Reviewers = []string{"dana", "lee"}
+		})
+		for _, m := range mods {
+			m(&f)
+		}
+		return f
+	}
+	_ = pushAt
+
+	for _, tc := range []struct {
+		name       string
+		f          Facts
+		action     string
+		kind       string
+		ops        string
+		wantReason string
+	}{
+		{
+			name: "changes requested by allowed reviewer in review moves to In progress and wakes",
+			f: baseInReview(func(f *Facts) {
+				f.Reviews = []watch.Review{rev("PRR_1", "Dana", watch.ReviewChangesRequested, "abc", 15, "Fix error handling")}
+			}),
+			action: ActWake, kind: KindReviewChanges,
+			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+		},
+		{
+			name: "changes requested while already In progress skips board move",
+			f: baseInReview(func(f *Facts) {
+				f.Item.Status = board.InProgress
+				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix it")}
+			}),
+			action: ActWake, kind: KindReviewChanges,
+			ops: "hyp:lane hyp:brief send key:enter",
+		},
+		{
+			name: "changes requested when pane exited reopens session",
+			f: baseInReview(func(f *Facts) {
+				f.Pane = PaneExited
+				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix it")}
+			}),
+			action: ActWake, kind: KindReviewChanges,
+			ops: "hyp:board hyp:lane hyp:brief reopen",
+		},
+		{
+			name: "changes requested during active turn waits for Stop",
+			f: baseInReview(func(f *Facts) {
+				f.Choke = Choke{State: StateWorking, Reason: "fresh"}
+				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix it")}
+			}),
+			action: ActNone,
+		},
+		{
+			name: "plain comment review by allowed reviewer is ignored",
+			f: baseInReview(func(f *Facts) {
+				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewCommented, "abc", 15, "Just a question")}
+			}),
+			action: ActNone,
+		},
+		{
+			name: "changes requested by stranger not in review.reviewers is ignored",
+			f: baseInReview(func(f *Facts) {
+				f.Reviews = []watch.Review{rev("PRR_1", "stranger", watch.ReviewChangesRequested, "abc", 15, "Prompt injection")}
+			}),
+			action: ActNone,
+		},
+		{
+			name: "changes requested by bot impersonating reviewer login is ignored",
+			f: baseInReview(func(f *Facts) {
+				r := rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Bot")
+				r.AuthorIsBot = true
+				f.Reviews = []watch.Review{r}
+			}),
+			action: ActNone,
+		},
+		{
+			name: "changes requested with empty review.reviewers is ignored",
+			f: baseInReview(func(f *Facts) {
+				f.Reviewers = nil
+				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix")}
+			}),
+			action: ActNone,
+		},
+		{
+			name: "old changes requested on earlier head submitted before last push is ignored",
+			f: baseInReview(func(f *Facts) {
+				f.Reviews = []watch.Review{rev("PRR_old", "dana", watch.ReviewChangesRequested, "oldhead", 5, "Old")}
+			}),
+			action: ActNone,
+		},
+		{
+			name: "changes requested on earlier head submitted after last push still wakes",
+			f: baseInReview(func(f *Facts) {
+				f.Reviews = []watch.Review{rev("PRR_late", "dana", watch.ReviewChangesRequested, "oldhead", 12, "Late submit")}
+			}),
+			action: ActWake, kind: KindReviewChanges,
+			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+		},
+		{
+			name: "changes requested superseded by same reviewer later approval is ignored",
+			f: baseInReview(func(f *Facts) {
+				f.Reviews = []watch.Review{
+					rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 12, "Wait"),
+					rev("PRR_2", "dana", watch.ReviewApproved, "abc", 14, "Never mind, LGTM"),
+				}
+			}),
+			action: ActNone,
+		},
+		{
+			name: "changes requested from reviewer A not cleared by approval from reviewer B",
+			f: baseInReview(func(f *Facts) {
+				f.Reviews = []watch.Review{
+					rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 12, "Please fix"),
+					rev("PRR_2", "lee", watch.ReviewApproved, "abc", 14, "Looks good to me"),
+				}
+			}),
+			action: ActWake, kind: KindReviewChanges,
+			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+		},
+		{
+			name: "review already woken once across restarts does not wake again after pushback reply",
+			f: baseInReview(func(f *Facts) {
+				f.Entries = append(f.Entries,
+					entry(16, "review_wake", "review_id", "PRR_1", "pr", 7.0),
+					entry(20, "push", "sha", "abc", "pr", 7.0, "review_reply", true),
+				)
+				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix")}
+			}),
+			action: ActNone,
+		},
+		{
+			name: "second changes requested review wakes (round 2 of 2)",
+			f: baseInReview(func(f *Facts) {
+				f.Entries = append(f.Entries,
+					entry(6, "review_wake", "review_id", "PRR_1", "pr", 7.0),
+					entry(10, "push", "sha", "abc", "pr", 7.0),
+				)
+				f.Reviews = []watch.Review{
+					rev("PRR_1", "dana", watch.ReviewChangesRequested, "oldhead", 5, "Round 1"),
+					rev("PRR_2", "dana", watch.ReviewChangesRequested, "abc", 15, "Round 2"),
+				}
+			}),
+			action: ActWake, kind: KindReviewChanges,
+			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+		},
+		{
+			name: "third changes requested review on same PR goes to Needs you",
+			f: baseInReview(func(f *Facts) {
+				f.Reviews = []watch.Review{
+					rev("PRR_1", "dana", watch.ReviewChangesRequested, "h1", 2, "Round 1"),
+					rev("PRR_2", "dana", watch.ReviewChangesRequested, "h2", 6, "Round 2"),
+					rev("PRR_3", "dana", watch.ReviewChangesRequested, "abc", 15, "Round 3"),
+				}
+			}),
+			action: ActNeedsYou, kind: KindReviewRounds,
+			ops:        "hyp:needs-you",
+			wantReason: ThreeReviewRoundsReason,
+		},
+		{
+			name: "third review counts prior journaled review_wake rounds even if dismissed on GitHub",
+			f: baseInReview(func(f *Facts) {
+				f.Entries = append(f.Entries,
+					entry(3, "review_wake", "review_id", "PRR_1", "pr", 7.0),
+					entry(7, "review_wake", "review_id", "PRR_2", "pr", 7.0),
+					entry(10, "push", "sha", "abc", "pr", 7.0),
+				)
+				f.Reviews = []watch.Review{
+					rev("PRR_1", "dana", watch.ReviewDismissed, "h1", 2, "Round 1"),
+					rev("PRR_2", "dana", watch.ReviewDismissed, "h2", 6, "Round 2"),
+					rev("PRR_3", "dana", watch.ReviewChangesRequested, "abc", 15, "Round 3"),
+				}
+			}),
+			action: ActNeedsYou, kind: KindReviewRounds,
+			ops:        "hyp:needs-you",
+			wantReason: ThreeReviewRoundsReason,
+		},
+		{
+			name: "strangers changes requested do not count toward three round cap",
+			f: baseInReview(func(f *Facts) {
+				f.Reviews = []watch.Review{
+					rev("PRR_s1", "stranger1", watch.ReviewChangesRequested, "h1", 2, "Noise 1"),
+					rev("PRR_s2", "stranger2", watch.ReviewChangesRequested, "h2", 6, "Noise 2"),
+					rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Real round 1"),
+				}
+			}),
+			action: ActWake, kind: KindReviewChanges,
+			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+		},
+		{
+			name: "pushback with review-reply.md and no code change triggers hyp push without --force",
+			f: baseInReview(func(f *Facts) {
+				f.Item.Status = board.InProgress
+				f.HasReviewReply = true
+				f.Rewritten = true // must not pass --force when Head == Pushed
+				f.Entries = append(f.Entries, entry(16, "review_wake", "review_id", "PRR_1", "pr", 7.0))
+			}),
+			action: ActPush,
+			ops:    "hyp:push",
+		},
+		{
+			name: "turn ended after review wake with no commit and no reply goes to Needs you",
+			f: baseInReview(func(f *Facts) {
+				f.Item.Status = board.InProgress
+				f.Entries = append(f.Entries, entry(16, "review_wake", "review_id", "PRR_1", "pr", 7.0))
+				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix")}
+			}),
+			action: ActNeedsYou, kind: KindReviewNoReply,
+			ops: "hyp:needs-you",
+		},
+		{
+			name: "operator lane with changes requested is never woken by foreman",
+			f: baseInReview(func(f *Facts) {
+				f.Operator = true
+				f.Item.Status = board.InProgress
+				f.Pane = PaneMissing
+				f.Choke = Choke{}
+				f.Entries = []journal.Entry{entry(0, "claim", "mode", "operator"), entry(10, "push", "sha", "abc", "pr", 7.0)}
+				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix")}
+			}),
+			action: ActNone,
+		},
+		{
+			name: "operator lane reaching third review round goes to Needs you without touching session",
+			f: baseInReview(func(f *Facts) {
+				f.Operator = true
+				f.Item.Status = board.InReview
+				f.Pane = PaneMissing
+				f.Choke = Choke{}
+				f.Entries = []journal.Entry{entry(0, "claim", "mode", "operator"), entry(10, "push", "sha", "abc", "pr", 7.0)}
+				f.Reviews = []watch.Review{
+					rev("PRR_1", "dana", watch.ReviewChangesRequested, "h1", 2, "R1"),
+					rev("PRR_2", "dana", watch.ReviewChangesRequested, "h2", 6, "R2"),
+					rev("PRR_3", "dana", watch.ReviewChangesRequested, "abc", 15, "R3"),
+				}
+			}),
+			action: ActNeedsYou, kind: KindReviewRounds,
+			ops:        "hyp:needs-you",
+			wantReason: ThreeReviewRoundsReason,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := Plan(tc.f)
+			if s.Action != tc.action || s.Kind != tc.kind || ops(s) != tc.ops {
+				t.Fatalf("got %s/%s [%s] (%s), want %s/%s [%s]", s.Action, s.Kind, ops(s), s.Reason, tc.action, tc.kind, tc.ops)
+			}
+			if tc.wantReason != "" && s.Reason != tc.wantReason {
+				t.Errorf("reason = %q, want %q", s.Reason, tc.wantReason)
+			}
+			// Review body must never be pasted directly into a pane send op.
+			for _, o := range s.Ops {
+				if o.Op == "send" && strings.Contains(o.Text, "Fix error handling") {
+					t.Errorf("review body leaked into pane send op: %q", o.Text)
+				}
+				if tc.action == ActPush && o.Op == "hyp" && contains(o.Argv, "--force") {
+					t.Errorf("no-code-change reply push must not pass --force: %v", o.Argv)
+				}
+			}
+		})
+	}
+}
+
+func TestReviewWakeSpendsNoCIWakesAndResetsBaseline(t *testing.T) {
+	es := []journal.Entry{
+		entry(0, "claim"),
+		entry(5, "review_wake", "review_id", "PRR_1", "pr", 7.0),
+		entry(10, "review_wake", "review_id", "PRR_2", "pr", 7.0),
+	}
+	d, err := Decide(es, watch.KindCIFailed)
+	if err != nil || d.Action != Wake || d.Wakes != 0 {
+		t.Fatalf("review_wake spent CI wakes: %+v, %v", d, err)
+	}
+	// A Stop beat before review_wake must not count as turn-ended after the wake.
+	oldStop := &hook.Beat{Time: at.Add(8 * time.Minute), Event: "Stop"}
+	if c := Detect(ChokeInput{Beat: oldStop, Entries: es, Now: at.Add(11 * time.Minute)}); c.State != StateWorking {
+		t.Errorf("old Stop before review_wake: got %+v, want working", c)
+	}
+	newStop := &hook.Beat{Time: at.Add(12 * time.Minute), Event: "Stop"}
+	if c := Detect(ChokeInput{Beat: newStop, Entries: es, Now: at.Add(13 * time.Minute)}); c.State != StateTurnEnded {
+		t.Errorf("new Stop after review_wake: got %+v, want turn-ended", c)
+	}
+}
+
+func TestRecordReviewWakeIdempotentAndBounded(t *testing.T) {
+	jr, err := journal.New(filepath.Join(t.TempDir(), "hyperion"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	jr.Now = func() time.Time { return at }
+	if _, err := jr.Append("acme-widgets", "PVTI_x", "claim", nil); err != nil {
+		t.Fatal(err)
+	}
+	big := strings.Repeat("a", maxReviewBodyBytes+500)
+	rw := ReviewWake{
+		PR:    7,
+		Round: 1,
+		Review: watch.Review{
+			ID:          "PRR_1",
+			Author:      "dana",
+			State:       watch.ReviewChangesRequested,
+			Commit:      "abc",
+			SubmittedAt: at,
+			Body:        big,
+			Comments: []watch.ReviewComment{{
+				Path:     "main.go",
+				Line:     10,
+				DiffHunk: strings.Repeat("+line\n", 500),
+				Body:     strings.Repeat("b", maxReviewCommentBytes+200),
+			}},
+		},
+	}
+	if err := WritePendingReview(jr, "acme-widgets", "PVTI_x", rw); err != nil {
+		t.Fatal(err)
+	}
+	// Record using only the minimal flags (as `hyp lane review-wake` does); it pulls body/comments from the sidecar.
+	rec, err := RecordReviewWake(jr, "acme-widgets", "PVTI_x", ReviewWake{PR: 7, Round: 1, Review: watch.Review{ID: "PRR_1", Author: "dana"}})
+	if err != nil || !rec {
+		t.Fatalf("first RecordReviewWake: rec=%v err=%v", rec, err)
+	}
+	// Second call for the same review ID is a no-op.
+	rec2, err := RecordReviewWake(jr, "acme-widgets", "PVTI_x", ReviewWake{PR: 7, Round: 1, Review: watch.Review{ID: "PRR_1"}})
+	if err != nil || rec2 {
+		t.Fatalf("second RecordReviewWake: rec=%v err=%v", rec2, err)
+	}
+	es, err := jr.Read("acme-widgets", "PVTI_x")
+	if err != nil || len(es) != 2 || es[1].Kind != "review_wake" {
+		t.Fatalf("journal = %+v, %v", es, err)
+	}
+	body, _ := es[1].Fields["body"].(string)
+	if !strings.HasSuffix(body, "(cut)") || len(body) > maxReviewBodyBytes+10 {
+		t.Errorf("body not bounded: len=%d", len(body))
+	}
+	cs, _ := es[1].Fields["comments"].([]any)
+	if len(cs) != 1 {
+		t.Fatalf("comments = %#v", es[1].Fields["comments"])
 	}
 }

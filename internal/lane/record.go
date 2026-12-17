@@ -22,7 +22,10 @@ const (
 	KindVerifyPassed = lanerec.KindVerifyPassed
 	KindFailure      = lanerec.KindFailure
 	KindWake         = lanerec.KindWake
+	KindReviewWake   = lanerec.KindReviewWake
+	KindPush         = lanerec.KindPush
 	KindClose        = lanerec.KindClose
+	FileReviewReply  = lanerec.FileReviewReply
 	MaxVerifyTries   = lanerec.MaxVerifyTries
 )
 

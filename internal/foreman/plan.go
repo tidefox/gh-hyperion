@@ -70,6 +70,12 @@ type Facts struct {
 	// was not looked at. Fetched says it was looked for.
 	PR *watch.Verdict
 
+	// Reviews are the pull request's reviews (read when the pull request is open) and
+	// Reviewers is review.reviewers read from the adapter on the repository's default branch.
+	Reviews        []watch.Review
+	Reviewers      []string
+	HasReviewReply bool // the lane's worktree holds a non-empty .hyperion/review-reply.md
+
 	// ClaimGate is the pause and run-budget state for claiming a replacement lane after a
 	// merged pull request closes this one. Zero value allows claiming.
 	ClaimGate ClaimGateInput
@@ -102,6 +108,10 @@ type Step struct {
 	// Record is a failure the caller journals before the ops run, so the brief the wake
 	// rewrites carries it.
 	Record *Failure `json:"record,omitempty"`
+	// Review is a reviewer's CHANGES_REQUESTED review this step wakes the lane for. The caller
+	// saves it beside the journal before the ops run so `hyp lane review-wake` journals it and
+	// `hyp brief` puts it in "Review to address".
+	Review *ReviewWake `json:"review,omitempty"`
 	// Park is the usage-limit park this step records (ActPark) or resumes from (ActResume).
 	Park *Park `json:"park,omitempty"`
 }
@@ -182,6 +192,32 @@ func Plan(f Facts) Step {
 		}
 		return s
 	}
+	// reviewWake wakes a lane for a reviewer's CHANGES_REQUESTED review. It spends no CI wake,
+	// moves In review -> In progress when needed, journals review_wake with the review ID,
+	// rewrites the brief with "Review to address", and wakes the session.
+	reviewWake := func(pr int, rev watch.Review, round int) Step {
+		if f.Pane != PaneAlive && harnessBeating(f.Choke) {
+			return none("the pane is %s, but the harness beat %ds ago: not reopening a session that runs", f.Pane, f.Choke.BeatAgeSecs)
+		}
+		reason := fmt.Sprintf("changes requested by %s on PR #%d (round %d of %d)", rev.Author, pr, round, MaxReviewRounds-1)
+		s.Action, s.Kind, s.Reason = ActWake, KindReviewChanges, reason
+		s.Review = &ReviewWake{PR: pr, Round: round, Review: rev}
+		if f.Item.Status == board.InReview {
+			s.Ops = append(s.Ops, hyp("", "board", "move", f.Item.ID, board.InProgress))
+		}
+		rwArgs := []string{"lane", "review-wake", "--review-id", rev.ID, "--pr", strconv.Itoa(pr), "--author", rev.Author, "--round", strconv.Itoa(round)}
+		if rev.Commit != "" {
+			rwArgs = append(rwArgs, "--head", rev.Commit)
+		}
+		rwArgs = append(rwArgs, f.Item.ID)
+		s.Ops = append(s.Ops, hyp("", rwArgs...), hyp("", "brief", f.Item.ID))
+		if f.Pane == PaneAlive {
+			s.Ops = append(s.Ops, Op{Op: "send", Text: ReviewWakeText()}, Op{Op: "key", Key: "enter"})
+		} else {
+			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: ReviewWakeText(), Note: "the harness is not running: resume its session for review feedback"})
+		}
+		return s
+	}
 
 	if !f.Local {
 		return none("lane %s is held by another host", f.Item.Lane)
@@ -228,6 +264,15 @@ func Plan(f Facts) Step {
 			return none("operator-run: no pull request to look at yet")
 		}
 		v := f.PR
+		if rev, rounds := EvaluateReviews(f.Reviews, f.Reviewers, f.Head, PushedAt(f.Entries), ReviewWokenIDs(f.Entries, v.PR)); rev != nil {
+			if rounds >= MaxReviewRounds {
+				return needsYou(KindReviewRounds, ThreeReviewRoundsReason, false)
+			}
+			return none("operator-run: changes requested by %s on PR #%d: the operator's session handles it", rev.Author, v.PR)
+		}
+		if v.Review == watch.ReviewChangesRequested {
+			return none("operator-run: changes requested: the operator's session handles it")
+		}
 		if v.Verdict != watch.Green {
 			return none("operator-run: %s (%s): the operator's session handles it", v.Verdict, v.Reason)
 		}
@@ -332,21 +377,26 @@ func Plan(f Facts) Step {
 	if f.Choke.TurnFailed {
 		return wake(KindVerifyFailed, "the lane's own verify failed twice")
 	}
-	if f.Pushed == "" || f.Head != f.Pushed {
+	if f.Pushed == "" || f.Head != f.Pushed || f.HasReviewReply {
 		if f.Ahead == 0 {
 			return needsYou("no_commits", "the lane ended its turn without a commit", false)
 		}
 		// hyp push ran commands.pre_pr on this very head and it failed: pushing again would
 		// fail the same way. The lane fixes it with a new commit, within its wakes.
-		if why, ok := prePRFailedAt(f.Entries, f.Head); ok {
-			return wake(KindPrePRFailed, why)
+		if f.Pushed == "" || f.Head != f.Pushed {
+			if why, ok := prePRFailedAt(f.Entries, f.Head); ok {
+				return wake(KindPrePRFailed, why)
+			}
 		}
 		if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
 			return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n), false)
 		}
 		argv := []string{"push", "-C", f.Worktree}
 		reason := "the lane ended its turn with commits that are not pushed"
-		if f.Pushed != "" && f.Rewritten {
+		switch {
+		case f.Pushed != "" && f.Head == f.Pushed && f.HasReviewReply:
+			reason = "the lane wrote a review reply without code changes: posting reply and requesting review"
+		case f.Pushed != "" && f.Rewritten:
 			argv = append(argv, "--force")
 			reason = "the lane rebased its branch: pushing with lease"
 		}
@@ -358,6 +408,15 @@ func Plan(f Facts) Step {
 		return none("pushed; no pull request to look at yet")
 	}
 	v := f.PR
+	if rev, rounds := EvaluateReviews(f.Reviews, f.Reviewers, f.Head, PushedAt(f.Entries), ReviewWokenIDs(f.Entries, v.PR)); rev != nil {
+		if rounds >= MaxReviewRounds {
+			return needsYou(KindReviewRounds, ThreeReviewRoundsReason, false)
+		}
+		return reviewWake(v.PR, *rev, rounds)
+	}
+	if HasPendingReviewWake(f.Entries) {
+		return needsYou(KindReviewNoReply, "the lane ended its turn after a review wake without a commit or review reply", false)
+	}
 	switch v.Verdict {
 	case watch.Pending:
 		return none("%s", v.Reason)
@@ -517,14 +576,20 @@ func prePRFailedSincePush(entries []journal.Entry) (string, bool) {
 	return "", false
 }
 
-// pushFailures counts the failed pushes since the lane's latest push, claim or Needs you.
+// pushFailures counts the failed pushes since the lane's latest successful push, claim or
+// Needs you. A push that posted commits but failed to post its review reply does not reset
+// the failure count so retrying a broken reply comment cannot loop forever.
 func pushFailures(entries []journal.Entry) int {
 	n := 0
 	for i := len(entries) - 1; i >= 0; i-- {
 		switch entries[i].Kind {
 		case lanerec.KindPushFailed:
 			n++
-		case lanerec.KindPush, lanerec.KindClaim, lanerec.KindNeedsYou:
+		case lanerec.KindPush:
+			if str(entries[i], "review_reply_error") == "" {
+				return n
+			}
+		case lanerec.KindClaim, lanerec.KindNeedsYou:
 			return n
 		}
 	}

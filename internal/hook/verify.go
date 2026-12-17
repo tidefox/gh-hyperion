@@ -133,10 +133,10 @@ func (a Answer) JSON() []byte {
 }
 
 // resets are the entries after which a verify's tries start again: a new claim, a wake from
-// the foreman, a pass, or the end of a budget.
+// the foreman (for a failure or a review), a pass, or the end of a budget.
 var resets = map[string]bool{
-	lanerec.KindClaim: true, lanerec.KindWake: true, lanerec.KindVerifyPassed: true,
-	lanerec.KindFailure: true, lanerec.KindClaimAborted: true,
+	lanerec.KindClaim: true, lanerec.KindWake: true, lanerec.KindReviewWake: true,
+	lanerec.KindVerifyPassed: true, lanerec.KindFailure: true, lanerec.KindClaimAborted: true,
 }
 
 // failedTries counts the failed verifies since the last reset.
