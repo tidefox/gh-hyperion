@@ -18,9 +18,10 @@ import (
 
 const briefMeUsage = `  gh-hyperion brief --me [-C dir] [--json | --markdown] [--peek]
       Briefs the operator on the project: what needs them (pull requests to review or merge,
-      items in Needs you, human gates), the lanes in flight with their pull request and CI
-      state, what happened since the last brief (from the journals, plus new Inbox items),
-      Ready in claim order with its blocks, the top of Inbox, and the next one to three acts.
+      items in Needs you, human gates, closed quota gates), the lanes in flight with their
+      pull request and CI state, host quota pace and lane headroom, what happened since the
+      last brief (from the journals, plus new Inbox items), Ready in claim order with its
+      blocks, the top of Inbox, and the next one to three acts.
       It is hyp next and hyp status in one output, and changes nothing on GitHub or the board.
       The time of each brief is kept in the state directory, so a second brief shows only
       what changed since the first; --peek leaves that time alone. A brief taken from inside
@@ -37,7 +38,7 @@ const (
 )
 
 type briefAttention struct {
-	Kind    string `json:"kind"` // pull-request, needs-you or gate
+	Kind    string `json:"kind"` // pull-request, needs-you, gate or quota
 	Item    string `json:"item,omitempty"`
 	Ref     string `json:"ref,omitempty"`
 	Title   string `json:"title"`
@@ -77,20 +78,21 @@ type briefSince struct {
 }
 
 type operatorBrief struct {
-	Project     string           `json:"project"`
-	Repo        string           `json:"repo,omitempty"`
-	GeneratedAt string           `json:"generated_at"`
-	Foreman     nextForeman      `json:"foreman"`
-	Board       nextBoard        `json:"board"`
-	Attention   []briefAttention `json:"needs_you"`
-	Lanes       []nextLane       `json:"lanes"`
-	Since       briefSince       `json:"since_last_brief"`
-	Ready       []nextReady      `json:"ready"`
-	ReadyTotal  int              `json:"ready_total"`
-	Inbox       []briefInbox     `json:"inbox"`
-	InboxTotal  int              `json:"inbox_total"`
-	Next        []nextAction     `json:"next"`
-	Errors      []string         `json:"errors,omitempty"`
+	Project     string               `json:"project"`
+	Repo        string               `json:"repo,omitempty"`
+	GeneratedAt string               `json:"generated_at"`
+	Foreman     nextForeman          `json:"foreman"`
+	Board       nextBoard            `json:"board"`
+	Quota       opbrief.QuotaSummary `json:"quota"`
+	Attention   []briefAttention     `json:"needs_you"`
+	Lanes       []nextLane           `json:"lanes"`
+	Since       briefSince           `json:"since_last_brief"`
+	Ready       []nextReady          `json:"ready"`
+	ReadyTotal  int                  `json:"ready_total"`
+	Inbox       []briefInbox         `json:"inbox"`
+	InboxTotal  int                  `json:"inbox_total"`
+	Next        []nextAction         `json:"next"`
+	Errors      []string             `json:"errors,omitempty"`
 	// Saved says whether this brief moved the "since" mark for the next one.
 	Saved bool `json:"saved"`
 }
@@ -184,6 +186,11 @@ func doBriefMe(ctx context.Context, dir string, stderr io.Writer) (operatorBrief
 	if err != nil {
 		return operatorBrief{}, run, err
 	}
+	quotas, err := statusQuotas(e.jr, e.a.Project.Name, items, e.now)
+	if err != nil {
+		return operatorBrief{}, run, err
+	}
+	quotaSummary := opbrief.SummarizeQuotas(quotas)
 	last, haveLast, err := opbrief.ReadState(e.jr, e.a.Project.Name)
 	if err != nil {
 		return operatorBrief{}, run, err
@@ -195,11 +202,12 @@ func doBriefMe(ctx context.Context, dir string, stderr io.Writer) (operatorBrief
 		GeneratedAt: rep.GeneratedAt,
 		Foreman:     rep.Foreman,
 		Board:       rep.Board,
+		Quota:       quotaSummary,
 		Lanes:       rep.Lanes,
 		Ready:       rep.Ready,
 		ReadyTotal:  rep.ReadyTotal,
 		Errors:      rep.Errors,
-		Attention:   attention(rep, items, e.a.Gates.Human),
+		Attention:   attention(rep, items, e.a.Gates.Human, quotaSummary),
 		Next:        rep.Next,
 	}
 	if len(b.Next) > briefNextLimit {
@@ -239,8 +247,9 @@ func doBriefMe(ctx context.Context, dir string, stderr io.Writer) (operatorBrief
 
 // attention is section one: what waits on the operator, most urgent first. Pull requests
 // come from hyp next's classes, so "awaiting review" means CI is green and nobody has
-// reviewed it; gates are Ready items a human gate holds back until the operator names them.
-func attention(rep nextReport, items []board.Item, gates []string) []briefAttention {
+// reviewed it; gates are Ready items a human gate holds back until the operator names them;
+// closed quota gates explain why claims are waiting without filing an item alert.
+func attention(rep nextReport, items []board.Item, gates []string, quota opbrief.QuotaSummary) []briefAttention {
 	out := []briefAttention{}
 	for _, state := range []string{"ready-to-merge", "awaiting-review"} {
 		for _, pr := range rep.PullRequests {
@@ -277,6 +286,16 @@ func attention(rep nextReport, items []board.Item, gates []string) []briefAttent
 				Command: "/hyp-advance " + it.ID,
 			})
 		}
+	}
+	for _, p := range quota.Pools {
+		if p.Allowed {
+			continue
+		}
+		out = append(out, briefAttention{
+			Kind:  "quota",
+			Title: p.Pool + " quota gate closed",
+			Why:   p.Closed,
+		})
 	}
 	return out
 }
@@ -389,6 +408,15 @@ func renderBrief(w io.Writer, b operatorBrief, md bool) {
 	}
 	for _, e := range b.Errors {
 		bullet("unavailable: " + e)
+	}
+
+	h("Quota")
+	if b.Quota.Unpaced || len(b.Quota.Pools) == 0 {
+		fmt.Fprintln(w, "unpaced")
+	} else {
+		for _, p := range b.Quota.Pools {
+			bullet(p.Line)
+		}
 	}
 
 	h("Since last brief")
