@@ -23,6 +23,7 @@ const (
 	StateTurnEnded        = "turn-ended"        // the Stop hook ran, or a hookless harness sits still at its idle prompt with a clean worktree
 	StateChoked           = "choked"            // heartbeat silent and screen frozen for the whole window
 	StatePermissionPrompt = "permission-prompt" // the harness waits for a human's yes
+	StateParked           = "parked"            // the lane hit a harness usage limit and waits for the reset
 	StateOperator         = "operator"          // an operator-run lane: the operator's own session works it, with no pane or hooks to judge
 )
 
@@ -131,6 +132,12 @@ func Detect(in ChokeInput) Choke {
 	if Operator(in.Entries) {
 		return Choke{State: StateOperator, Reason: "an operator-run lane: the operator's session works it, and nothing here judges it"}
 	}
+	if p, ok := ActivePark(in.Entries); ok {
+		return Choke{
+			State:  StateParked,
+			Reason: fmt.Sprintf("parked until %s (pool %s)", p.ResetAt.UTC().Format(time.RFC3339), p.Pool),
+		}
+	}
 	frozen := in.Frozen
 	if frozen <= 0 {
 		frozen = DefaultFrozen
@@ -189,12 +196,12 @@ func Detect(in ChokeInput) Choke {
 	return c
 }
 
-// baseline is the time of the lane's latest claim or wake: the earliest a sign of life
-// belongs to this run.
+// baseline is the time of the lane's latest claim, wake or resume: the earliest a sign of
+// life belongs to this run.
 func baseline(entries []journal.Entry) time.Time {
 	for i := len(entries) - 1; i >= 0; i-- {
 		switch entries[i].Kind {
-		case lanerec.KindClaim, lanerec.KindWake:
+		case lanerec.KindClaim, lanerec.KindWake, lanerec.KindResumed:
 			return entries[i].Time
 		}
 	}

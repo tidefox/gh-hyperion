@@ -1,0 +1,3 @@
+Editing internal/widget/store.go...
+
+  You've hit your limit · resets Dec 20, 5:30pm (America/New_York)
