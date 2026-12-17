@@ -7,6 +7,7 @@
 package usage
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -156,4 +157,73 @@ func Write(root, pool string, windows map[string]Window) error {
 		os.Remove(f.Name())
 	}
 	return werr
+}
+
+// Poller fetches a fresh set of quota windows for a harness (for example, by running a CLI
+// command). model names the model the lane would run so a harness with per-model-group
+// quotas selects the right group.
+type Poller func(ctx context.Context, model string, now time.Time) (map[string]Window, error)
+
+var pollers = map[string]Poller{}
+
+// RegisterPoller registers a poll source for harness (for example, "agy").
+func RegisterPoller(harness string, p Poller) {
+	pollers[harness] = p
+}
+
+// PollerFor returns the poll source registered for harness, or nil if harness is not polled.
+func PollerFor(harness string) Poller {
+	return pollers[harness]
+}
+
+// NeedsPoll reports whether pool's snapshot under stateRoot is missing, unreadable, lacks a
+// required window, or has a required window older than pool.MaxAge at now.
+func NeedsPoll(stateRoot string, pool Pool, now time.Time) bool {
+	pool = pool.withDefaults()
+	snap, err := Read(stateRoot, pool.Name)
+	if err != nil {
+		return true
+	}
+	for _, name := range []string{pool.WeeklyWindow, pool.ShortWindow} {
+		w, ok := snap.Windows[name]
+		if !ok || w.Age(now) > pool.MaxAge {
+			return true
+		}
+	}
+	return false
+}
+
+// PollHarness refreshes any pool configured for harness whose snapshot is missing or older
+// than its max_age, using the poller registered for harness. A failing or unparseable poll
+// writes nothing and leaves any prior snapshot untouched; its error is returned so callers
+// can log it while still letting CheckHarness refuse on staleness or missing data. When
+// harness has no registered poller, PollHarness does nothing and returns nil.
+func PollHarness(ctx context.Context, stateRoot string, cfg Config, harness, model string, now time.Time) error {
+	p := pollers[harness]
+	if p == nil {
+		return nil
+	}
+	var need []Pool
+	for _, pool := range cfg.PoolsForHarness(harness) {
+		if NeedsPoll(stateRoot, pool, now) {
+			need = append(need, pool)
+		}
+	}
+	if len(need) == 0 {
+		return nil
+	}
+	windows, err := p(ctx, model, now)
+	if err != nil {
+		return err
+	}
+	if len(windows) == 0 {
+		return nil
+	}
+	var firstErr error
+	for _, pool := range need {
+		if err := Write(stateRoot, pool.Name, windows); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	return firstErr
 }

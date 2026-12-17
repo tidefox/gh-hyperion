@@ -1,0 +1,21 @@
+#!/bin/sh
+set -eu
+if [ -n "${FAKE_AGY_LOG:-}" ]; then
+	printf '%s\n' "$*" >>"$FAKE_AGY_LOG"
+fi
+if [ "$#" -ne 2 ] || [ "$1" != "usage" ] || [ "$2" != "--json" ]; then
+	echo "fake agy: unexpected args: $*" >&2
+	exit 2
+fi
+if [ -n "${FAKE_AGY_EXIT:-}" ] && [ "$FAKE_AGY_EXIT" != "0" ]; then
+	if [ -n "${FAKE_AGY_STDERR:-}" ]; then
+		printf '%s\n' "$FAKE_AGY_STDERR" >&2
+	fi
+	exit "$FAKE_AGY_EXIT"
+fi
+if [ -n "${FAKE_AGY_BODY:-}" ]; then
+	printf '%s\n' "$FAKE_AGY_BODY"
+	exit 0
+fi
+dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+cat "${FAKE_AGY_FILE:-$dir/usage.json}"
