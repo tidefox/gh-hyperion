@@ -43,8 +43,11 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       {type}/{slug} at the adapter's worktree, the lane's record and harness settings in the
       state directory (never the worktree), .hyperion/brief.md, the attribution commit-msg
       hook, Lane and In progress on the board, and a "claim" line in the journal. Every
-      refusal comes before the first change on GitHub. The model that will run is --model or
-      $HYPERION_MODEL; the attribution trailer names it. Does not fetch: run git fetch first.
+      refusal comes before the first change on GitHub. Pinned is the default: --model or
+      $HYPERION_MODEL always wins (as "pinned"); without one, an item labelled
+      model:<class or name> (on the issue or in its hyperion block) pins that item, mapping
+      small, medium or large through [models.<harness>] with nearest-mapped fallback. The
+      attribution trailer names the model that ran. Does not fetch: run git fetch first.
       --self: the session running this command works the lane itself (an operator-run lane).
       Everything above is done, but nothing is launched, no harness hooks are written, and the
       foreman leaves the lane alone: it never wakes, nudges, pushes or rebases it, though it
@@ -223,18 +226,46 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	}
 	if o.self {
 		// No harness to start, so no binary to find and no hook settings to write.
-		if info, err = lane.SelfHarness(o.model, o.harness, info); err != nil {
+		choice, err := lane.ResolveModel(lane.ModelInput{
+			Self:        true,
+			PinnedModel: o.model,
+		})
+		if err != nil {
+			return lane.Info{}, err
+		}
+		info.ModelClass = choice.Class
+		if info, err = lane.SelfHarness(choice.Model, o.harness, info); err != nil {
 			return lane.Info{}, err
 		}
 	} else {
-		if lane.WantsSettings(a.Harness.Order) {
+		if strings.TrimSpace(o.model) != "" {
+			if err := lane.CheckModel(o.model); err != nil {
+				return lane.Info{}, err
+			}
+		}
+		chosenHarness, err := lane.PickHarness(a.Harness.Order, lookPath)
+		if err != nil {
+			return lane.Info{}, err
+		}
+		choice, err := lane.ResolveModel(lane.ModelInput{
+			PinnedModel: o.model,
+			Harness:     chosenHarness,
+			Models:      a.Models,
+			ItemLabels:  item.Labels,
+			SpecLabels:  plan.Spec.Labels,
+		})
+		if err != nil {
+			return lane.Info{}, err
+		}
+		info.ModelClass = choice.Class
+		if lane.WantsSettings([]string{chosenHarness}) {
 			// Outside every worktree: the harness reads this file again on a resume, and the agent
 			// must not be able to take its hooks out of it.
 			if info.Settings, err = jr.File(info.Project, info.Item, lanerec.SettingsExt); err != nil {
 				return lane.Info{}, err
 			}
 		}
-		if info, err = lane.Harness(a.Harness.Order, o.model, info, hyp, lookPath); err != nil {
+		if info, err = lane.Harness([]string{chosenHarness}, choice.Model, info, hyp, lookPath); err != nil {
 			return lane.Info{}, err
 		}
 	}
@@ -271,7 +302,8 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	}
 	claim := map[string]any{
 		"lane": info.Lane, "branch": branch, "worktree": wt, "base": a.Project.Base, "ref": info.Ref,
-		"session": session, "harness": info.Harness, "model": info.Model, "attended": o.attended,
+		"session": session, "harness": info.Harness, "model": info.Model, "model_class": info.ModelClass,
+		"attended": o.attended,
 	}
 	if info.Size != "" {
 		claim["size"] = info.Size
