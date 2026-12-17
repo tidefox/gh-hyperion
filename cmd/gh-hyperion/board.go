@@ -26,6 +26,7 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
   gh-hyperion board unblock [-C dir] --by <item> [--dry-run] [--json] <item>
   gh-hyperion board apply [-C dir] [--yes] [--json] <changes.json|->
   gh-hyperion board setup [-C dir]
+  gh-hyperion board migrate [-C dir] --to owner/N [--dry-run] [--remove] [--json]
       The project's board (adapter project.board, a GitHub Project of a user or an
       organization). Statuses: Inbox, Ready, In progress, In review, Needs you, Done;
       the project's Status field must offer all six. list prints one item per line,
@@ -58,13 +59,19 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
       Ready without the operator's words (said) or of a human-gated item; a Priority or Size the
       board does not offer. A title like an open item's is a warning on the diff. The scan
       (commands.scan) reads every title and body that would be written before anything is.
+      migrate copies every item and its used fields from the project's board to --to owner/N,
+      recreates drafts as new drafts, keeps archived items archived, verifies item by item
+      (re-reading after a short wait on a mismatch), and removes source cards only with
+      --remove after verify passes (never deleting a project, issue or pull request). Views
+      and built-in workflows cannot be copied by the API. --dry-run plans without writing.
       Exit 0 on success, 1 on a refusal or API error, 2 on bad usage.`
 
 // boardAPI is the GraphQL endpoint and ghToken what runs "gh auth token"; tests point them at
 // fakes. The endpoint does not come from the environment: it receives the board token.
 var (
-	boardAPI = board.DefaultAPI
-	ghToken  = board.GhAuthToken
+	boardAPI          = board.DefaultAPI
+	ghToken           = board.GhAuthToken
+	migrateVerifyWait time.Duration
 )
 
 // boardTokenPath is the board token file in the config directory, or "" when there is no
@@ -109,6 +116,11 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&o.repo, "repo", "", "the repository the issue is created in, owner/name")
 	case "setup":
 		name = "setup"
+	case "migrate":
+		name = "migrate"
+		fs.StringVar(&o.to, "to", "", "target board, owner/N")
+		fs.BoolVar(&o.dry, "dry-run", false, "show what would be copied and write nothing")
+		fs.BoolVar(&o.remove, "remove", false, "remove source cards after verify passes")
 	case "edit", "split", "block", "unblock", "apply":
 		name, pos = args[0], 1
 		fs.BoolVar(&o.yes, "yes", false, "apply the change set")
@@ -132,7 +144,11 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 	if code := o.check(name, stderr); code != 0 {
 		return code
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	timeout := 2 * time.Minute
+	if name == "migrate" {
+		timeout = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	if isChangeCmd(name) {
 		o.given = map[string]bool{}
@@ -141,6 +157,9 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if name == "setup" {
 		return boardSetup(ctx, o.dir, stdout, stderr)
+	}
+	if name == "migrate" {
+		return boardMigrate(ctx, o, stdout, stderr)
 	}
 	if name == "add" {
 		if err := o.checkFields(ctx, stderr); err != nil {
@@ -180,9 +199,9 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 
 type boardOpts struct {
 	dir, status, title, bodyFile, repo string
-	priority, size, into, by           string
+	priority, size, into, by, to       string
 	body                               string // the text of bodyFile, read by readBody
-	json, yes, dry, closeOrig          bool
+	json, yes, dry, closeOrig, remove  bool
 	given                              map[string]bool // the flags the command line named
 }
 
@@ -229,6 +248,12 @@ func (o *boardOpts) check(cmd string, stderr io.Writer) int {
 	case "block", "unblock":
 		if o.by == "" {
 			err = errors.New("--by is required")
+		}
+	case "migrate":
+		if o.to == "" {
+			err = errors.New("--to is required")
+		} else {
+			_, err = board.ParseSpec(o.to)
 		}
 	}
 	if err != nil {
@@ -305,6 +330,97 @@ func boardSetup(ctx context.Context, dir string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// boardMigrate copies the adapter's board into o.to, verifies item by item, and removes
+// source cards only when o.remove is set and verify passes.
+func boardMigrate(ctx context.Context, o *boardOpts, stdout, stderr io.Writer) int {
+	a, _, err := loadProject(o.dir)
+	var from, to board.Spec
+	if err == nil {
+		from, err = board.ParseSpec(a.Project.Board)
+	}
+	if err == nil {
+		to, err = board.ParseSpec(o.to)
+	}
+	var tok string
+	if err == nil {
+		tok, err = board.Token(ctx, os.Getenv, boardTokenPath(), ghToken)
+	}
+	var rep *board.MigrateReport
+	if err == nil {
+		rep, err = board.Migrate(ctx, board.MigrateOptions{
+			From:       from,
+			To:         to,
+			Token:      tok,
+			API:        boardAPI,
+			DryRun:     o.dry,
+			Remove:     o.remove,
+			VerifyWait: migrateVerifyWait,
+		})
+	}
+	if rep != nil {
+		if perr := printMigrateReport(stdout, rep, o.json); perr != nil {
+			fmt.Fprintln(stderr, "board migrate:", perr)
+			return 1
+		}
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "board migrate:", err)
+		return 1
+	}
+	return 0
+}
+
+func printMigrateReport(w io.Writer, rep *board.MigrateReport, asJSON bool) error {
+	if asJSON {
+		enc := json.NewEncoder(w)
+		enc.SetIndent("", "  ")
+		return enc.Encode(rep)
+	}
+	if rep.DryRun {
+		fmt.Fprintf(w, "migrate %s -> %s (dry run)\n", rep.From, rep.To)
+	} else {
+		fmt.Fprintf(w, "migrate %s -> %s\n", rep.From, rep.To)
+	}
+	for _, f := range rep.Fields {
+		fmt.Fprintf(w, "  field: %s\n", f)
+	}
+	fmt.Fprintf(w, "  items: %d added, %d drafts recreated, %d updated, %d unchanged\n",
+		rep.Added, len(rep.Drafts), rep.Updated, rep.Unchanged)
+	if len(rep.Drafts) > 0 {
+		if rep.DryRun {
+			fmt.Fprintln(w, "  drafts cannot move between projects (would recreate as new drafts):")
+			for _, d := range rep.Drafts {
+				fmt.Fprintf(w, "    %s: %s\n", d.SourceID, d.Title)
+			}
+		} else {
+			fmt.Fprintln(w, "  drafts cannot move between projects (recreated as new drafts):")
+			for _, d := range rep.Drafts {
+				fmt.Fprintf(w, "    %s -> %s: %s\n", d.SourceID, d.TargetID, d.Title)
+			}
+		}
+	}
+	if !rep.DryRun {
+		if rep.Verified {
+			fmt.Fprintln(w, "  verify: ok")
+		} else if len(rep.Mismatches) > 0 {
+			fmt.Fprintf(w, "  verify: failed (%d mismatch(es))\n", len(rep.Mismatches))
+			for _, m := range rep.Mismatches {
+				fmt.Fprintf(w, "    %s\n", m)
+			}
+		}
+	}
+	if rep.Removed > 0 {
+		fmt.Fprintf(w, "  removed: %d card(s) from %s\n", rep.Removed, rep.From)
+	}
+	for _, n := range rep.Notes {
+		fmt.Fprintf(w, "  note: %s\n", n)
+	}
+	if len(rep.NotCopied) > 0 {
+		fmt.Fprintf(w, "  not copied by API: %s\n", strings.Join(rep.NotCopied, "; "))
+	}
+	return nil
 }
 
 // warnNoLane says on w, as a warning that changes no exit code, when the board has no Lane
