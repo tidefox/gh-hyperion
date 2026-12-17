@@ -1,0 +1,7 @@
+{"time":"2026-12-14T13:00:00Z","kind":"claim","fields":{"lane":"1","branch":"feat/rework-flow","harness":"claude","model":"claude-sonnet"}}
+{"time":"2026-12-14T14:00:00Z","kind":"push","fields":{"sha":"aaa102","branch":"feat/rework-flow","pr":102,"url":"https://github.com/acme/widgets/pull/102"}}
+{"time":"2026-12-14T14:30:00Z","kind":"review_requested","fields":{"pr":102}}
+{"time":"2026-12-15T09:00:00Z","kind":"review_wake","fields":{"review_id":"PRR_rev102","pr":102,"author":"dana","head":"aaa102","round":1,"submitted_at":"2026-12-15T08:55:00Z"}}
+{"time":"2026-12-15T10:00:00Z","kind":"push","fields":{"sha":"bbb102","branch":"feat/rework-flow","pr":102,"url":"https://github.com/acme/widgets/pull/102","review_reply":true}}
+{"time":"2026-12-15T10:30:00Z","kind":"review_requested","fields":{"pr":102}}
+{"time":"2026-12-16T09:00:00Z","kind":"close","fields":{"branch":"feat/rework-flow","branch_deleted":true,"forced":false}}

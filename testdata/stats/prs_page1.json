@@ -1,0 +1,167 @@
+{
+  "data": {
+    "repository": {
+      "pullRequests": {
+        "pageInfo": {
+          "hasNextPage": true,
+          "endCursor": "cursor-1"
+        },
+        "nodes": [
+          {
+            "number": 106,
+            "title": "feat: work in flight",
+            "url": "https://github.com/acme/widgets/pull/106",
+            "state": "OPEN",
+            "headRefName": "feat/in-flight",
+            "createdAt": "2026-12-17T11:00:00Z",
+            "updatedAt": "2026-12-17T11:05:00Z",
+            "mergedAt": null,
+            "author": {
+              "login": "acme-bot",
+              "__typename": "Bot"
+            },
+            "reviews": {
+              "pageInfo": { "hasNextPage": false, "endCursor": "" },
+              "nodes": []
+            }
+          },
+          {
+            "number": 105,
+            "title": "docs: manual guide update",
+            "url": "https://github.com/acme/widgets/pull/105",
+            "state": "MERGED",
+            "headRefName": "fix/manual-doc",
+            "createdAt": "2026-12-16T14:00:00Z",
+            "updatedAt": "2026-12-16T16:00:00Z",
+            "mergedAt": "2026-12-16T16:00:00Z",
+            "author": {
+              "login": "dana",
+              "__typename": "User"
+            },
+            "reviews": {
+              "pageInfo": { "hasNextPage": false, "endCursor": "" },
+              "nodes": [
+                {
+                  "id": "PRR_rev105",
+                  "databaseId": 5001,
+                  "state": "CHANGES_REQUESTED",
+                  "submittedAt": "2026-12-16T15:00:00Z",
+                  "author": {
+                    "login": "sam",
+                    "__typename": "User"
+                  }
+                },
+                {
+                  "id": "PRR_app105",
+                  "databaseId": 5002,
+                  "state": "APPROVED",
+                  "submittedAt": "2026-12-16T15:50:00Z",
+                  "author": {
+                    "login": "sam",
+                    "__typename": "User"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 104,
+            "title": "feat: operator-run lane change",
+            "url": "https://github.com/acme/widgets/pull/104",
+            "state": "MERGED",
+            "headRefName": "feat/operator-lane",
+            "createdAt": "2026-12-16T11:00:00Z",
+            "updatedAt": "2026-12-16T11:45:00Z",
+            "mergedAt": "2026-12-16T11:45:00Z",
+            "author": {
+              "login": "dana",
+              "__typename": "User"
+            },
+            "reviews": {
+              "pageInfo": { "hasNextPage": false, "endCursor": "" },
+              "nodes": []
+            }
+          },
+          {
+            "number": 103,
+            "title": "feat: ci retry change",
+            "url": "https://github.com/acme/widgets/pull/103",
+            "state": "MERGED",
+            "headRefName": "feat/ci-retry",
+            "createdAt": "2026-12-15T12:00:00Z",
+            "updatedAt": "2026-12-16T13:55:00Z",
+            "mergedAt": "2026-12-16T13:55:00Z",
+            "author": {
+              "login": "acme-bot",
+              "__typename": "Bot"
+            },
+            "reviews": {
+              "pageInfo": { "hasNextPage": false, "endCursor": "" },
+              "nodes": [
+                {
+                  "id": "PRR_bot103",
+                  "databaseId": 5003,
+                  "state": "CHANGES_REQUESTED",
+                  "submittedAt": "2026-12-15T12:20:00Z",
+                  "author": {
+                    "login": "lint-bot",
+                    "__typename": "Bot"
+                  }
+                },
+                {
+                  "id": "PRR_app103",
+                  "databaseId": 5004,
+                  "state": "APPROVED",
+                  "submittedAt": "2026-12-16T13:50:00Z",
+                  "author": {
+                    "login": "dana",
+                    "__typename": "User"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 102,
+            "title": "feat: rework flow",
+            "url": "https://github.com/acme/widgets/pull/102",
+            "state": "MERGED",
+            "headRefName": "feat/rework-flow",
+            "createdAt": "2026-12-14T14:00:00Z",
+            "updatedAt": "2026-12-16T08:50:00Z",
+            "mergedAt": "2026-12-16T08:50:00Z",
+            "author": {
+              "login": "acme-bot",
+              "__typename": "Bot"
+            },
+            "reviews": {
+              "pageInfo": { "hasNextPage": false, "endCursor": "" },
+              "nodes": [
+                {
+                  "id": "PRR_rev102",
+                  "databaseId": 5005,
+                  "state": "CHANGES_REQUESTED",
+                  "submittedAt": "2026-12-15T08:55:00Z",
+                  "author": {
+                    "login": "dana",
+                    "__typename": "User"
+                  }
+                },
+                {
+                  "id": "PRR_app102",
+                  "databaseId": 5006,
+                  "state": "APPROVED",
+                  "submittedAt": "2026-12-16T08:40:00Z",
+                  "author": {
+                    "login": "dana",
+                    "__typename": "User"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      }
+    }
+  }
+}
