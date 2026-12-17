@@ -8,7 +8,7 @@ import { ago, clip, oneLine } from './text'
 export const PANE = 'hyperion'
 
 // The engine reads a file's state by scanning it, so each file that reads or writes it declares it itself.
-export const EMPTY: Snapshot = { project: null, lanes: [], columns: [], ready: [], titles: {}, prs: [], feed: [], foreman: null, polledAt: 0, errors: [] }
+export const EMPTY: Snapshot = { project: null, lanes: [], columns: [], ready: [], titles: {}, prs: [], feed: [], quota: null, foreman: null, polledAt: 0, errors: [] }
 const snapshot = atom({ plugin: 'hyperion', key: 'snapshot' } as const, EMPTY)
 
 /** The header's chip slot, as wide as its widest content, so the header never shifts. */
@@ -172,6 +172,38 @@ export async function renderPane($: EngineInterface, e: PaneRender, blockBackgro
         line('next', [{ text: snap.ready[0] ? ` next up: ${clip(snap.ready[0], inner - 11)}` : ' Ready is empty: promote an Inbox item.', dim: true }]),
       ]
 
+  // ── the quota ──
+  const quota = snap.quota
+  const quotaPools = quota && !quota.unpaced ? quota.pools : []
+  const stalePool = quotaPools.find(p => p.stale)
+  const closedQuota = quotaPools.some(p => !p.allowed)
+  const quotaAccent = !quota || quota.unpaced || quotaPools.length === 0 ? 'inactive' : closedQuota ? 'warning' : 'success'
+  const quotaRight =
+    !quota || quota.unpaced || quotaPools.length === 0
+      ? 'unpaced'
+      : stalePool
+        ? `stale ${stalePool.staleAge}`
+        : closedQuota
+          ? 'gate closed'
+          : (() => {
+              const n = Math.min(...quotaPools.map(p => p.headroom))
+              return `${n} ${n === 1 ? 'lane' : 'lanes'}`
+            })()
+  const quotaRows =
+    !quota
+      ? []
+      : quota.unpaced || quotaPools.length === 0
+        ? [line('q:unpaced', [{ text: ' unpaced', dim: true }])]
+        : quotaPools.map(p => {
+            const glyph =
+              p.stale || p.missing
+                ? { text: ' ⚠ ', color: 'warning', bold: true }
+                : !p.allowed
+                  ? { text: ' ✋ ', color: 'warning', bold: true }
+                  : { text: ' ● ', color: 'success' }
+            return line(`q:${p.pool}`, [glyph, { text: p.line, color: !p.allowed ? 'warning' : undefined }])
+          })
+
   // ── the pull requests ──
   const prRows = snap.prs.map(p => {
     const ci = ciOf(p.checks)
@@ -259,12 +291,14 @@ export async function renderPane($: EngineInterface, e: PaneRender, blockBackgro
   const errors = snap.errors.slice(0, 2)
   let left = height - 2 - errors.length
   const laneH = 1 + laneBody.length
+  const quotaH = quotaRows.length ? 1 + quotaRows.length : 0
   const prShown = Math.min(snap.prs.length, 6)
   const prH = 1 + Math.max(1, prShown)
   const boardH = snap.columns.length ? 1 + snap.columns.length : 0
   const blocks: unknown[] = []
   const take = (h: number) => (left >= h + 1 ? ((left -= h + 1), true) : false)
   if (take(laneH)) blocks.push(block('lanes', laneH, laneTrouble ? 'error' : 'claude', 'Lanes', String(lanes.length), laneBody))
+  if (quotaH && take(quotaH)) blocks.push(block('quota', quotaH, quotaAccent, 'Quota', quotaRight, quotaRows))
   if (take(prH))
     blocks.push(
       block('prs', prH, snap.prs.some(p => ciOf(p.checks) === 'fail') ? 'error' : 'ide', 'Pull requests', snap.prs.length > prShown ? `${prShown} of ${snap.prs.length}` : String(snap.prs.length), prShown ? prRows.slice(0, prShown) : [line('none', [{ text: ' none open', dim: true }])]),

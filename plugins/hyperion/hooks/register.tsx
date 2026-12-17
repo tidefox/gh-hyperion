@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
 import type { Snapshot } from '../types'
-import { FRAME_MS, parseBoard, parseFeed, parseForeman, parsePrs, parseStatus, projectName, stageOf } from './data'
+import { FRAME_MS, parseBoard, parseFeed, parseForeman, parsePrs, parseQuota, parseStatus, projectName, stageOf } from './data'
 import { EMPTY, PANE, renderPane } from './pane'
 
 // The engine reads a file's state by scanning it, so each file that reads or writes it declares it itself.
@@ -91,24 +91,26 @@ async function pollRemote($: EngineInterface) {
   try {
     const p = await project($)
     if (!p) {
-      await update($, snapshot, s => ({ ...s, project: null, lanes: [], columns: [], prs: [], errors: [] }))
+      await update($, snapshot, s => ({ ...s, project: null, lanes: [], columns: [], prs: [], quota: null, errors: [] }))
       return
     }
-    const [status, board, prs] = await Promise.all([
+    const [status, board, prs, brief] = await Promise.all([
       hyp($, p.dir, ['status', '-C', p.dir, '--json']),
       hyp($, p.dir, ['board', 'list', '-C', p.dir, '--json']),
       opts.appId
         ? hyp($, p.dir, ['gh', '-C', p.dir, '--', 'pr', 'list', '--state', 'open', '--limit', '20', '--json', 'number,title,headRefName,isDraft,reviewDecision,mergeable,statusCheckRollup'])
         : Promise.resolve({ exitCode: 0, stdout: '[]', stderr: '' }),
+      hyp($, p.dir, ['brief', '--me', '--peek', '--json', '-C', p.dir]),
     ])
     const errors: string[] = []
     const why = (what: string, r: { exitCode: number; stderr: string }) =>
       r.exitCode === 0 ? null : `${what}: ${(r.stderr.trim().split('\n').pop() || `exit ${r.exitCode}`).replace(/^[a-z ]+: /, '')}`
-    for (const [what, r] of [['status', status], ['board', board], ['pull requests', prs]] as const) {
+    for (const [what, r] of [['status', status], ['board', board], ['pull requests', prs], ['quota', brief]] as const) {
       const w = why(what, r)
       if (w) errors.push(w)
     }
     const b = board.exitCode === 0 ? parseBoard(board.stdout) : null
+    const quota = brief.exitCode === 0 ? parseQuota(brief.stdout) : null
     const t = await $.clock.now()
     await update($, snapshot, s => ({
       ...s,
@@ -118,6 +120,7 @@ async function pollRemote($: EngineInterface) {
       ready: b ? b.ready : s.ready,
       titles: b ? b.titles : s.titles,
       prs: prs.exitCode === 0 ? parsePrs(prs.stdout) : s.prs,
+      quota: quota ?? s.quota,
       polledAt: t,
       errors,
     }))
