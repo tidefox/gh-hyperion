@@ -47,6 +47,7 @@ type Info struct {
 	Ref      string `json:"ref"` // owner/name#12
 	URL      string `json:"url"`
 	Lane     string `json:"lane"` // the slot, "1" to max_lanes
+	Size     string `json:"size,omitempty"`
 	Branch   string `json:"branch"`
 	Base     string `json:"base"`
 	Root     string `json:"root"`     // absolute path of the project's main checkout: where the adapter is read from
@@ -290,7 +291,7 @@ func findRecord(dir string) (Info, string, error) {
 
 // The journal entry kinds lanes write (docs/plan.md, "Memory"). The brief reads them back.
 const (
-	KindClaim          = "claim"           // a lane was claimed: worktree, branch, session, harness, and mode "operator" for an operator-run lane
+	KindClaim          = "claim"           // a lane was claimed: worktree, branch, session, harness, model, size, usage snapshot, and mode "operator" for an operator-run lane
 	KindClaimAborted   = "claim_aborted"   // a claim failed after it began, and its worktree was taken back
 	KindContextRefused = "context_refused" // a claim refused because agent-context files differed from the default branch, lacked provenance, or could not be verified
 	KindContextGated   = "context_gated"   // hyp push gated a pull request whose diff touched agent-context files: sha, branch, pr, url, files, label (or label_error)
@@ -298,7 +299,7 @@ const (
 	KindVerifyPassed   = "verify_passed"   // ...and it passed
 	KindFailure        = "failure"         // a try budget ran out: reason, output
 	KindWake           = "wake"            // the foreman woke the lane: reason
-	KindClose          = "close"           // `lane done` finished: the lane is free
+	KindClose          = "close"           // `lane done` finished: the lane is free; carries usage snapshot and measured cost when snapshots are present
 
 	// The foreman's own entries (docs/adapter.md, "The foreman").
 	KindPush         = "push"             // hyp push put a head commit on GitHub: sha, pr, url, and reviewers or review_error when review was wanted
