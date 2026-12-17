@@ -37,6 +37,25 @@ export type FeedRow = { at: number; item: string; kind: string; detail: string }
 /** The board's items by column, in the board's column order. */
 export type Column = { status: string; count: number }
 
+/** One configured quota pool, as `hyp brief --me --peek --json` reports it. */
+export type QuotaPool = {
+  pool: string
+  harness: string
+  allowed: boolean
+  headroom: number
+  stale: boolean
+  staleAge: string
+  missing: boolean
+  line: string
+  closed: string
+}
+
+/** Host quota summary from `hyp brief --me --peek --json`; null before the first read. */
+export type Quota = {
+  unpaced: boolean
+  pools: QuotaPool[]
+}
+
 export type Snapshot = {
   /** The project's name (the journal's folder) and checkout; null until one is found. */
   project: { name: string; dir: string } | null
@@ -48,6 +67,8 @@ export type Snapshot = {
   titles: Record<string, string>
   prs: Pr[]
   feed: FeedRow[]
+  /** Host quota pace and lane headroom; null until read. */
+  quota: Quota | null
   /** The foreman's process, if one runs on this host. */
   foreman: { pid: number; since: number } | null
   /** When the GitHub reads last finished; 0 never. */

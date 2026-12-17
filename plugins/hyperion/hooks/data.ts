@@ -1,7 +1,7 @@
 // Pure parts: what hyp and the journal print, turned into rows; the pipeline stage of a lane; the
 // frames of each animation. No `$` here, so the tests read it directly.
 
-import type { Column, FeedRow, Lane, Pr } from '../types'
+import type { Column, FeedRow, Lane, Pr, Quota, QuotaPool } from '../types'
 
 type Row = Record<string, unknown>
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
@@ -141,6 +141,29 @@ export function parseForeman(text: string, dir: string): { pid: number; since: n
     .filter(p => p.length >= 3 && /\bforeman\.lua\b/.test(p[2] ?? ''))
   const mine = rows.find(p => dir !== '' && (p[2] ?? '').includes(dir)) ?? rows[0]
   return mine ? { pid: Number(mine[0]), since: Number(mine[1]) * 1000 } : null
+}
+
+/** `hyp brief --me --peek --json`: the host quota lines, or unpaced when no pool is configured. */
+export function parseQuota(text: string): Quota | null {
+  const row = json(text) as Row | null
+  if (!row || typeof row !== 'object') return null
+  const q = row.quota as Row | null
+  if (!q || typeof q !== 'object') return null
+  const rawPools = Array.isArray(q.pools) ? (q.pools as Row[]) : []
+  const pools: QuotaPool[] = rawPools
+    .map(p => ({
+      pool: str(p.pool),
+      harness: str(p.harness),
+      allowed: p.allowed === true,
+      headroom: num(p.headroom) ?? 0,
+      stale: p.stale === true,
+      staleAge: str(p.stale_age),
+      missing: p.missing === true,
+      line: str(p.line),
+      closed: str(p.closed),
+    }))
+    .filter(p => p.pool !== '' || p.line !== '')
+  return { unpaced: q.unpaced === true || pools.length === 0, pools }
 }
 
 /** The `name` of an adapter's [project] table, if it sets one. */

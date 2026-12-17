@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { Snapshot } from '../types'
-import { bar, checkLetters, ciOf, comet, flow, heart, parseBoard, parseFeed, parseForeman, parsePrs, parseStatus, projectName, stageOf } from './data'
+import { bar, checkLetters, ciOf, comet, flow, heart, parseBoard, parseFeed, parseForeman, parsePrs, parseQuota, parseStatus, projectName, stageOf } from './data'
 import { ago, cellWidth, clip, oneLine } from './text'
 
 test('hyp status --json becomes lanes', async () => {
@@ -106,6 +106,22 @@ const SNAP: Snapshot = {
   titles: { PVTI_1: 'feat: spin the widgets' },
   prs: [{ number: 9, title: 'feat: spin the widgets', branch: 'feat/spin-the-widgets', isDraft: false, review: 'REVIEW_REQUIRED', mergeable: 'MERGEABLE', checks: 'ppr' }],
   feed: [{ at: Date.parse('2026-12-12T19:11:04Z'), item: 'PVTI_1', kind: 'push', detail: '#9' }],
+  quota: {
+    unpaced: false,
+    pools: [
+      {
+        pool: 'claude',
+        harness: 'claude',
+        allowed: true,
+        headroom: 3,
+        stale: false,
+        staleAge: '',
+        missing: false,
+        line: 'claude: week 14% (21% behind pace, resets 2026-12-20T22:00:00Z), 5h 10% (resets 2026-12-17T12:00:00Z), 3 lanes of headroom',
+        closed: '',
+      },
+    ],
+  },
   foreman: { pid: 42, since: 0 },
   polledAt: 1,
   errors: [],
@@ -126,6 +142,7 @@ test('the pane draws the foreman, a lane, its pull request, the board and the jo
     const ui = await $.ui.mount({ ...PANE, surface })
     expect((await ui.find({ type: 'Text', text: /FOREMAN/ }))?.text).toMatch(/FOREMAN/)
     expect((await ui.find({ type: 'Text', text: /feat\/spin-the-widgets/ }))?.text).toMatch(/L1/)
+    expect((await ui.find({ type: 'Text', text: /3 lanes of headroom/ }))?.text).toMatch(/21% behind pace/)
     expect((await ui.find({ type: 'Text', text: /claim/ }))?.text).toMatch(/merge/)
     expect((await ui.find({ type: 'Text', text: /#9 feat: spin/ }))?.text).toMatch(/#9/)
     expect((await ui.find({ type: 'Text', text: /Done/ }))?.text).toMatch(/Done/)
@@ -149,4 +166,68 @@ test('text: one line, short ages, cut to cells', () => {
   expect(cellWidth('ab漢✅')).toBe(6)
   expect(clip('漢字漢字', 5)).toBe('漢字…')
   expect(clip('short', 9)).toBe('short')
+})
+
+test('hyp brief --me --peek --json becomes quota lines or unpaced', () => {
+  const parsed = parseQuota(
+    JSON.stringify({
+      quota: {
+        unpaced: false,
+        pools: [
+          {
+            pool: 'claude',
+            harness: 'claude',
+            allowed: false,
+            headroom: 0,
+            stale: true,
+            stale_age: '15m',
+            line: 'claude: week 14% (21% behind pace, stale 15m old, resets 2026-12-20T22:00:00Z), 5h 10% (stale 15m old, resets 2026-12-17T12:00:00Z), 0 lanes of headroom (closed)',
+            closed: 'claims wait, nothing is broken; week stale (15m old), resets 2026-12-20T22:00:00Z',
+          },
+        ],
+      },
+    }),
+  )
+  expect(parsed?.unpaced).toBe(false)
+  expect(parsed?.pools[0]?.stale).toBe(true)
+  expect(parsed?.pools[0]?.staleAge).toBe('15m')
+  expect(parsed?.pools[0]?.line).toMatch(/stale 15m old/)
+  expect(parseQuota(JSON.stringify({ quota: { unpaced: true, pools: [] } }))).toEqual({ unpaced: true, pools: [] })
+  expect(parseQuota('not json')).toBe(null)
+})
+
+test('the pane shows unpaced, stale snapshots with age, and closed gates', async ($, on) => {
+  on('clock.now', () => ({ value: Date.parse('2026-12-12T19:11:10Z') }))
+  on('config.list', () => ({ value: [] }))
+
+  let current: Snapshot = { ...SNAP, quota: { unpaced: true, pools: [] } }
+  on('state.get', (_, e) => (e.key === 'snapshot' ? { value: { value: current, version: 1 } } : { value: { value: undefined, version: 0 } }))
+
+  let ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /unpaced/ }))?.text).toMatch(/unpaced/)
+  await ui.unmount()
+
+  current = {
+    ...SNAP,
+    quota: {
+      unpaced: false,
+      pools: [
+        {
+          pool: 'claude',
+          harness: 'claude',
+          allowed: false,
+          headroom: 0,
+          stale: true,
+          staleAge: '15m',
+          missing: false,
+          line: 'claude: week 14% (21% behind pace, stale 15m old, resets 2026-12-20T22:00:00Z), 5h 10% (stale 15m old, resets 2026-12-17T12:00:00Z), 0 lanes of headroom (closed)',
+          closed: 'claims wait, nothing is broken; week stale (15m old), resets 2026-12-20T22:00:00Z',
+        },
+      ],
+    },
+  }
+  ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /stale 15m old/ }))?.text).toMatch(/0 lanes of headroom/)
+  expect((await ui.find({ type: 'Text', text: /stale 15m$/ }))?.text).toBe('stale 15m')
+  await ui.unmount()
 })
