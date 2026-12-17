@@ -485,6 +485,7 @@ func (b *builder) finish(p *Plan) {
 			continue
 		}
 		b.gates(t, body)
+		b.readyContract(t, body)
 	}
 	p.Warnings = b.duplicates(p.Targets)
 }
@@ -506,6 +507,23 @@ func (b *builder) gates(t *Target, body string) {
 			g = now
 		}
 		b.fail("%s is under the human gate %q; a person moves it out of Inbox", t.Name, g)
+	}
+}
+
+// readyContract checks that any item promoted to Ready satisfies the Ready contract
+// (docs/plan.md, "The Ready contract"): acceptance criteria, predicted paths, a done-when
+// check, a Size and a class, judged on the item as the set leaves it.
+func (b *builder) readyContract(t *Target, body string) {
+	if t.Said == "" {
+		return
+	}
+	spec, _, err := lane.ParseSpec(body)
+	if err != nil {
+		b.fail("%s: %v", t.Name, err)
+		return
+	}
+	if err := lane.CheckReadyContract(spec, t.Size); err != nil {
+		b.fail("%s cannot be promoted to Ready: %v", t.Name, err)
 	}
 }
 
@@ -599,7 +617,7 @@ func quote(title string) string {
 }
 
 func normSpec(s lane.Spec) lane.Spec {
-	for _, l := range []*[]string{&s.Paths, &s.Labels, &s.DependsOn, &s.ConflictsWith} {
+	for _, l := range []*[]string{&s.Acceptance, &s.Paths, &s.Labels, &s.DependsOn, &s.ConflictsWith} {
 		if len(*l) == 0 {
 			*l = nil
 		}
