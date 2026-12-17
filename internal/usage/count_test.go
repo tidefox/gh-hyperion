@@ -3,7 +3,6 @@ package usage
 import (
 	"errors"
 	"io/fs"
-	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -65,13 +64,6 @@ func withRegisteredSource(t *testing.T, s Source) {
 		sourcesMu.Unlock()
 	})
 	RegisterSource(s)
-}
-
-func assertNear(t *testing.T, label string, got, want float64) {
-	t.Helper()
-	if math.Abs(got-want) > 1e-9 {
-		t.Errorf("%s = %.12f, want %.12f", label, got, want)
-	}
 }
 
 func TestParseConfigCountBudgetsAndCorrections(t *testing.T) {
