@@ -1,0 +1,4 @@
+{"time":"2026-12-15T16:00:00Z","kind":"claim","fields":{"harness":"claude","model":"claude-sonnet-5-5","size":"M","lane":"1"}}
+{"time":"2026-12-15T16:40:00Z","kind":"close","fields":{"forced":false,"status":"Done","cost":{"pool":"claude","harness":"claude","model":"claude-sonnet-5-5","model_class":"claude-sonnet","size":"M","windows":{"seven_day":0.09,"five_hour":0.20},"outcome":{"merged":true,"ci_attempts":1,"wakes":0}}}}
+{"time":"2026-12-16T08:00:00Z","kind":"claim","fields":{"harness":"claude","model":"claude-sonnet-5-5","size":"M","lane":"1"}}
+{"time":"2026-12-16T08:45:00Z","kind":"close","fields":{"forced":false,"status":"Done","cost":{"pool":"claude","harness":"claude","model":"claude-sonnet-5-5","model_class":"claude-sonnet","size":"M","windows":{"seven_day":0.11,"five_hour":0.24},"outcome":{"merged":true,"ci_attempts":2,"wakes":1}}}}

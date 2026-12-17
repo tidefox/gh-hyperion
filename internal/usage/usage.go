@@ -278,13 +278,20 @@ func NeedsPoll(stateRoot string, pool Pool, now time.Time) bool {
 // can log it while still letting CheckHarness refuse on staleness or missing data. When
 // harness has no registered poller, PollHarness does nothing and returns nil.
 func PollHarness(ctx context.Context, stateRoot string, cfg Config, harness, model string, now time.Time) error {
+	return PollHarnessSince(ctx, stateRoot, cfg, harness, model, time.Time{}, now)
+}
+
+// PollHarnessSince is like PollHarness, and when since is non-zero also refreshes any pool
+// whose required windows have not been seen strictly after since (for example, at lane done
+// so a polled harness records a post-lane reading even for a lane shorter than max_age).
+func PollHarnessSince(ctx context.Context, stateRoot string, cfg Config, harness, model string, since, now time.Time) error {
 	p := pollers[harness]
 	if p == nil {
 		return nil
 	}
 	var need []Pool
 	for _, pool := range cfg.PoolsForHarness(harness) {
-		if NeedsPoll(stateRoot, pool, now) {
+		if needsPollSince(stateRoot, pool, since, now) {
 			need = append(need, pool)
 		}
 	}
@@ -305,4 +312,25 @@ func PollHarness(ctx context.Context, stateRoot string, cfg Config, harness, mod
 		}
 	}
 	return firstErr
+}
+
+func needsPollSince(stateRoot string, pool Pool, since, now time.Time) bool {
+	if NeedsPoll(stateRoot, pool, now) {
+		return true
+	}
+	if since.IsZero() {
+		return false
+	}
+	pool = pool.withDefaults()
+	snap, err := Read(stateRoot, pool.Name)
+	if err != nil {
+		return true
+	}
+	for _, name := range []string{pool.WeeklyWindow, pool.ShortWindow} {
+		w, ok := snap.Windows[name]
+		if !ok || !w.SeenAt.After(since) {
+			return true
+		}
+	}
+	return false
 }

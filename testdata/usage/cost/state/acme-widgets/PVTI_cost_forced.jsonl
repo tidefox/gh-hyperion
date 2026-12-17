@@ -1,0 +1,2 @@
+{"time":"2026-12-16T10:00:00Z","kind":"claim","fields":{"harness":"claude","model":"claude-sonnet-5-5","size":"S","lane":"1"}}
+{"time":"2026-12-16T10:15:00Z","kind":"close","fields":{"forced":true,"cost":{"pool":"claude","harness":"claude","model":"claude-sonnet-5-5","model_class":"claude-sonnet","size":"S","windows":{"seven_day":0.50,"five_hour":0.50},"outcome":{"merged":false,"ci_attempts":0,"wakes":0}}}}

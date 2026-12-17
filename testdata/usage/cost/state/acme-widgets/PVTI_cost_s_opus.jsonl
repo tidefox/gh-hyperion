@@ -1,0 +1,6 @@
+{"time":"2026-12-15T11:00:00Z","kind":"claim","fields":{"harness":"claude","model":"claude-opus-5-5","size":"S","lane":"2"}}
+{"time":"2026-12-15T11:30:00Z","kind":"close","fields":{"forced":false,"status":"Done","cost":{"pool":"claude","harness":"claude","model":"claude-opus-5-5","model_class":"claude-opus","size":"S","windows":{"seven_day":0.11,"five_hour":0.25},"outcome":{"merged":true,"ci_attempts":1,"wakes":0}}}}
+{"time":"2026-12-15T12:00:00Z","kind":"claim","fields":{"harness":"claude","model":"claude-opus-4-6","size":"S","lane":"2"}}
+{"time":"2026-12-15T12:30:00Z","kind":"close","fields":{"forced":false,"status":"Done","cost":{"pool":"claude","harness":"claude","model":"claude-opus-4-6","model_class":"claude-opus","size":"S","windows":{"seven_day":0.13,"five_hour":0.30},"outcome":{"merged":true,"ci_attempts":2,"wakes":1}}}}
+{"time":"2026-12-16T09:00:00Z","kind":"claim","fields":{"harness":"claude","model":"claude-opus-5-5-high","size":"S","lane":"2"}}
+{"time":"2026-12-16T09:30:00Z","kind":"close","fields":{"forced":false,"status":"Done","cost":{"pool":"claude","harness":"claude","model":"claude-opus-5-5-high","model_class":"claude-opus","size":"S","windows":{"seven_day":0.12,"five_hour":0.20},"outcome":{"merged":true,"ci_attempts":1,"wakes":0}}}}

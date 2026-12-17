@@ -1,0 +1,5 @@
+# Host pool without per_lane: falls back to DefaultPerLane (0.07) when fewer than 3 lanes exist.
+[pools.claude]
+harness = "claude"
+weekly_share = 0.70
+window_reserve = 0.20

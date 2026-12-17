@@ -1,0 +1,6 @@
+# Host pool with explicit per_lane = 0.05: used when fewer than 3 matching finished lanes exist.
+[pools.claude]
+harness = "claude"
+weekly_share = 0.70
+window_reserve = 0.20
+per_lane = 0.05

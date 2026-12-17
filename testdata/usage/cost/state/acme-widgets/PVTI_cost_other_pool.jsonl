@@ -1,0 +1,6 @@
+{"time":"2026-12-15T08:00:00Z","kind":"claim","fields":{"harness":"agy","model":"claude-sonnet-5-5-high","size":"S","lane":"1"}}
+{"time":"2026-12-15T08:30:00Z","kind":"close","fields":{"forced":false,"status":"Done","cost":{"pool":"agy","harness":"agy","model":"claude-sonnet-5-5-high","model_class":"claude-sonnet","size":"S","windows":{"seven_day":0.40,"five_hour":0.45},"outcome":{"merged":true,"ci_attempts":1,"wakes":0}}}}
+{"time":"2026-12-15T09:00:00Z","kind":"claim","fields":{"harness":"agy","model":"claude-sonnet-5-5-high","size":"S","lane":"1"}}
+{"time":"2026-12-15T09:30:00Z","kind":"close","fields":{"forced":false,"status":"Done","cost":{"pool":"agy","harness":"agy","model":"claude-sonnet-5-5-high","model_class":"claude-sonnet","size":"S","windows":{"seven_day":0.41,"five_hour":0.46},"outcome":{"merged":true,"ci_attempts":1,"wakes":0}}}}
+{"time":"2026-12-15T10:00:00Z","kind":"claim","fields":{"harness":"agy","model":"claude-sonnet-5-5-high","size":"S","lane":"1"}}
+{"time":"2026-12-15T10:30:00Z","kind":"close","fields":{"forced":false,"status":"Done","cost":{"pool":"agy","harness":"agy","model":"claude-sonnet-5-5-high","model_class":"claude-sonnet","size":"S","windows":{"seven_day":0.42,"five_hour":0.47},"outcome":{"merged":true,"ci_attempts":1,"wakes":0}}}}

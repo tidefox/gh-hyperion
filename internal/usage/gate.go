@@ -31,6 +31,7 @@ type WindowCheck struct {
 	Stale       bool          `json:"stale,omitempty"`
 	ResetPassed bool          `json:"reset_passed,omitempty"`
 	Used        float64       `json:"used"`
+	PerLane     float64       `json:"per_lane,omitempty"`
 	Cost        float64       `json:"cost"`
 	Limit       float64       `json:"limit"`
 	Elapsed     float64       `json:"elapsed,omitempty"`
@@ -89,6 +90,13 @@ func (c PoolCheck) Refusal() *RefusalError {
 // When no pool is configured for harness, it returns nil, nil (unpaced). When any pool
 // refuses, it returns every checked pool and a *RefusalError for the first failing gate.
 func CheckHarness(stateRoot string, cfg Config, harness string, running int, now time.Time) ([]PoolCheck, error) {
+	return CheckHarnessFor(stateRoot, cfg, harness, running, CostTarget{}, now)
+}
+
+// CheckHarnessFor is like CheckHarness, using the journal's median per-lane cost for each
+// pool window matching target's Size and model class (at least MinCostSamples finished lanes),
+// falling back to the pool's host per_lane setting and then DefaultPerLane (0.07).
+func CheckHarnessFor(stateRoot string, cfg Config, harness string, running int, target CostTarget, now time.Time) ([]PoolCheck, error) {
 	pools := cfg.PoolsForHarness(harness)
 	if len(pools) == 0 {
 		return nil, nil
@@ -96,7 +104,7 @@ func CheckHarness(stateRoot string, cfg Config, harness string, running int, now
 	checks := make([]PoolCheck, 0, len(pools))
 	var firstErr error
 	for _, p := range pools {
-		c := CheckPool(stateRoot, p, running, now)
+		c := CheckPoolFor(stateRoot, p, running, target, now)
 		checks = append(checks, c)
 		if !c.Allowed && firstErr == nil {
 			firstErr = c.Refusal()
@@ -111,11 +119,52 @@ func CheckHarness(stateRoot string, cfg Config, harness string, running int, now
 // reading). A missing, unreadable or damaged snapshot or journal refuses both gates and never
 // counts as plenty.
 func CheckPool(stateRoot string, pool Pool, running int, now time.Time) PoolCheck {
+	return CheckPoolFor(stateRoot, pool, running, CostTarget{}, now)
+}
+
+// CheckPoolFor is like CheckPool, using the predicted per-lane cost from the host's finished
+// lane journals under stateRoot for target's Size and model class (at least MinCostSamples
+// lanes), else pool.PerLane (host setting), else DefaultPerLane (0.07).
+func CheckPoolFor(stateRoot string, pool Pool, running int, target CostTarget, now time.Time) PoolCheck {
 	pool = pool.withDefaults()
 	if running < 0 {
 		running = 0
 	}
-	cost := pool.PerLane * float64(running+1)
+	weeklyPerLane, shortPerLane, perr := PredictPerLane(stateRoot, pool, target)
+	if perr != nil {
+		cost := pool.PerLane * float64(running+1)
+		detail := fmt.Sprintf("unreadable usage journal: %v", perr)
+		weekly := WindowCheck{
+			Pool:    pool.Name,
+			Window:  pool.WeeklyWindow,
+			Gate:    GateWeeklyPace,
+			Missing: true,
+			PerLane: pool.PerLane,
+			Cost:    cost,
+			Reason:  fmt.Sprintf("pool %s: %s (%s): %s", pool.Name, pool.WeeklyWindow, GateWeeklyPace, detail),
+		}
+		short := WindowCheck{
+			Pool:    pool.Name,
+			Window:  pool.ShortWindow,
+			Gate:    GateWindowReserve,
+			Missing: true,
+			PerLane: pool.PerLane,
+			Cost:    cost,
+			Limit:   1 - pool.WindowReserve,
+			Reason:  fmt.Sprintf("pool %s: %s (%s): %s", pool.Name, pool.ShortWindow, GateWindowReserve, detail),
+		}
+		return PoolCheck{
+			Pool:    pool,
+			Running: running,
+			Cost:    cost,
+			Allowed: false,
+			Windows: []WindowCheck{weekly, short},
+			Reason:  weekly.Reason,
+			Err:     perr,
+		}
+	}
+	weeklyCost := weeklyPerLane * float64(running+1)
+	shortCost := shortPerLane * float64(running+1)
 	var (
 		snap Snapshot
 		err  error
@@ -139,7 +188,8 @@ func CheckPool(stateRoot string, pool Pool, running int, now time.Time) PoolChec
 			Window:  pool.WeeklyWindow,
 			Gate:    GateWeeklyPace,
 			Missing: true,
-			Cost:    cost,
+			PerLane: weeklyPerLane,
+			Cost:    weeklyCost,
 			Reason:  fmt.Sprintf("pool %s: %s (%s): %s", pool.Name, pool.WeeklyWindow, GateWeeklyPace, detail),
 		}
 		short := WindowCheck{
@@ -147,37 +197,44 @@ func CheckPool(stateRoot string, pool Pool, running int, now time.Time) PoolChec
 			Window:  pool.ShortWindow,
 			Gate:    GateWindowReserve,
 			Missing: true,
-			Cost:    cost,
+			PerLane: shortPerLane,
+			Cost:    shortCost,
 			Limit:   1 - pool.WindowReserve,
 			Reason:  fmt.Sprintf("pool %s: %s (%s): %s", pool.Name, pool.ShortWindow, GateWindowReserve, detail),
 		}
 		return PoolCheck{
 			Pool:    pool,
 			Running: running,
-			Cost:    cost,
+			Cost:    weeklyCost,
 			Allowed: false,
 			Windows: []WindowCheck{weekly, short},
 			Reason:  weekly.Reason,
 			Err:     err,
 		}
 	}
-	return CheckSnapshot(snap, pool, running, now)
+	return checkSnapshotWithPerLane(snap, pool, running, weeklyPerLane, shortPerLane, now)
 }
 
 // CheckSnapshot evaluates pool's weekly pace gate and window reserve gate against an already
 // read snapshot at now. Weekly pace is evaluated first.
 func CheckSnapshot(snap Snapshot, pool Pool, running int, now time.Time) PoolCheck {
 	pool = pool.withDefaults()
+	return checkSnapshotWithPerLane(snap, pool, running, pool.PerLane, pool.PerLane, now)
+}
+
+func checkSnapshotWithPerLane(snap Snapshot, pool Pool, running int, weeklyPerLane, shortPerLane float64, now time.Time) PoolCheck {
+	pool = pool.withDefaults()
 	if running < 0 {
 		running = 0
 	}
-	cost := pool.PerLane * float64(running+1)
-	weekly := checkWeekly(snap, pool, cost, now)
-	short := checkWindowReserve(snap, pool, cost, now)
+	weeklyCost := weeklyPerLane * float64(running+1)
+	shortCost := shortPerLane * float64(running+1)
+	weekly := checkWeekly(snap, pool, weeklyPerLane, weeklyCost, now)
+	short := checkWindowReserve(snap, pool, shortPerLane, shortCost, now)
 	res := PoolCheck{
 		Pool:    pool,
 		Running: running,
-		Cost:    cost,
+		Cost:    weeklyCost,
 		Allowed: weekly.Allowed && short.Allowed,
 		Windows: []WindowCheck{weekly, short},
 	}
@@ -189,12 +246,13 @@ func CheckSnapshot(snap Snapshot, pool Pool, running int, now time.Time) PoolChe
 	return res
 }
 
-func checkWeekly(snap Snapshot, pool Pool, cost float64, now time.Time) WindowCheck {
+func checkWeekly(snap Snapshot, pool Pool, perLane, cost float64, now time.Time) WindowCheck {
 	c := WindowCheck{
-		Pool:   pool.Name,
-		Window: pool.WeeklyWindow,
-		Gate:   GateWeeklyPace,
-		Cost:   cost,
+		Pool:    pool.Name,
+		Window:  pool.WeeklyWindow,
+		Gate:    GateWeeklyPace,
+		PerLane: perLane,
+		Cost:    cost,
 	}
 	w, ok := snap.Windows[pool.WeeklyWindow]
 	if !ok {
@@ -230,14 +288,15 @@ func checkWeekly(snap Snapshot, pool Pool, cost float64, now time.Time) WindowCh
 	return c
 }
 
-func checkWindowReserve(snap Snapshot, pool Pool, cost float64, now time.Time) WindowCheck {
+func checkWindowReserve(snap Snapshot, pool Pool, perLane, cost float64, now time.Time) WindowCheck {
 	limit := 1 - pool.WindowReserve
 	c := WindowCheck{
-		Pool:   pool.Name,
-		Window: pool.ShortWindow,
-		Gate:   GateWindowReserve,
-		Cost:   cost,
-		Limit:  limit,
+		Pool:    pool.Name,
+		Window:  pool.ShortWindow,
+		Gate:    GateWindowReserve,
+		PerLane: perLane,
+		Cost:    cost,
+		Limit:   limit,
 	}
 	w, ok := snap.Windows[pool.ShortWindow]
 	if !ok {
