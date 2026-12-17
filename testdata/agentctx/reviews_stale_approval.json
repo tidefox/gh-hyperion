@@ -1,0 +1,11 @@
+[
+  {
+    "user": {
+      "login": "dana",
+      "type": "User"
+    },
+    "state": "APPROVED",
+    "commit_id": "0000000000000000000000000000000000009999",
+    "author_association": "OWNER"
+  }
+]

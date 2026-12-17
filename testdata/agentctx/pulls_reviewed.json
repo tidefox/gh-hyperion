@@ -1,0 +1,22 @@
+[
+  {
+    "number": 42,
+    "state": "closed",
+    "merged_at": "2026-12-16T12:00:00Z",
+    "merge_commit_sha": "3333333333333333333333333333333333333333",
+    "user": {
+      "login": "acme-hyperion[bot]",
+      "type": "Bot"
+    },
+    "base": {
+      "ref": "main",
+      "sha": "0000000000000000000000000000000000000002",
+      "repo": {
+        "full_name": "acme/widgets"
+      }
+    },
+    "head": {
+      "sha": "4444444444444444444444444444444444444444"
+    }
+  }
+]

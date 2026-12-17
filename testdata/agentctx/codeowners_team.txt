@@ -1,0 +1,2 @@
+AGENTS.md @acme-org/maintainers
+.hyperion.toml @acme-org/maintainers

@@ -1,0 +1,20 @@
+[
+  {
+    "sha": "2222222222222222222222222222222222222222",
+    "commit": {
+      "verification": {
+        "verified": false,
+        "reason": "unsigned"
+      }
+    },
+    "committer": {
+      "login": "acme",
+      "type": "User"
+    },
+    "parents": [
+      {
+        "sha": "0000000000000000000000000000000000000001"
+      }
+    ]
+  }
+]
