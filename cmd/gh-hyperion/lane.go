@@ -19,6 +19,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
+	quota "github.com/tidefox/gh-hyperion/internal/usage"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
@@ -322,11 +323,12 @@ func laneReviewWakeCmd(args []string, stdout, stderr io.Writer) int {
 
 // doneResult says what `lane done` did.
 type doneResult struct {
-	Item          string   `json:"item"`
-	Branch        string   `json:"branch,omitempty"`
-	BranchDeleted bool     `json:"branch_deleted,omitempty"`
-	Worktree      string   `json:"worktree,omitempty"`
-	Steps         []string `json:"steps"` // one line per step, done or skipped
+	Item          string          `json:"item"`
+	Branch        string          `json:"branch,omitempty"`
+	BranchDeleted bool            `json:"branch_deleted,omitempty"`
+	Worktree      string          `json:"worktree,omitempty"`
+	Cost          *quota.LaneCost `json:"cost,omitempty"`
+	Steps         []string        `json:"steps"` // one line per step, done or skipped
 }
 
 func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writer) (doneResult, error) {
@@ -394,6 +396,7 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 		finishItem(ctx, t, item, closeFields, step)
 	}
 	if open {
+		recordCloseUsage(ctx, jr.Root, claim, entries, item.Size, merged, closeFields, &res, stderr)
 		if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClose, closeFields); err != nil {
 			return doneResult{}, err
 		}
@@ -413,6 +416,52 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 		step("lane already free")
 	}
 	return res, nil
+}
+
+// recordCloseUsage records the harness's usage snapshot on the close journal line and, when
+// the claim line carried a snapshot for the same pool, records the lane's measured quota cost
+// with its model, size and outcome (merged, CI attempts, wakes). Missing snapshots or a
+// failing poll never block closing a lane.
+func recordCloseUsage(ctx context.Context, stateRoot string, claim journal.Entry, entries []journal.Entry, itemSize string, merged bool, closeFields map[string]any, res *doneResult, stderr io.Writer) {
+	harness, _ := claim.Fields["harness"].(string)
+	model, _ := claim.Fields["model"].(string)
+	size, _ := claim.Fields["size"].(string)
+	if strings.TrimSpace(size) == "" {
+		size = itemSize
+	}
+	startSnap, hasStart := quota.SnapshotFromField(claim.Fields["usage"])
+	preferredPool := ""
+	var since time.Time
+	if hasStart {
+		preferredPool = startSnap.Pool
+		for _, w := range startSnap.Windows {
+			if w.SeenAt.After(since) {
+				since = w.SeenAt
+			}
+		}
+	}
+	if harness != "" {
+		if cfgDir, err := configDir(); err == nil {
+			if cfg, err := quota.LoadConfig(cfgDir); err == nil && len(cfg.PoolsForHarness(harness)) > 0 {
+				if err := quota.PollHarnessSince(ctx, stateRoot, cfg, harness, model, since, clock()); err != nil {
+					fmt.Fprintf(stderr, "lane done: usage poll (%s): %v\n", harness, err)
+				}
+			}
+		}
+	}
+	endSnap, hasEnd := readHarnessSnapshot(stateRoot, harness, preferredPool)
+	if !hasEnd {
+		return
+	}
+	closeFields["usage"] = endSnap
+	if !hasStart {
+		return
+	}
+	outcome := quota.LaneOutcomeFromJournal(entries, merged)
+	if cost, ok := quota.MeasureLaneCost(startSnap, endSnap, harness, model, size, outcome); ok {
+		closeFields["cost"] = cost
+		res.Cost = &cost
+	}
 }
 
 // finishItem moves the item of a lane whose pull request merged to Done. An item already

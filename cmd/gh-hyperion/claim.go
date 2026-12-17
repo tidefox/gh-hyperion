@@ -218,7 +218,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		return lane.Info{}, fmt.Errorf("cannot find hyp's own path for the lane's hooks: %w", err)
 	}
 	info := lane.Info{
-		Project: a.Project.Name, Item: item.ID, Title: item.Title, Lane: plan.Slot, Branch: branch, Base: a.Project.Base,
+		Project: a.Project.Name, Item: item.ID, Title: item.Title, Lane: plan.Slot, Size: item.Size, Branch: branch, Base: a.Project.Base,
 		Root: root, Worktree: wt, Brief: filepath.Join(wt, lane.Dir, "brief.md"), Session: session,
 	}
 	if o.self {
@@ -238,7 +238,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 			return lane.Info{}, err
 		}
 	}
-	if err := checkClaimQuota(ctx, jr, a.Project.Name, info.Harness, info.Model, items, local, clock(), stderr); err != nil {
+	if err := checkClaimQuota(ctx, jr, a.Project.Name, info.Harness, info.Model, item.Size, items, local, clock(), stderr); err != nil {
 		return lane.Info{}, err
 	}
 	if err := verifyClaimContext(ctx, a, root, jr, app, inst, rem, stderr); err != nil {
@@ -272,6 +272,12 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	claim := map[string]any{
 		"lane": info.Lane, "branch": branch, "worktree": wt, "base": a.Project.Base, "ref": info.Ref,
 		"session": session, "harness": info.Harness, "model": info.Model, "attended": o.attended,
+	}
+	if info.Size != "" {
+		claim["size"] = info.Size
+	}
+	if snap, ok := readHarnessSnapshot(jr.Root, info.Harness, ""); ok {
+		claim["usage"] = snap
 	}
 	if info.Operator() {
 		claim["mode"] = lanerec.ModeOperator // the foreman reads this: it never acts on the session
@@ -667,7 +673,7 @@ func openLaneRecords(jr *journal.Journal, project string) ([]lane.Info, error) {
 // before checking when the snapshot is missing or older than max_age; a failing or
 // unparseable read writes nothing so the staleness or missing rule refuses the claim. When
 // no pool is configured for harness, claims run unpaced.
-func checkClaimQuota(ctx context.Context, jr *journal.Journal, project, harness, model string, items []board.Item, local []lane.Info, now time.Time, stderr io.Writer) error {
+func checkClaimQuota(ctx context.Context, jr *journal.Journal, project, harness, model, size string, items []board.Item, local []lane.Info, now time.Time, stderr io.Writer) error {
 	cfgDir, err := configDir()
 	if err != nil {
 		return err
@@ -691,8 +697,38 @@ func checkClaimQuota(ctx context.Context, jr *journal.Journal, project, harness,
 	if err != nil {
 		return err
 	}
-	_, err = quota.CheckHarness(jr.Root, cfg, harness, running, now)
+	_, err = quota.CheckHarnessFor(jr.Root, cfg, harness, running, quota.CostTarget{Size: size, Model: model}, now)
 	return err
+}
+
+// readHarnessSnapshot returns the current quota snapshot for harness under stateRoot, if a
+// valid one exists. When preferredPool is non-empty (such as the pool recorded on a lane's
+// claim line), that pool is read first; otherwise configured pools for harness are tried in
+// order, falling back to the default pool named after harness.
+func readHarnessSnapshot(stateRoot, harness, preferredPool string) (quota.Snapshot, bool) {
+	if preferredPool != "" {
+		if snap, err := quota.Read(stateRoot, preferredPool); err == nil {
+			return snap, true
+		}
+	}
+	if harness == "" {
+		return quota.Snapshot{}, false
+	}
+	var cfg quota.Config
+	if cfgDir, err := configDir(); err == nil {
+		if loaded, err := quota.LoadConfig(cfgDir); err == nil {
+			cfg = loaded
+		}
+	}
+	for _, pool := range harnessPools(cfg, harness) {
+		if pool == preferredPool {
+			continue
+		}
+		if snap, err := quota.Read(stateRoot, pool); err == nil {
+			return snap, true
+		}
+	}
+	return quota.Snapshot{}, false
 }
 
 // countRunningForHarness counts open lanes drawing on harness's quota across this project's
