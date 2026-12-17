@@ -1227,3 +1227,39 @@ In a lane, each push that opens or updates a pull request (including a forced pu
   test references a new symbol or package added by the fix) is reported on standard output,
   not failed.
 - Exit 0 when no `fix` commit fails, 1 when any fails, 2 on bad usage or a tool error.
+
+## Syncing labels: `hyp labels sync`
+
+`hyp labels sync [-C dir] [-R owner/repo] [--check|--apply] [--prune] [file]` keeps a
+repository's GitHub label taxonomy in a reviewed YAML file instead of clicks in the UI.
+
+- **File.** Defaults to the adapter's `labels.file` (default `.github/labels.yml`, relative to
+  the project root); an explicit `[file]` argument overrides it. The file is a YAML sequence
+  of mappings with `name`, `color` (6 hex digits, with or without `#`; quote `"#rrggbb"` in
+  YAML), optional `description`, and optional `from` (a rename source). Unknown keys,
+  duplicate names or `from` sources (compared case-insensitively), and a `from` matching any
+  label's `name` in the file are rejected before GitHub is called.
+- **Plan lines** (one per label on standard output):
+  - `CREATE <name> (#<color> ...)` — absent on GitHub; would be created.
+  - `EDIT <name> (...)` — present on GitHub (matched case-insensitively), with different
+    casing, color or description.
+  - `RENAME <from> -> <name>` — `<from>` exists on GitHub and `<name>` does not; renamed in
+    place so issue associations stay intact.
+  - `OK <name>` — matches the file.
+  - `UNMANAGED <name>` — on GitHub, not in the file (without `--prune`).
+  - `PRUNE <name>` — on GitHub, not in the file (only when `--prune` is passed).
+  - `CONFLICT <from> -> <name>: both exist; merge issue associations manually` — both the
+    `from` source and the target exist on GitHub; refused before any write so issue
+    associations are not lost.
+- **Modes and exit codes:**
+  - No mode flag: dry run, read-only (`issues: read`, `metadata: read`), exits 0.
+  - `--check`: read-only (`issues: read`, `metadata: read`), exits 1 on any `CREATE`, `EDIT`,
+    `RENAME`, `PRUNE` or `CONFLICT`; `UNMANAGED` only reports and exits 0.
+  - `--apply`: reads first; refuses before minting a write token if any `CONFLICT` is present;
+    when mutations exist, mints a write token (`issues: write`, `metadata: read`, within ADR
+    0003; revoked when done) and performs renames, edits and creates.
+  - `--prune`: deletes unlisted labels **only together with `--apply`**, never implied, since
+    deleting a label detaches it from every issue.
+- **Fail closed without credentials.** When no GitHub App or user token is configured, prints
+  a `SKIP` line naming the repository, file and lost coverage, and exits 0 for a dry run, 1
+  for `--check` and `--apply`. Exit 2 on bad usage (including `--check` with `--apply`).
