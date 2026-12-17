@@ -849,6 +849,7 @@ func checkForemanQuota(jr *journal.Journal, a *adapter.Adapter, now time.Time) (
 	if err != nil {
 		return nil, err
 	}
+	_ = quota.PollHarness(context.Background(), jr.Root, cfg, harness, os.Getenv("HYPERION_MODEL"), now)
 	_, qerr := quota.CheckHarness(jr.Root, cfg, harness, running, now)
 	if qerr == nil {
 		return nil, nil

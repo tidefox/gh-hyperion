@@ -235,7 +235,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 			return lane.Info{}, err
 		}
 	}
-	if err := checkClaimQuota(jr, a.Project.Name, info.Harness, items, local, clock()); err != nil {
+	if err := checkClaimQuota(ctx, jr, a.Project.Name, info.Harness, info.Model, items, local, clock(), stderr); err != nil {
 		return lane.Info{}, err
 	}
 
@@ -503,9 +503,11 @@ func openLaneRecords(jr *journal.Journal, project string) ([]lane.Info, error) {
 
 // checkClaimQuota refuses the claim when any host quota pool configured for harness
 // ($XDG_CONFIG_HOME/hyperion/pools.toml) would cross its weekly pace or window reserve or
-// lacks a fresh reading (ADR 0013). When no pool is configured for harness, claims run
-// unpaced.
-func checkClaimQuota(jr *journal.Journal, project, harness string, items []board.Item, local []lane.Info, now time.Time) error {
+// lacks a fresh reading (ADR 0013). For harnesses with a poll source (such as agy), it polls
+// before checking when the snapshot is missing or older than max_age; a failing or
+// unparseable read writes nothing so the staleness or missing rule refuses the claim. When
+// no pool is configured for harness, claims run unpaced.
+func checkClaimQuota(ctx context.Context, jr *journal.Journal, project, harness, model string, items []board.Item, local []lane.Info, now time.Time, stderr io.Writer) error {
 	cfgDir, err := configDir()
 	if err != nil {
 		return err
@@ -521,6 +523,9 @@ func checkClaimQuota(jr *journal.Journal, project, harness string, items []board
 	}
 	if len(cfg.PoolsForHarness(harness)) == 0 {
 		return nil
+	}
+	if err := quota.PollHarness(ctx, jr.Root, cfg, harness, model, now); err != nil {
+		fmt.Fprintf(stderr, "claim: usage poll (%s): %v\n", harness, err)
 	}
 	running, err := countRunningForHarness(jr, project, items, local, harness)
 	if err != nil {

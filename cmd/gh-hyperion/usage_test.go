@@ -92,7 +92,7 @@ func TestUsageShowWithNoSnapshotFails(t *testing.T) {
 
 func TestUsageBadUsage(t *testing.T) {
 	usageEnv(t, time.Now())
-	for _, args := range [][]string{{}, {"nope"}, {"record"}, {"record", "--harness", "agy"}, {"show", "extra"}, {"show", "--harness", "claude"}} {
+	for _, args := range [][]string{{}, {"nope"}, {"record"}, {"record", "--harness", "unknown"}, {"show", "extra"}, {"show", "--harness", "claude"}} {
 		if code, _, _ := runUsage("{}", args...); code != 2 {
 			t.Errorf("hyp usage %v = %d, want 2", args, code)
 		}

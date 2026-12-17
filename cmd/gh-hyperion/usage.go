@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -24,6 +26,10 @@ const usageUsage = `  gh-hyperion usage record --harness claude [--pool p]
       cannot read or a write that fails, 2 on bad usage. The lanes' Claude settings run it
       as their status line; run it as yours with {"statusLine": {"type": "command",
       "command": "hyp usage record --harness claude"}} to count your own sessions.
+  gh-hyperion usage record --harness agy [--model m] [--pool p]
+      Runs 'agy usage --json' and writes the snapshot from the model group that holds --model
+      (default: $HYPERION_MODEL). A failing or unparseable read writes nothing and exits 1.
+      The pool defaults to agy.
   gh-hyperion usage show [--pool p]
       Prints the pool's snapshot: each window's use, reset and age. Exit 1 when there is
       none or it is not valid (a missing reading is never read as plenty), 2 on bad usage.
@@ -40,7 +46,8 @@ func usageCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("usage "+args[0], flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	pool := flags.String("pool", "", "the quota pool (default: the harness, for record; claude, for show)")
-	harness := flags.String("harness", "", "the harness whose status line is on standard input (claude)")
+	harness := flags.String("harness", "", "the harness to record usage for (claude, agy)")
+	model := flags.String("model", "", "the model whose group to read (for agy; default: $HYPERION_MODEL)")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage:\n"+usageUsage)
 		return 2
@@ -51,7 +58,7 @@ func usageCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 	if args[0] == "show" {
-		if *harness != "" {
+		if *harness != "" || *model != "" {
 			fmt.Fprintln(stderr, "usage:\n"+usageUsage)
 			return 2
 		}
@@ -60,14 +67,27 @@ func usageCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return usageShow(root, *pool, stdout, stderr)
 	}
-	if *harness != "claude" {
-		fmt.Fprintln(stderr, "usage record: --harness claude is required (the only harness that reports its quota)")
+	var windows map[string]quota.Window
+	switch *harness {
+	case "claude":
+		if *model != "" {
+			fmt.Fprintln(stderr, "usage:\n"+usageUsage)
+			return 2
+		}
+		windows, err = quota.ParseClaude(stdin, usageNow())
+	case "agy":
+		m := strings.TrimSpace(*model)
+		if m == "" {
+			m = strings.TrimSpace(os.Getenv("HYPERION_MODEL"))
+		}
+		windows, err = quota.PollAgy(context.Background(), m, usageNow())
+	default:
+		fmt.Fprintln(stderr, "usage record: --harness must be claude or agy")
 		return 2
 	}
 	if *pool == "" {
 		*pool = *harness
 	}
-	windows, err := quota.ParseClaude(stdin, usageNow())
 	if err == nil {
 		err = quota.Write(root, *pool, windows)
 	}
@@ -83,7 +103,11 @@ func usageShow(root, pool string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "usage show:", err)
 		if errors.Is(err, fs.ErrNotExist) {
-			fmt.Fprintln(stderr, "usage show: nothing has recorded it yet; run `hyp usage record --harness claude` as a Claude Code status line")
+			if pool == "agy" {
+				fmt.Fprintln(stderr, "usage show: nothing has recorded it yet; run `hyp usage record --harness agy --model <model>`")
+			} else {
+				fmt.Fprintln(stderr, "usage show: nothing has recorded it yet; run `hyp usage record --harness claude` as a Claude Code status line")
+			}
 		}
 		return 1
 	}
