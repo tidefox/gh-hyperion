@@ -1,0 +1,8 @@
+# Clean label file matching remote labels (with extra unmanaged labels left alone).
+- name: bug
+  color: "d73a4a"
+  description: Something isn't working
+
+- name: docs
+  color: "0075ca"
+  description: Existing docs label

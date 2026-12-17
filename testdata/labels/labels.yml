@@ -1,0 +1,22 @@
+# Reviewed label taxonomy for acme-widgets (test fixture).
+- name: bug
+  color: "d73a4a"
+  description: Something isn't working
+
+- name: enhancement
+  color: "#0075ca"
+  description: New feature or request
+
+- name: needs:human
+  color: "e4e669"
+  description: Wait for a human decision
+  from: needs-human
+
+- name: security
+  color: "b60205"
+  description: Security issue
+
+- name: docs
+  color: "1d76db"
+  description: Documentation updates
+  from: documentation

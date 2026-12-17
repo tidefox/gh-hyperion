@@ -1,0 +1,32 @@
+[
+  {
+    "name": "bug",
+    "color": "d73a4a",
+    "description": "Something isn't working"
+  },
+  {
+    "name": "enhancement",
+    "color": "a2eeef",
+    "description": "Old description"
+  },
+  {
+    "name": "needs-human",
+    "color": "e4e669",
+    "description": "Wait for a human decision"
+  },
+  {
+    "name": "docs",
+    "color": "0075ca",
+    "description": "Existing docs label"
+  },
+  {
+    "name": "documentation",
+    "color": "0075ca",
+    "description": "Old documentation label"
+  },
+  {
+    "name": "wontfix",
+    "color": "ffffff",
+    "description": "This will not be worked on"
+  }
+]
