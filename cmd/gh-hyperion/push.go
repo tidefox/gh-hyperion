@@ -10,11 +10,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/agentctx"
 	"github.com/tidefox/gh-hyperion/internal/attribution"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/cmdenv"
@@ -54,7 +56,10 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       pull request, push also sets the item's Tier field on the board to "owner" if the
       pushed diff touches a path owned in the default branch's CODEOWNERS and "auto"
       otherwise (a board without a Tier field is left alone; a failure is a warning and the
-      push stands). Before any token, every commit the push
+      push stands). When the pushed diff touches any agent-context file (the built-in set
+      plus [context] extra from the default branch, ADR 0017), push adds the first
+      gates.human label to the pull request, never arms merge.auto, and journals
+      context_gated. Before any token, every commit the push
       adds (on HEAD, on no ref of origin) must pass the attribution check with the policy
       of that same adapter (attribution.bots, trailer, human_coauthor), or nothing is pushed.`
 
@@ -198,11 +203,12 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 		return fmt.Errorf("%w\n%s", err, app.Explain(ctx))
 	}
 
-	base, head, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, force, noPR, reopenPR, stderr)
+	base, head, ctxFiles, gateLabel, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, force, noPR, reopenPR, stderr)
 	if err != nil {
 		return err
 	}
 	pushed.sha, pushed.branch = head, branch
+	pushed.contextFiles = ctxFiles
 	fmt.Fprintf(stdout, "push: %s -> %s/%s\n", branch, remote.Owner, remote.Repo)
 	if noPR {
 		return nil
@@ -210,9 +216,9 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 
 	// Opening a pull request reads both branches: without contents read, GitHub answers
 	// "not all refs are readable". Read only: this token cannot push. Posting a review reply
-	// comment also needs issues write.
+	// comment or adding a human-gate label also needs issues write.
 	prPerms := map[string]string{"pull_requests": "write", "contents": "read", "metadata": "read"}
-	if replyText != "" {
+	if replyText != "" || (len(ctxFiles) > 0 && gateLabel != "") {
 		prPerms["issues"] = "write"
 	}
 	pr, err := app.Mint(ctx, inst.ID, remote.Repo, prPerms)
@@ -248,6 +254,11 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	// The commits are up, so the reviewers are asked again: one who has reviewed is not told of
 	// a new push by GitHub unless asked.
 	requestReview(ctx, pr, dir, remote, open, inst.AppSlug, &pushed, stdout, stderr)
+	// ADR 0017 ruling 2: a lane whose diff touches agent-context files gets the project's
+	// human-gate label on its pull request, journals context_gated, and never arms merge.auto.
+	if len(ctxFiles) > 0 {
+		applyContextGate(ctx, pr, remote, open.Number, ctxFiles, gateLabel, &pushed, stdout, stderr)
+	}
 	setPushTier(ctx, pr, dir, remote, stage, base, head, &pushed, stdout, stderr)
 	return nil
 }
@@ -679,25 +690,184 @@ func readCodeownersAt(ctx context.Context, repoDir string, env []string, baseSHA
 	return nil, false, nil
 }
 
-// tierAt computes the review tier for the pull request diff between baseSHA and head in
-// repoDir, evaluating CODEOWNERS from baseSHA against the three-dot diff paths.
-func tierAt(ctx context.Context, repoDir string, env []string, baseSHA, head string) (string, error) {
-	mb, err := push.Git(ctx, repoDir, env, "merge-base", baseSHA, head)
+// diffPathsAt returns the repository-relative paths changed between baseRef and head using
+// three-dot semantics (merge-base(baseRef, head)..head) with --no-renames so renames into
+// or out of sensitive paths always appear.
+func diffPathsAt(ctx context.Context, repoDir string, env []string, baseRef, head string) ([]string, error) {
+	mb, err := push.Git(ctx, repoDir, env, "merge-base", baseRef, head)
 	if err != nil {
 		if ctx.Err() != nil {
-			return "", ctx.Err()
+			return nil, ctx.Err()
 		}
-		mb = baseSHA
+		mb = baseRef
 	}
 	out, err := gitRaw(ctx, repoDir, env, "diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", "-z", mb, head)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	var paths []string
 	for _, b := range bytes.Split(out, []byte{0}) {
 		if len(b) > 0 {
 			paths = append(paths, string(b))
 		}
+	}
+	return paths, nil
+}
+
+// readAdapterAt reads and parses .hyperion.toml at commit ref, ignoring non-regular files
+// (such as symlinks). Returns (nil, false, nil) when ref has no .hyperion.toml.
+func readAdapterAt(ctx context.Context, repoDir string, env []string, ref string) (*adapter.Adapter, bool, error) {
+	out, err := gitRaw(ctx, repoDir, env, "ls-tree", "-z", ref, "--", adapter.FileName)
+	if err != nil {
+		return nil, false, err
+	}
+	entry := strings.TrimRight(string(out), "\x00")
+	if entry == "" {
+		return nil, false, nil
+	}
+	meta, _, ok := strings.Cut(entry, "\t")
+	if !ok {
+		return nil, false, nil
+	}
+	fields := strings.Fields(meta)
+	if len(fields) != 3 || fields[1] != "blob" || (fields[0] != "100644" && fields[0] != "100755") {
+		return nil, false, nil
+	}
+	data, err := gitRaw(ctx, repoDir, env, "cat-file", "blob", fields[2])
+	if err != nil {
+		return nil, false, err
+	}
+	a, err := adapter.Parse(data, "/repo/"+adapter.FileName)
+	if err != nil {
+		return nil, true, err
+	}
+	return a, true, nil
+}
+
+// matchContextFiles returns the sorted, unique subset of paths that match Hyperion's
+// built-in agent-context globs plus extra (ADR 0017 ruling 3).
+func matchContextFiles(paths, extra []string) ([]string, error) {
+	if len(paths) == 0 {
+		return nil, nil
+	}
+	m, err := agentctx.NewMatcher(extra)
+	if err != nil {
+		return nil, err
+	}
+	seen := map[string]bool{}
+	var matched []string
+	for _, p := range paths {
+		if !seen[p] && m.Match(p) {
+			seen[p] = true
+			matched = append(matched, p)
+		}
+	}
+	sort.Strings(matched)
+	return matched, nil
+}
+
+// contextGateAt checks whether the three-dot diff between baseRef and head touches any
+// agent-context file (built-in globs plus [context] extra read from baseRef's adapter, or
+// the governing adapter when baseRef has none) and returns the matched paths and the first
+// gates.human label to apply.
+func contextGateAt(ctx context.Context, repoDir string, env []string, baseRef, head, dir string, stderr io.Writer) ([]string, string, error) {
+	paths, err := diffPathsAt(ctx, repoDir, env, baseRef, head)
+	if err != nil || len(paths) == 0 {
+		return nil, "", err
+	}
+	baseAdapter, hasBaseAdapter, aerr := readAdapterAt(ctx, repoDir, env, baseRef)
+	if aerr != nil {
+		fmt.Fprintf(stderr, "push: warning: ignoring invalid %s on base %s: %v\n", adapter.FileName, baseRef, aerr)
+	}
+	govAdapter, _, _ := governingAdapter(dir)
+	var extra []string
+	if baseAdapter != nil {
+		extra = baseAdapter.Context.Extra
+	} else if !hasBaseAdapter && govAdapter != nil {
+		extra = govAdapter.Context.Extra
+	}
+	matched, err := matchContextFiles(paths, extra)
+	if err != nil || len(matched) == 0 {
+		return nil, "", err
+	}
+	var gateLabel string
+	if baseAdapter != nil && len(baseAdapter.Gates.Human) > 0 {
+		gateLabel = baseAdapter.Gates.Human[0]
+	} else if govAdapter != nil && len(govAdapter.Gates.Human) > 0 {
+		gateLabel = govAdapter.Gates.Human[0]
+	}
+	return matched, gateLabel, nil
+}
+
+// pushContextGate inspects the pushed diff against the remote default branch base on url
+// without modifying dir, returning any touched agent-context files and the project's first
+// gates.human label (ADR 0017 ruling 2).
+func pushContextGate(ctx context.Context, dir string, stage *push.Stage, url, authHeader, base, head string, stderr io.Writer) ([]string, string, error) {
+	baseStage, err := push.NewFetchStage(ctx, dir, base)
+	if err != nil {
+		return nil, "", err
+	}
+	defer baseStage.Close()
+	baseSHA, err := baseStage.RemoteHead(ctx, url, authHeader)
+	if err != nil {
+		return nil, "", err
+	}
+	if baseSHA == "" {
+		return nil, "", nil
+	}
+	clean := push.Env(os.Environ(), [2]string{"core.hooksPath", "/dev/null"}, [2]string{"core.fsmonitor", "false"})
+	if _, err := push.Git(ctx, dir, clean, "cat-file", "-e", baseSHA+"^{commit}"); err == nil {
+		return contextGateAt(ctx, dir, clean, baseSHA, head, dir, stderr)
+	}
+	if ctx.Err() != nil {
+		return nil, "", ctx.Err()
+	}
+	if err := baseStage.Fetch(ctx, url, authHeader); err != nil {
+		return nil, "", err
+	}
+	tmp, err := os.MkdirTemp("", "hyp-ctx-")
+	if err != nil {
+		return nil, "", err
+	}
+	defer os.RemoveAll(tmp)
+	format, err := push.Git(ctx, dir, clean, "rev-parse", "--show-object-format")
+	if err != nil {
+		return nil, "", err
+	}
+	if _, err := push.Git(ctx, tmp, clean, "init", "--quiet", "--bare", "--template=", "--object-format="+format); err != nil {
+		return nil, "", err
+	}
+	if err := baseStage.Deliver(ctx, tmp); err != nil {
+		return nil, "", err
+	}
+	if err := stage.Deliver(ctx, tmp); err != nil {
+		return nil, "", err
+	}
+	return contextGateAt(ctx, tmp, clean, "refs/remotes/origin/"+base, head, dir, stderr)
+}
+
+// applyContextGate adds gateLabel (the first of gates.human) to pull request number when
+// configured, recording any failure on stderr and in p without undoing the push.
+func applyContextGate(ctx context.Context, gh *ghapp.Client, remote push.Remote, number int, files []string, gateLabel string, p *pushRecord, stdout, stderr io.Writer) {
+	if gateLabel == "" {
+		fmt.Fprintf(stdout, "push: context-gated #%d (no gates.human label configured; files: %s)\n", number, strings.Join(files, ", "))
+		return
+	}
+	if err := gh.AddLabels(ctx, remote.Owner, remote.Repo, number, []string{gateLabel}); err != nil {
+		p.contextGateErr = err.Error()
+		fmt.Fprintf(stderr, "push: warning: human-gate label %q was not added to #%d: %v\n", gateLabel, number, err)
+		return
+	}
+	p.contextGateLabel = gateLabel
+	fmt.Fprintf(stdout, "push: context-gated #%d (label %s; files: %s)\n", number, gateLabel, strings.Join(files, ", "))
+}
+
+// tierAt computes the review tier for the pull request diff between baseSHA and head in
+// repoDir, evaluating CODEOWNERS from baseSHA against the three-dot diff paths.
+func tierAt(ctx context.Context, repoDir string, env []string, baseSHA, head string) (string, error) {
+	paths, err := diffPathsAt(ctx, repoDir, env, baseSHA, head)
+	if err != nil {
+		return "", err
 	}
 	if len(paths) == 0 {
 		return board.TierAuto, nil
@@ -931,62 +1101,68 @@ func addsToBase(ctx context.Context, dir, url, authHeader, base, head string) (b
 // adds commits to the default branch. With force, the lease is the commit hyp last pushed
 // from this branch, so a commit someone else added to the pull request since is never
 // dropped.
-func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force, noPR, reopenPR bool, stderr io.Writer) (defaultBranch, head string, err error) {
+func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, force, noPR, reopenPR bool, stderr io.Writer) (defaultBranch, head string, ctxFiles []string, gateLabel string, err error) {
 	gh, err := app.Mint(ctx, inst, remote.Repo, map[string]string{"contents": "write", "pull_requests": "read", "metadata": "read"})
 	if err != nil {
-		return "", "", err
+		return "", "", nil, "", err
 	}
 	defer revoke(gh, "push", stderr)
 	repo, err := gh.Repo(ctx, remote.Owner, remote.Repo)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, "", err
 	}
 	if branch == repo.DefaultBranch {
-		return "", "", fmt.Errorf("refusing to push %s, the default branch: a lane pushes only its own branch", branch)
+		return "", "", nil, "", fmt.Errorf("refusing to push %s, the default branch: a lane pushes only its own branch", branch)
 	}
 	prs, err := gh.BranchPRs(ctx, remote.Owner, remote.Repo, branch)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, "", err
 	}
 	if err := checkBranchPRs(branch, prs, reopenPR); err != nil {
-		return "", "", err
+		return "", "", nil, "", err
 	}
 	head, err = stage.Head(ctx)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, "", err
 	}
 	url := pushURL(remote)
 	if !noPR {
 		adds, err := addsToBase(ctx, dir, url, gh.GitAuthHeader(), repo.DefaultBranch, head)
 		if err != nil {
-			return "", "", err
+			return "", "", nil, "", err
 		}
 		if !adds {
-			return "", "", fmt.Errorf("refusing to push %s: it adds no commits to %s (a pull request would be empty)", branch, repo.DefaultBranch)
+			return "", "", nil, "", fmt.Errorf("refusing to push %s: it adds no commits to %s (a pull request would be empty)", branch, repo.DefaultBranch)
 		}
 	}
 	var lease string
 	if force {
 		at, err := stage.RemoteHead(ctx, url, gh.GitAuthHeader())
 		if err != nil {
-			return "", "", err
+			return "", "", nil, "", err
 		}
 		if at != "" {
 			if lease = push.Pushed(ctx, dir, branch); lease == "" {
-				return "", "", fmt.Errorf("%s exists on GitHub but hyp has no record of pushing it: fetch it and check before forcing", branch)
+				return "", "", nil, "", fmt.Errorf("%s exists on GitHub but hyp has no record of pushing it: fetch it and check before forcing", branch)
 			}
 		}
 	}
 	if err := stage.Push(ctx, url, gh.GitAuthHeader(), lease); err != nil {
 		if lease != "" {
-			return "", "", fmt.Errorf("%w\n(the branch moved on GitHub since hyp last pushed it: someone added a commit; fetch it before forcing)", err)
+			return "", "", nil, "", fmt.Errorf("%w\n(the branch moved on GitHub since hyp last pushed it: someone added a commit; fetch it before forcing)", err)
 		}
-		return "", "", err
+		return "", "", nil, "", err
 	}
 	if err := push.RecordPushed(ctx, dir, branch, head); err != nil {
-		return "", "", err
+		return "", "", nil, "", err
 	}
-	return repo.DefaultBranch, head, nil
+	if !noPR {
+		ctxFiles, gateLabel, err = pushContextGate(ctx, dir, stage, url, gh.GitAuthHeader(), repo.DefaultBranch, head, stderr)
+		if err != nil {
+			return "", "", nil, "", err
+		}
+	}
+	return repo.DefaultBranch, head, ctxFiles, gateLabel, nil
 }
 
 // configDir is the directory of hyp's host configuration: $XDG_CONFIG_HOME/hyperion, else
@@ -1180,6 +1356,9 @@ type pushRecord struct {
 	reviewReplyErr   string        // why .hyperion/review-reply.md was not posted
 	tier             string        // review tier written on the board ("owner" or "auto")
 	tierErr          string        // why tier was not set, when computing or writing it failed
+	contextFiles     []string      // agent-context files touched by the pushed diff
+	contextGateLabel string        // human-gate label added to the pull request
+	contextGateErr   string        // why the human-gate label was not added, when adding it failed
 }
 
 // journalPush records a push in the lane's journal when dir is a lane: the commit pushed and
@@ -1219,6 +1398,22 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 			fields["tier_error"] = clipText(p.tierErr, 500)
 		}
 		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPush, fields)
+		if err == nil && len(p.contextFiles) > 0 && p.pr > 0 {
+			cg := map[string]any{
+				"sha":    p.sha,
+				"branch": p.branch,
+				"pr":     p.pr,
+				"url":    p.url,
+				"files":  p.contextFiles,
+			}
+			if p.contextGateLabel != "" {
+				cg["label"] = p.contextGateLabel
+			}
+			if p.contextGateErr != "" {
+				cg["label_error"] = clipText(p.contextGateErr, 500)
+			}
+			_, err = jr.Append(rec.Project, rec.Item, lanerec.KindContextGated, cg)
+		}
 	}
 	switch f := p.prePR; {
 	case err == nil && f != nil:
