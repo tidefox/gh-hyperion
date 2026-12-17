@@ -280,6 +280,7 @@ func TestPromotionNeedsTheOperatorsWordAndNoGate(t *testing.T) {
 	// A new item whose block carries a gate label is as gated as one on the board.
 	refused(t, f, `{"changes": [{"op": "add", "key": "g", "title": "Gated thing", "body": "x\n`+"```hyperion\\nlabels = [\\\"needs-owner\\\"]\\n```"+`"},
 	  {"op": "promote", "item": "g", "said": "yes"}]}`, "human gate")
+	f.items[0].Body = "Export widgets as CSV.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"export writes one row per widget\"]\npaths = [\"internal/export\"]\ndone_when = \"go test ./internal/export\"\n```\n"
 	p, err := build(t, f, `{"changes": [{"op": "promote", "item": "PVTI_exportXX", "said": "make export ready"}]}`)
 	if err != nil {
 		t.Fatal(err)
