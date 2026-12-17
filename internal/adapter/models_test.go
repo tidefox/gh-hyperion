@@ -13,8 +13,15 @@ func TestModelsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if a.Models != (Models{}) {
-		t.Fatalf("Models = %+v, want zero Models", a.Models)
+	want := Defaults().Models
+	if a.Models != want {
+		t.Fatalf("Models = %+v, want %+v", a.Models, want)
+	}
+	if a.Models.Route {
+		t.Error("Models.Route = true, want false")
+	}
+	if a.Models.LargeMinRemaining != DefaultLargeMinRemaining {
+		t.Errorf("Models.LargeMinRemaining = %d, want %d", a.Models.LargeMinRemaining, DefaultLargeMinRemaining)
 	}
 	if got := a.Models.ForHarness("claude"); got != (ModelSet{}) {
 		t.Errorf("ForHarness(claude) = %+v, want empty", got)
@@ -89,6 +96,15 @@ func TestModelsSchemaAgreement(t *testing.T) {
 		val   any
 		valid bool
 	}{
+		{"models.route", true, true},
+		{"models.route", false, true},
+		{"models.route", "yes", false},
+		{"models.large_min_remaining", int64(0), true},
+		{"models.large_min_remaining", int64(30), true},
+		{"models.large_min_remaining", int64(100), true},
+		{"models.large_min_remaining", int64(-1), false},
+		{"models.large_min_remaining", int64(101), false},
+		{"models.large_min_remaining", "30", false},
 		{"models.claude.small", "claude-haiku-4-5", true},
 		{"models.claude.medium", "claude-sonnet-5-5", true},
 		{"models.claude.large", "claude-opus-5-5", true},
@@ -109,14 +125,16 @@ func TestModelsSchemaAgreement(t *testing.T) {
 	}
 }
 
-// The schema's [models] harnesses match Harnesses, and each harness's keys match ModelClasses.
+// The schema's [models] harness tables match Harnesses, and each harness's keys match ModelClasses.
 func TestModelsMatchSchemaHarnessesAndClasses(t *testing.T) {
 	modelsNode := schemaNode(loadSchema(t), "models")
 	props := modelsNode["properties"].(map[string]any)
 
 	var gotHarnesses []string
-	for k := range props {
-		gotHarnesses = append(gotHarnesses, k)
+	for k, v := range props {
+		if v.(map[string]any)["type"] == "object" {
+			gotHarnesses = append(gotHarnesses, k)
+		}
 	}
 	wantHarnesses := append([]string(nil), Harnesses...)
 	sort.Strings(gotHarnesses)

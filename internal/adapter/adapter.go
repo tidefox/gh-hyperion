@@ -39,8 +39,9 @@ const DefaultLabelsFile = ".github/labels.yml"
 
 // Limits of the numeric keys.
 const (
-	MaxLanesLimit = 16
-	MaxMinutes    = 24 * 60
+	MaxLanesLimit            = 16
+	MaxMinutes               = 24 * 60
+	DefaultLargeMinRemaining = 30
 )
 
 // Adapter is a project's adapter file, with defaults applied.
@@ -88,11 +89,14 @@ type Harness struct {
 	Order []string `toml:"order" json:"order"` // first available wins
 }
 
-// Models maps model classes (small, medium, large) to concrete model names per harness.
-// An omitted class falls back to the nearest mapped class for that harness.
+// Models maps model classes (small, medium, large) to concrete model names per harness and
+// configures opt-in model-class routing. An omitted class falls back to the nearest mapped
+// class for that harness.
 type Models struct {
-	Claude ModelSet `toml:"claude" json:"claude"`
-	Agy    ModelSet `toml:"agy" json:"agy"`
+	Route             bool     `toml:"route" json:"route"`                             // opt in to deterministic model-class routing (default: false)
+	LargeMinRemaining int      `toml:"large_min_remaining" json:"large_min_remaining"` // minimum remaining quota % (0-100) for routed large claims (default: 30)
+	Claude            ModelSet `toml:"claude" json:"claude"`
+	Agy               ModelSet `toml:"agy" json:"agy"`
 }
 
 // ModelSet maps small, medium and large to concrete model names for one harness.
@@ -179,6 +183,7 @@ func Defaults() Adapter {
 		Project:     Project{Base: "origin/main", MaxLanes: 1},
 		Gates:       Gates{Human: []string{}},
 		Harness:     Harness{Order: []string{"claude"}},
+		Models:      Models{LargeMinRemaining: DefaultLargeMinRemaining},
 		Deadlines:   Deadlines{CIMinutes: 45, CIStartMinutes: 10, LaneTurnMinutes: 30},
 		Attribution: Attribution{Enabled: true, Trailer: "Assisted-by", Bots: []string{}},
 		Review:      Review{Reviewers: []string{}, Teams: []string{}},
@@ -394,6 +399,9 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 		seen[h] = true
 	}
 
+	if a.Models.LargeMinRemaining < 0 || a.Models.LargeMinRemaining > 100 {
+		bad("models.large_min_remaining", "must be 0 to 100, got %d", a.Models.LargeMinRemaining)
+	}
 	for _, h := range []struct {
 		name string
 		set  ModelSet

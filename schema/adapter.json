@@ -106,10 +106,22 @@
       }
     },
     "models": {
-      "description": "Maps model classes (small, medium, large) to concrete model names per harness. An unmapped class falls back to the nearest mapped class for that harness.",
+      "description": "Maps model classes (small, medium, large) to concrete model names per harness, and configures opt-in model-class routing. An unmapped class falls back to the nearest mapped class for that harness.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "route": {
+          "description": "Opt in to deterministic model-class routing and escalation on repeated failure when no named model is pinned.",
+          "type": "boolean",
+          "default": false
+        },
+        "large_min_remaining": {
+          "description": "Minimum remaining quota percentage (0 to 100) on a harness's configured pools before a routed run may claim a large-class item; 0 disables this floor.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 100,
+          "default": 30
+        },
         "claude": {
           "description": "Model names for the claude harness, by class.",
           "type": "object",
