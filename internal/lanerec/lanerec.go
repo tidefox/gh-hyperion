@@ -26,11 +26,17 @@ import (
 const Dir = ".hyperion"
 
 // The files a lane keeps in the state directory, beside its journal, as extensions of
-// journal.File: the record, and the harness settings (docs/adapter.md, "A lane's files").
+// journal.File: the record, the harness settings, and any pending review payload
+// (docs/adapter.md, "A lane's files").
 const (
 	StateExt    = ".lane.json"
 	SettingsExt = ".settings.json"
+	ReviewExt   = ".review.json"
 )
+
+// FileReviewReply is the file a lane writes inside .hyperion/ with its point-by-point reply
+// to a reviewer's requested changes; hyp push posts it as an App comment and removes it.
+const FileReviewReply = "review-reply.md"
 
 // Info describes a lane. It is what `hyp claim` prints for lane.lua, and what a lane's hooks
 // read back from the state directory to find their project, item and project root.
@@ -111,11 +117,11 @@ func ReadState(jr *journal.Journal, project, item string) (Info, error) {
 	return i, nil
 }
 
-// RemoveState deletes a lane's record and settings from the state directory; a lane that is
-// finished needs neither. Files already gone are not an error.
+// RemoveState deletes a lane's record, settings and pending review payload from the state
+// directory; a lane that is finished needs none of them. Files already gone are not an error.
 func RemoveState(jr *journal.Journal, project, item string) error {
 	var first error
-	for _, ext := range []string{StateExt, SettingsExt} {
+	for _, ext := range []string{StateExt, SettingsExt, ReviewExt} {
 		p, err := jr.File(project, item, ext)
 		if err == nil {
 			err = os.Remove(p)
@@ -301,6 +307,7 @@ const (
 	KindCISeen       = "ci_seen"          // the foreman first saw a head commit it has no push for: sha
 	KindNeedsYou     = "needs_you"        // the item went to Needs you: failure kind, reason, whether the issue got its line
 	KindReview       = "review_requested" // CI is green and the item went to In review: pr
+	KindReviewWake   = "review_wake"      // the foreman woke the lane for a reviewer's CHANGES_REQUESTED review: review_id, pr, author, head, round, body, comments
 	KindParked       = "parked"           // the lane hit a harness usage limit: pool, harness, reset_at, reason, screen_hash
 	KindResumed      = "resumed"          // the foreman resumed a parked lane after its reset: pool, reset_at
 )

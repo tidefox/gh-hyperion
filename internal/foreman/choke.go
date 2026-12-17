@@ -196,12 +196,12 @@ func Detect(in ChokeInput) Choke {
 	return c
 }
 
-// baseline is the time of the lane's latest claim, wake or resume: the earliest a sign of
-// life belongs to this run.
+// baseline is the time of the lane's latest claim, wake, review wake or resume: the earliest
+// a sign of life belongs to this run.
 func baseline(entries []journal.Entry) time.Time {
 	for i := len(entries) - 1; i >= 0; i-- {
 		switch entries[i].Kind {
-		case lanerec.KindClaim, lanerec.KindWake, lanerec.KindResumed:
+		case lanerec.KindClaim, lanerec.KindWake, lanerec.KindReviewWake, lanerec.KindResumed:
 			return entries[i].Time
 		}
 	}
