@@ -28,7 +28,9 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       Picks from the Ready column by priority, then board order (hyp plan sets it); claims
       only items authored by the repository owner, the App (when configured), or a login in
       claim.trusted_authors; passes over human-gated items (gates.human labels, on the issue
-      or in the item's hyperion block) unless --attended; refuses when the effective lane
+      or in the item's hyperion block) unless --attended; passes over any Ready item missing
+      a field of the Ready contract (acceptance, paths, done_when, class in its hyperion
+      block, and Size on the board); refuses when the effective lane
       width is full (--max-lanes, else $HYPERION_MAX_LANES, else project.max_lanes; 1 up to
       project.max_lanes, which is the project's ceiling), passes over an item whose
       predicted paths overlap a running lane's, and refuses when a host quota pool configured
@@ -177,13 +179,14 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		return lane.Info{}, err
 	}
 	plan, err := lane.Pick(lane.PickInput{
-		Items:       items,
-		Local:       local,
-		MaxLanes:    width.Value,
-		Gates:       a.Gates.Human,
-		Attended:    o.attended,
-		Only:        o.item,
-		AllowAuthor: authorTrust(rem.Owner, appSlug, a.Claim.TrustedAuthors),
+		Items:                items,
+		Local:                local,
+		MaxLanes:             width.Value,
+		Gates:                a.Gates.Human,
+		Attended:             o.attended,
+		Only:                 o.item,
+		AllowAuthor:          authorTrust(rem.Owner, appSlug, a.Claim.TrustedAuthors),
+		RequireReadyContract: true,
 	})
 	if err != nil {
 		return lane.Info{}, err

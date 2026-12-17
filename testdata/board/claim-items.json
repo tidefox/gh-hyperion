@@ -14,7 +14,7 @@
             "createdAt": "2026-12-01T09:00:00Z",
             "content": {
               "title": "Gated by its block",
-              "body": "Body text.\n\n```hyperion\nlabels = [\"risk:high\"]\npaths = [\"internal/gated\"]\n```\n",
+              "body": "Body text.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"gated work is verified\"]\nlabels = [\"risk:high\"]\npaths = [\"internal/gated\"]\ndone_when = \"go test ./internal/gated\"\n```\n",
               "author": {
                 "login": "acme",
                 "__typename": "User"
@@ -26,7 +26,9 @@
             "priority": {
               "name": "P0"
             },
-            "size": null,
+            "size": {
+              "name": "S"
+            },
             "lane": null
           },
           {
@@ -36,7 +38,7 @@
             "createdAt": "2026-12-02T09:00:00Z",
             "content": {
               "title": "feat(export): Add widget export",
-              "body": "Body text.\n\n```hyperion\npaths = [\"internal/export\", \"docs/export.md\"]\ndone_when = \"acme export prints CSV\"\n```\n",
+              "body": "Body text.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"export writes one row per widget\"]\npaths = [\"internal/export\", \"docs/export.md\"]\ndone_when = \"acme export prints CSV\"\n```\n",
               "author": {
                 "login": "acme",
                 "__typename": "User"
@@ -48,7 +50,9 @@
             "priority": {
               "name": "P1"
             },
-            "size": null,
+            "size": {
+              "name": "S"
+            },
             "lane": null
           },
           {
@@ -58,7 +62,7 @@
             "createdAt": "2026-12-03T09:00:00Z",
             "content": {
               "title": "Newer docs item",
-              "body": "Body text.\n\n```hyperion\npaths = [\"docs\"]\n```\n",
+              "body": "Body text.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"docs match current flags\"]\npaths = [\"docs\"]\ndone_when = \"docs updated\"\n```\n",
               "author": {
                 "login": "acme",
                 "__typename": "User"
@@ -70,7 +74,9 @@
             "priority": {
               "name": "P1"
             },
-            "size": null,
+            "size": {
+              "name": "XS"
+            },
             "lane": null
           },
           {
@@ -112,7 +118,7 @@
             "createdAt": "2026-12-01T10:00:00Z",
             "content": {
               "title": "Gated by its label",
-              "body": "Needs a human.\n\n```hyperion\npaths = [\"internal/other\"]\n```\n",
+              "body": "Needs a human.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"human approves change\"]\npaths = [\"internal/other\"]\ndone_when = \"go test ./internal/other\"\n```\n",
               "number": 40,
               "url": "https://github.com/acme/widgets/issues/40",
               "repository": {
@@ -136,7 +142,9 @@
             "priority": {
               "name": "P0"
             },
-            "size": null,
+            "size": {
+              "name": "S"
+            },
             "lane": null
           }
         ]

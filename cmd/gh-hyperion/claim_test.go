@@ -777,13 +777,13 @@ func claimItemsDoc(nodes ...string) string {
 	return fmt.Sprintf(`{"data":{"node":{"items":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[%s]}}}}`, strings.Join(nodes, ","))
 }
 
-const claimTestBody = "Body.\n\n```hyperion\npaths = [\"docs\"]\n```\n"
+const claimTestBody = "Body.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"passes tests\"]\npaths = [\"docs\"]\ndone_when = \"go test ./...\"\n```\n"
 
 func draftNode(id, title, priority, authorJSON string) string {
 	return fmt.Sprintf(`{
 		"id": %q, "type": "DRAFT_ISSUE", "isArchived": false, "createdAt": "2026-12-01T09:00:00Z",
 		"content": {"contentId": "DI_%s", "title": %q, "body": %q, "author": %s},
-		"status": {"name": "Ready"}, "priority": {"name": %q}, "size": null, "lane": null
+		"status": {"name": "Ready"}, "priority": {"name": %q}, "size": {"name": "S"}, "lane": null
 	}`, id, id, title, claimTestBody, authorJSON, priority)
 }
 
@@ -796,7 +796,7 @@ func issueNode(id, title string, number int, priority, authorJSON string) string
 			"repository": {"nameWithOwner": "acme/widgets"}, "labels": {"nodes": []},
 			"author": %s
 		},
-		"status": {"name": "Ready"}, "priority": {"name": %q}, "size": null, "lane": null
+		"status": {"name": "Ready"}, "priority": {"name": %q}, "size": {"name": "S"}, "lane": null
 	}`, id, id, title, claimTestBody, number, number, authorJSON, priority)
 }
 
@@ -1208,7 +1208,7 @@ func issueNodeWithBody(id, title string, number int, priority, body, authorJSON 
 			"repository": {"nameWithOwner": "acme/widgets"}, "labels": {"nodes": []},
 			"author": %s
 		},
-		"status": {"name": "Ready"}, "priority": {"name": %q}, "size": null, "lane": null
+		"status": {"name": "Ready"}, "priority": {"name": %q}, "size": {"name": "S"}, "lane": null
 	}`, id, id, title, body, number, number, authorJSON, priority)
 }
 
@@ -1218,10 +1218,10 @@ func issueNodeWithBody(id, title string, number int, priority, body, authorJSON 
 // and must refuse once max_lanes is reached.
 func TestClaimCountsLocalLanesWhenBoardLags(t *testing.T) {
 	owner := `{"login":"acme","__typename":"User"}`
-	bodyA := "First.\n\n```hyperion\npaths = [\"internal/alpha\"]\n```\n"
-	bodyOverlap := "Overlaps alpha.\n\n```hyperion\npaths = [\"internal/alpha/sub.go\"]\n```\n"
-	bodyB := "Second.\n\n```hyperion\npaths = [\"internal/beta\"]\n```\n"
-	bodyC := "Third.\n\n```hyperion\npaths = [\"internal/gamma\"]\n```\n"
+	bodyA := "First.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"alpha works\"]\npaths = [\"internal/alpha\"]\ndone_when = \"go test ./internal/alpha\"\n```\n"
+	bodyOverlap := "Overlaps alpha.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"sub works\"]\npaths = [\"internal/alpha/sub.go\"]\ndone_when = \"go test ./internal/alpha\"\n```\n"
+	bodyB := "Second.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"beta works\"]\npaths = [\"internal/beta\"]\ndone_when = \"go test ./internal/beta\"\n```\n"
+	bodyC := "Third.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"gamma works\"]\npaths = [\"internal/gamma\"]\ndone_when = \"go test ./internal/gamma\"\n```\n"
 
 	// The fake board never updates its Items response between claims, simulating read lag.
 	staleItems := claimItemsDoc(
@@ -1280,7 +1280,7 @@ func TestClaimCountsLocalLanesWhenBoardLags(t *testing.T) {
 
 func TestClaimNamedItemRefusedWhenLocalLaneExists(t *testing.T) {
 	owner := `{"login":"acme","__typename":"User"}`
-	bodyA := "First.\n\n```hyperion\npaths = [\"internal/alpha\"]\n```\n"
+	bodyA := "First.\n\n```hyperion\nclass = \"routine\"\nacceptance = [\"alpha works\"]\npaths = [\"internal/alpha\"]\ndone_when = \"go test ./internal/alpha\"\n```\n"
 	staleItems := claimItemsDoc(
 		issueNodeWithBody("PVTI_lag01", "feat(alpha): First item", 101, "P0", bodyA, owner),
 	)
