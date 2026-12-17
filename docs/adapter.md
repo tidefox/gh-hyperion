@@ -46,6 +46,10 @@ human = ["needs:human", "risk:high"]     # labels the foreman never advances by 
 [harness]
 order = ["claude"]                       # first available wins
 
+[models]
+route               = false              # opt in to routing model classes from the item (or pass model=auto)
+large_min_remaining = 30                 # refuse routed large claims when remaining quota is below this % (0 disables)
+
 [models.claude]                          # maps model classes to concrete model names per harness
 small  = "claude-haiku-4-5"
 medium = "claude-sonnet-5-5"
@@ -182,30 +186,66 @@ check there).
 ### `[models]`
 
 Maps the three model classes (`small`, `medium`, `large`) to concrete model names per harness,
-under `[models.claude]` and `[models.agy]`.
+under `[models.claude]` and `[models.agy]`, and configures opt-in model-class routing.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
+| `route` | boolean | `false` | Opt in to deterministic model-class routing and escalation on repeated failure when no named model is pinned (equivalent to passing `model=auto`) |
+| `large_min_remaining` | integer | `30` | Minimum remaining quota percentage (`0` to `100`) on a harness's configured host quota pools before a routed run may claim a `large`-class item; `0` disables this floor while normal ADR 0013 pacing still applies |
 | `<harness>.small` | string | none | Model name for the `small` class on `<harness>` (one word, no spaces or `:`) |
 | `<harness>.medium` | string | none | Model name for the `medium` class on `<harness>` (one word, no spaces or `:`) |
 | `<harness>.large` | string | none | Model name for the `large` class on `<harness>` (one word, no spaces or `:`) |
 
-Every key is optional; a key that is present must not be empty. When a lane asks for a class
-that its harness does not map, it falls back to the nearest mapped class for that harness
-(`small` <-> `medium` <-> `large`; when `medium` is unmapped and both `small` and `large` are
-mapped, `large` wins rather than downgrading). If the harness maps no classes at all, a class
-request is refused.
+Every harness class key is optional; a key that is present must not be empty. When a lane asks
+for a class that its harness does not map, it falls back to the nearest mapped class for that
+harness (`small` <-> `medium` <-> `large`; when `medium` is unmapped and both `small` and
+`large` are mapped, `large` wins rather than downgrading). If the harness maps no classes at
+all, a class request is refused.
 
 **Pinned by default.** A named model always wins and is never second-guessed:
 
 1. `hyp claim --self` uses the session's own model (`--model` or `$HYPERION_MODEL`) and records
-   `model_class` as `pinned`.
-2. A foreman run with `model=<name>` (`hyp claim --model <name>` or `$HYPERION_MODEL`) uses
-   that model for every lane and records `model_class` as `pinned`.
-3. When no run-level model is set, an item labelled `model:<class or name>` (on the issue or in
-   its `hyperion` block's `labels`) pins that item: a class (`small`, `medium`, `large`) maps
-   through `[models.<harness>]` with nearest-mapped fallback and records the mapped class; any
-   other name is used as-is and records `pinned`. Conflicting `model:` labels refuse the claim.
+   `model_class` as `pinned`. (`--model auto` is refused with `--self`.)
+2. A foreman run with `model=<name>` (`hyp claim --model <name>` or `$HYPERION_MODEL`, where
+   `<name>` is not `auto`) uses that model for every lane and records `model_class` as `pinned`,
+   even when `[models] route = true`.
+3. When no run-level named model is set, an item labelled `model:<class or name>` (on the issue
+   or in its `hyperion` block's `labels`) pins that item: a class (`small`, `medium`, `large`)
+   maps through `[models.<harness>]` with nearest-mapped fallback and records the mapped class;
+   any other name is used as-is and records `pinned`. Conflicting `model:` labels refuse the
+   claim. Pinned lanes never escalate.
+
+**Opt-in routing (`model=auto` or `[models] route = true`).** When a run opts in via
+`model=auto` (`hyp claim --model auto`, `HYPERION_MODEL=auto`, or `rex/foreman.lua model=auto`)
+or `[models] route = true` in `.hyperion.toml`, and no pin above applies, code picks the model
+class by a deterministic rule:
+
+1. **Size**: `XS`/`S` -> `small`, `M` -> `medium`, `L`/`XL` -> `large` (an unknown or empty
+   size defaults to `medium`).
+2. **`docs`/`chore` step-down**: items of commit type `docs` or `chore` move one class down
+   (`large` -> `medium`, `medium` -> `small`), unless a rule below floors them at `large`.
+3. **`large` floor ("at least large")**: an item with `class = "architecture"`, any predicted
+   path under an ADR directory (`adr` or `adrs`, such as `docs/adr/...`), or any predicted path
+   owned in `CODEOWNERS` at `project.base` is at least `large`.
+
+The planner (`hyp plan`) may propose an optional `model_class` (`small`, `medium`, or `large`)
+on shaped items; code checks it against the rule above and rejects the proposal when it breaks
+the rule (falls below the rule's minimum class for that item). When accepted, `model_class` is
+written to the item's `hyperion` block and re-checked at claim time.
+
+**Escalation on failure (routed runs only).** For a routed lane (`routed: true`), when the lane
+is red in CI twice (`ci_failed` after a prior `ci_failed` wake on the current class) or runs
+out of choke wakes (`choked`), the foreman moves the lane up one class (`small` -> `medium` ->
+`large`, mapped through `[models.<harness>]`), journals an `escalate` entry with the reason,
+updates the lane record, rewrites `.hyperion/brief.md`, and restarts the harness on the higher
+model with a fresh wake budget. When the lane is already at the highest mapped class, or when
+its diff touches agent-context files (ADR 0017), it goes to Needs you instead. A pinned lane
+never escalates and goes to Needs you as before.
+
+**Quota floor for large claims.** In a routed run, when any configured host quota pool window
+for the chosen harness has remaining quota (`1 - used`) below `models.large_min_remaining`
+percent (while normal ADR 0013 pacing gates are still open), `large`-class claims are refused
+(and passed over when picking from Ready) while `small` (and `medium`) claims are let through.
 
 ### `[deadlines]`
 
@@ -460,6 +500,7 @@ conflicts_with = ["PVTI_yyyy"]                      # items this must never run 
 | `paths` | Where the work is expected to touch: files or directories, relative to the repository root, no globs, no `..`. A path stands for itself and everything below it. Required by the Ready contract |
 | `labels` | A draft has no labels, since GitHub holds labels on issues only. Labels here count as the item's own when the claim checks `gates.human`; an issue's real labels count too |
 | `done_when` | Quoted in the brief as the lane's finish line. Required by the Ready contract |
+| `model_class` | Optional proposed model class (`small`, `medium`, or `large`), checked against the deterministic routing rule when `model=auto` or `[models] route = true` is active |
 | `depends_on` | Board item IDs (as `board list` prints them) that must be Done before a claim picks this item. An item that is not on the board any more (archived once done) is not waited for |
 | `conflicts_with` | Board item IDs this item must never run beside, whatever the paths say. It holds from either side: a running lane that names the claimed item blocks it too |
 
@@ -782,7 +823,7 @@ The foreman keeps every wait outside the agent (`plan.md`, "Agents never wait").
 and exits. Nothing here merges a pull request.
 
 ```sh
-rex do rex/foreman.lua project=DIR lane=rex/lane.lua model=MODEL [max_lanes=N] [max_claims=N] [until=TIME | hours=H] --for 12h
+rex do rex/foreman.lua project=DIR lane=rex/lane.lua model=MODEL|auto [max_lanes=N] [max_claims=N] [until=TIME | hours=H] --for 12h
 ```
 
 Every `interval` seconds (default 60), and when a harness exits, the script reads the lanes
