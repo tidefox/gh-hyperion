@@ -1,0 +1,3 @@
+Checking diff before commit...
+
+Claude usage limit reached. Your limit will reset at 3pm (UTC).

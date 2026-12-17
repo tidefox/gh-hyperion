@@ -25,6 +25,8 @@ const (
 	ActPush     = "push"      // the lane ended its turn with unpushed work: Hyperion pushes it
 	ActRebase   = "rebase"    // the pull request is green and behind the default branch: Hyperion rebases it
 	ActWake     = "wake"      // send the lane back to work
+	ActPark     = "park"      // the lane hit a harness usage limit: wait for the reset
+	ActResume   = "resume"    // a parked lane's reset time has passed: resume its session
 	ActNeedsYou = "needs-you" // a human must look
 	ActReview   = "review"    // CI is green: the item goes to In review
 	ActClose    = "close"     // the pull request merged: finish the lane
@@ -38,16 +40,20 @@ const ClaimGrace = 3 * time.Minute
 // Facts is everything the plan knows about one lane, gathered by the caller. The plan is a
 // pure function of it.
 type Facts struct {
-	Item     board.Item
-	Gated    string // the human gate the item is under, "" if none
-	Local    bool   // this host holds the lane's claim
-	Dir      string // the project root, for the commands in the plan
-	Worktree string
-	Branch   string
-	Entries  []journal.Entry
-	Pane     string
-	Choke    Choke
-	Now      time.Time // when this tick looks: the claim's grace is measured to it
+	Item       board.Item
+	Gated      string // the human gate the item is under, "" if none
+	Local      bool   // this host holds the lane's claim
+	Dir        string // the project root, for the commands in the plan
+	Worktree   string
+	Branch     string
+	Entries    []journal.Entry
+	Pane       string
+	Harness    string // the lane's harness (claude, agy)
+	Pool       string // the quota pool for this lane's harness (defaults to Harness)
+	Screen     string // the lane's pane text, if read: checked for harness usage-limit messages
+	ScreenHash string // hash of Screen, if read
+	Choke      Choke
+	Now        time.Time // when this tick looks: the claim's grace is measured to it
 
 	Ahead      int    // commits on the lane's branch that the base has not
 	Head       string // the lane's HEAD
@@ -96,6 +102,8 @@ type Step struct {
 	// Record is a failure the caller journals before the ops run, so the brief the wake
 	// rewrites carries it.
 	Record *Failure `json:"record,omitempty"`
+	// Park is the usage-limit park this step records (ActPark) or resumes from (ActResume).
+	Park *Park `json:"park,omitempty"`
 }
 
 // Failure is what CI said, as a journal "failure" entry.
@@ -235,6 +243,68 @@ func Plan(f Facts) Step {
 		s.Action, s.Reason = ActReview, "CI is green: "+v.Reason
 		s.Ops = []Op{hyp("", "in-review", "--pr", v.URL, f.Item.ID)}
 		return s
+	}
+
+	// A lane that hit a harness usage limit is parked until the reset: no wake is spent and
+	// nothing is posted (ADR 0013). A merged or closed pull request, and Needs you, still
+	// ran above.
+	if park, ok := ActivePark(f.Entries); ok {
+		if f.Now.Before(park.ResetAt) {
+			return none("parked until %s (pool %s): waiting for reset", park.ResetAt.UTC().Format(time.RFC3339), park.Pool)
+		}
+		if f.Pane != PaneAlive && harnessBeating(f.Choke) {
+			return none("the pane is %s, but the harness beat %ds ago: not reopening a session that runs", f.Pane, f.Choke.BeatAgeSecs)
+		}
+		p := park
+		s.Action = ActResume
+		s.Reason = fmt.Sprintf("usage limit reset passed (%s, pool %s): resuming session", park.ResetAt.UTC().Format(time.RFC3339), park.Pool)
+		s.Park = &p
+		if f.Pane == PaneAlive {
+			s.Ops = append(s.Ops, Op{Op: "send", Text: ResumeText()}, Op{Op: "key", Key: "enter"})
+		} else {
+			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: ResumeText(), Note: "the usage limit reset has passed: resume the lane's session"})
+		}
+		s.Ops = append(s.Ops, hyp("", "lane", "resume", "--pool", park.Pool, "--reset-at", park.ResetAt.UTC().Format(time.RFC3339), f.Item.ID))
+		return s
+	}
+	if f.Screen != "" && (f.ScreenHash == "" || f.ScreenHash != LastParkScreenHash(f.Entries)) {
+		if hit, ok := DetectLimit(f.Harness, f.Screen, f.Now); ok {
+			pool := f.Pool
+			if pool == "" {
+				pool = f.Harness
+			}
+			if pool == "" {
+				pool = hit.Harness
+			}
+			harness := f.Harness
+			if harness == "" {
+				harness = hit.Harness
+			}
+			p := Park{
+				Pool:       pool,
+				Harness:    harness,
+				ResetAt:    hit.ResetAt.UTC(),
+				ParkedAt:   f.Now.UTC(),
+				Reason:     hit.Reason,
+				ScreenHash: f.ScreenHash,
+			}
+			s.Action = ActPark
+			s.Reason = fmt.Sprintf("hit usage limit on pool %s; parked until %s", pool, hit.ResetAt.UTC().Format(time.RFC3339))
+			s.Park = &p
+			argv := []string{"lane", "park", "--pool", pool, "--reset-at", hit.ResetAt.UTC().Format(time.RFC3339)}
+			if harness != "" {
+				argv = append(argv, "--harness", harness)
+			}
+			if hit.Reason != "" {
+				argv = append(argv, "--reason", hit.Reason)
+			}
+			if f.ScreenHash != "" {
+				argv = append(argv, "--screen-hash", f.ScreenHash)
+			}
+			argv = append(argv, f.Item.ID)
+			s.Ops = []Op{hyp("", argv...)}
+			return s
+		}
 	}
 
 	state := f.Choke.State

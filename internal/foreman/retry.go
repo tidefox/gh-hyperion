@@ -37,8 +37,12 @@ func IsWakeable(kind string) bool { return wakeable[kind] }
 
 var kindPat = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
-// ValidKind checks a failure kind's form.
+// ValidKind checks a failure kind's form. A usage-limit park is a lane state, never a
+// failure kind (ADR 0013).
 func ValidKind(kind string) error {
+	if kind == lanerec.KindParked {
+		return fmt.Errorf("failure kind %q is a lane state, not a failure kind", kind)
+	}
 	if !kindPat.MatchString(kind) {
 		return fmt.Errorf("failure kind %q must be a lowercase word (letters, digits, '_')", kind)
 	}

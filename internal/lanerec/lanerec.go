@@ -301,6 +301,8 @@ const (
 	KindCISeen       = "ci_seen"          // the foreman first saw a head commit it has no push for: sha
 	KindNeedsYou     = "needs_you"        // the item went to Needs you: failure kind, reason, whether the issue got its line
 	KindReview       = "review_requested" // CI is green and the item went to In review: pr
+	KindParked       = "parked"           // the lane hit a harness usage limit: pool, harness, reset_at, reason, screen_hash
+	KindResumed      = "resumed"          // the foreman resumed a parked lane after its reset: pool, reset_at
 )
 
 // MaxVerifyTries is how many times the Stop hook runs the verify command before a turn

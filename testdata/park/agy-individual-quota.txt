@@ -1,0 +1,6 @@
+Running go vet ./...
+
+Individual quota reached. Please upgrade your subscription to increase your limits.
+Resets in 1h45m0s.
+
+? for shortcuts
