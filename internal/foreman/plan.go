@@ -2,6 +2,7 @@ package foreman
 
 import (
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -11,6 +12,10 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
+
+// KindContextGated is the Needs you kind when a parked lane whose diff touches agent-context
+// files cannot be resumed automatically (ADR 0017 ruling 2). It is never wakeable.
+const KindContextGated = lanerec.KindContextGated
 
 // Pane states, as the foreman's Rex script sees the lane's pane.
 const (
@@ -79,6 +84,11 @@ type Facts struct {
 	// ClaimGate is the pause and run-budget state for claiming a replacement lane after a
 	// merged pull request closes this one. Zero value allows claiming.
 	ClaimGate ClaimGateInput
+
+	// ContextFiles are the agent-context files (ADR 0017) touched by the lane's diff against
+	// its base. When non-empty, the foreman plans no automatic wake (nor review wake or park
+	// resume): a red run or a choke goes straight to Needs you, naming the files.
+	ContextFiles []string
 }
 
 // Op is one thing the foreman's script does. The script runs only what the plan prints, in
@@ -141,6 +151,7 @@ func Plan(f Facts) Step {
 	if f.PR != nil {
 		s.PR = f.PR.PR
 	}
+	ctxFiles := normalizedContextFiles(f.ContextFiles)
 	none := func(format string, a ...any) Step {
 		s.Reason = fmt.Sprintf(format, a...)
 		return s
@@ -164,7 +175,12 @@ func Plan(f Facts) Step {
 		return s
 	}
 	// wake answers a failure the lane can fix: a wake while the budget lasts, else a human.
+	// When the lane's diff against its base touches agent-context files (ADR 0017 ruling 2),
+	// no automatic wake is planned: the failure goes straight to Needs you, naming the files.
 	wake := func(kind, reason string, prep ...Op) Step {
+		if len(ctxFiles) > 0 {
+			return needsYou(kind, reason+" ("+contextGateNote(ctxFiles)+")", kind == KindChoked)
+		}
 		// A reopen starts a second harness on the lane's session and worktree. Whatever the
 		// pane says, one that beat a moment ago is running: leave it be.
 		if f.Pane != PaneAlive && harnessBeating(f.Choke) {
@@ -196,6 +212,10 @@ func Plan(f Facts) Step {
 	// moves In review -> In progress when needed, journals review_wake with the review ID,
 	// rewrites the brief with "Review to address", and wakes the session.
 	reviewWake := func(pr int, rev watch.Review, round int) Step {
+		if len(ctxFiles) > 0 {
+			reason := fmt.Sprintf("changes requested by %s on PR #%d (%s)", rev.Author, pr, contextGateNote(ctxFiles))
+			return needsYou(KindReviewChanges, reason, false)
+		}
 		if f.Pane != PaneAlive && harnessBeating(f.Choke) {
 			return none("the pane is %s, but the harness beat %ds ago: not reopening a session that runs", f.Pane, f.Choke.BeatAgeSecs)
 		}
@@ -296,6 +316,9 @@ func Plan(f Facts) Step {
 	if park, ok := ActivePark(f.Entries); ok {
 		if f.Now.Before(park.ResetAt) {
 			return none("parked until %s (pool %s): waiting for reset", park.ResetAt.UTC().Format(time.RFC3339), park.Pool)
+		}
+		if len(ctxFiles) > 0 {
+			return needsYou(KindContextGated, fmt.Sprintf("usage limit reset passed (%s, pool %s) (%s)", park.ResetAt.UTC().Format(time.RFC3339), park.Pool, contextGateNote(ctxFiles)), false)
 		}
 		if f.Pane != PaneAlive && harnessBeating(f.Choke) {
 			return none("the pane is %s, but the harness beat %ds ago: not reopening a session that runs", f.Pane, f.Choke.BeatAgeSecs)
@@ -636,4 +659,32 @@ func Age(now, t time.Time) string {
 		return fmt.Sprintf("%dh%dm", int(d/time.Hour), int(d/time.Minute)%60)
 	}
 	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
+}
+
+func normalizedContextFiles(files []string) []string {
+	if len(files) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(files))
+	out := make([]string, 0, len(files))
+	for _, f := range files {
+		if f == "" || seen[f] {
+			continue
+		}
+		seen[f] = true
+		out = append(out, f)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func contextGateNote(files []string) string {
+	const maxShow = 10
+	shown := files
+	suffix := ""
+	if len(shown) > maxShow {
+		suffix = fmt.Sprintf(", and %d more", len(shown)-maxShow)
+		shown = shown[:maxShow]
+	}
+	return "no automatic wake: diff touches agent-context files: " + strings.Join(shown, ", ") + suffix
 }
