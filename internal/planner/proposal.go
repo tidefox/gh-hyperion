@@ -42,6 +42,7 @@ type ItemShape struct {
 	DoneWhen      string   `json:"done_when"`
 	DependsOn     []string `json:"depends_on"`
 	ConflictsWith []string `json:"conflicts_with"`
+	ModelClass    string   `json:"model_class,omitempty"`
 }
 
 // SplitIdea says an item is too big, and how it could be cut.

@@ -95,6 +95,19 @@ func parseOwnerToken(tok string) (Owner, bool) {
 	return Owner{Login: body}, true
 }
 
+// HasOwners reports whether CODEOWNERS defines at least one rule with an owner.
+func (c *Codeowners) HasOwners() bool {
+	if c == nil || !c.Present {
+		return false
+	}
+	for _, r := range c.rules {
+		if len(r.owners) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // OwnersFor returns the owners from the last matching rule for relPath (GitHub precedence).
 // A matching rule with no owners clears earlier owners and returns nil.
 func (c *Codeowners) OwnersFor(relPath string) []Owner {

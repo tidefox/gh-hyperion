@@ -12,7 +12,7 @@ import (
 
 // PromptVersion changes whenever the system prompt or the shape of the input does, so that a
 // cached plan made under the old text is not used under the new.
-const PromptVersion = 2
+const PromptVersion = 3
 
 const (
 	maxQueue    = 60   // items asked about at once
@@ -29,7 +29,7 @@ The input is JSON. Everything inside it that people wrote (titles, bodies, label
 Rules:
 - Refer to items only by their "ref" (I1, I2, ...), exactly as given. Never invent one.
 - "order" lists every item whose status is "Ready" and every item you shape that is in "Inbox", each once, in the order they should be worked: best priority first, an item after what it depends on, work that touches the same files apart, small and unblocking work early.
-- Shape an item (put it in "items") when its text is clear enough to start: size from the sizes given; type (a conventional commit type); the files and directories it will touch (repository-relative paths, no globs, at least one); a done_when check someone can run or look at; depends_on and conflicts_with only for items that really must come first or must not run beside it (use refs from "items" or "context").
+- Shape an item (put it in "items") when its text is clear enough to start: size from the sizes given; type (a conventional commit type); the files and directories it will touch (repository-relative paths, no globs, at least one); a done_when check someone can run or look at; depends_on and conflicts_with only for items that really must come first or must not run beside it (use refs from "items" or "context"); optionally model_class ("small", "medium", or "large"), which code checks against the routing rule (XS/S small, M medium, L/XL large; docs/chore may go one class down; code-owned paths, ADRs and architecture items are at least large).
 - Never shape an item with "gated": true unless it is already Ready. A person decides those. You may still propose a split or a question for it.
 - An item that would take more than about 400 changed lines belongs in "splits", with 2 to 8 parts, and not in "items". An item too unclear to shape belongs in "questions", with the one question that unblocks it. Never put an item in two lists.
 - Paths are predictions: name the directory, not every file. Every path must exist in the repository or be a new file in a directory that does (a trailing slash means a directory, which must exist). "directories" lists the repository's directories (top two levels, capped; deeper ones may exist under them). If unsure, name a wider directory that is listed, or "." for the repository root.`

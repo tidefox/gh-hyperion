@@ -30,7 +30,8 @@
           "paths",
           "done_when",
           "depends_on",
-          "conflicts_with"
+          "conflicts_with",
+          "model_class"
         ],
         "properties": {
           "id": {
@@ -80,6 +81,16 @@
             "items": {
               "type": "string"
             }
+          },
+          "model_class": {
+            "description": "Optional proposed model class (small, medium, or large; empty string leaves it to the deterministic routing rule). Code checks any non-empty value against the routing rule and rejects any proposal that breaks it.",
+            "type": "string",
+            "enum": [
+              "",
+              "small",
+              "medium",
+              "large"
+            ]
           }
         }
       }

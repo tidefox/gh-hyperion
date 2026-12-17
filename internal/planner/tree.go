@@ -59,6 +59,21 @@ func (t Tree) check(raw, clean string) string {
 	return ""
 }
 
+// Files returns every non-directory path in t, sorted.
+func (t Tree) Files() []string {
+	if len(t) == 0 {
+		return nil
+	}
+	var files []string
+	for name, isDir := range t {
+		if !isDir && name != "" && name != "." {
+			files = append(files, name)
+		}
+	}
+	slices.Sort(files)
+	return files
+}
+
 // Dirs returns the directories in t down to maxDepth levels (1 is top-level directories
 // only, 2 adds their children), sorted, and at most limit of them. When capped, shallower
 // directories are kept ahead of deeper ones.

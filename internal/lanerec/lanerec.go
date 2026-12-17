@@ -58,6 +58,7 @@ type Info struct {
 	Harness    string `json:"harness"`  // claude or agy
 	Model      string `json:"model"`
 	ModelClass string `json:"model_class,omitempty"` // small, medium, large, or pinned
+	Routed     bool   `json:"routed,omitempty"`      // true when claimed via opt-in model-class routing (model=auto or [models] route = true)
 	Mode       string `json:"mode,omitempty"`        // "operator" for a lane the operator's own session works (hyp claim --self); "" for one the foreman launches
 	Launch     Launch `json:"launch"`
 }
@@ -322,6 +323,7 @@ const (
 	KindReviewWake   = "review_wake"      // the foreman woke the lane for a reviewer's CHANGES_REQUESTED review: review_id, pr, author, head, round, body, comments
 	KindParked       = "parked"           // the lane hit a harness usage limit: pool, harness, reset_at, reason, screen_hash
 	KindResumed      = "resumed"          // the foreman resumed a parked lane after its reset: pool, reset_at
+	KindEscalate     = "escalate"         // the foreman escalated a routed lane one model class up: from_class, to_class, from_model, to_model, failure_kind, reason
 )
 
 // MaxVerifyTries is how many times the Stop hook runs the verify command before a turn
@@ -367,11 +369,24 @@ func SummarizeRun(entries []journal.Entry) RunSummary {
 	}
 	seenSHAs := map[string]bool{}
 	verifyEnds := 0
+	escalations := 0
 	for _, e := range entries[start+1:] {
 		if e.Kind == KindClose || e.Kind == KindClaimAborted {
 			break
 		}
 		switch e.Kind {
+		case KindEscalate:
+			escalations++
+			if m := strField(e.Fields, "to_model"); m != "" {
+				out.Model = m
+			} else if m := strField(e.Fields, "model"); m != "" {
+				out.Model = m
+			}
+			if c := strField(e.Fields, "to_class"); c != "" {
+				out.ModelClass = c
+			} else if c := strField(e.Fields, "model_class"); c != "" {
+				out.ModelClass = c
+			}
 		case KindPush:
 			out.CIAttempts++
 			if sha := strField(e.Fields, "sha"); sha != "" {
@@ -397,7 +412,7 @@ func SummarizeRun(entries []journal.Entry) RunSummary {
 			}
 		}
 	}
-	out.Turns = 1 + out.Wakes
+	out.Turns = 1 + out.Wakes + escalations
 	if verifyEnds > out.Turns {
 		out.Turns = verifyEnds
 	}

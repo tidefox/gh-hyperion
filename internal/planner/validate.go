@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/tidefox/gh-hyperion/internal/agentctx"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/commitmsg"
 	"github.com/tidefox/gh-hyperion/internal/lane"
@@ -19,6 +20,9 @@ type Input struct {
 	// the directory list sent to the planner. Nil means it could not be read, and then no path
 	// can be shown to exist, so a proposal that shapes an item is rejected.
 	Tree Tree
+	// Codeowners is the parsed CODEOWNERS file at project.base, used to validate any
+	// planner-proposed model_class against the routing rule. Nil if absent.
+	Codeowners *agentctx.Codeowners
 }
 
 // Queue is the items the planner works on, in board order: those in Inbox or Ready that are
@@ -117,6 +121,9 @@ func Merge(have lane.Spec, s Shape) lane.Spec {
 	}
 	if len(have.ConflictsWith) == 0 {
 		have.ConflictsWith = s.Spec.ConflictsWith
+	}
+	if have.ModelClass == "" {
+		have.ModelClass = s.Spec.ModelClass
 	}
 	return have
 }
@@ -222,6 +229,34 @@ func Validate(in Input, p Proposal) (Plan, error) {
 		}
 		sh.Spec.DependsOn = refs(s.DependsOn, "depends_on", at, s.ID, live, fail)
 		sh.Spec.ConflictsWith = refs(s.ConflictsWith, "conflicts_with", at, s.ID, live, fail)
+		if strings.TrimSpace(s.ModelClass) != "" {
+			var have lane.Spec
+			if spec, _, err := lane.ParseSpec(it.Body); err == nil {
+				have = spec
+			}
+			merged := Merge(have, sh)
+			size := sh.Size
+			if size == "" {
+				size = it.Size
+			}
+			typ := merged.Type
+			if typ == "" {
+				typ = lane.TypeOf(it.Title, merged)
+			}
+			canon, err := lane.CheckProposedModelClass(lane.RouteInput{
+				Size:       size,
+				Type:       typ,
+				ItemClass:  merged.Class,
+				Paths:      merged.Paths,
+				Codeowners: in.Codeowners,
+				RepoFiles:  in.Tree.Files(),
+			}, s.ModelClass)
+			if err != nil {
+				fail("%s: model_class: %v", at, err)
+			} else {
+				sh.Spec.ModelClass = canon
+			}
+		}
 		plan.Shapes = append(plan.Shapes, sh)
 	}
 
