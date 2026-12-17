@@ -40,9 +40,10 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       a lane, with a pull request to open, it first runs commands.pre_pr (read from the
       project's main checkout, run in the worktree, within deadlines.lane_turn_minutes); if
       that fails, nothing is pushed and the failure is journaled as pre_pr_failed. In a
-      lane, a pull request opened with no body gets "Closes owner/name#N" for the lane's
-      issue (same repository only) and a line naming the lane; a --body-file body is kept,
-      with that line added only if it does not already close the issue. Then commands.scan,
+      lane, a pull request opened with no --title takes the item's title (outside one,
+      the subject of HEAD), and one opened with no body gets "Closes owner/name#N" for the
+      lane's issue (same repository only) and a line naming the lane; a --body-file body is
+      kept, with that line added only if it does not already close the issue. Then commands.scan,
       if the project sets one, reads the title and the body (before any token exists); if it
       fails, nothing is pushed. In a lane the scan is the project root's; outside one it
       is the adapter at -C, or none, so there it is the caller's choice, not a boundary.
@@ -76,7 +77,7 @@ func pushCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dir := fs.String("C", ".", "the lane's repository")
 	force := fs.Bool("force", false, "replace a rebased branch, only if the remote is still what hyp last pushed")
-	title := fs.String("title", "", "pull request title (default: the subject of HEAD)")
+	title := fs.String("title", "", "pull request title (default: the lane's item title, else the subject of HEAD)")
 	bodyFile := fs.String("body-file", "", "file holding the pull request body")
 	noPR := fs.Bool("no-pr", false, "push only")
 	reopenPR := fs.Bool("reopen-pr", false, "push and open a new pull request even if an earlier one closed without merging")
@@ -132,7 +133,7 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 		return err
 	}
 	if title == "" && !noPR {
-		if title, err = push.Subject(ctx, dir); err != nil {
+		if title, err = defaultPRTitle(ctx, dir); err != nil {
 			return err
 		}
 	}
@@ -261,6 +262,26 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	}
 	setPushTier(ctx, pr, dir, remote, stage, base, head, &pushed, stdout, stderr)
 	return nil
+}
+
+// defaultPRTitle chooses the pull request title when --title is not given: in a lane, the
+// item's title from the authoritative lane record in the state directory (falling back to
+// the subject of HEAD if that record carries no title); outside a lane, the subject of HEAD.
+func defaultPRTitle(ctx context.Context, dir string) (string, error) {
+	jr, err := journal.New("")
+	if err != nil {
+		return "", err
+	}
+	rec, err := lanerec.FindState(jr, dir)
+	if err != nil && !errors.Is(err, lanerec.ErrNoLane) {
+		return "", err
+	}
+	if err == nil {
+		if t := strings.TrimSpace(rec.Title); t != "" {
+			return t, nil
+		}
+	}
+	return push.Subject(ctx, dir)
 }
 
 // checkAttribution runs the attribution check (ADR 0001) on the commits HEAD holds that no
