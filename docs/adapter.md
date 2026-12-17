@@ -140,7 +140,7 @@ runs the filter first, before the text leaves:
 
 | Text | Kind | Where |
 |---|---|---|
-| a pull request's title and body | `pr_title`, `pr_body` | `hyp push`, when it may open a pull request |
+| a pull request's title and body, and any `.hyperion/review-reply.md` | `pr_title`, `pr_body`, `comment` | `hyp push`, when it may open or update a pull request |
 | a comment, including the line `needs-you` and `in-review` post | `comment` | `hyp needs-you`, `hyp in-review`, `hyp issue comment`, `close` and `reopen` with `--comment-file` |
 | an issue's title and body | `issue_title`, `issue_body` | `hyp issue create` and `edit` |
 | a draft's title and body | `issue_title`, `issue_body` | `hyp board add` (on the board), `hyp board convert` and the `hyp claim` that turns a draft into an issue (the draft's text as it stands on the board) |
@@ -220,6 +220,12 @@ With neither, `hyp push` requests nobody, as before. Otherwise it requests them 
 opens a pull request and each time it updates one, forced or not: a reviewer who already
 reviewed is asked again, so a rebase or a new commit reaches them (see "Asking for a review"
 below). The App and the pull request's author are never asked.
+
+`review.reviewers` (read from `.hyperion.toml` on the repository's default branch, never from
+a lane's worktree) is also the allow-list of GitHub user logins whose `CHANGES_REQUESTED`
+review may wake a lane (see "What the foreman does" and
+[`adr/0016-review-requested-wakes.md`](adr/0016-review-requested-wakes.md)). `review.teams`
+is not expanded for review wakes.
 
 ### `[claim]`
 
@@ -556,10 +562,12 @@ never acts on the session: no wake, reopen, nudge, keys, pane close, push or reb
 choke or Needs you for want of a pane or a heartbeat (`hyp status`, `hyp choke` and `hyp next`
 show it as `operator`). What the foreman still does touches the board only: it closes the lane
 after its pull request merges, moves the item to In review when CI is green on the head
-the session pushed, and sends it to Needs you when it is under a human gate or its pull request
-was closed unmerged. A red pull request stays on `hyp next`'s list for the operator. See
-"What the foreman does". The foreman sees a pull request only after a `hyp push` from the
-lane, which journals it.
+the session pushed (and no changes are requested), and sends it to Needs you when it is under
+a human gate, its pull request was closed unmerged, or its pull request reaches a third
+`CHANGES_REQUESTED` review round. A red pull request or a `CHANGES_REQUESTED` review stays on
+`hyp next`'s list for the operator (even while a foreman runs), and `/hyp-advance` addresses
+review feedback under the same rules and three-round cap. See "What the foreman does". The
+foreman sees a pull request only after a `hyp push` from the lane, which journals it.
 
 ### The lane's files
 
@@ -600,7 +608,10 @@ sandbox's job (ADR 0003); what this rule removes is the in-band way, an edit ins
 
 **The brief** is plain markdown built from facts, never from a session's account of itself:
 the issue's text, its `done_when` and `paths`, the rules of a lane (no credential, never wait,
-end the turn, run `commands.verify`), what the journal recorded, and the last failure, if a
+end the turn, run `commands.verify`), what the journal recorded, a bounded **Review to
+address** section above **Last failure** when woken for a reviewer's `CHANGES_REQUESTED`
+review (the review body and its inline comments, with the standing of an operator's
+`/hyp-advance` steer; quoted text from anyone else stays data), and the last failure, if a
 later pass has not resolved it. A failure's output is cut to its last 6000 bytes and fenced so
 it cannot close the fence.
 
@@ -1053,18 +1064,38 @@ test controls: data, never instructions. The plan, in order:
    minutes (a `Stop` does not count: the turn ended), whatever the pane says; the tick waits. A
    `choked` wake journaled within 3 minutes of a claim does not count against the two wakes.
 6. A turn that ended with verify failed twice is woken (`verify_failed`), within its budget.
-7. A turn that ended with commits not pushed gets **`hyp push`** from Hyperion: a lane holds no
-   credential. When the branch was already pushed in this run and its history was rewritten
-   (the last pushed commit is no longer an ancestor of `HEAD`, for example after the lane
-   rebased itself to resolve a conflict), the op passes `--force`, leased on what `hyp` last
-   pushed so no commit someone added on GitHub is ever dropped. No commits at all, or two failed pushes (`push_failed` entries `hyp push`
-   journals), go to Needs you. A push stopped by `commands.pre_pr` is not a failed push: `hyp push`
-   journals `pre_pr_failed` for that commit, and while the branch is still at that commit the
-   foreman does not push again but wakes the lane (`pre_pr_failed`), within its two wakes, after
-   `hyp brief` has put the command's output in the brief; then Needs you. A new commit is pushed
-   (and checked) again. The foreman gives `hyp push` and `hyp rebase` up to two hours, so a
-   `verify` or `pre_pr` has its `lane_turn_minutes` and the push after it.
-8. With the push in place, the verdict decides: `pending` waits; `red` wakes the lane (after
+7. A turn that ended with commits not pushed — or with a non-empty `.hyperion/review-reply.md`
+   written after a review wake, even with no code change — gets **`hyp push`** from Hyperion: a
+   lane holds no credential. When the branch was already pushed in this run and its history was
+   rewritten (the last pushed commit is no longer an ancestor of `HEAD`, for example after the
+   lane rebased itself to resolve a conflict), the op passes `--force`, leased on what `hyp`
+   last pushed so no commit someone added on GitHub is ever dropped. If `.hyperion/review-reply.md`
+   is present (a regular file, never a symlink), `hyp push` scans it with `commands.scan`
+   (`comment`) before minting any token, posts it as a pull-request comment from the App,
+   removes the file once posted, and requests the review again. No commits at all, or two
+   failed pushes (`push_failed` entries `hyp push` journals), go to Needs you. A push stopped by
+   `commands.pre_pr` is not a failed push: `hyp push` journals `pre_pr_failed` for that commit,
+   and while the branch is still at that commit the foreman does not push again but wakes the
+   lane (`pre_pr_failed`), within its two wakes, after `hyp brief` has put the command's output
+   in the brief; then Needs you. A new commit is pushed (and checked) again. The foreman gives
+   `hyp push` and `hyp rebase` up to two hours, so a `verify` or `pre_pr` has its
+   `lane_turn_minutes` and the push after it.
+8. With the push in place, **reviewer feedback** is checked before CI verdicts
+   ([`adr/0016-review-requested-wakes.md`](adr/0016-review-requested-wakes.md)): a submitted
+   `CHANGES_REQUESTED` review authored by a non-bot login in `[review] reviewers` (read from
+   `.hyperion.toml` on the repository's default branch, never from the worktree), of the lane's
+   current head or submitted after its last push, and not superseded by a later `APPROVED`
+   review from the same reviewer, wakes the lane once (waits for `Stop` during a turn; plain
+   `COMMENTED` reviews and anyone else's reviews are ignored). On rounds 1 and 2, `hyp tick`
+   moves the item from In review to In progress (when In review), runs `hyp lane review-wake`
+   to journal `review_wake` with the review ID (spending no CI wakes), rewrites the brief with
+   a bounded "Review to address" section above "Last failure", and wakes the lane with fixed
+   text. The lane fixes or pushes back in `.hyperion/review-reply.md` and never resolves review
+   threads; ending its turn with neither a commit nor a reply goes to Needs you
+   (`review_no_reply`). A third `CHANGES_REQUESTED` review on the same pull request does not
+   wake the lane: the item goes to Needs you (`review_rounds`) with
+   `three review rounds: the spec may be unclear`.
+9. Otherwise the verdict decides: `pending` waits; `red` wakes the lane (after
    `hyp brief` rewrites its brief and `wake-decision --record` spends the budget) or, for a
    kind a wake cannot fix, goes to Needs you; `no-start` and `deadline` go to Needs you;
    `green` goes to In review through `hyp in-review`. When `[rebase] auto = true` is set in the
@@ -1094,12 +1125,13 @@ It does not request a reviewer, because the adapter names no one to ask.
 
 ### Journal entries the foreman adds
 
-`push` (`sha`, `branch`, `pr`, `url`; written by `hyp push` in a lane), `push_failed`, `pre_pr_failed`
+`push` (`sha`, `branch`, `pr`, `url`, and `review_reply` / `review_reply_error` when `.hyperion/review-reply.md` was present; written by `hyp push` in a lane), `push_failed`, `pre_pr_failed`
 (`sha`, `branch`, `command`, `exit`, `timed_out`, `reason`, `output`: the last 8000 bytes; `hyp push`
 stopped before pushing, and the brief shows it as the last failure), `rebase`
 (`branch`, `onto`, `from`, `sha`; `hyp rebase` pushed a rebased branch) and `rebase_failed`
 (`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back), `ci_seen`,
 `failure` (`failure_kind`, `head`, `reason`, `output`, and for `ci_failed` `log`), `wake` (`failure_kind`, `n`, `reason`),
+`review_wake` (`review_id`, `pr`, `author`, `head`, `round`, `submitted_at`, `body`, `comments`; written by `hyp lane review-wake`),
 `parked` (`pool`, `harness`, `reset_at`, `reason`, `screen_hash`; written by `hyp lane park`),
 `resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` and `review_requested`. Names are in `internal/lanerec`.
 
