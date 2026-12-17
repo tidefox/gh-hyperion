@@ -81,8 +81,11 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Write(data)
 	case r.Method == "GET" && r.URL.Path == "/repos/acme/widgets":
-		fmt.Fprint(w, `{"default_branch": "main"}`)
+		fmt.Fprint(w, `{"default_branch": "main", "owner": {"login": "acme", "type": "User"}}`)
 	case r.Method == "GET" && r.URL.Path == "/repos/acme/widgets/contents/.hyperion.toml":
+		if f.defaultAdapter == "" && handleActiveClaimContext(w, r) {
+			return
+		}
 		if f.defaultAdapter == "" {
 			w.WriteHeader(404)
 			fmt.Fprint(w, `{"message": "Not Found"}`)
@@ -116,6 +119,9 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(201)
 		fmt.Fprint(w, `{}`)
 	default:
+		if handleActiveClaimContext(w, r) {
+			return
+		}
 		f.t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
 		w.WriteHeader(500)
 	}

@@ -53,10 +53,11 @@ human_coauthor = "Dana <dana@example.com>"
 // claimEnv is a real git project (origin/main exists, origin looks like GitHub), a fake
 // board, a private state directory and a harness that is always installed.
 type claimEnv struct {
-	s    *boardtest.Server
-	root string
-	wd   string // where worktrees go
-	jr   *journal.Journal
+	s      *boardtest.Server
+	ctxAPI *fakeContextAPI
+	root   string
+	wd     string // where worktrees go
+	jr     *journal.Journal
 }
 
 func newClaimEnv(t *testing.T, adapterToml, items string, ops ...func(*boardtest.Server)) *claimEnv {
@@ -107,8 +108,10 @@ func newClaimEnvOn(t *testing.T, adapterToml, project, items string, ops ...func
 	g("add", ".")
 	g("-c", "commit.gpgsign=false", "commit", "-q", "-m", "chore: start")
 	g("update-ref", "refs/remotes/origin/main", "HEAD")
+	ctxAPI := newFakeContextAPI(t, root)
+	mountFakeContextAPI(t, ctxAPI)
 	jr, _ := journal.New("")
-	return &claimEnv{s: s, root: root, wd: wd, jr: jr}
+	return &claimEnv{s: s, ctxAPI: ctxAPI, root: root, wd: wd, jr: jr}
 }
 
 func writeOps(s *boardtest.Server) {
@@ -749,7 +752,7 @@ func TestClaimAgyFailureRemovesTrustSettings(t *testing.T) {
 
 // withFakeClaimApp sets HYPERION_APP_ID, a generated RSA key and apiBase pointing at a
 // fakeAPI whose installation response is inst (empty for the default acme-hyperion App).
-func withFakeClaimApp(t *testing.T, inst string) *fakeAPI {
+func withFakeClaimApp(t *testing.T, inst string, ctxAPI *fakeContextAPI) *fakeAPI {
 	t.Helper()
 	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -761,7 +764,7 @@ func withFakeClaimApp(t *testing.T, inst string) *fakeAPI {
 		t.Fatal(err)
 	}
 	api := &fakeAPI{t: t, inst: inst}
-	srv := httptest.NewServer(api)
+	srv := httptest.NewServer(wrapFakeClaimApp(api, ctxAPI))
 	oldAPI := apiBase
 	apiBase = srv.URL
 	t.Cleanup(func() {
@@ -868,7 +871,7 @@ func TestClaimClaimsAppItemAndBlocksSpoofing(t *testing.T) {
 		s.On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json")
 		s.Reset("Items").OnRaw("Items", 200, items)
 	})
-	withFakeClaimApp(t, "")
+	withFakeClaimApp(t, "", e.ctxAPI)
 
 	code, out, errb := hyp("claim", "-C", e.root)
 	if code != 0 {
@@ -895,7 +898,7 @@ func TestClaimClaimsAppItemAndBlocksSpoofing(t *testing.T) {
 		s.On("SetField", "claim-set-lane.json").On("SetStatus", "claim-set-status.json")
 		s.Reset("Items").OnRaw("Items", 200, itemsBotSuffix)
 	})
-	withFakeClaimApp(t, "")
+	withFakeClaimApp(t, "", e2.ctxAPI)
 	code, out, errb = hyp("claim", "-C", e2.root)
 	if code != 0 {
 		t.Fatalf("bot suffix: code %d, stderr %q", code, errb)
@@ -910,7 +913,7 @@ func TestClaimClaimsAppItemAndBlocksSpoofing(t *testing.T) {
 		writeOps(s)
 		s.Reset("Items").OnRaw("Items", 200, items)
 	})
-	withFakeClaimApp(t, "404")
+	withFakeClaimApp(t, "404", e3.ctxAPI)
 	code, _, errb = hyp("claim", "-C", e3.root)
 	if code != 1 || !strings.Contains(errb, "404") {
 		t.Fatalf("bad installation: code %d, stderr %q", code, errb)

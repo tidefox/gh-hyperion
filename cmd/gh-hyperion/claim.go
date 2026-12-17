@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/agentctx"
 	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -166,10 +168,11 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	if err != nil {
 		return lane.Info{}, err
 	}
-	appSlug, err := claimAppSlug(ctx, rem.Owner, rem.Repo)
+	app, inst, err := claimAppInst(ctx, rem.Owner, rem.Repo)
 	if err != nil {
 		return lane.Info{}, err
 	}
+	appSlug := inst.AppSlug
 	items, err := t.List(ctx, "")
 	if err != nil {
 		return lane.Info{}, err
@@ -237,6 +240,9 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	}
 	if err := checkClaimQuota(ctx, jr, a.Project.Name, info.Harness, info.Model, items, local, clock(), stderr); err != nil {
 		return lane.Info{}, err
+	}
+	if err := verifyClaimContext(ctx, a, root, jr, app, inst, rem, stderr); err != nil {
+		return lane.Info{}, handleContextRefusal(ctx, a, root, t, jr, item, err, stderr)
 	}
 
 	// From here on the claim writes. A draft becomes an issue first: it is the one step that
@@ -306,25 +312,179 @@ func claimRepo(ctx context.Context, repo lane.Repo, base, flagRepo string) (push
 }
 
 // claimAppSlug returns the App's slug on owner/repo when an App ID is configured (appID), or
-// "" when no App is configured. When one is configured, a key or installation failure is an
-// error, never a reason to fall back.
+// "" when no App is configured.
 func claimAppSlug(ctx context.Context, owner, repo string) (string, error) {
+	_, inst, err := claimAppInst(ctx, owner, repo)
+	return inst.AppSlug, err
+}
+
+// claimAppInst loads the configured GitHub App and its installation on owner/repo, or
+// returns (nil, zero, nil) when no App ID is configured. When an App ID is configured, a key
+// or installation failure is an error, never a reason to fall back.
+func claimAppInst(ctx context.Context, owner, repo string) (*ghapp.App, ghapp.Installed, error) {
 	id, err := appID()
 	if err != nil {
-		return "", err
+		return nil, ghapp.Installed{}, err
 	}
 	if id == "" {
-		return "", nil
+		return nil, ghapp.Installed{}, nil
 	}
 	app, err := loadApp()
 	if err != nil {
-		return "", err
+		return nil, ghapp.Installed{}, err
 	}
 	inst, err := app.InstallationOn(ctx, owner, repo)
 	if err != nil {
-		return "", fmt.Errorf("%w\n%s", err, app.Explain(ctx))
+		return nil, ghapp.Installed{}, fmt.Errorf("%w\n%s", err, app.Explain(ctx))
 	}
-	return inst.AppSlug, nil
+	return app, inst, nil
+}
+
+// openContextGitHub returns a read-only GitHub client for verifying agent-context files on
+// owner/repo (ADR 0017). When an App is configured, it mints a narrow read-only token
+// (adding members: read only when the installation holds it for org team CODEOWNERS) and
+// revokes it on Close. Without an App, it uses the board's user token.
+func openContextGitHub(ctx context.Context, app *ghapp.App, inst ghapp.Installed, owner, repo string, stderr io.Writer) (*gitHub, error) {
+	if app != nil {
+		perms := map[string]string{"contents": "read", "pull_requests": "read", "metadata": "read"}
+		if inst.Permissions["members"] != "" {
+			perms["members"] = "read"
+		}
+		c, err := app.Mint(ctx, inst.ID, repo, perms)
+		if err != nil {
+			return nil, err
+		}
+		return &gitHub{Client: c, Source: "app", close: func() { revoke(c, "context", stderr) }}, nil
+	}
+	tok, err := board.Token(ctx, os.Getenv, boardTokenPath(), ghToken)
+	if err != nil {
+		return nil, fmt.Errorf("no GitHub App (no HYPERION_APP_ID or app-id file) and no user token: %w", err)
+	}
+	return &gitHub{Client: ghapp.NewClient(apiBase, tok, nil), Source: "user"}, nil
+}
+
+// verifyClaimContext verifies ADR 0017 rulings 1, 3 and 5 before a claim makes any write on
+// GitHub: base's agent-context files match the default branch's (using built-in globs plus
+// [context] extra read from the default branch), and each file's last commit on the default
+// branch is either a code-owner-approved merged pull request or an owner-signed commit.
+func verifyClaimContext(ctx context.Context, a *adapter.Adapter, root string, jr *journal.Journal, app *ghapp.App, inst ghapp.Installed, rem push.Remote, stderr io.Writer) error {
+	baseSHA, err := agentctx.ResolveLocalCommit(ctx, root, a.Project.Base)
+	if err != nil {
+		return err
+	}
+	baseTree, err := agentctx.ReadLocalTree(ctx, root, baseSHA)
+	if err != nil {
+		return err
+	}
+	gh, err := openContextGitHub(ctx, app, inst, rem.Owner, rem.Repo, stderr)
+	if err != nil {
+		return err
+	}
+	defer gh.Close()
+
+	api := agentctx.NewRESTClient(apiBase, gh.Client.Token(), nil)
+	_, err = agentctx.Verify(ctx, agentctx.VerifyInput{
+		API:       api,
+		Owner:     rem.Owner,
+		Repo:      rem.Repo,
+		BaseRef:   a.Project.Base,
+		BaseSHA:   baseSHA,
+		BaseTree:  baseTree,
+		CachePath: filepath.Join(jr.Root, a.Project.Name, agentctx.CacheFileName),
+	})
+	return err
+}
+
+// handleContextRefusal records a context refusal in the journal and, for provenance failures,
+// moves the item to Needs you naming the file and commit (posting one line on an issue;
+// drafts are never converted on refusal). Base mismatches and API errors refuse before any
+// change on GitHub.
+func handleContextRefusal(ctx context.Context, a *adapter.Adapter, root string, t board.Tracker, jr *journal.Journal, item board.Item, cause error, stderr io.Writer) error {
+	var provErr *agentctx.ProvenanceError
+	if errors.As(cause, &provErr) {
+		reason := oneLine(provErr.Error(), 300)
+		if _, jerr := jr.Append(a.Project.Name, item.ID, lanerec.KindContextRefused, map[string]any{
+			"kind":   "provenance",
+			"file":   provErr.File,
+			"commit": provErr.Commit,
+			"reason": reason,
+		}); jerr != nil {
+			fmt.Fprintln(stderr, "claim: could not journal context_refused:", jerr)
+		}
+
+		var notes []string
+		moved := false
+		if item.Status != board.NeedsYou {
+			if _, merr := t.Move(ctx, item.ID, board.NeedsYou); merr != nil {
+				notes = append(notes, fmt.Sprintf("could not move %s to Needs you: %v", item.ID, merr))
+			} else {
+				moved = true
+			}
+		}
+
+		commented := false
+		nyFields := map[string]any{
+			"failure_kind": lanerec.KindContextRefused,
+			"file":         provErr.File,
+			"commit":       provErr.Commit,
+			"reason":       reason,
+		}
+		if item.Repo == "" || item.Number == 0 {
+			commented = true
+			nyFields["no_issue"] = true
+		} else {
+			line := needsYouLine(lanerec.KindContextRefused, fmt.Sprintf("%s at %s: %s", provErr.File, provErr.Commit, provErr.Reason), "")
+			owner, name, _ := strings.Cut(item.Repo, "/")
+			var postErr error
+			if postErr = scanTexts(ctx, root, []string{scanComment}, []string{line}); postErr == nil {
+				var gh *gitHub
+				if gh, postErr = openGitHub(ctx, owner, name, commentPerms, stderr); postErr == nil {
+					defer gh.Close()
+					if postErr = gh.Comment(ctx, owner, name, item.Number, line); postErr == nil {
+						commented = true
+					}
+				}
+			}
+			if postErr != nil {
+				notes = append(notes, fmt.Sprintf("could not comment on %s: %v", item.Ref(), postErr))
+			}
+		}
+		nyFields["commented"] = commented
+		if moved || item.Status == board.NeedsYou {
+			if _, jerr := jr.Append(a.Project.Name, item.ID, lanerec.KindNeedsYou, nyFields); jerr != nil {
+				notes = append(notes, fmt.Sprintf("could not journal needs_you: %v", jerr))
+			}
+		}
+		if len(notes) > 0 {
+			return fmt.Errorf("%w (%s)", cause, strings.Join(notes, "; "))
+		}
+		return fmt.Errorf("%w (moved %s to Needs you)", cause, lane.Describe(item))
+	}
+
+	var mmErr *agentctx.BaseMismatchError
+	if errors.As(cause, &mmErr) {
+		files := make([]string, len(mmErr.Diffs))
+		for i, d := range mmErr.Diffs {
+			files[i] = d.Path
+		}
+		if _, jerr := jr.Append(a.Project.Name, item.ID, lanerec.KindContextRefused, map[string]any{
+			"kind":   "base_mismatch",
+			"base":   mmErr.BaseRef,
+			"files":  files,
+			"reason": oneLine(mmErr.Error(), 300),
+		}); jerr != nil {
+			fmt.Fprintln(stderr, "claim: could not journal context_refused:", jerr)
+		}
+		return cause
+	}
+
+	if _, jerr := jr.Append(a.Project.Name, item.ID, lanerec.KindContextRefused, map[string]any{
+		"kind":   "api_error",
+		"reason": oneLine(cause.Error(), 300),
+	}); jerr != nil {
+		fmt.Fprintln(stderr, "claim: could not journal context_refused:", jerr)
+	}
+	return fmt.Errorf("agent-context check failed: %w", cause)
 }
 
 // authorTrust checks whether a board item's creator may feed a lane's brief: the repository
