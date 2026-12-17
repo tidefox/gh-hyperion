@@ -22,23 +22,37 @@ import (
 // FenceInfo is the info string of a fenced block in an item's body that Hyperion reads.
 const FenceInfo = "hyperion"
 
+// Item classes for the Ready contract and autonomy gates (docs/adr/0014-proof-and-architecture-gates.md).
+const (
+	ClassRoutine      = "routine"
+	ClassArchitecture = "architecture"
+)
+
+// Classes lists the valid values of Spec.Class.
+var Classes = []string{ClassRoutine, ClassArchitecture}
+
 // Spec is what the item's body says about the work, in a fenced block whose info string is
 // "hyperion" and whose content is TOML (docs/adapter.md, "The item's hyperion block"):
 //
 //	```hyperion
-//	type      = "feat"
-//	paths     = ["internal/export/", "docs/export.md"]
-//	labels    = ["risk:high"]
-//	done_when = "acme export prints a CSV"
+//	type       = "feat"
+//	class      = "routine"
+//	acceptance = ["export writes one row per widget"]
+//	paths      = ["internal/export/", "docs/export.md"]
+//	labels     = ["risk:high"]
+//	done_when  = "acme export prints a CSV"
 //	depends_on = ["PVTI_xxx"]
 //	```
 //
-// Every key is optional, and a body with no block is a Spec with no keys.
+// Every key is optional, and a body with no block is a Spec with no keys. Entering Ready or
+// being claimed requires the Ready contract (CheckReadyContract).
 type Spec struct {
-	Type     string   `toml:"type,omitempty" json:"type,omitempty"`           // commit type, and so branch type
-	Paths    []string `toml:"paths,omitempty" json:"paths,omitempty"`         // predicted paths, repository-relative
-	Labels   []string `toml:"labels,omitempty" json:"labels,omitempty"`       // labels a draft will carry; gates read them
-	DoneWhen string   `toml:"done_when,omitempty" json:"done_when,omitempty"` // the check that says the work is done
+	Type       string   `toml:"type,omitempty" json:"type,omitempty"`             // commit type, and so branch type
+	Class      string   `toml:"class,omitempty" json:"class,omitempty"`           // routine or architecture
+	Acceptance []string `toml:"acceptance,omitempty" json:"acceptance,omitempty"` // acceptance criteria
+	Paths      []string `toml:"paths,omitempty" json:"paths,omitempty"`           // predicted paths, repository-relative
+	Labels     []string `toml:"labels,omitempty" json:"labels,omitempty"`         // labels a draft will carry; gates read them
+	DoneWhen   string   `toml:"done_when,omitempty" json:"done_when,omitempty"`   // the check that says the work is done
 	// DependsOn names board items, by item ID, that must be Done before this one is claimed.
 	DependsOn []string `toml:"depends_on,omitempty" json:"depends_on,omitempty"`
 	// ConflictsWith names board items, by item ID, that this one must never run beside,
@@ -47,10 +61,11 @@ type Spec struct {
 }
 
 const (
-	maxPaths    = 200
-	maxLabels   = 50
-	maxDoneWhen = 1000
-	maxRefs     = 50
+	maxPaths      = 200
+	maxLabels     = 50
+	maxDoneWhen   = 1000
+	maxRefs       = 50
+	maxAcceptance = 50
 )
 
 var (
@@ -166,7 +181,7 @@ func SetSpec(body string, s Spec) (string, error) {
 
 // normalize makes nil and empty lists equal, for comparing two specs.
 func normalize(s Spec) Spec {
-	for _, l := range []*[]string{&s.Paths, &s.Labels, &s.DependsOn, &s.ConflictsWith} {
+	for _, l := range []*[]string{&s.Acceptance, &s.Paths, &s.Labels, &s.DependsOn, &s.ConflictsWith} {
 		if len(*l) == 0 {
 			*l = nil
 		}
@@ -201,6 +216,26 @@ func (s *Spec) validate() error {
 			return fmt.Errorf("type %q must be one of %s", s.Type, strings.Join(commitmsg.Types, ", "))
 		}
 	}
+	if s.Class != "" {
+		ok := false
+		for _, c := range Classes {
+			ok = ok || c == s.Class
+		}
+		if !ok {
+			return fmt.Errorf("class %q must be one of %s", s.Class, strings.Join(Classes, ", "))
+		}
+	}
+	if len(s.Acceptance) > maxAcceptance {
+		return fmt.Errorf("acceptance has %d entries, at most %d", len(s.Acceptance), maxAcceptance)
+	}
+	for i, a := range s.Acceptance {
+		if strings.TrimSpace(a) == "" {
+			return fmt.Errorf("acceptance[%d]: is empty", i)
+		}
+		if len(a) > maxDoneWhen {
+			return fmt.Errorf("acceptance[%d]: is %d bytes, at most %d", i, len(a), maxDoneWhen)
+		}
+	}
 	if len(s.Paths) > maxPaths {
 		return fmt.Errorf("paths has %d entries, at most %d", len(s.Paths), maxPaths)
 	}
@@ -233,6 +268,53 @@ func (s *Spec) validate() error {
 		}
 	}
 	return nil
+}
+
+// ReadyContractMissing returns the Ready contract fields missing from s and size
+// (docs/plan.md, "The Ready contract"): acceptance, paths, done_when, size and class.
+// An empty slice means the item satisfies the contract.
+func ReadyContractMissing(s Spec, size string) []string {
+	var missing []string
+	hasAcceptance := false
+	for _, a := range s.Acceptance {
+		if strings.TrimSpace(a) != "" {
+			hasAcceptance = true
+			break
+		}
+	}
+	if !hasAcceptance {
+		missing = append(missing, "acceptance")
+	}
+	hasPath := false
+	for _, p := range s.Paths {
+		if strings.TrimSpace(p) != "" {
+			hasPath = true
+			break
+		}
+	}
+	if !hasPath {
+		missing = append(missing, "paths")
+	}
+	if strings.TrimSpace(s.DoneWhen) == "" {
+		missing = append(missing, "done_when")
+	}
+	if strings.TrimSpace(size) == "" {
+		missing = append(missing, "size")
+	}
+	if s.Class != ClassRoutine && s.Class != ClassArchitecture {
+		missing = append(missing, "class")
+	}
+	return missing
+}
+
+// CheckReadyContract checks that s and size satisfy the Ready contract and returns an error
+// naming every missing field, or nil when all hold.
+func CheckReadyContract(s Spec, size string) error {
+	missing := ReadyContractMissing(s, size)
+	if len(missing) == 0 {
+		return nil
+	}
+	return fmt.Errorf("Ready contract missing: %s", strings.Join(missing, ", "))
 }
 
 // CleanPath checks a predicted path by the rules a claim reads it by, and returns it as a
