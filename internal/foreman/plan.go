@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -30,6 +31,7 @@ const (
 	ActPush     = "push"      // the lane ended its turn with unpushed work: Hyperion pushes it
 	ActRebase   = "rebase"    // the pull request is green and behind the default branch: Hyperion rebases it
 	ActWake     = "wake"      // send the lane back to work
+	ActEscalate = "escalate"  // routed lane failed repeatedly: move up one model class and restart
 	ActPark     = "park"      // the lane hit a harness usage limit: wait for the reset
 	ActResume   = "resume"    // a parked lane's reset time has passed: resume its session
 	ActNeedsYou = "needs-you" // a human must look
@@ -89,6 +91,13 @@ type Facts struct {
 	// its base. When non-empty, the foreman plans no automatic wake (nor review wake or park
 	// resume): a red run or a choke goes straight to Needs you, naming the files.
 	ContextFiles []string
+
+	// Model routing and escalation state. When Routed is false (all pinned lanes), the lane
+	// never escalates and goes to Needs you as before.
+	Routed     bool           // true only for lanes claimed via model=auto or [models] route = true
+	Model      string         // the lane's current concrete model
+	ModelClass string         // the lane's current model class ("small", "medium", "large", or "pinned")
+	Models     adapter.Models // the adapter's [models] table for mapping the next class on escalation
 }
 
 // Op is one thing the foreman's script does. The script runs only what the plan prints, in
@@ -100,6 +109,7 @@ type Op struct {
 	Text   string   `json:"text,omitempty"`   // send: typed into the pane
 	Key    string   `json:"key,omitempty"`    // key: a key name rex send-key knows
 	Prompt string   `json:"prompt,omitempty"` // reopen: the harness resumes its session with it
+	Fresh  bool     `json:"fresh,omitempty"`  // reopen: start a fresh harness session from launch argv (used on model escalation)
 	Note   string   `json:"note,omitempty"`   // what it is for, for the log
 }
 
@@ -124,6 +134,8 @@ type Step struct {
 	Review *ReviewWake `json:"review,omitempty"`
 	// Park is the usage-limit park this step records (ActPark) or resumes from (ActResume).
 	Park *Park `json:"park,omitempty"`
+	// Escalation is the model-class escalation planned by ActEscalate (routed lanes only).
+	Escalation *Escalation `json:"escalation,omitempty"`
 }
 
 // Failure is what CI said, as a journal "failure" entry.
@@ -187,6 +199,23 @@ func Plan(f Facts) Step {
 			return none("the pane is %s, but the harness beat %ds ago: not reopening a session that runs", f.Pane, f.Choke.BeatAgeSecs)
 		}
 		d, err := Decide(f.Entries, kind)
+		if err == nil {
+			if esc, ok := shouldEscalate(f, kind, d, reason); ok {
+				s.Action, s.Kind = ActEscalate, kind
+				s.Reason = fmt.Sprintf("escalating model class %s -> %s (%s): %s", esc.FromClass, esc.ToClass, esc.ToModel, esc.Reason)
+				s.Escalation = &esc
+				s.Ops = append(s.Ops, prep...)
+				if f.Pane == PaneAlive {
+					s.Ops = append(s.Ops, Op{Op: "close_pane", Note: "stop the harness on the lower model class before escalating"})
+				}
+				s.Ops = append(s.Ops,
+					hyp("", "lane", "escalate", "--class", esc.ToClass, "--model", esc.ToModel, "--kind", kind, "--reason", esc.Reason, f.Item.ID),
+					hyp("", "brief", f.Item.ID),
+					Op{Op: "reopen", Prompt: EscalateText(esc.FromClass, esc.ToClass, kind), Fresh: true, Note: "restart the lane on the escalated model class"},
+				)
+				return s
+			}
+		}
 		if err != nil || d.Action != Wake {
 			why := reason
 			if err == nil {

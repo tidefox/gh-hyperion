@@ -66,7 +66,11 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
   gh-hyperion lane review-wake [-C dir] --review-id id --pr n [--author login] [--head sha] [--round n] [--json] <item>
       Journals "review_wake" once per review ID for a lane woken to address a reviewer's
       CHANGES_REQUESTED review, carrying any bounded review payload saved by hyp tick.
-      Repeatable.`
+      Repeatable.
+  gh-hyperion lane escalate [-C dir] --class small|medium|large --model m --kind k [--reason text] [--json] <item>
+      Moves a routed lane up one model class: updates its state-directory record and launch
+      command to the higher class and model, and appends "escalate" to its journal with the
+      reason. Refuses pinned lanes. Repeatable.`
 
 // cleanupWait bounds the adapter's cleanup command.
 const cleanupWait = 10 * time.Minute
@@ -86,6 +90,9 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "review-wake" {
 		return laneReviewWakeCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "escalate" {
+		return laneEscalateCmd(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "done" {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
@@ -317,6 +324,53 @@ func laneReviewWakeCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s review_wake recorded (%s)\n", rest[0], rw.Review.ID)
 	} else {
 		fmt.Fprintf(stdout, "%s already woke for review %s\n", rest[0], rw.Review.ID)
+	}
+	return 0
+}
+
+func laneEscalateCmd(args []string, stdout, stderr io.Writer) int {
+	var dir, class, model, kind, reason string
+	var asJSON bool
+	fs := flag.NewFlagSet("lane escalate", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.StringVar(&class, "class", "", "target model class (small, medium, or large)")
+	fs.StringVar(&model, "model", "", "concrete target model name")
+	fs.StringVar(&kind, "kind", "", "failure kind that triggered escalation (ci_failed or choked)")
+	fs.StringVar(&reason, "reason", "", "why the lane escalated")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 1 || strings.TrimSpace(class) == "" || strings.TrimSpace(model) == "" || strings.TrimSpace(kind) == "" {
+		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
+		return 2
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane escalate:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "lane escalate:", err)
+		return 1
+	}
+	jr.Now = clock
+	esc, recorded, err := foreman.RecordEscalate(jr, a.Project.Name, rest[0], class, model, kind, oneLine(reason, 300))
+	if err != nil {
+		fmt.Fprintln(stderr, "lane escalate:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "lane escalate", struct {
+			Item       string             `json:"item"`
+			Escalation foreman.Escalation `json:"escalation"`
+			Recorded   bool               `json:"recorded"`
+		}{Item: rest[0], Escalation: esc, Recorded: recorded})
+	}
+	if recorded {
+		fmt.Fprintf(stdout, "%s escalated %s -> %s (%s)\n", rest[0], esc.FromClass, esc.ToClass, esc.ToModel)
+	} else {
+		fmt.Fprintf(stdout, "%s already escalated to %s (%s)\n", rest[0], esc.ToClass, esc.ToModel)
 	}
 	return 0
 }

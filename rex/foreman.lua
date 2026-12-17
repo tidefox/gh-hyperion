@@ -28,7 +28,7 @@
 --   hours      claiming window in hours from startup (mutually exclusive with until)
 --   attended   let that claim take a human-gated item (default false)
 --   plan      run `hyp plan` off the tick's critical path (default true); see below
---   model     the model for a claim (default $HYPERION_MODEL)
+--   model     the model for a claim (default $HYPERION_MODEL; pass model=auto to route by item, or omit when [models] route = true)
 --   once      run one tick and stop
 --   dry       print what each tick would do and run nothing
 --
@@ -270,13 +270,18 @@ local function op_allowed(op)
 end
 
 -- reopen starts the lane's harness again in its worktree, resuming its session with the
--- prompt, through lane.lua. The lane is named by its item: lane.lua reads how to start it from
--- hyp's record in the state directory, never from the worktree.
-local function reopen(item, prompt)
+-- prompt (or starting a fresh session on an escalated model when fresh is true), through
+-- lane.lua. The lane is named by its item: lane.lua reads how to start it from hyp's record
+-- in the state directory, never from the worktree.
+local function reopen(item, prompt, fresh)
   if not lane_script then
     return false, "no lane=PATH: cannot reopen a harness"
   end
-  local r, err = run({ "rex", "do", lane_script, "reopen=" .. item, "project=" .. project, "hyp=" .. hyp, "prompt=" .. prompt, "--json" }, { timeout = 60 })
+  local argv = { "rex", "do", lane_script, "reopen=" .. item, "project=" .. project, "hyp=" .. hyp, "prompt=" .. prompt, "--json" }
+  if fresh then
+    argv[#argv + 1] = "fresh=true"
+  end
+  local r, err = run(argv, { timeout = 60 })
   if r == nil or not r.ok then
     return false, "lane.lua failed: " .. (r and trim(r.stderr .. r.stdout) or tostring(err))
   end
@@ -352,7 +357,7 @@ local function run_ops(step, ctx)
           run({ "rex", "block", "close", ctx.block }, { timeout = 20 }) -- the exited pane
           ctx.block = nil
         end
-        good, err = reopen(ctx.item or "", op.prompt or "")
+        good, err = reopen(ctx.item or "", op.prompt or "", truthy(op.fresh))
       else
         good, err = false, "unknown op " .. tostring(op.op)
       end
@@ -511,11 +516,6 @@ end
 -- claim_one checks pause and budget, fetches and fast-forwards the base, then runs lane.lua
 -- (`hyp claim` and pane open). Never kills a running lane.
 local function claim_one()
-  if model == "" then
-    log("not claiming the next item: no model (pass model=MODEL or set HYPERION_MODEL)")
-    want_claim = false
-    return
-  end
   local allowed, stopped_by = check_claim_gate()
   if not allowed then
     -- While paused, keep want_claim so the next tick claims after the pause is cleared.
@@ -529,7 +529,10 @@ local function claim_one()
     -- Keep want_claim so the next tick tries again once a person fixes the main checkout.
     return
   end
-  local argv = { "rex", "do", lane_script, "project=" .. project, "model=" .. model, "hyp=" .. hyp, "--json" }
+  local argv = { "rex", "do", lane_script, "project=" .. project, "hyp=" .. hyp, "--json" }
+  if model ~= "" then
+    argv[#argv + 1] = "model=" .. model
+  end
   if attended then
     argv[#argv + 1] = "attended=true"
   end
@@ -551,7 +554,7 @@ local function claim_one()
     if msg:find("another claim or plan is running", 1, true) then
       -- Keep want_claim so the next tick tries again once the lock clears.
       log("not claiming yet: " .. msg)
-    elseif msg:find("(weekly pace)", 1, true) or msg:find("(window reserve)", 1, true) or msg:find("(parked)", 1, true) then
+    elseif msg:find("(weekly pace)", 1, true) or msg:find("(window reserve)", 1, true) or msg:find("(parked)", 1, true) or msg:find("(large quota threshold)", 1, true) then
       -- Keep want_claim so the next tick tries again once the quota gate opens.
       local qkey = msg:match("pool%s+%S+:%s+%S+%s+%([^)]+%)") or msg
       if announced_claim_quota ~= qkey then

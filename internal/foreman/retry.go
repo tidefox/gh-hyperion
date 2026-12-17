@@ -64,13 +64,13 @@ type Decision struct {
 	Reason string `json:"reason"`
 }
 
-// sinceHandback is the entries since the later of the lane's latest claim and its latest
-// move to Needs you: a human who hands an item back has chosen to try again, with a fresh
-// budget.
+// sinceHandback is the entries since the latest of the lane's latest claim, its latest
+// move to Needs you, and its latest model-class escalation: a human who hands an item back,
+// or an escalation to a higher model class, starts with a fresh wake budget.
 func sinceHandback(entries []journal.Entry) []journal.Entry {
 	start := LastClaim(entries)
 	for i := len(entries) - 1; i > start; i-- {
-		if entries[i].Kind == lanerec.KindNeedsYou {
+		if entries[i].Kind == lanerec.KindNeedsYou || entries[i].Kind == lanerec.KindEscalate {
 			start = i
 			break
 		}
