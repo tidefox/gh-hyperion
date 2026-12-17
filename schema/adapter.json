@@ -193,6 +193,20 @@
         }
       }
     },
+    "context": {
+      "description": "Extra agent-context file globs added on top of Hyperion's built-in set (docs/adr/0017-agent-context-trust.md). Read from .hyperion.toml on the default branch through GitHub, never from a worktree or local checkout; the adapter can add globs and never remove any.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "extra": {
+          "description": "Extra repository-relative globs for agent-context files (no leading !, / or \\, no .. segment, valid glob syntax; checked by internal/adapter).",
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "type": "string", "pattern": "^[^!/\\\\\\s](?:[^\\r\\n]*[^\\s\\r\\n])?$" },
+          "default": []
+        }
+      }
+    },
     "labels": {
       "description": "Repository label taxonomy synced by hyp labels sync.",
       "type": "object",

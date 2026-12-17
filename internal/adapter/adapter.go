@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -50,6 +51,7 @@ type Adapter struct {
 	Rebase      Rebase      `toml:"rebase" json:"rebase"`
 	Review      Review      `toml:"review" json:"review"`
 	Claim       Claim       `toml:"claim" json:"claim"`
+	Context     Context     `toml:"context" json:"context"`
 	Labels      Labels      `toml:"labels" json:"labels"`
 }
 
@@ -126,6 +128,13 @@ type Claim struct {
 	TrustedAuthors []string `toml:"trusted_authors" json:"trusted_authors"` // GitHub user or bot logins
 }
 
+// Context adds project-specific agent-context file globs on top of Hyperion's built-in set
+// (docs/adr/0017-agent-context-trust.md). Read from the default branch through GitHub, never
+// from a worktree or local checkout; the adapter may add globs and never remove any.
+type Context struct {
+	Extra []string `toml:"extra" json:"extra"` // repository-relative globs
+}
+
 // Labels configures repository label synchronisation (hyp labels sync).
 type Labels struct {
 	File string `toml:"file" json:"file"` // path to the reviewed label file, relative to the project root
@@ -142,6 +151,7 @@ func Defaults() Adapter {
 		Attribution: Attribution{Enabled: true, Trailer: "Assisted-by", Bots: []string{}},
 		Review:      Review{Reviewers: []string{}, Teams: []string{}},
 		Claim:       Claim{TrustedAuthors: []string{}},
+		Context:     Context{Extra: []string{}},
 		Labels:      Labels{File: DefaultLabelsFile},
 	}
 }
@@ -421,6 +431,23 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 		bad("attribution.human_coauthor", `must look like "Name <email>", got %q`, t.HumanCoauthor)
 	}
 
+	seen = map[string]bool{}
+	for i, g := range a.Context.Extra {
+		switch {
+		case strings.TrimSpace(g) == "" || strings.ContainsAny(g, "\r\n\x00") || strings.TrimSpace(g) != g:
+			bad(fmt.Sprintf("context.extra[%d]", i), "must be a single-line glob without leading or trailing spaces, got %q", g)
+		case strings.HasPrefix(g, "!"):
+			bad(fmt.Sprintf("context.extra[%d]", i), "cannot remove or negate built-in globs (leading '!' is not allowed), got %q", g)
+		case filepath.IsAbs(g) || strings.HasPrefix(g, "/") || strings.HasPrefix(g, "\\") || hasParentSegment(filepath.ToSlash(g)):
+			bad(fmt.Sprintf("context.extra[%d]", i), "must be a relative glob inside the project root, got %q", g)
+		case !validContextGlob(g):
+			bad(fmt.Sprintf("context.extra[%d]", i), "invalid glob pattern %q", g)
+		case seen[g]:
+			bad(fmt.Sprintf("context.extra[%d]", i), "duplicate glob %q", g)
+		}
+		seen[g] = true
+	}
+
 	if f := a.Labels.File; strings.TrimSpace(f) == "" || strings.ContainsAny(f, "\r\n\x00") {
 		bad("labels.file", "must be a single-line path, got %q", f)
 	} else if filepath.IsAbs(f) || strings.HasPrefix(f, "/") || strings.HasPrefix(f, "\\") || hasParentSegment(filepath.ToSlash(f)) {
@@ -685,6 +712,22 @@ func hasParentSegment(p string) bool {
 		}
 	}
 	return false
+}
+
+func validContextGlob(g string) bool {
+	trimmed := strings.TrimSuffix(g, "/")
+	if trimmed == "" {
+		return false
+	}
+	for _, seg := range strings.Split(trimmed, "/") {
+		if seg == "" || seg == "**" {
+			continue
+		}
+		if _, err := path.Match(seg, ""); err != nil {
+			return false
+		}
+	}
+	return true
 }
 
 // checkPathWithinRoot walks every existing component of tail under realRoot and refuses any
