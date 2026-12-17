@@ -45,9 +45,11 @@ type fakeAPI struct {
 	inst       string        // the installation response; a default when empty, "404" for none
 	expiresIn  time.Duration // when set, the expires_at of each token minted, from now
 
-	author     string           // the login of the pull request's author, when set
-	reviews    []map[string]any // each review request received
-	failReview bool             // refuse review requests as GitHub refuses a non-collaborator
+	author      string           // the login of the pull request's author, when set
+	reviews     []map[string]any // each review request received
+	failReview  bool             // refuse review requests as GitHub refuses a non-collaborator
+	comments    []string         // each PR comment posted
+	failComment bool             // fail PR comment posts
 }
 
 type fakePR struct {
@@ -156,6 +158,22 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		f.openPR = true
 		w.WriteHeader(201)
 		fmt.Fprint(w, f.prJSON())
+	case "POST /repos/acme/widgets/issues/5/comments":
+		if !tokenOnly() {
+			return
+		}
+		if f.failComment {
+			w.WriteHeader(403)
+			fmt.Fprint(w, `{"message": "Resource not accessible by integration"}`)
+			return
+		}
+		var body struct {
+			Body string `json:"body"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		f.comments = append(f.comments, body.Body)
+		w.WriteHeader(201)
+		fmt.Fprint(w, `{}`)
 	case "POST /repos/acme/widgets/pulls/5/requested_reviewers":
 		if !tokenOnly() {
 			return
