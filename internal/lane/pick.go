@@ -74,6 +74,10 @@ type PickInput struct {
 	// AllowAuthor, when set, checks whether an item's author is trusted; a non-empty return
 	// value is the reason the item is passed over.
 	AllowAuthor func(board.Item) string
+	// RequireReadyContract, when true, passes over any Ready item missing a field of the
+	// Ready contract (acceptance, paths, done_when, size, class; docs/plan.md, "The Ready
+	// contract"). --attended does not bypass it.
+	RequireReadyContract bool
 }
 
 // Skip is a Ready item the pick passed over, and why.
@@ -249,6 +253,11 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 	if !in.Attended {
 		if l := gateLabel(in.Gates, it.Labels, spec.Labels); l != "" {
 			return Spec{}, fmt.Sprintf("human-gated by %q; claim it attended", l)
+		}
+	}
+	if in.RequireReadyContract {
+		if err := CheckReadyContract(spec, it.Size); err != nil {
+			return Spec{}, err.Error()
 		}
 	}
 	for _, dep := range spec.DependsOn {
