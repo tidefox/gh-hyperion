@@ -30,6 +30,10 @@ const RootPlaceholder = "{root}"
 // Harnesses are the harnesses an adapter may list in harness.order.
 var Harnesses = []string{"claude", "agy"}
 
+// ModelClasses are the model classes an adapter may map under [models.<harness>], in order
+// from smallest to largest.
+var ModelClasses = []string{"small", "medium", "large"}
+
 // DefaultLabelsFile is the default path for labels.file, relative to the project root.
 const DefaultLabelsFile = ".github/labels.yml"
 
@@ -45,6 +49,7 @@ type Adapter struct {
 	Commands    Commands    `toml:"commands" json:"commands"`
 	Gates       Gates       `toml:"gates" json:"gates"`
 	Harness     Harness     `toml:"harness" json:"harness"`
+	Models      Models      `toml:"models" json:"models"`
 	Deadlines   Deadlines   `toml:"deadlines" json:"deadlines"`
 	Attribution Attribution `toml:"attribution" json:"attribution"`
 	Merge       Merge       `toml:"merge" json:"merge"`
@@ -81,6 +86,33 @@ type Gates struct {
 // Harness picks the agent harnesses.
 type Harness struct {
 	Order []string `toml:"order" json:"order"` // first available wins
+}
+
+// Models maps model classes (small, medium, large) to concrete model names per harness.
+// An omitted class falls back to the nearest mapped class for that harness.
+type Models struct {
+	Claude ModelSet `toml:"claude" json:"claude"`
+	Agy    ModelSet `toml:"agy" json:"agy"`
+}
+
+// ModelSet maps small, medium and large to concrete model names for one harness.
+type ModelSet struct {
+	Small  string `toml:"small" json:"small"`
+	Medium string `toml:"medium" json:"medium"`
+	Large  string `toml:"large" json:"large"`
+}
+
+// ForHarness returns the ModelSet configured for harness ("claude" or "agy"), or an empty
+// ModelSet for an unknown harness.
+func (m Models) ForHarness(harness string) ModelSet {
+	switch harness {
+	case "claude":
+		return m.Claude
+	case "agy":
+		return m.Agy
+	default:
+		return ModelSet{}
+	}
 }
 
 // Deadlines bound every wait.
@@ -266,6 +298,7 @@ var (
 	loginPat       = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}$`)
 	authorLoginPat = regexp.MustCompile(`^[A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38}(?:\[bot\])?$`)
 	teamPat        = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$`)
+	modelPat       = regexp.MustCompile(`^[^\s:]+$`)
 	typeErr        = regexp.MustCompile(`^toml: line (\d+) \(last key "([^"]+)"\): (.*)$`)
 	holderPat      = regexp.MustCompile(`\{([^{}]*)\}`)
 )
@@ -359,6 +392,31 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 			bad(fmt.Sprintf("harness.order[%d]", i), "duplicate harness %q", h)
 		}
 		seen[h] = true
+	}
+
+	for _, h := range []struct {
+		name string
+		set  ModelSet
+	}{
+		{"claude", a.Models.Claude},
+		{"agy", a.Models.Agy},
+	} {
+		for _, c := range []struct {
+			name, val string
+		}{
+			{"small", h.set.Small},
+			{"medium", h.set.Medium},
+			{"large", h.set.Large},
+		} {
+			key := "models." + h.name + "." + c.name
+			if set(key) || c.val != "" {
+				if strings.TrimSpace(c.val) == "" {
+					bad(key, "is set but empty; leave the key out instead")
+				} else if !modelPat.MatchString(c.val) {
+					bad(key, "must be one word with no spaces or ':', got %q", c.val)
+				}
+			}
+		}
 	}
 
 	d := a.Deadlines

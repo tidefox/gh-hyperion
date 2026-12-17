@@ -105,6 +105,57 @@
         }
       }
     },
+    "models": {
+      "description": "Maps model classes (small, medium, large) to concrete model names per harness. An unmapped class falls back to the nearest mapped class for that harness.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "claude": {
+          "description": "Model names for the claude harness, by class.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "small": {
+              "description": "Model name for the small class on claude (one word, no spaces or ':').",
+              "type": "string",
+              "pattern": "^[^\\s:]+$"
+            },
+            "medium": {
+              "description": "Model name for the medium class on claude (one word, no spaces or ':').",
+              "type": "string",
+              "pattern": "^[^\\s:]+$"
+            },
+            "large": {
+              "description": "Model name for the large class on claude (one word, no spaces or ':').",
+              "type": "string",
+              "pattern": "^[^\\s:]+$"
+            }
+          }
+        },
+        "agy": {
+          "description": "Model names for the agy harness, by class.",
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "small": {
+              "description": "Model name for the small class on agy (one word, no spaces or ':').",
+              "type": "string",
+              "pattern": "^[^\\s:]+$"
+            },
+            "medium": {
+              "description": "Model name for the medium class on agy (one word, no spaces or ':').",
+              "type": "string",
+              "pattern": "^[^\\s:]+$"
+            },
+            "large": {
+              "description": "Model name for the large class on agy (one word, no spaces or ':').",
+              "type": "string",
+              "pattern": "^[^\\s:]+$"
+            }
+          }
+        }
+      }
+    },
     "deadlines": {
       "description": "Every wait ends at one of these. Whole minutes, 1 to 1440.",
       "type": "object",

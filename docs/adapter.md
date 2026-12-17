@@ -46,6 +46,16 @@ human = ["needs:human", "risk:high"]     # labels the foreman never advances by 
 [harness]
 order = ["claude"]                       # first available wins
 
+[models.claude]                          # maps model classes to concrete model names per harness
+small  = "claude-haiku-4-5"
+medium = "claude-sonnet-5-5"
+large  = "claude-opus-5-5"
+
+[models.agy]
+small  = "gemini-4-flash"
+medium = "gemini-4-neon-medium"
+large  = "gemini-4-neon-high"
+
 [deadlines]
 ci_minutes        = 45
 ci_start_minutes  = 10
@@ -168,6 +178,34 @@ check there).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `order` | list of harnesses | `["claude"]` | First available wins. Known: `claude`, `agy`. At least one; none repeats |
+
+### `[models]`
+
+Maps the three model classes (`small`, `medium`, `large`) to concrete model names per harness,
+under `[models.claude]` and `[models.agy]`.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `<harness>.small` | string | none | Model name for the `small` class on `<harness>` (one word, no spaces or `:`) |
+| `<harness>.medium` | string | none | Model name for the `medium` class on `<harness>` (one word, no spaces or `:`) |
+| `<harness>.large` | string | none | Model name for the `large` class on `<harness>` (one word, no spaces or `:`) |
+
+Every key is optional; a key that is present must not be empty. When a lane asks for a class
+that its harness does not map, it falls back to the nearest mapped class for that harness
+(`small` <-> `medium` <-> `large`; when `medium` is unmapped and both `small` and `large` are
+mapped, `large` wins rather than downgrading). If the harness maps no classes at all, a class
+request is refused.
+
+**Pinned by default.** A named model always wins and is never second-guessed:
+
+1. `hyp claim --self` uses the session's own model (`--model` or `$HYPERION_MODEL`) and records
+   `model_class` as `pinned`.
+2. A foreman run with `model=<name>` (`hyp claim --model <name>` or `$HYPERION_MODEL`) uses
+   that model for every lane and records `model_class` as `pinned`.
+3. When no run-level model is set, an item labelled `model:<class or name>` (on the issue or in
+   its `hyperion` block's `labels`) pins that item: a class (`small`, `medium`, `large`) maps
+   through `[models.<harness>]` with nearest-mapped fallback and records the mapped class; any
+   other name is used as-is and records `pinned`. Conflicting `model:` labels refuse the claim.
 
 ### `[deadlines]`
 
@@ -545,8 +583,12 @@ Everything that can refuse comes first, before anything changes on GitHub.
 2. Take a lock on the project, so two claims on one host cannot pick the same item.
 3. Pick the item and its slot (above); choose a free branch `{type}/{slug}` (a numbered
    `-2`, `-3` if the name is taken) and worktree path from `project.worktree`; choose the
-   harness (the first of `harness.order` that is installed) and check the model, which is
-   `--model` or `$HYPERION_MODEL` and is required, because the attribution trailer names it.
+   harness (the first of `harness.order` that is installed) and resolve the model: `--model`
+   or `$HYPERION_MODEL` always wins as `pinned` (for `--self`, the session's model; otherwise
+   for every lane in the run); without one, a `model:<class or name>` label on the item (or in
+   its `hyperion` block) pins that item, mapping `small`, `medium` or `large` through
+   `[models.<harness>]` with nearest-mapped fallback. A model is required because the
+   attribution trailer names it.
 4. Check agent-context files ([`adr/0017-agent-context-trust.md`](adr/0017-agent-context-trust.md)),
    before the first change on GitHub: read `[context] extra` from `.hyperion.toml` on the
    default branch through GitHub, compare the agent-context files on `project.base` against
@@ -562,14 +604,17 @@ Everything that can refuse comes first, before anything changes on GitHub.
 6. `git worktree add --no-track -b {type}/{slug} <path> <base>`.
 7. Write the lane's record and harness settings to the state directory, and the brief, a
    copy of the record and the attribution hook into the worktree's `.hyperion/` (below).
-8. Set Lane to the slot and Status to In progress, and append a `claim` line to the journal.
+8. Set Lane to the slot and Status to In progress, and append a `claim` line to the journal
+   (recording `harness`, `model` and `model_class`, which is `small`, `medium`, `large` or
+   `pinned`).
 
 If anything after step 6 fails, the worktree and branch are removed, the lane is freed and a
 `claim_aborted` line is journaled; the item is Ready again, as an issue if step 5 ran. The
 command prints the lane as JSON (`hyp claim` is what `rex/lane.lua` runs): item, ref, lane,
 branch, worktree, root (the project's main checkout, where the adapter is read from), brief,
-session, settings, harness, model, `mode` (set to `operator` for a `--self` lane, else absent),
-and `launch` (the argument vector, the environment to set, and the variables to remove).
+session, settings, harness, model, `model_class` (`small`, `medium`, `large`, or `pinned`),
+`mode` (set to `operator` for a `--self` lane, else absent), and `launch` (the argument vector,
+the environment to set, and the variables to remove).
 
 ### Operator-run lanes: `hyp claim --self`
 
@@ -716,7 +761,9 @@ hook contract is not known here, so its heartbeat falls back to the screen (`doc
 `hyp lane done [--force] <item>` runs `commands.cleanup` in the lane's worktree (with
 `HYPERION_PROJECT`, `HYPERION_ITEM`, `HYPERION_BRANCH` and `HYPERION_WORKTREE` set), removes
 the worktree, deletes the local branch when the lane's pull request merged at its tip or the
-branch has no commits beyond the base, appends a `close` line to the journal, removes the
+branch has no commits beyond the base, appends a `close` line to the journal (recording
+`harness`, `model`, `model_class`, `ci_attempts`, `wakes` and `turns`, plus usage and cost when
+snapshots are present), removes the
 lane's record and settings from the state directory, and clears the item's Lane, which frees
 the slot. A failing cleanup, or a worktree with uncommitted work, stops it with nothing
 removed; `--force` goes past both. Any other local branch is kept and the output says why:
