@@ -1,0 +1,34 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviews": {
+          "pageInfo": {
+            "hasNextPage": true,
+            "endCursor": "rev_c1"
+          },
+          "nodes": [
+            {
+              "id": "PRR_kwDOacme201",
+              "databaseId": 3001,
+              "state": "COMMENTED",
+              "body": "First page comment.",
+              "submittedAt": "2026-12-12T09:50:00Z",
+              "author": {
+                "login": "dana",
+                "__typename": "User"
+              },
+              "commit": {
+                "oid": "abc123"
+              },
+              "comments": {
+                "pageInfo": { "hasNextPage": false },
+                "nodes": []
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

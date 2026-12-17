@@ -1,0 +1,70 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviews": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "r3"
+          },
+          "nodes": [
+            {
+              "id": "PRR_kwDOacme101",
+              "databaseId": 2001,
+              "state": "CHANGES_REQUESTED",
+              "body": "Round one feedback.",
+              "submittedAt": "2026-12-12T10:05:00Z",
+              "author": {
+                "login": "dana",
+                "__typename": "User"
+              },
+              "commit": {
+                "oid": "head1"
+              },
+              "comments": {
+                "pageInfo": { "hasNextPage": false },
+                "nodes": []
+              }
+            },
+            {
+              "id": "PRR_kwDOacme102",
+              "databaseId": 2002,
+              "state": "CHANGES_REQUESTED",
+              "body": "Round two feedback.",
+              "submittedAt": "2026-12-12T10:25:00Z",
+              "author": {
+                "login": "dana",
+                "__typename": "User"
+              },
+              "commit": {
+                "oid": "head2"
+              },
+              "comments": {
+                "pageInfo": { "hasNextPage": false },
+                "nodes": []
+              }
+            },
+            {
+              "id": "PRR_kwDOacme103",
+              "databaseId": 2003,
+              "state": "CHANGES_REQUESTED",
+              "body": "Still not quite what I meant.",
+              "submittedAt": "2026-12-12T10:45:00Z",
+              "author": {
+                "login": "dana",
+                "__typename": "User"
+              },
+              "commit": {
+                "oid": "abc123"
+              },
+              "comments": {
+                "pageInfo": { "hasNextPage": false },
+                "nodes": []
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

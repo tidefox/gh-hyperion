@@ -1,0 +1,43 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviews": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "rev_c2"
+          },
+          "nodes": [
+            {
+              "id": "PRR_kwDOacme202",
+              "databaseId": 3002,
+              "state": "CHANGES_REQUESTED",
+              "body": "Second page changes requested.",
+              "submittedAt": "2026-12-12T10:10:00Z",
+              "author": {
+                "login": "lee",
+                "__typename": "User"
+              },
+              "commit": {
+                "oid": "abc123"
+              },
+              "comments": {
+                "pageInfo": { "hasNextPage": true },
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOacme202",
+                    "path": "main.go",
+                    "line": 12,
+                    "originalLine": 12,
+                    "diffHunk": "@@ -10,3 +10,4 @@",
+                    "body": "Handle error here."
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

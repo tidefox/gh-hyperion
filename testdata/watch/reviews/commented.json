@@ -1,0 +1,36 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviews": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "r1"
+          },
+          "nodes": [
+            {
+              "id": "PRR_kwDOacme002",
+              "databaseId": 1002,
+              "state": "COMMENTED",
+              "body": "Looks neat, just a small question about naming.",
+              "submittedAt": "2026-12-12T10:05:00Z",
+              "author": {
+                "login": "dana",
+                "__typename": "User"
+              },
+              "commit": {
+                "oid": "abc123"
+              },
+              "comments": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": []
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

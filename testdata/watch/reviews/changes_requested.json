@@ -1,0 +1,53 @@
+{
+  "data": {
+    "repository": {
+      "pullRequest": {
+        "reviews": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": "r1"
+          },
+          "nodes": [
+            {
+              "id": "PRR_kwDOacme001",
+              "databaseId": 1001,
+              "state": "CHANGES_REQUESTED",
+              "body": "Please tighten the validation and add a test for empty input.",
+              "submittedAt": "2026-12-12T10:05:00Z",
+              "author": {
+                "login": "dana",
+                "__typename": "User"
+              },
+              "commit": {
+                "oid": "abc123"
+              },
+              "comments": {
+                "pageInfo": {
+                  "hasNextPage": false
+                },
+                "nodes": [
+                  {
+                    "id": "PRRC_kwDOacme101",
+                    "path": "internal/export/csv.go",
+                    "line": 42,
+                    "originalLine": 42,
+                    "diffHunk": "@@ -39,6 +39,9 @@ func WriteCSV(rows []Row) error {\n+\tif len(rows) == 0 {\n+\t\treturn nil\n+\t}",
+                    "body": "Return an error when rows is empty instead of writing nothing."
+                  },
+                  {
+                    "id": "PRRC_kwDOacme102",
+                    "path": "internal/export/csv_test.go",
+                    "line": null,
+                    "originalLine": 18,
+                    "diffHunk": "@@ -15,3 +15,7 @@ func TestWriteCSV(t *testing.T) {",
+                    "body": "Cover the empty-input case here."
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
