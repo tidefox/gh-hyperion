@@ -78,6 +78,10 @@ type PickInput struct {
 	// Ready contract (acceptance, paths, done_when, size, class; docs/plan.md, "The Ready
 	// contract"). --attended does not bypass it.
 	RequireReadyContract bool
+	// AllowItem, when set, runs for each candidate item that passes the Ready contract,
+	// dependency and overlap checks. A non-empty skipReason passes the item over; a non-nil
+	// err stops picking immediately.
+	AllowItem func(board.Item, Spec) (skipReason string, err error)
 }
 
 // Skip is a Ready item the pick passed over, and why.
@@ -222,6 +226,16 @@ func Pick(in PickInput) (Plan, error) {
 		if reason != "" {
 			skipped = append(skipped, Skip{it, reason})
 			continue
+		}
+		if in.AllowItem != nil {
+			skipReason, err := in.AllowItem(it, spec)
+			if err != nil {
+				return Plan{}, err
+			}
+			if skipReason != "" {
+				skipped = append(skipped, Skip{it, skipReason})
+				continue
+			}
 		}
 		return Plan{Item: it, Spec: spec, Slot: slot, Skipped: skipped}, nil
 	}

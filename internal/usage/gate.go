@@ -18,6 +18,7 @@ type GateKind string
 const (
 	GateWeeklyPace    GateKind = "weekly pace"
 	GateWindowReserve GateKind = "window reserve"
+	GateLargeQuota    GateKind = "large quota threshold"
 )
 
 // WindowCheck is the evaluation of one quota window of a pool against its gate.
@@ -111,6 +112,51 @@ func CheckHarnessFor(stateRoot string, cfg Config, harness string, running int, 
 		}
 	}
 	return checks, firstErr
+}
+
+// CheckLargeQuota reports whether any evaluated window in checks has remaining quota
+// (1 - used) strictly below minRemaining (a fraction in (0, 1]). When minRemaining <= 0 or
+// len(checks) == 0, it returns nil. Missing or stale readings fail closed with a refusal.
+func CheckLargeQuota(checks []PoolCheck, minRemaining float64) *RefusalError {
+	if minRemaining <= 0 || len(checks) == 0 {
+		return nil
+	}
+	for _, c := range checks {
+		for _, w := range c.Windows {
+			if w.Missing || w.Stale {
+				chk := w
+				chk.Gate = GateLargeQuota
+				chk.Allowed = false
+				return &RefusalError{
+					Pool:   c.Pool.Name,
+					Window: w.Window,
+					Gate:   GateLargeQuota,
+					Check:  chk,
+					Err:    c.Err,
+				}
+			}
+			remaining := 1 - w.Used
+			if remaining+gateEps < minRemaining {
+				resetText := "reset passed"
+				if !w.ResetPassed && !w.ResetsAt.IsZero() {
+					resetText = "resets " + w.ResetsAt.UTC().Format(time.RFC3339)
+				}
+				chk := w
+				chk.Gate = GateLargeQuota
+				chk.Allowed = false
+				chk.Limit = 1 - minRemaining
+				chk.Reason = fmt.Sprintf("pool %s: %s (%s): %.1f%% remaining is below %.1f%% floor for large claims (%s)",
+					c.Pool.Name, w.Window, GateLargeQuota, remaining*100, minRemaining*100, resetText)
+				return &RefusalError{
+					Pool:   c.Pool.Name,
+					Window: w.Window,
+					Gate:   GateLargeQuota,
+					Check:  chk,
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // CheckPool reads pool's snapshot under stateRoot and evaluates both ADR 0013 gates against
