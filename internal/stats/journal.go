@@ -36,24 +36,24 @@ type ReviewWakeEvent struct {
 // LaneRun is one claim-to-close (or still-open) execution of a lane extracted from a
 // single item's journal.
 type LaneRun struct {
-	Project        string
-	Item           string
-	ClaimedAt      time.Time
-	ClosedAt       time.Time
-	Closed         bool
-	ForcedClose    bool
-	Operator       bool // true when claimed with mode == "operator"
-	Harness        string
-	Model          string
-	Branch         string
-	PR             int
-	Pushes         int
-	FirstPushAt    time.Time
-	FirstGreenAt   time.Time
-	FirstPushRed   bool // true if CI failed or a second push happened before green/review
-	Intervals      []Interval
-	ReviewWakes    []ReviewWakeEvent
-	Entries        []journal.Entry
+	Project      string
+	Item         string
+	ClaimedAt    time.Time
+	ClosedAt     time.Time
+	Closed       bool
+	ForcedClose  bool
+	Operator     bool // true when claimed with mode == "operator"
+	Harness      string
+	Model        string
+	Branch       string
+	PR           int
+	Pushes       int
+	FirstPushAt  time.Time
+	FirstGreenAt time.Time
+	FirstPushRed bool // true if CI failed or a second push happened before green/review
+	Intervals    []Interval
+	ReviewWakes  []ReviewWakeEvent
+	Entries      []journal.Entry
 }
 
 // JournalData holds parsed lane runs for the target project and across every project on the
