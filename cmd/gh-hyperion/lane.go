@@ -61,7 +61,11 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       until --reset-at (ADR 0013). Repeatable for the same pool and reset time.
   gh-hyperion lane resume [-C dir] [--pool p] [--reset-at rfc3339] [--json] <item>
       Journals "resumed" for a parked lane once the foreman has resumed its session after
-      the usage-limit reset. Repeatable.`
+      the usage-limit reset. Repeatable.
+  gh-hyperion lane review-wake [-C dir] --review-id id --pr n [--author login] [--head sha] [--round n] [--json] <item>
+      Journals "review_wake" once per review ID for a lane woken to address a reviewer's
+      CHANGES_REQUESTED review, carrying any bounded review payload saved by hyp tick.
+      Repeatable.`
 
 // cleanupWait bounds the adapter's cleanup command.
 const cleanupWait = 10 * time.Minute
@@ -78,6 +82,9 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "resume" {
 		return laneResumeCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "review-wake" {
+		return laneReviewWakeCmd(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "done" {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
@@ -250,6 +257,65 @@ func laneResumeCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s resumed\n", rest[0])
 	} else {
 		fmt.Fprintf(stdout, "%s is not parked\n", rest[0])
+	}
+	return 0
+}
+
+func laneReviewWakeCmd(args []string, stdout, stderr io.Writer) int {
+	var dir, reviewID, author, head string
+	var pr, round int
+	var asJSON bool
+	fs := flag.NewFlagSet("lane review-wake", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.StringVar(&reviewID, "review-id", "", "the GitHub review ID")
+	fs.IntVar(&pr, "pr", 0, "the pull request number")
+	fs.StringVar(&author, "author", "", "the reviewer's login")
+	fs.StringVar(&head, "head", "", "the commit SHA reviewed")
+	fs.IntVar(&round, "round", 0, "the review round number")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 1 || strings.TrimSpace(reviewID) == "" || pr < 0 || round < 0 {
+		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
+		return 2
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane review-wake:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "lane review-wake:", err)
+		return 1
+	}
+	jr.Now = clock
+	rw := foreman.ReviewWake{
+		PR:    pr,
+		Round: round,
+		Review: watch.Review{
+			ID:     strings.TrimSpace(reviewID),
+			Author: strings.TrimSpace(author),
+			Commit: strings.TrimSpace(head),
+		},
+	}
+	recorded, err := foreman.RecordReviewWake(jr, a.Project.Name, rest[0], rw)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane review-wake:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "lane review-wake", struct {
+			Item     string `json:"item"`
+			ReviewID string `json:"review_id"`
+			PR       int    `json:"pr,omitempty"`
+			Recorded bool   `json:"recorded"`
+		}{Item: rest[0], ReviewID: rw.Review.ID, PR: pr, Recorded: recorded})
+	}
+	if recorded {
+		fmt.Fprintf(stdout, "%s review_wake recorded (%s)\n", rest[0], rw.Review.ID)
+	} else {
+		fmt.Fprintf(stdout, "%s already woke for review %s\n", rest[0], rw.Review.ID)
 	}
 	return 0
 }

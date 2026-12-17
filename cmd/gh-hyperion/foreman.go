@@ -16,6 +16,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
@@ -145,37 +146,92 @@ func (e *laneEnv) local(item board.Item) (localLane, error) {
 // For display (act false) with no push on record it shows the open pull request from the
 // branch, and writes nothing. nil with no error means there is none.
 func (e *laneEnv) pullRequest(ctx context.Context, item board.Item, l localLane, act bool, stderr io.Writer) (*watch.Verdict, error) {
+	v, _, _, err := e.pullRequestWithReviews(ctx, item, l, act, false, stderr)
+	return v, err
+}
+
+func (e *laneEnv) pullRequestWithReviews(ctx context.Context, item board.Item, l localLane, act, withReviews bool, stderr io.Writer) (*watch.Verdict, []watch.Review, []string, error) {
 	owner, name, ok := strings.Cut(item.Repo, "/")
 	if !ok {
-		return nil, nil
+		return nil, nil, nil, nil
 	}
 	gh, err := openGitHub(ctx, owner, name, readPerms, stderr)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	defer gh.Close()
 	number := foreman.PRNumber(l.Entries)
 	if number == 0 && !act && l.Branch != "" {
 		if number, err = watch.ForBranch(ctx, gh.Client, owner, name, l.Branch); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 	}
 	if number == 0 {
-		return nil, nil
+		return nil, nil, nil, nil
 	}
 	snap, err := watch.Fetch(ctx, gh.Client, owner, name, number)
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
 	since, ok := foreman.SinceFor(l.Entries, snap.Head)
 	if !ok && snap.State == "open" && act {
 		if _, err := e.jr.Append(e.a.Project.Name, item.ID, lanerec.KindCISeen, map[string]any{"sha": snap.Head, "pr": number}); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		since, ok = watch.Since{Time: e.now, Source: "seen"}, true
 	}
 	v := watch.Evaluate(snap, limitsOf(e.a), since, e.now) // no clock on record: the later of the pull request's creation and its head commit's date
-	return &v, nil
+	var reviews []watch.Review
+	var reviewers []string
+	if withReviews && snap.State == "open" {
+		if reviews, err = watch.FetchReviews(ctx, gh.Client, owner, name, number); err != nil {
+			return nil, nil, nil, err
+		}
+		if hasChangesRequested(reviews) {
+			if reviewers, err = defaultBranchReviewers(ctx, gh.Client, owner, name, snap.DefaultBranch, stderr); err != nil {
+				return nil, nil, nil, err
+			}
+		}
+	}
+	return &v, reviews, reviewers, nil
+}
+
+func hasChangesRequested(reviews []watch.Review) bool {
+	for _, r := range reviews {
+		if r.State == watch.ReviewChangesRequested {
+			return true
+		}
+	}
+	return false
+}
+
+// defaultBranchReviewers reads review.reviewers from .hyperion.toml on the repository's
+// default branch through the GitHub contents API (never from a lane's worktree or local
+// checkout). A missing or invalid default-branch adapter fails closed with no reviewers.
+func defaultBranchReviewers(ctx context.Context, gh *ghapp.Client, owner, name, defBranch string, stderr io.Writer) ([]string, error) {
+	if defBranch == "" {
+		repo, err := gh.Repo(ctx, owner, name)
+		if err != nil {
+			return nil, err
+		}
+		defBranch = repo.DefaultBranch
+	}
+	if defBranch == "" {
+		return nil, nil
+	}
+	data, err := gh.FileAt(ctx, owner, name, adapter.FileName, defBranch)
+	if errors.Is(err, ghapp.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	a, err := adapter.Parse(data, "/"+name+"/"+adapter.FileName)
+	if err != nil {
+		fmt.Fprintf(stderr, "tick: warning: ignoring invalid %s on default branch %s: %v\n", adapter.FileName, defBranch, err)
+		return nil, nil
+	}
+	return a.Review.Reviewers, nil
 }
 
 // ---- status ----
@@ -447,6 +503,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	}
 
 	if !f.Operator { // an operator-run lane has no pane or heartbeat to read
+		f.HasReviewReply = hasReviewReply(l.Worktree)
 		f.Harness = l.Harness
 		if f.Harness != "" {
 			if cfgDir, cerr := configDir(); cerr == nil {
@@ -478,7 +535,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	// lane whatever the activity says, and the activity is only what hooks and a screen
 	// suggest (a late notification can hide a turn that ended).
 	if f.Pushed != "" {
-		if f.PR, err = e.pullRequest(ctx, item, l, true, stderr); err != nil {
+		if f.PR, f.Reviews, f.Reviewers, err = e.pullRequestWithReviews(ctx, item, l, true, true, stderr); err != nil {
 			return foreman.Step{}, err
 		}
 	}
@@ -488,6 +545,11 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 			r.Log = e.failureLog(ctx, item, *f.PR, stderr)
 		}
 		if err := recordFailure(e, item.ID, *r, l.Entries); err != nil {
+			return foreman.Step{}, err
+		}
+	}
+	if rw := step.Review; rw != nil {
+		if err := foreman.WritePendingReview(e.jr, e.a.Project.Name, item.ID, *rw); err != nil {
 			return foreman.Step{}, err
 		}
 	}
