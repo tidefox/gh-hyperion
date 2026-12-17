@@ -1,0 +1,9 @@
+{"time":"2026-12-15T11:00:00Z","kind":"claim","fields":{"lane":"2","branch":"feat/ci-retry","harness":"claude","model":"claude-sonnet"}}
+{"time":"2026-12-15T11:20:00Z","kind":"verify_failed","fields":{"try":1,"output":"FAIL: TestWidget"}}
+{"time":"2026-12-15T11:40:00Z","kind":"pre_pr_failed","fields":{"sha":"aaa103","branch":"feat/ci-retry","reason":"lint failed"}}
+{"time":"2026-12-15T12:00:00Z","kind":"push","fields":{"sha":"bbb103","branch":"feat/ci-retry","pr":103,"url":"https://github.com/acme/widgets/pull/103"}}
+{"time":"2026-12-15T12:15:00Z","kind":"failure","fields":{"failure_kind":"ci_failed","head":"bbb103","reason":"test job failed"}}
+{"time":"2026-12-15T12:16:00Z","kind":"wake","fields":{"failure_kind":"ci_failed","n":1,"reason":"test job failed"}}
+{"time":"2026-12-15T13:00:00Z","kind":"push","fields":{"sha":"ccc103","branch":"feat/ci-retry","pr":103,"url":"https://github.com/acme/widgets/pull/103"}}
+{"time":"2026-12-15T13:30:00Z","kind":"review_requested","fields":{"pr":103}}
+{"time":"2026-12-16T14:00:00Z","kind":"close","fields":{"branch":"feat/ci-retry","branch_deleted":true,"forced":false}}

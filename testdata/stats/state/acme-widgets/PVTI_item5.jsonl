@@ -1,0 +1,2 @@
+{"time":"2026-12-17T10:00:00Z","kind":"claim","fields":{"lane":"2","branch":"feat/in-flight","harness":"claude","model":"claude-sonnet"}}
+{"time":"2026-12-17T11:00:00Z","kind":"push","fields":{"sha":"aaa106","branch":"feat/in-flight","pr":106,"url":"https://github.com/acme/widgets/pull/106"}}

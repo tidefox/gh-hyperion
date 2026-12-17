@@ -1,0 +1,4 @@
+{"time":"2026-12-14T09:00:00Z","kind":"claim","fields":{"lane":"1","branch":"feat/clean-first-push","harness":"claude","model":"claude-sonnet"}}
+{"time":"2026-12-14T10:00:00Z","kind":"push","fields":{"sha":"aaa101","branch":"feat/clean-first-push","pr":101,"url":"https://github.com/acme/widgets/pull/101"}}
+{"time":"2026-12-14T10:15:00Z","kind":"review_requested","fields":{"pr":101}}
+{"time":"2026-12-15T08:00:00Z","kind":"close","fields":{"branch":"feat/clean-first-push","branch_deleted":true,"forced":false}}

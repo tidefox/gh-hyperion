@@ -1,0 +1,3 @@
+{"time":"2026-12-16T10:00:00Z","kind":"claim","fields":{"lane":"1","branch":"feat/operator-lane","harness":"claude","model":"claude-sonnet","mode":"operator"}}
+{"time":"2026-12-16T11:00:00Z","kind":"push","fields":{"sha":"aaa104","branch":"feat/operator-lane","pr":104,"url":"https://github.com/acme/widgets/pull/104"}}
+{"time":"2026-12-16T12:00:00Z","kind":"close","fields":{"branch":"feat/operator-lane","branch_deleted":true,"forced":false}}

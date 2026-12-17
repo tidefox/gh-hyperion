@@ -1,0 +1,100 @@
+{
+  "data": {
+    "repository": {
+      "pullRequests": {
+        "pageInfo": {
+          "hasNextPage": false,
+          "endCursor": ""
+        },
+        "nodes": [
+          {
+            "number": 101,
+            "title": "feat: clean first push",
+            "url": "https://github.com/acme/widgets/pull/101",
+            "state": "MERGED",
+            "headRefName": "feat/clean-first-push",
+            "createdAt": "2026-12-14T10:00:00Z",
+            "updatedAt": "2026-12-15T07:50:00Z",
+            "mergedAt": "2026-12-15T07:50:00Z",
+            "author": {
+              "login": "acme-bot",
+              "__typename": "Bot"
+            },
+            "reviews": {
+              "pageInfo": { "hasNextPage": false, "endCursor": "" },
+              "nodes": [
+                {
+                  "id": "PRR_app101",
+                  "databaseId": 5007,
+                  "state": "APPROVED",
+                  "submittedAt": "2026-12-15T07:45:00Z",
+                  "author": {
+                    "login": "dana",
+                    "__typename": "User"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 100,
+            "title": "feat: prior quota week merge",
+            "url": "https://github.com/acme/widgets/pull/100",
+            "state": "MERGED",
+            "headRefName": "feat/prev-quota-week",
+            "createdAt": "2026-12-12T10:00:00Z",
+            "updatedAt": "2026-12-12T15:00:00Z",
+            "mergedAt": "2026-12-12T15:00:00Z",
+            "author": {
+              "login": "acme-bot",
+              "__typename": "Bot"
+            },
+            "reviews": {
+              "pageInfo": { "hasNextPage": false, "endCursor": "" },
+              "nodes": [
+                {
+                  "id": "PRR_rev100",
+                  "databaseId": 5008,
+                  "state": "CHANGES_REQUESTED",
+                  "submittedAt": "2026-12-12T14:00:00Z",
+                  "author": {
+                    "login": "dana",
+                    "__typename": "User"
+                  }
+                },
+                {
+                  "id": "PRR_app100",
+                  "databaseId": 5009,
+                  "state": "APPROVED",
+                  "submittedAt": "2026-12-12T14:50:00Z",
+                  "author": {
+                    "login": "dana",
+                    "__typename": "User"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "number": 99,
+            "title": "chore: outside period",
+            "url": "https://github.com/acme/widgets/pull/99",
+            "state": "MERGED",
+            "headRefName": "chore/old",
+            "createdAt": "2026-12-01T10:00:00Z",
+            "updatedAt": "2026-12-01T12:00:00Z",
+            "mergedAt": "2026-12-01T12:00:00Z",
+            "author": {
+              "login": "dana",
+              "__typename": "User"
+            },
+            "reviews": {
+              "pageInfo": { "hasNextPage": false, "endCursor": "" },
+              "nodes": []
+            }
+          }
+        ]
+      }
+    }
+  }
+}
