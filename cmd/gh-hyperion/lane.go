@@ -396,6 +396,7 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 		finishItem(ctx, t, item, closeFields, step)
 	}
 	if open {
+		lanerec.SummarizeRun(entries).ApplyFields(closeFields)
 		recordCloseUsage(ctx, jr.Root, claim, entries, item.Size, merged, closeFields, &res, stderr)
 		if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClose, closeFields); err != nil {
 			return doneResult{}, err
