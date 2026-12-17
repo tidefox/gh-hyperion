@@ -12,6 +12,10 @@ import (
 // ClaudeSource is the Source of a reading taken from Claude Code's status line.
 const ClaudeSource = "claude-statusline"
 
+func init() {
+	RegisterSource(Source{Name: ClaudeSource, Harness: "claude", Kind: SourcePush})
+}
+
 // maxStatusLine bounds what ParseClaude reads: the status line JSON is a few kilobytes.
 const maxStatusLine = 1 << 20
 

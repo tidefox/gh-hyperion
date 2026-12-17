@@ -1,0 +1,4 @@
+{"time":"2026-12-13T10:00:00Z","kind":"claim","fields":{"harness":"agy","lane":"1"}}
+{"time":"2026-12-13T13:00:00Z","kind":"close","fields":{"forced":false}}
+{"time":"2026-12-13T23:00:00Z","kind":"claim","fields":{"harness":"agy","lane":"1"}}
+{"time":"2026-12-14T01:00:00Z","kind":"close","fields":{"forced":false}}

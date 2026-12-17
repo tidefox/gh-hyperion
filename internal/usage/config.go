@@ -23,7 +23,25 @@ const (
 	DefaultWeeklyWindow = "seven_day"
 	DefaultShortWindow  = "five_hour"
 	DefaultWeeklyPeriod = 7 * 24 * time.Hour
+	DefaultShortPeriod  = 5 * time.Hour
 )
+
+// DefaultWindowReset is the default repeating window boundary when a count-paced window omits
+// reset: Monday 00:00:00 UTC.
+var DefaultWindowReset = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// WindowBudget is the host-configured count budget for one quota window of a pool (ADR 0013).
+// When a harness has no push or poll usage source, Hyperion fills the window's snapshot from
+// lane-hours of that harness since the window started, over LaneHours. The operator can
+// correct the estimate from the provider's usage page by setting Used and UsedAt (or by
+// adjusting LaneHours).
+type WindowBudget struct {
+	LaneHours float64       `json:"lane_hours"`
+	Period    time.Duration `json:"period,omitempty"`
+	Reset     time.Time     `json:"reset,omitempty"`
+	Used      float64       `json:"used,omitempty"`
+	UsedAt    time.Time     `json:"used_at,omitempty"`
+}
 
 // knownHarnesses are the harness names a pool may pace.
 var knownHarnesses = []string{"claude", "agy"}
@@ -31,16 +49,20 @@ var knownHarnesses = []string{"claude", "agy"}
 // Pool is one subscription quota pool configured on the host (ADR 0013). A project cannot
 // set these numbers; every project on the host draws on the same pools.
 type Pool struct {
-	Name          string        `json:"name"`
-	Harness       string        `json:"harness"`
-	WeeklyShare   float64       `json:"weekly_share"`
-	WindowReserve float64       `json:"window_reserve"`
-	PerLane       float64       `json:"per_lane"`
-	MaxAge        time.Duration `json:"max_age"`
-	WeeklyWindow  string        `json:"weekly_window"`
-	ShortWindow   string        `json:"short_window"`
-	WeeklyPeriod  time.Duration `json:"weekly_period"`
+	Name          string                  `json:"name"`
+	Harness       string                  `json:"harness"`
+	WeeklyShare   float64                 `json:"weekly_share"`
+	WindowReserve float64                 `json:"window_reserve"`
+	PerLane       float64                 `json:"per_lane"`
+	MaxAge        time.Duration           `json:"max_age"`
+	WeeklyWindow  string                  `json:"weekly_window"`
+	ShortWindow   string                  `json:"short_window"`
+	WeeklyPeriod  time.Duration           `json:"weekly_period"`
+	Windows       map[string]WindowBudget `json:"windows,omitempty"`
 }
+
+// HasCountBudget reports whether p has any count-paced window budgets configured.
+func (p Pool) HasCountBudget() bool { return len(p.Windows) > 0 }
 
 // Config is the host's set of configured quota pools, keyed by pool name. An empty Config
 // means no pool is configured and claims run unpaced.
@@ -115,14 +137,23 @@ type rawConfig struct {
 }
 
 type rawPool struct {
-	Harness       string  `toml:"harness"`
-	WeeklyShare   float64 `toml:"weekly_share"`
-	WindowReserve float64 `toml:"window_reserve"`
-	PerLane       float64 `toml:"per_lane"`
-	MaxAge        string  `toml:"max_age"`
-	WeeklyWindow  string  `toml:"weekly_window"`
-	ShortWindow   string  `toml:"short_window"`
-	WeeklyPeriod  string  `toml:"weekly_period"`
+	Harness       string                     `toml:"harness"`
+	WeeklyShare   float64                    `toml:"weekly_share"`
+	WindowReserve float64                    `toml:"window_reserve"`
+	PerLane       float64                    `toml:"per_lane"`
+	MaxAge        string                     `toml:"max_age"`
+	WeeklyWindow  string                     `toml:"weekly_window"`
+	ShortWindow   string                     `toml:"short_window"`
+	WeeklyPeriod  string                     `toml:"weekly_period"`
+	Windows       map[string]rawWindowBudget `toml:"windows"`
+}
+
+type rawWindowBudget struct {
+	LaneHours float64 `toml:"lane_hours"`
+	Period    string  `toml:"period"`
+	Reset     string  `toml:"reset"`
+	Used      float64 `toml:"used"`
+	UsedAt    string  `toml:"used_at"`
 }
 
 // ParseConfig decodes and validates a pools.toml file. Unknown keys and out-of-range values
@@ -214,6 +245,79 @@ func ParseConfig(data []byte, path string) (Config, error) {
 				p.WeeklyPeriod = d
 			}
 		}
+		if len(rp.Windows) > 0 {
+			wNames := make([]string, 0, len(rp.Windows))
+			for wn := range rp.Windows {
+				wNames = append(wNames, wn)
+			}
+			sort.Strings(wNames)
+			p.Windows = make(map[string]WindowBudget, len(rp.Windows))
+			for _, wn := range wNames {
+				rw := rp.Windows[wn]
+				wPrefix := prefix + ".windows." + wn
+				if !namePat.MatchString(wn) {
+					problems = append(problems, fmt.Sprintf("%s: window name %q is not a lowercase word", wPrefix, wn))
+					continue
+				}
+				wb := WindowBudget{
+					LaneHours: rw.LaneHours,
+					Reset:     DefaultWindowReset,
+				}
+				switch wn {
+				case p.WeeklyWindow:
+					wb.Period = p.WeeklyPeriod
+				case p.ShortWindow:
+					wb.Period = DefaultShortPeriod
+				}
+				if !md.IsDefined("pools", name, "windows", wn, "lane_hours") {
+					problems = append(problems, fmt.Sprintf("%s.lane_hours: required (must be greater than 0)", wPrefix))
+				} else if math.IsNaN(rw.LaneHours) || math.IsInf(rw.LaneHours, 0) || rw.LaneHours <= 0 {
+					problems = append(problems, fmt.Sprintf("%s.lane_hours: %v must be greater than 0", wPrefix, rw.LaneHours))
+				}
+				if md.IsDefined("pools", name, "windows", wn, "period") {
+					d, err := time.ParseDuration(strings.TrimSpace(rw.Period))
+					if err != nil || d <= 0 {
+						problems = append(problems, fmt.Sprintf("%s.period: %q must be a positive duration (e.g. 168h)", wPrefix, rw.Period))
+					} else {
+						wb.Period = d
+					}
+				} else if wb.Period == 0 {
+					problems = append(problems, fmt.Sprintf("%s.period: required for window %q (e.g. 24h)", wPrefix, wn))
+				}
+				if md.IsDefined("pools", name, "windows", wn, "reset") {
+					ts, err := time.Parse(time.RFC3339, strings.TrimSpace(rw.Reset))
+					if err != nil {
+						problems = append(problems, fmt.Sprintf("%s.reset: %q must be an RFC3339 timestamp", wPrefix, rw.Reset))
+					} else {
+						wb.Reset = ts.UTC()
+					}
+				}
+				usedDef := md.IsDefined("pools", name, "windows", wn, "used")
+				usedAtDef := md.IsDefined("pools", name, "windows", wn, "used_at")
+				if usedDef {
+					if !inUnitRange(rw.Used) {
+						problems = append(problems, fmt.Sprintf("%s.used: %v must be between 0 and 1", wPrefix, rw.Used))
+					} else {
+						wb.Used = rw.Used
+					}
+					if !usedAtDef {
+						problems = append(problems, fmt.Sprintf("%s.used_at: required when used is set", wPrefix))
+					}
+				}
+				if usedAtDef {
+					if !usedDef {
+						problems = append(problems, fmt.Sprintf("%s.used: required when used_at is set", wPrefix))
+					}
+					ts, err := time.Parse(time.RFC3339, strings.TrimSpace(rw.UsedAt))
+					if err != nil {
+						problems = append(problems, fmt.Sprintf("%s.used_at: %q must be an RFC3339 timestamp", wPrefix, rw.UsedAt))
+					} else {
+						wb.UsedAt = ts.UTC()
+					}
+				}
+				p.Windows[wn] = wb
+			}
+		}
 		pools[name] = p
 	}
 	if len(problems) > 0 {
@@ -243,6 +347,24 @@ func (p Pool) withDefaults() Pool {
 	}
 	if p.WeeklyPeriod == 0 {
 		p.WeeklyPeriod = DefaultWeeklyPeriod
+	}
+	if len(p.Windows) > 0 {
+		ws := make(map[string]WindowBudget, len(p.Windows))
+		for name, wb := range p.Windows {
+			if wb.Period == 0 {
+				switch name {
+				case p.WeeklyWindow:
+					wb.Period = p.WeeklyPeriod
+				case p.ShortWindow:
+					wb.Period = DefaultShortPeriod
+				}
+			}
+			if wb.Reset.IsZero() {
+				wb.Reset = DefaultWindowReset
+			}
+			ws[name] = wb
+		}
+		p.Windows = ws
 	}
 	return p
 }
