@@ -47,12 +47,13 @@ var Classes = []string{ClassRoutine, ClassArchitecture}
 // Every key is optional, and a body with no block is a Spec with no keys. Entering Ready or
 // being claimed requires the Ready contract (CheckReadyContract).
 type Spec struct {
-	Type       string   `toml:"type,omitempty" json:"type,omitempty"`             // commit type, and so branch type
-	Class      string   `toml:"class,omitempty" json:"class,omitempty"`           // routine or architecture
-	Acceptance []string `toml:"acceptance,omitempty" json:"acceptance,omitempty"` // acceptance criteria
-	Paths      []string `toml:"paths,omitempty" json:"paths,omitempty"`           // predicted paths, repository-relative
-	Labels     []string `toml:"labels,omitempty" json:"labels,omitempty"`         // labels a draft will carry; gates read them
-	DoneWhen   string   `toml:"done_when,omitempty" json:"done_when,omitempty"`   // the check that says the work is done
+	Type       string   `toml:"type,omitempty" json:"type,omitempty"`               // commit type, and so branch type
+	Class      string   `toml:"class,omitempty" json:"class,omitempty"`             // routine or architecture
+	Acceptance []string `toml:"acceptance,omitempty" json:"acceptance,omitempty"`   // acceptance criteria
+	Paths      []string `toml:"paths,omitempty" json:"paths,omitempty"`             // predicted paths, repository-relative
+	Labels     []string `toml:"labels,omitempty" json:"labels,omitempty"`           // labels a draft will carry; gates read them
+	DoneWhen   string   `toml:"done_when,omitempty" json:"done_when,omitempty"`     // the check that says the work is done
+	ModelClass string   `toml:"model_class,omitempty" json:"model_class,omitempty"` // optional proposed model class: small, medium, or large
 	// DependsOn names board items, by item ID, that must be Done before this one is claimed.
 	DependsOn []string `toml:"depends_on,omitempty" json:"depends_on,omitempty"`
 	// ConflictsWith names board items, by item ID, that this one must never run beside,
@@ -256,6 +257,13 @@ func (s *Spec) validate() error {
 	}
 	if len(s.DoneWhen) > maxDoneWhen {
 		return fmt.Errorf("done_when is %d bytes, at most %d", len(s.DoneWhen), maxDoneWhen)
+	}
+	if s.ModelClass != "" {
+		canon, ok := IsModelClass(s.ModelClass)
+		if !ok {
+			return fmt.Errorf("model_class %q must be one of %s", s.ModelClass, strings.Join(ModelClasses, ", "))
+		}
+		s.ModelClass = canon
 	}
 	for key, refs := range map[string][]string{"depends_on": s.DependsOn, "conflicts_with": s.ConflictsWith} {
 		if len(refs) > maxRefs {

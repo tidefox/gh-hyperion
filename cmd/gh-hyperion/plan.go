@@ -13,10 +13,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/agentctx"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/planner"
+	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
 const planUsage = `  gh-hyperion plan [-C dir] [--dry-run] [--force] [--json] [--model m] [--budget-usd n] [--timeout d]
@@ -144,6 +146,10 @@ func doPlan(ctx context.Context, o planOpts, stderr io.Writer) (planReport, erro
 		fmt.Fprintln(stderr, "plan:", err)
 	} else {
 		in.Tree = tree
+	}
+	cleanGit := push.Env(os.Environ(), [2]string{"core.hooksPath", "/dev/null"}, [2]string{"core.fsmonitor", "false"})
+	if coData, ok, err := readCodeownersAt(ctx, filepath.Dir(adapterPath), cleanGit, a.Project.Base); err == nil && ok {
+		in.Codeowners = agentctx.ParseCodeowners(coData)
 	}
 	cache, err := jr.File(a.Project.Name, planner.PlannerItem, ".cache")
 	if err != nil {
