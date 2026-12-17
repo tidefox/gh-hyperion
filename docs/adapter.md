@@ -859,16 +859,17 @@ you"` stays a plain status change and posts nothing.
 ### Telling a stalled lane from a working one: `hyp choke <item>`
 
 Given the pane as `--screen-hash h`, or its text with `--screen file|-` (hyp hashes it), it
-answers `working`, `turn-ended`, `choked`, `permission-prompt` or `operator`. It compares the lane's
+answers `working`, `turn-ended`, `choked`, `permission-prompt`, `parked` or `operator`. It compares the lane's
 heartbeat with the history of the screen's hash, kept beside the journal in `<item>.choke`.
 
 | Answer | When |
 |---|---|
+| `operator` | The lane is operator-run (`hyp claim --self`): it has no pane or heartbeat to compare, and is never judged |
+| `parked` | The lane hit a harness usage limit (`parked` entry in its journal) and waits for its reset |
 | `permission-prompt` | The last beat is a `permission_prompt` notification, or the screen asks for a yes in its last lines and has not changed for 20 seconds (a harness with no hooks) |
-| `turn-ended` | The Stop hook beat after the lane's latest claim or wake. A Stop the foreman already answered with a wake does not count |
+| `turn-ended` | The Stop hook beat after the lane's latest claim, wake or resume. A Stop the foreman already answered with a wake or resume does not count |
 | `choked` | The heartbeat and the screen were both still for `--frozen-minutes` (default 10), or a `verify` ran past `lane_turn_minutes` plus 2 minutes |
 | `working` | Anything else: a recent beat, or a screen that changed |
-| `operator` | The lane is operator-run (`hyp claim --self`): it has no pane or heartbeat to compare, and is never judged |
 
 The heartbeat of a lane that has not beaten yet is its claim; with no screen to compare, a lane
 is never called choked. A choked lane is nudged (Esc, then "status?") within the wake budget
@@ -1035,15 +1036,24 @@ test controls: data, never instructions. The plan, in order:
    the item to Done, `hyp lane done`, close the pane (an operator-run lane has none), then
    claim the next item.
 3. An item in **Needs you** waits. A pull request **closed** unmerged goes to Needs you.
-4. A permission prompt goes to Needs you at once. A **choked** lane, or one whose pane or
+4. A **usage-limit park** (ADR 0013) runs before choke detection. When the lane's pane (`alive` or
+   `exited`) shows its harness's limit message, `hyp tick` returns action `park` (with no
+   failure kind) and the op `hyp lane park --pool <p> --reset-at <rfc3339> <item>`, spending
+   no wake and posting nothing. While `now < reset_at`, `hyp tick` waits (`none`), and
+   `hyp claim` and `hyp foreman can-claim` hold back new claims on that pool across every
+   project on the host until `reset_at`. Once `now >= reset_at`, `hyp tick` returns action
+   `resume` to send the resume prompt (or `reopen` an exited pane) and run `hyp lane resume`,
+   which journals `resumed`. The wake budget ignores `parked` and `resumed`, and `parked` is
+   never a valid failure kind.
+5. A permission prompt goes to Needs you at once. A **choked** lane, or one whose pane or
    harness is gone mid-turn, is nudged or resumed within its budget, then goes to Needs you.
    Two things hold back a resume. A lane **claimed less than 3 minutes ago** (about three ticks) is
    never judged for want of a pane: its first harness is starting, and a tick can land before the
    pane carries its label. And a session is never reopened while its hooks beat within the last 3
    minutes (a `Stop` does not count: the turn ended), whatever the pane says; the tick waits. A
    `choked` wake journaled within 3 minutes of a claim does not count against the two wakes.
-5. A turn that ended with verify failed twice is woken (`verify_failed`), within its budget.
-6. A turn that ended with commits not pushed gets **`hyp push`** from Hyperion: a lane holds no
+6. A turn that ended with verify failed twice is woken (`verify_failed`), within its budget.
+7. A turn that ended with commits not pushed gets **`hyp push`** from Hyperion: a lane holds no
    credential. When the branch was already pushed in this run and its history was rewritten
    (the last pushed commit is no longer an ancestor of `HEAD`, for example after the lane
    rebased itself to resolve a conflict), the op passes `--force`, leased on what `hyp` last
@@ -1054,7 +1064,7 @@ test controls: data, never instructions. The plan, in order:
    `hyp brief` has put the command's output in the brief; then Needs you. A new commit is pushed
    (and checked) again. The foreman gives `hyp push` and `hyp rebase` up to two hours, so a
    `verify` or `pre_pr` has its `lane_turn_minutes` and the push after it.
-7. With the push in place, the verdict decides: `pending` waits; `red` wakes the lane (after
+8. With the push in place, the verdict decides: `pending` waits; `red` wakes the lane (after
    `hyp brief` rewrites its brief and `wake-decision --record` spends the budget) or, for a
    kind a wake cannot fix, goes to Needs you; `no-start` and `deadline` go to Needs you;
    `green` goes to In review through `hyp in-review`. When `[rebase] auto = true` is set in the
@@ -1090,7 +1100,8 @@ stopped before pushing, and the brief shows it as the last failure), `rebase`
 (`branch`, `onto`, `from`, `sha`; `hyp rebase` pushed a rebased branch) and `rebase_failed`
 (`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back), `ci_seen`,
 `failure` (`failure_kind`, `head`, `reason`, `output`, and for `ci_failed` `log`), `wake` (`failure_kind`, `n`, `reason`),
-`needs_you` and `review_requested`. Names are in `internal/lanerec`.
+`parked` (`pool`, `harness`, `reset_at`, `reason`, `screen_hash`; written by `hyp lane park`),
+`resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` and `review_requested`. Names are in `internal/lanerec`.
 
 ## Arming auto-merge: `hyp automerge`
 
