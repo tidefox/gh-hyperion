@@ -21,7 +21,7 @@
 --   lane      path of rex/lane.lua, which opens a pane. Needed to resume a lane whose
 --             harness has exited, and to claim the next item
 --   interval  seconds between ticks (default 60)
---   claim      claim the next item after a lane's pull request merges (default true)
+--   claim      claim from Ready on start when a slot is free, and after a lane's pull request merges (default true)
 --   max_lanes  at most N lanes running at once (1 to project.max_lanes; default $HYPERION_MAX_LANES, then adapter)
 --   max_claims at most N claims in this run; past it, running lanes go on and nothing more is claimed
 --   until      end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM local time)
@@ -395,11 +395,19 @@ local function status_args()
   return hargs
 end
 
-local function can_claim_args(initial)
+local function can_claim_args(initial, running)
   local hargs = { "foreman", "can-claim", "-C", project, "--claims", tostring(claims), "--json" }
   if max_claims then
     hargs[#hargs + 1] = "--max-claims"
     hargs[#hargs + 1] = tostring(max_claims)
+  end
+  if running ~= nil then
+    hargs[#hargs + 1] = "--running"
+    hargs[#hargs + 1] = tostring(running)
+    if max_lanes then
+      hargs[#hargs + 1] = "--max-lanes"
+      hargs[#hargs + 1] = tostring(max_lanes)
+    end
   end
   if initial then
     if until_arg ~= "" then
@@ -833,7 +841,7 @@ probe = rex.every(0.5, function()
       mine = mine + 1
     end
   end
-  local gate, gerr = hyp_json(can_claim_args(true), { timeout = 30 })
+  local gate, gerr = hyp_json(can_claim_args(true, #rows), { timeout = 30 })
   if gate == nil then
     die("cannot check pause or budget: " .. tostring(gerr))
   end
@@ -857,6 +865,9 @@ probe = rex.every(0.5, function()
     elseif gate.stopped_by ~= "quota" then
       announced_stop = gate.stopped_by
     end
+  end
+  if claim_next and gate.claim_on_start then
+    want_claim = true
   end
   log("started: " .. #rows .. " lanes on the board, " .. mine .. " claimed on this host; interval " .. interval .. "s" ..
     (dry and ", dry run" or "") .. (claim_next and "" or ", not claiming") .. extra)
