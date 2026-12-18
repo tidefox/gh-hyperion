@@ -89,10 +89,12 @@ func harnessTrust(ctx context.Context, root string, order []string, line doctorL
 // repoFacts is the part of GET /repos/{owner}/{repo} doctor reads. A setting GitHub does
 // not send for the token is nil, which is not the same as false.
 type repoFacts struct {
-	AutoMerge *bool `json:"allow_auto_merge"`
-	Rebase    *bool `json:"allow_rebase_merge"`
-	Squash    *bool `json:"allow_squash_merge"`
-	MergeComm *bool `json:"allow_merge_commit"`
+	AutoMerge     *bool   `json:"allow_auto_merge"`
+	Rebase        *bool   `json:"allow_rebase_merge"`
+	Squash        *bool   `json:"allow_squash_merge"`
+	MergeComm     *bool   `json:"allow_merge_commit"`
+	SquashTitle   *string `json:"squash_merge_commit_title"`
+	SquashMessage *string `json:"squash_merge_commit_message"`
 }
 
 // complete reports whether GitHub sent every setting.
@@ -162,13 +164,13 @@ func repoSettings(ctx context.Context, a *adapter.Adapter, acc doctorAccess, lin
 	var ferr error
 	if why == "" {
 		_, ferr = restGet(ctx, tok, repoPath, &facts)
-		if ferr != nil || !facts.complete() {
+		if ferr != nil || !facts.completeFor(method) {
 			// The App holds no administration permission (docs/adr/0003-agent-credentials.md), and
 			// GitHub may leave these settings out for its token. The board token is a user's: try
 			// it, and keep the App's answer when it fails too.
 			var viaUser repoFacts
 			if utok, err := board.Token(ctx, os.Getenv, boardTokenPath(), ghToken); err == nil {
-				if _, uerr := restGet(ctx, utok, repoPath, &viaUser); uerr == nil && viaUser.complete() {
+				if _, uerr := restGet(ctx, utok, repoPath, &viaUser); uerr == nil && (viaUser.completeFor(method) || (!facts.complete() && viaUser.complete())) {
 					facts, ferr = viaUser, nil
 				}
 			}
@@ -196,6 +198,9 @@ func repoSettings(ctx context.Context, a *adapter.Adapter, acc doctorAccess, lin
 		}
 		line(on[method], fmt.Sprintf("merge.auto = %s is a merge method %s allows (allowed: %s)", method, repo, orNone(allowed)),
 			"Settings → General → Pull Requests → "+label+": turn it on ("+settingsURL+"), or change merge.auto in .hyperion.toml")
+		if method == "squash" {
+			doctorSquashSettings(repo, settingsURL, facts, line)
+		}
 	}
 
 	// The rules in force on the base branch.
