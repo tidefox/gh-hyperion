@@ -173,17 +173,27 @@ end
 
 -- ---- the panes ----
 
--- panes maps each lane pane's label to its block id.
+-- panes maps each lane pane's label to its block id. Rex lists blocks as JSON for one
+-- session at a time (it refuses `block ls --json` with no -s, and with --all), so this lists
+-- the sessions and then the blocks of each: a lane's pane is found whichever session opened
+-- it. A failed listing fails the whole map, so a pane is never reported missing by mistake.
 local function panes()
-  local r = run({ "rex", "block", "ls", "--json" }, { timeout = 20 })
+  local r = run({ "rex", "session", "ls", "--json" }, { timeout = 20 })
   if r == nil or not r.ok then
-    return nil, "rex block ls failed: " .. (r and trim(r.stderr) or "no rex")
+    return nil, "rex session ls failed: " .. (r and trim(r.stderr) or "no rex")
   end
-  local v = decode(r.stdout)
+  local sv = decode(r.stdout)
   local map = {}
-  for _, b in ipairs((v and v.blocks) or {}) do
-    if b.label and b.label:sub(1, 4) == "hyp:" then
-      map[b.label] = b.block_id
+  for _, s in ipairs((sv and sv.sessions) or {}) do
+    local br = run({ "rex", "block", "ls", "-s", s.session_id, "--json" }, { timeout = 20 })
+    if br == nil or not br.ok then
+      return nil, "rex block ls failed: " .. (br and trim(br.stderr) or "no rex")
+    end
+    local v = decode(br.stdout)
+    for _, b in ipairs((v and v.blocks) or {}) do
+      if b.label and b.label:sub(1, 4) == "hyp:" then
+        map[b.label] = b.block_id
+      end
     end
   end
   return map

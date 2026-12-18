@@ -474,6 +474,9 @@ local fake_rex = {
   sleep = function() end,
   stop = function() end,
   exec = function(argv)
+    if argv[1] == "rex" and argv[2] == "session" and argv[3] == "ls" then
+      return { ok = true, code = 0, stdout = '{"sessions":[{"session_id":"session:a"}]}', stderr = "" }
+    end
     if argv[1] == "rex" and argv[2] == "block" and argv[3] == "ls" then
       return { ok = true, code = 0, stdout = '{"blocks":[{"label":"hyp:PVTI_1","block_id":"blk1"},{"label":"hyp:PVTI_2","block_id":"blk2"}]}', stderr = "" }
     end
@@ -667,6 +670,9 @@ local fake_rex = {
   sleep = function() end,
   stop = function() end,
   exec = function(argv)
+    if argv[1] == "rex" and argv[2] == "session" and argv[3] == "ls" then
+      return { ok = true, code = 0, stdout = '{"sessions":[{"session_id":"session:a"}]}', stderr = "" }
+    end
     if argv[1] == "rex" and argv[2] == "block" and argv[3] == "ls" then
       return { ok = true, code = 0, stdout = '{"blocks":[{"label":"hyp:PVTI_1","block_id":"blk1"}]}', stderr = "" }
     end
@@ -838,6 +844,9 @@ local fake_rex = {
   sleep = function() end,
   stop = function() end,
   exec = function(argv, opts)
+    if argv[1] == "rex" and argv[2] == "session" and argv[3] == "ls" then
+      return { ok = true, code = 0, stdout = '{"sessions":[{"session_id":"session:a"}]}', stderr = "" }
+    end
     if argv[1] == "rex" and argv[2] == "block" and argv[3] == "ls" then
       return { ok = true, code = 0, stdout = '{"blocks":[{"label":"hyp:PVTI_1","block_id":"blk1"},{"label":"hyp:PVTI_2","block_id":"blk2"}]}', stderr = "" }
     end
