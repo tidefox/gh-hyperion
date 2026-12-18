@@ -405,6 +405,9 @@ func renderBrief(w io.Writer, b operatorBrief, md bool) {
 		if l.UnpushedCommits > 0 {
 			parts = append(parts, fmt.Sprintf("%d unpushed", l.UnpushedCommits))
 		}
+		if l.AutoMergeError != "" {
+			parts = append(parts, "automerge failed: "+oneLine(l.AutoMergeError, 160))
+		}
 		if l.Error != "" {
 			parts = append(parts, "err: "+l.Error)
 		}

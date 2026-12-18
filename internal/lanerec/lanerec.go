@@ -312,18 +312,20 @@ const (
 	KindClose          = "close"           // `lane done` finished: the lane is free; carries harness, model, model_class, ci_attempts, wakes, turns, plus usage snapshot and measured cost when snapshots are present
 
 	// The foreman's own entries (docs/adapter.md, "The foreman").
-	KindPush         = "push"             // hyp push put a head commit on GitHub: sha, pr, url, and reviewers or review_error when review was wanted
-	KindPushFailed   = "push_failed"      // hyp push failed in a lane: error
-	KindPrePRFailed  = "pre_pr_failed"    // commands.pre_pr failed in hyp push, so nothing was pushed: sha, branch, command, exit, timed_out, reason, output
-	KindRebase       = "rebase"           // hyp rebase moved the branch onto the default branch and pushed it: onto, from, sha
-	KindRebaseFailed = "rebase_failed"    // hyp rebase did not finish and the branch is as it was: failure_kind, reason, output, files
-	KindCISeen       = "ci_seen"          // the foreman first saw a head commit it has no push for: sha
-	KindNeedsYou     = "needs_you"        // the item went to Needs you: failure kind, reason, whether the issue got its line
-	KindReview       = "review_requested" // CI is green and the item went to In review: pr
-	KindReviewWake   = "review_wake"      // the foreman woke the lane for a reviewer's CHANGES_REQUESTED review: review_id, pr, author, head, round, body, comments
-	KindParked       = "parked"           // the lane hit a harness usage limit: pool, harness, reset_at, reason, screen_hash
-	KindResumed      = "resumed"          // the foreman resumed a parked lane after its reset: pool, reset_at
-	KindEscalate     = "escalate"         // the foreman escalated a routed lane one model class up: from_class, to_class, from_model, to_model, failure_kind, reason
+	KindPush            = "push"             // hyp push put a head commit on GitHub: sha, pr, url, and reviewers or review_error when review was wanted
+	KindPushFailed      = "push_failed"      // hyp push failed in a lane: error
+	KindPrePRFailed     = "pre_pr_failed"    // commands.pre_pr failed in hyp push, so nothing was pushed: sha, branch, command, exit, timed_out, reason, output
+	KindAutoMerge       = "automerge"        // hyp automerge armed auto-merge on a lane's pull request: pr, method, already
+	KindAutoMergeFailed = "automerge_failed" // hyp automerge failed to arm auto-merge on a lane's pull request: pr, error
+	KindRebase          = "rebase"           // hyp rebase moved the branch onto the default branch and pushed it: onto, from, sha
+	KindRebaseFailed    = "rebase_failed"    // hyp rebase did not finish and the branch is as it was: failure_kind, reason, output, files
+	KindCISeen          = "ci_seen"          // the foreman first saw a head commit it has no push for: sha
+	KindNeedsYou        = "needs_you"        // the item went to Needs you: failure kind, reason, whether the issue got its line
+	KindReview          = "review_requested" // CI is green and the item went to In review: pr
+	KindReviewWake      = "review_wake"      // the foreman woke the lane for a reviewer's CHANGES_REQUESTED review: review_id, pr, author, head, round, body, comments
+	KindParked          = "parked"           // the lane hit a harness usage limit: pool, harness, reset_at, reason, screen_hash
+	KindResumed         = "resumed"          // the foreman resumed a parked lane after its reset: pool, reset_at
+	KindEscalate        = "escalate"         // the foreman escalated a routed lane one model class up: from_class, to_class, from_model, to_model, failure_kind, reason
 )
 
 // MaxVerifyTries is how many times the Stop hook runs the verify command before a turn

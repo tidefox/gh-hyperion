@@ -13,10 +13,12 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/attribution"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
-const automergeUsage = `  gh-hyperion automerge [-C dir] <pr-number>
+const automergeUsage = `  gh-hyperion automerge [-C dir] [--item id] <pr-number>
       Turns on GitHub's auto-merge for a pull request, as the GitHub App, with the method
       [merge] auto names in the adapter on the repository's default branch (squash, merge
       or rebase). That adapter is read from GitHub, never from -C, so a local file cannot
@@ -26,13 +28,20 @@ const automergeUsage = `  gh-hyperion automerge [-C dir] <pr-number>
       For squash, the distinct attribution trailers (Assisted-by and the supervising human's
       Co-authored-by, never an AI tool) of the pull request's commits are passed as the
       commit body so they survive the squash; the headline stays GitHub's default. Auto-merge
-      already on is said and is not an error. Needs what push needs. Exit 0 when it is on, 1
-      on a refusal or an error, 2 on bad usage.`
+      already on is said and is not an error. With --item, the result (automerge or
+      automerge_failed) is appended to that item's lane journal. Needs what push needs.
+      Exit 0 when it is on, 1 on a refusal or an error, 2 on bad usage.`
+
+type automergeResult struct {
+	method  string
+	already bool
+}
 
 func automergeCmd(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("automerge", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	dir := fs.String("C", ".", "the project's repository")
+	item := fs.String("item", "", "board item ID to journal the result under")
 	rest, err := parseInterspersed(fs, args)
 	if err != nil || len(rest) != 1 {
 		fmt.Fprintln(stderr, "usage:\n"+automergeUsage)
@@ -45,11 +54,47 @@ func automergeCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	if err := doAutomerge(ctx, *dir, n, stdout, stderr); err != nil {
+	res, err := doAutomerge(ctx, *dir, n, stdout, stderr)
+	if strings.TrimSpace(*item) != "" {
+		journalAutomerge(*dir, strings.TrimSpace(*item), n, res, err, stderr)
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, "automerge:", err)
 		return 1
 	}
 	return 0
+}
+
+// journalAutomerge records the outcome of arming auto-merge on pull request n in item's
+// journal when the foreman invokes hyp automerge --item. A journal write error is a warning
+// so the arming result itself stands.
+func journalAutomerge(dir, item string, pr int, res automergeResult, armErr error, stderr io.Writer) {
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "automerge: warning: the journal was not written:", err)
+		return
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "automerge: warning: the journal was not written:", err)
+		return
+	}
+	jr.Now = clock
+	if armErr != nil {
+		_, err = jr.Append(a.Project.Name, item, lanerec.KindAutoMergeFailed, map[string]any{
+			"pr":    pr,
+			"error": clipText(oneLine(armErr.Error(), 500), 500),
+		})
+	} else {
+		fields := map[string]any{"pr": pr, "method": res.method}
+		if res.already {
+			fields["already"] = true
+		}
+		_, err = jr.Append(a.Project.Name, item, lanerec.KindAutoMerge, fields)
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "automerge: warning: the journal was not written:", err)
+	}
 }
 
 // doAutomerge arms auto-merge on pull request n of dir's origin repository. Whether the
@@ -60,54 +105,54 @@ func automergeCmd(args []string, stdout, stderr io.Writer) int {
 // token, read the default branch's adapter and refuse without the key, and only then ask
 // GitHub about the pull request, and refuse one that is not Hyperion's to arm, before the
 // request that arms anything.
-func doAutomerge(ctx context.Context, dir string, n int, stdout, stderr io.Writer) error {
+func doAutomerge(ctx context.Context, dir string, n int, stdout, stderr io.Writer) (automergeResult, error) {
 	remote, err := push.Origin(ctx, dir)
 	if err != nil {
-		return err
+		return automergeResult{}, err
 	}
 	app, err := loadApp()
 	if err != nil {
-		return err
+		return automergeResult{}, err
 	}
 	inst, err := app.InstallationOn(ctx, remote.Owner, remote.Repo)
 	if err != nil {
-		return fmt.Errorf("%w\n%s", err, app.Explain(ctx))
+		return automergeResult{}, fmt.Errorf("%w\n%s", err, app.Explain(ctx))
 	}
 	gh, err := app.Mint(ctx, inst.ID, remote.Repo, map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"})
 	if err != nil {
-		return err
+		return automergeResult{}, err
 	}
 	defer revoke(gh, "automerge", stderr)
 
 	a, err := mergeAdapter(ctx, gh, remote)
 	if err != nil {
-		return err
+		return automergeResult{}, err
 	}
 	st, err := gh.MergeState(ctx, remote.Owner, remote.Repo, n)
 	if err != nil {
-		return err
+		return automergeResult{}, err
 	}
 	where := fmt.Sprintf("%s/%s#%d", remote.Owner, remote.Repo, n)
 	if err := armable(st, remote, inst.AppSlug); err != nil {
-		return fmt.Errorf("%s: %w", where, err)
+		return automergeResult{}, fmt.Errorf("%s: %w", where, err)
 	}
 	if st.AutoMerge {
 		fmt.Fprintf(stdout, "automerge: %s: auto-merge is already on\n", where)
-		return nil
+		return automergeResult{method: a.Merge.Auto, already: true}, nil
 	}
 	var commitBody string
 	if a.Merge.Auto == "squash" {
 		commits, err := gh.PRCommits(ctx, remote.Owner, remote.Repo, n)
 		if err != nil {
-			return fmt.Errorf("%s: %w", where, err)
+			return automergeResult{}, fmt.Errorf("%s: %w", where, err)
 		}
 		commitBody = squashBody(commits, a.Attribution)
 	}
 	if err := gh.EnableAutoMerge(ctx, st.ID, a.Merge.Auto, commitBody); err != nil {
-		return fmt.Errorf("%s: %w", where, err)
+		return automergeResult{}, fmt.Errorf("%s: %w", where, err)
 	}
 	fmt.Fprintf(stdout, "automerge: %s: auto-merge is on (%s); GitHub merges it once the branch rules are met\n", where, a.Merge.Auto)
-	return nil
+	return automergeResult{method: a.Merge.Auto}, nil
 }
 
 // mergeAdapter reads the adapter on the repository's default branch and verifies merge.auto

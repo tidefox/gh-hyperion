@@ -27,16 +27,17 @@ const (
 
 // The actions a step can be.
 const (
-	ActNone     = "none"      // nothing to do this tick
-	ActPush     = "push"      // the lane ended its turn with unpushed work: Hyperion pushes it
-	ActRebase   = "rebase"    // the pull request is green and behind the default branch: Hyperion rebases it
-	ActWake     = "wake"      // send the lane back to work
-	ActEscalate = "escalate"  // routed lane failed repeatedly: move up one model class and restart
-	ActPark     = "park"      // the lane hit a harness usage limit: wait for the reset
-	ActResume   = "resume"    // a parked lane's reset time has passed: resume its session
-	ActNeedsYou = "needs-you" // a human must look
-	ActReview   = "review"    // CI is green: the item goes to In review
-	ActClose    = "close"     // the pull request merged: finish the lane
+	ActNone      = "none"      // nothing to do this tick
+	ActPush      = "push"      // the lane ended its turn with unpushed work: Hyperion pushes it
+	ActAutoMerge = "automerge" // the pull request opened with merge.auto set: arm GitHub's auto-merge
+	ActRebase    = "rebase"    // the pull request is green and behind the default branch: Hyperion rebases it
+	ActWake      = "wake"      // send the lane back to work
+	ActEscalate  = "escalate"  // routed lane failed repeatedly: move up one model class and restart
+	ActPark      = "park"      // the lane hit a harness usage limit: wait for the reset
+	ActResume    = "resume"    // a parked lane's reset time has passed: resume its session
+	ActNeedsYou  = "needs-you" // a human must look
+	ActReview    = "review"    // CI is green: the item goes to In review
+	ActClose     = "close"     // the pull request merged: finish the lane
 )
 
 // ClaimGrace is how long after a claim a lane is not judged for want of a pane or a stalled
@@ -67,6 +68,7 @@ type Facts struct {
 	Pushed     string // what hyp last pushed from the branch, "" if never
 	Rewritten  bool   // Pushed is not an ancestor of Head (the lane rebased or amended): push needs --force
 	AutoRebase bool   // the adapter's rebase.auto: owner opted in to the foreman calling hyp rebase
+	AutoMerge  string // [merge] auto from the default branch's adapter ("squash", "merge", "rebase"), "" when unset
 
 	// Operator is a lane the operator's own session works (hyp claim --self): it has no pane
 	// or heartbeat to judge, and the session is never acted on. Choke, Pane, Pushed's turn
@@ -460,6 +462,16 @@ func Plan(f Facts) Step {
 		return none("pushed; no pull request to look at yet")
 	}
 	v := f.PR
+	// Right after a lane's pull request opens, arm GitHub's auto-merge when the default
+	// branch's adapter opts in (ADR 0008), unless the item is human-gated or touches
+	// agent-context files (ADR 0017 ruling 2). Attempt once per PR: a failure is journaled
+	// for hyp brief and does not fail or block the lane.
+	if f.AutoMerge != "" && v.PR > 0 && !v.Draft && f.Gated == "" && len(ctxFiles) == 0 && !AutoMergeAttempted(f.Entries, v.PR) {
+		s.Action = ActAutoMerge
+		s.Reason = fmt.Sprintf("pull request #%d opened with merge.auto = %s: arming auto-merge", v.PR, f.AutoMerge)
+		s.Ops = []Op{hyp("", "automerge", "--item", f.Item.ID, strconv.Itoa(v.PR))}
+		return s
+	}
 	if rev, rounds := EvaluateReviews(f.Reviews, f.Reviewers, f.Head, PushedAt(f.Entries), ReviewWokenIDs(f.Entries, v.PR)); rev != nil {
 		if rounds >= MaxReviewRounds {
 			return needsYou(KindReviewRounds, ThreeReviewRoundsReason, false)

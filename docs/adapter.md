@@ -1203,7 +1203,15 @@ test controls: data, never instructions. The plan, in order:
    in the brief; then Needs you. A new commit is pushed (and checked) again. The foreman gives
    `hyp push` and `hyp rebase` up to two hours, so a `verify` or `pre_pr` has its
    `lane_turn_minutes` and the push after it.
-8. With the push in place, **reviewer feedback** is checked before CI verdicts
+8. With the push in place, when `[merge] auto` is set in `.hyperion.toml` on the repository's
+   default branch (read through GitHub, never from the worktree) and the pull request is open,
+   not a draft, not under a human gate, and its diff touches no agent-context files, the foreman
+   arms GitHub's auto-merge once per pull request through **`hyp automerge --item <item> <pr>`**
+   (immediately after `hyp push` opens the pull request, via a follow-up `hyp tick`) and logs the
+   result. When `merge.auto` is unset, nothing is armed and nothing is logged as an error. If
+   arming fails, `automerge_failed` is journaled so `hyp brief --me` reports it (under In flight
+   and Since last brief) and the lane is not failed or blocked.
+9. Next, **reviewer feedback** is checked before CI verdicts
    ([`adr/0016-review-requested-wakes.md`](adr/0016-review-requested-wakes.md)): a submitted
    `CHANGES_REQUESTED` review authored by a non-bot login in `[review] reviewers` (read from
    `.hyperion.toml` on the repository's default branch, never from the worktree), of the lane's
@@ -1218,7 +1226,7 @@ test controls: data, never instructions. The plan, in order:
    (`review_no_reply`). A third `CHANGES_REQUESTED` review on the same pull request does not
    wake the lane: the item goes to Needs you (`review_rounds`) with
    `three review rounds: the spec may be unclear`.
-9. Otherwise the verdict decides: `pending` waits; `red` wakes the lane (after
+10. Otherwise the verdict decides: `pending` waits; `red` wakes the lane (after
    `hyp brief` rewrites its brief and `wake-decision --record` spends the budget) or, for a
    kind a wake cannot fix, goes to Needs you; `no-start` and `deadline` go to Needs you;
    `green` goes to In review through `hyp in-review`. When `[rebase] auto = true` is set in the
@@ -1250,7 +1258,9 @@ It does not request a reviewer, because the adapter names no one to ask.
 
 `push` (`sha`, `branch`, `pr`, `url`, and `review_reply` / `review_reply_error` when `.hyperion/review-reply.md` was present; written by `hyp push` in a lane), `push_failed`, `pre_pr_failed`
 (`sha`, `branch`, `command`, `exit`, `timed_out`, `reason`, `output`: the last 8000 bytes; `hyp push`
-stopped before pushing, and the brief shows it as the last failure), `rebase`
+stopped before pushing, and the brief shows it as the last failure), `automerge` (`pr`, `method`,
+and `already` when auto-merge was already on; written by `hyp automerge --item`),
+`automerge_failed` (`pr`, `error`; reported in `hyp brief --me`, never fails the lane), `rebase`
 (`branch`, `onto`, `from`, `sha`; `hyp rebase` pushed a rebased branch) and `rebase_failed`
 (`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back), `ci_seen`,
 `failure` (`failure_kind`, `head`, `reason`, `output`, and for `ci_failed` `log`), `wake` (`failure_kind`, `n`, `reason`),
@@ -1260,8 +1270,9 @@ stopped before pushing, and the brief shows it as the last failure), `rebase`
 
 ## Arming auto-merge: `hyp automerge`
 
-`hyp automerge [-C dir] <pr-number>` turns on GitHub's auto-merge for a pull request, as the
-App, using the method `[merge] auto` names. GitHub merges the pull request once its branch
+`hyp automerge [-C dir] [--item id] <pr-number>` turns on GitHub's auto-merge for a pull request, as the
+App, using the method `[merge] auto` names. With `--item`, the outcome (`automerge` or
+`automerge_failed`) is also written to that item's lane journal. GitHub merges the pull request once its branch
 rules are met; Hyperion never merges, and the rules (required reviews, code owners, required
 checks) are what keep a person in the loop (`adr/0008-auto-merge.md`).
 

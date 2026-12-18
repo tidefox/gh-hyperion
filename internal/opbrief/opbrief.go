@@ -166,6 +166,9 @@ func eventOf(e journal.Entry, pr int) (Event, bool) {
 	case lanerec.KindRebaseFailed:
 		ev.Kind = Failed
 		ev.Detail = "rebase: " + firstText(e, "reason")
+	case lanerec.KindAutoMergeFailed:
+		ev.Kind = Failed
+		ev.Detail = "automerge: " + firstText(e, "error", "reason")
 	default:
 		return Event{}, false
 	}

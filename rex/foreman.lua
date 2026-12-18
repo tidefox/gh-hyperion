@@ -250,7 +250,7 @@ local PUSH_TIMEOUT = 7500
 -- naming a merge. The plan comes from hyp, but this script does not take its word for it.
 local ALLOWED = {
   brief = true, ["wake-decision"] = true, ["needs-you"] = true, ["in-review"] = true,
-  board = true, lane = true, push = true, rebase = true,
+  board = true, lane = true, push = true, rebase = true, automerge = true,
 }
 
 local function op_allowed(op)
@@ -327,6 +327,11 @@ local function run_ops(step, ctx)
           end
           if err == "" then
             err = hyp .. " " .. tostring(op.argv[1]) .. " exited " .. tostring(r.code)
+          end
+        elseif op.argv[1] == "automerge" then
+          local out = trim(r.stdout)
+          if out ~= "" then
+            log("  " .. out:gsub("\n", " "))
           end
         end
       elseif op.op == "send" then
@@ -707,10 +712,12 @@ local function tick()
           targs[#targs + 1] = budget_until
         end
         targs[#targs + 1] = row.item
-        local step, terr = hyp_json(targs, { stdin = screen, timeout = 180 })
-        if step == nil then
-          log(row.item, "tick failed: " .. tostring(terr))
-        else
+        local function run_tick()
+          local step, terr = hyp_json(targs, { stdin = screen, timeout = 180 })
+          if step == nil then
+            log(row.item, "tick failed: " .. tostring(terr))
+            return nil, false
+          end
           if step.action ~= "none" then
             log(row.item, row.ref or "", step.action, step.kind or "", "-", step.reason or "")
           end
@@ -718,7 +725,18 @@ local function tick()
           local good, why = run_ops(step, ctx)
           if not good then
             log(row.item, "stopped: " .. tostring(why))
-          elseif step.claim_next or step.claim_blocked == "paused" or step.claim_blocked == "quota" then
+            return step, false
+          end
+          return step, true
+        end
+        local step, good = run_tick()
+        -- Right after `hyp push` opens a pull request, ask `hyp tick` once more immediately so
+        -- auto-merge is armed without waiting for the next interval when merge.auto is set.
+        if good and step and step.action == "push" and not dry then
+          step, good = run_tick()
+        end
+        if good and step then
+          if step.claim_next or step.claim_blocked == "paused" or step.claim_blocked == "quota" then
             want_claim = true
           elseif step.claim_blocked and step.claim_blocked ~= "" then
             if announced_stop ~= step.claim_blocked then
