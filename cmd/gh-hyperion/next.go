@@ -259,10 +259,14 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 	laneStates := make([]laneCtx, len(running))
 	laneByPR := map[int]int{}
 	laneByBranch := map[string]int{}
+	var localItems []string
 	for i, it := range running {
 		l, lerr := readLocalReadOnly(e.jr, e.a.Project.Name, it)
 		prNum := foreman.PRNumber(l.Entries)
 		laneStates[i] = laneCtx{item: it, local: l, prNum: prNum, err: lerr}
+		if lerr == nil && l.Local && !foreman.Operator(l.Entries) {
+			localItems = append(localItems, it.ID)
+		}
 		if prNum > 0 {
 			laneByPR[prNum] = i
 		}
@@ -270,6 +274,8 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 			laneByBranch[l.Branch] = i
 		}
 	}
+	panes := probePanes(ctx, localItems)
+	turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
 
 	// Open one read-only GitHub client for origin's repository (App token when configured,
 	// else board token) and read open pull requests plus verdicts.
@@ -379,11 +385,22 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 			nl.Host = "local"
 			nl.Branch = ls.local.Branch
 			nl.Worktree = ls.local.Worktree
-			choke := foreman.Detect(foreman.ChokeInput{Beat: ls.local.Beat, Entries: ls.local.Entries, Now: e.now})
+			choke := foreman.Detect(foreman.ChokeInput{
+				Beat:      ls.local.Beat,
+				Entries:   ls.local.Entries,
+				Screen:    ls.local.Screen,
+				Pane:      panes[it.ID],
+				Now:       e.now,
+				TurnLimit: turnLimit,
+			})
 			nl.Activity = choke.State
 			fillLastSign(&nl, ls.local, e.now)
-			if nl.Activity == foreman.StateTurnEnded {
-				nl.UnpushedCommits = countUnpushed(ctx, ls.local.Worktree, e.a.Project.Base, ls.local.Entries)
+			if nl.Activity == foreman.StateTurnEnded || nl.Activity == foreman.StateStale || nl.Activity == foreman.StateChoked {
+				base := ls.local.Base
+				if base == "" {
+					base = e.a.Project.Base
+				}
+				nl.UnpushedCommits = countUnpushed(ctx, ls.local.Worktree, base, ls.local.Entries)
 			}
 			if ls.prNum > 0 {
 				nl.PR = ls.prNum
@@ -416,8 +433,8 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 	return rep, nil
 }
 
-// readLocalReadOnly reads a lane's journal and (when claimed locally) its heartbeat without
-// creating any state directories or files.
+// readLocalReadOnly reads a lane's journal and (when claimed locally) its heartbeat and
+// last screen observation without creating any state directories or files.
 func readLocalReadOnly(jr *journal.Journal, project string, item board.Item) (localLane, error) {
 	l := localLane{}
 	var err error
@@ -428,11 +445,19 @@ func readLocalReadOnly(jr *journal.Journal, project string, item board.Item) (lo
 		l.Local = true
 		l.Worktree, _ = claim.Fields["worktree"].(string)
 		l.Branch, _ = claim.Fields["branch"].(string)
+		l.Base, _ = claim.Fields["base"].(string)
 		switch b, err := hook.ReadBeat(jr, project, item.ID); {
 		case err == nil:
 			l.Beat = &b
 		case !errors.Is(err, fs.ErrNotExist):
 			return l, err
+		}
+		if p, err := jr.File(project, item.ID, ".choke"); err == nil {
+			if scr, serr := foreman.ReadScreen(p); serr != nil {
+				return l, serr
+			} else {
+				l.Screen = scr
+			}
 		}
 	}
 	return l, nil
@@ -441,27 +466,38 @@ func readLocalReadOnly(jr *journal.Journal, project string, item board.Item) (lo
 func fillLastSign(nl *nextLane, l localLane, now time.Time) {
 	var baseline time.Time
 	for i := len(l.Entries) - 1; i >= 0; i-- {
-		if l.Entries[i].Kind == lanerec.KindClaim || l.Entries[i].Kind == lanerec.KindWake || l.Entries[i].Kind == lanerec.KindReviewWake {
+		switch l.Entries[i].Kind {
+		case lanerec.KindClaim, lanerec.KindWake, lanerec.KindReviewWake, lanerec.KindResumed, lanerec.KindEscalate:
 			baseline = l.Entries[i].Time
+		}
+		if !baseline.IsZero() {
 			break
 		}
 	}
-	if l.Beat != nil && !l.Beat.IsIdlePrompt() && (baseline.IsZero() || !l.Beat.Time.Before(baseline)) {
+	var bestTime time.Time
+	if len(l.Entries) > 0 {
+		last := l.Entries[len(l.Entries)-1]
+		bestTime = last.Time
+		nl.LastEvent = last.Kind
+		nl.LastSeen = last.Time.UTC().Format(time.RFC3339)
+		nl.LastAgeSecs = nonNegSecs(now.Sub(last.Time))
+	}
+	if l.Beat != nil && !l.Beat.IsIdlePrompt() && (baseline.IsZero() || !l.Beat.Time.Before(baseline)) && !l.Beat.Time.Before(bestTime) {
 		ev := l.Beat.Event
 		if ev == "Notification" && l.Beat.NotificationType != "" {
 			ev = l.Beat.NotificationType
 		}
+		bestTime = l.Beat.Time
 		nl.LastEvent = ev
 		nl.LastTool = l.Beat.Tool
 		nl.LastSeen = l.Beat.Time.UTC().Format(time.RFC3339)
 		nl.LastAgeSecs = nonNegSecs(now.Sub(l.Beat.Time))
-		return
 	}
-	if len(l.Entries) > 0 {
-		last := l.Entries[len(l.Entries)-1]
-		nl.LastEvent = last.Kind
-		nl.LastSeen = last.Time.UTC().Format(time.RFC3339)
-		nl.LastAgeSecs = nonNegSecs(now.Sub(last.Time))
+	if l.Screen.Hash != "" && !l.Screen.Seen.IsZero() && (baseline.IsZero() || !l.Screen.Seen.Before(baseline)) && l.Screen.Seen.After(bestTime) {
+		nl.LastEvent = "screen"
+		nl.LastTool = ""
+		nl.LastSeen = l.Screen.Seen.UTC().Format(time.RFC3339)
+		nl.LastAgeSecs = nonNegSecs(now.Sub(l.Screen.Seen))
 	}
 }
 
@@ -848,6 +884,23 @@ func decideNext(rep nextReport, items []board.Item, a *adapter.Adapter) []nextAc
 				Kind:    "push-lane",
 				Summary: fmt.Sprintf("push lane %s (%s)", l.Lane, label),
 				Why:     fmt.Sprintf("turn ended with %d unpushed commit%s and no foreman is running", l.UnpushedCommits, plural(l.UnpushedCommits)),
+				Item:    l.Item,
+				Ref:     l.Ref,
+				Lane:    l.Lane,
+				Command: fmt.Sprintf("hyp push -C %s", l.Worktree),
+			})
+		case l.Activity == foreman.StateStale && l.UnpushedCommits > 0 && !needsYouItem[l.Item]:
+			why := fmt.Sprintf("stale with %d unpushed commit%s", l.UnpushedCommits, plural(l.UnpushedCommits))
+			if l.LastSeen != "" {
+				why = fmt.Sprintf("stale (%s) with %d unpushed commit%s", ageSecs(l.LastAgeSecs), l.UnpushedCommits, plural(l.UnpushedCommits))
+			}
+			if !rep.Foreman.Running {
+				why += " and no foreman is running"
+			}
+			acts = append(acts, nextAction{
+				Kind:    "push-lane",
+				Summary: fmt.Sprintf("push or resume lane %s (%s)", l.Lane, label),
+				Why:     why,
 				Item:    l.Item,
 				Ref:     l.Ref,
 				Lane:    l.Lane,

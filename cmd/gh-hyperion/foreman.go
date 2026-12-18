@@ -34,9 +34,9 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       configured ($XDG_CONFIG_HOME/hyperion/pools.toml), lines show each pool's windows
       (use, pace or limit, reset) and the gates in force. Then one tab-separated line per
       lane, by slot: item id, issue reference, board status, lane, activity (working,
-      turn-ended, permission-prompt, parked, operator for an operator-run lane (hyp claim --self),
+      turn-ended, permission-prompt, choked, stale, parked, operator for an operator-run lane (hyp claim --self),
       which has no pane or heartbeat to judge, or other-host for a lane this host did not
-      claim), age of the last heartbeat, pull request, verdict (pending, green, red,
+      claim), age of the last sign of life (heartbeat, or screen last seen / claim), pull request, verdict (pending, green, red,
       no-start, deadline, merged, closed), branch, title; "-" stands for nothing.
       --no-checks leaves the pull request and verdict out, so nothing but the board is read.
       --json prints lane objects (array). It writes nothing.
@@ -121,6 +121,7 @@ type localLane struct {
 	ModelClass string
 	Routed     bool
 	Beat       *hook.Beat
+	Screen     foreman.Screen
 }
 
 func (e *laneEnv) local(item board.Item) (localLane, error) {
@@ -175,6 +176,15 @@ func (e *laneEnv) local(item board.Item) (localLane, error) {
 		l.Beat = &b
 	case !errors.Is(err, fs.ErrNotExist):
 		return l, err
+	}
+	if l.Local {
+		if p, err := e.jr.File(e.a.Project.Name, item.ID, ".choke"); err == nil {
+			if scr, serr := foreman.ReadScreen(p); serr != nil {
+				return l, serr
+			} else {
+				l.Screen = scr
+			}
+		}
 	}
 	return l, nil
 }
@@ -282,22 +292,23 @@ func defaultBranchAdapter(ctx context.Context, gh *ghapp.Client, owner, name, de
 // ---- status ----
 
 type statusRow struct {
-	Item     string `json:"item"`
-	Ref      string `json:"ref,omitempty"`
-	Status   string `json:"status"`
-	Lane     string `json:"lane"`
-	Host     string `json:"host"`     // local or other
-	Activity string `json:"activity"` // working, turn-ended, permission-prompt, other-host
-	Beat     string `json:"beat,omitempty"`
-	BeatAge  int    `json:"beat_age_seconds,omitempty"`
-	Branch   string `json:"branch,omitempty"`
-	Worktree string `json:"worktree,omitempty"`
-	PR       int    `json:"pr,omitempty"`
-	Verdict  string `json:"verdict,omitempty"`
-	Reason   string `json:"reason,omitempty"`
-	Title    string `json:"title"`
-	Gated    string `json:"gated,omitempty"`
-	Error    string `json:"error,omitempty"`
+	Item        string `json:"item"`
+	Ref         string `json:"ref,omitempty"`
+	Status      string `json:"status"`
+	Lane        string `json:"lane"`
+	Host        string `json:"host"`     // local or other
+	Activity    string `json:"activity"` // working, turn-ended, permission-prompt, choked, stale, parked, operator, other-host
+	Beat        string `json:"beat,omitempty"`
+	BeatAge     int    `json:"beat_age_seconds,omitempty"`
+	LastSignAge *int   `json:"last_sign_age_seconds,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	Worktree    string `json:"worktree,omitempty"`
+	PR          int    `json:"pr,omitempty"`
+	Verdict     string `json:"verdict,omitempty"`
+	Reason      string `json:"reason,omitempty"`
+	Title       string `json:"title"`
+	Gated       string `json:"gated,omitempty"`
+	Error       string `json:"error,omitempty"`
 }
 
 func statusCmd(args []string, stdout, stderr io.Writer) int {
@@ -383,19 +394,52 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 	if err != nil {
 		return statusReport{}, err
 	}
+	running := lane.Running(items)
+	type statusLocal struct {
+		item  board.Item
+		local localLane
+		err   error
+	}
+	locals := make([]statusLocal, len(running))
+	var localItems []string
+	for i, it := range running {
+		l, lerr := e.local(it)
+		locals[i] = statusLocal{item: it, local: l, err: lerr}
+		if lerr == nil && l.Local && !foreman.Operator(l.Entries) {
+			localItems = append(localItems, it.ID)
+		}
+	}
+	panes := probePanes(ctx, localItems)
+	turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
+
 	rows := []statusRow{}
-	for _, it := range lane.Running(items) {
+	for _, sl := range locals {
+		it, l := sl.item, sl.local
 		r := statusRow{Item: it.ID, Ref: it.Ref(), Status: it.Status, Lane: it.Lane, Title: it.Title, Host: "other", Activity: "other-host"}
 		r.Gated = lane.Gated(it, e.a.Gates.Human)
-		l, err := e.local(it)
-		if err != nil {
-			r.Error = err.Error()
+		if sl.err != nil {
+			r.Error = sl.err.Error()
 			rows = append(rows, r)
 			continue
 		}
 		if l.Local {
 			r.Host, r.Branch, r.Worktree = "local", l.Branch, l.Worktree
-			r.Activity = foreman.Detect(foreman.ChokeInput{Beat: l.Beat, Entries: l.Entries, Now: e.now}).State
+			choke := foreman.Detect(foreman.ChokeInput{
+				Beat:      l.Beat,
+				Entries:   l.Entries,
+				Screen:    l.Screen,
+				Pane:      panes[it.ID],
+				Now:       e.now,
+				TurnLimit: turnLimit,
+			})
+			r.Activity = choke.State
+			if choke.HasLastSign {
+				age := choke.LastSignAgeSecs
+				r.LastSignAge = &age
+			}
+			if choke.State == foreman.StateStale || choke.State == foreman.StateChoked {
+				r.Reason = choke.Reason
+			}
 			if l.Beat != nil {
 				r.Beat, r.BeatAge = l.Beat.Event, int(e.now.Sub(l.Beat.Time)/time.Second)
 			}
@@ -424,9 +468,14 @@ func laneRank(s string) int {
 // statusLine is a lane as ten tab-separated fields, "-" for an empty one.
 func statusLine(r statusRow) string {
 	age := "-"
-	if r.Beat != "" {
-		base := time.Unix(0, 0)
+	base := time.Unix(0, 0)
+	switch {
+	case r.Activity == foreman.StateStale && r.LastSignAge != nil:
+		age = foreman.Age(base.Add(time.Duration(*r.LastSignAge)*time.Second), base)
+	case r.Beat != "":
 		age = foreman.Age(base.Add(time.Duration(r.BeatAge)*time.Second), base)
+	case r.LastSignAge != nil && r.Activity != foreman.StateOperator:
+		age = foreman.Age(base.Add(time.Duration(*r.LastSignAge)*time.Second), base)
 	}
 	pr := "-"
 	if r.PR > 0 {
@@ -584,7 +633,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 			chokeText, chokeHash = text, f.ScreenHash
 		}
 		turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
-		if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, chokeHash, chokeText, chokeWindow, turnLimit, e.now); err != nil {
+		if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, chokeHash, chokeText, pane, chokeWindow, turnLimit, e.now); err != nil {
 			return foreman.Step{}, err
 		}
 	}

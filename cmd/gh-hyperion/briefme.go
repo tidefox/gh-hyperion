@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/opbrief"
 )
@@ -389,7 +390,11 @@ func renderBrief(w io.Writer, b operatorBrief, md bool) {
 		fmt.Fprintf(w, "No lanes (0/%d slots).\n", b.Board.MaxLanes)
 	}
 	for _, l := range b.Lanes {
-		parts := []string{"lane " + l.Lane, labelOf(l.Ref, l.Item), l.Status, l.Activity}
+		activity := l.Activity
+		if l.Activity == foreman.StateStale && l.LastSeen != "" {
+			activity = fmt.Sprintf("%s (%s)", l.Activity, ageSecs(l.LastAgeSecs))
+		}
+		parts := []string{"lane " + l.Lane, labelOf(l.Ref, l.Item), l.Status, activity}
 		if l.PR > 0 {
 			pr := fmt.Sprintf("PR #%d", l.PR)
 			if l.Verdict != "" {
