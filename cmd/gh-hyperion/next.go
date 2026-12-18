@@ -142,6 +142,7 @@ type nextLane struct {
 	Review          string `json:"review,omitempty"`
 	Gated           string `json:"gated,omitempty"`
 	Title           string `json:"title"`
+	AutoMergeError  string `json:"automerge_error,omitempty"`
 	Error           string `json:"error,omitempty"`
 }
 
@@ -404,6 +405,9 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 			}
 			if ls.prNum > 0 {
 				nl.PR = ls.prNum
+				if amErr := foreman.AutoMergeError(ls.local.Entries, ls.prNum); amErr != "" {
+					nl.AutoMergeError = oneLine(amErr, 200)
+				}
 				if v, ok := verdicts[ls.prNum]; ok {
 					nl.Verdict, nl.VerdictReason, nl.Review = v.Verdict, oneLine(v.Reason, 200), v.Review
 				} else if v, verr := fetchLaneVerdict(ctx, e, gh, owner+"/"+repoName, it, ls.local, ls.prNum, stderr); verr != nil {

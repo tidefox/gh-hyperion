@@ -42,7 +42,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       --json prints lane objects (array). It writes nothing.
   gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-]
                    [--claims n] [--max-claims n] [--until time] <item>
-      What the foreman does next for one lane, as JSON: an action (none, push, rebase, wake,
+      What the foreman does next for one lane, as JSON: an action (none, push, automerge, rebase, wake,
       escalate, park, resume, needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
       commands, keys and text for the pane, a session reopen, a pane close), stopping at the
       first that fails. An operator-run lane gets none of the acts that touch its session (no
@@ -641,11 +641,15 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	// Look at the pull request of every lane that has pushed: a merged or closed one ends the
 	// lane whatever the activity says, and the activity is only what hooks and a screen
 	// suggest (a late notification can hide a turn that ended).
+	needAutoMergeCheck := !f.Operator && f.Gated == "" && !foreman.AutoMergeAttempted(l.Entries, foreman.PRNumber(l.Entries))
 	var defAdapter *adapter.Adapter
 	if f.Pushed != "" {
-		if f.PR, f.Reviews, f.Reviewers, defAdapter, err = e.pullRequestWithReviews(ctx, item, l, true, true, len(diffPaths) > 0, stderr); err != nil {
+		if f.PR, f.Reviews, f.Reviewers, defAdapter, err = e.pullRequestWithReviews(ctx, item, l, true, true, len(diffPaths) > 0 || needAutoMergeCheck, stderr); err != nil {
 			return foreman.Step{}, err
 		}
+	}
+	if defAdapter != nil {
+		f.AutoMerge = defAdapter.Merge.Auto
 	}
 	if len(diffPaths) > 0 {
 		var extra []string
