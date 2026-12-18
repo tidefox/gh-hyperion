@@ -1,3 +1,4 @@
 [
+  {"type": "pull_request", "ruleset_id": 1, "parameters": {"allowed_merge_methods": ["rebase"], "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true}},
   {"type": "required_status_checks", "ruleset_id": 1, "parameters": {"required_status_checks": []}}
 ]

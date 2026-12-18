@@ -272,7 +272,8 @@ sets `auto` must have branch rules that keep a human in the loop (required revie
 owners, required checks), because those are what stop the merge until a person has looked. It
 must also dismiss stale approvals when new commits are pushed, or require approval of the most
 recent push: Hyperion may push to the branch after arming it, and without that rule an earlier
-approval could carry commits nobody reviewed. Hyperion cannot check these rules.
+approval could carry commits nobody reviewed. `hyp doctor` checks these rules on the base
+branch; `hyp automerge` does not re-check them on each arm.
 
 ### `[rebase]`
 
@@ -945,9 +946,12 @@ line per rule (App ID and key, installation, `hyp` on `PATH` and the only helper
 any fails. With a valid adapter it goes on to the settings Hyperion relies on and that otherwise
 show only when a step fails, reading them as the App with a token of `metadata` read (revoked
 after): the repository allows auto-merge and the merge method `merge.auto` names, the base
-branch has a required status checks rule, no rule on it restricts its pull request merge
-methods to others than `merge.auto`, and no rule on a lane branch (`feat/...`) stops the App
-creating, updating or force-pushing it; and the board token's `project` scope (a classic
+branch has a required status checks rule, and when `merge.auto` is set, no rule on the base
+branch restricts its pull request merge methods to others than `merge.auto`, its pull request
+rule requires at least 1 approving review (or code owner review), and it either dismisses stale
+reviews on push or requires approval of the most recent push (ADR 0008); no rule on a lane
+branch (`feat/...`) stops the App creating, updating or force-pushing it; and the board token's
+`project` scope (a classic
 token's `X-OAuth-Scopes`; a fine-grained token lists none and passes on the board opening) and
 that the board opens. GitHub may leave the merge settings out of an answer for the App's token
 (they need push access): doctor then asks with the board token, a user's, and a setting no

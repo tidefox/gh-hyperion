@@ -1,4 +1,4 @@
 [
   {"type": "deletion", "ruleset_id": 1},
-  {"type": "pull_request", "ruleset_id": 1, "parameters": {"allowed_merge_methods": ["rebase"]}}
+  {"type": "pull_request", "ruleset_id": 1, "parameters": {"allowed_merge_methods": ["rebase"], "required_approving_review_count": 1, "dismiss_stale_reviews_on_push": true}}
 ]
