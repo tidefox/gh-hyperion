@@ -60,10 +60,24 @@ function verdictOf(l: Lane, frame: number): Piece {
     case 'pending':
       return { text: `${spin} ci`, color: 'claude', bold: true }
   }
-  if (l.activity === 'permission-prompt') return { text: '✋ prompt', color: 'warning', bold: true }
-  if (l.activity === 'turn-ended') return { text: '◌ turn ended', color: 'inactive' }
-  if (l.activity === 'other-host') return { text: '⇄ other host', color: 'inactive' }
-  return { text: `${BRAILLE[frame % BRAILLE.length]} working`, color: 'claude' }
+  switch (l.activity) {
+    case 'permission-prompt':
+      return { text: '✋ prompt', color: 'warning', bold: true }
+    case 'turn-ended':
+      return { text: '◌ turn ended', color: 'inactive' }
+    case 'other-host':
+      return { text: '⇄ other host', color: 'inactive' }
+    case 'operator':
+      return { text: '◈ operator', color: 'ide' }
+    case 'choked':
+      return { text: '⚠ choked', color: 'error', bold: true }
+    case 'parked':
+      return { text: '⏸ parked', color: 'warning' }
+    case 'stale':
+      return { text: l.beatAge !== null ? `⚠ stale ${ago(l.beatAge * 1000)}` : '⚠ stale', color: 'warning', bold: true }
+    default:
+      return { text: `${BRAILLE[frame % BRAILLE.length]} working`, color: 'claude' }
+  }
 }
 
 /** The road from claim to merge: done stages lit, the current one spinning, the flow ahead moving. */
@@ -155,7 +169,8 @@ export async function renderPane($: EngineInterface, e: PaneRender, blockBackgro
   const laneRows: unknown[] = []
   for (const l of lanes) {
     const v = verdictOf(l, frame)
-    const h = heart(frame, l.beatAge === null ? null : l.beatAge + Math.round((t - snap.polledAt) / 1000))
+    const beatAlive = !['stale', 'choked', 'parked', 'operator', 'other-host'].includes(l.activity)
+    const h = heart(frame, !beatAlive || l.beatAge === null ? null : l.beatAge + Math.round((t - snap.polledAt) / 1000))
     const pr = l.pr ? `#${l.pr} ` : ''
     const name = clip(l.branch || l.ref || l.item, inner - 9 - v.text.length - pr.length)
     laneRows.push(

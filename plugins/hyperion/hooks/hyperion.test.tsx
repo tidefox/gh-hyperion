@@ -76,6 +76,10 @@ test('a lane is placed on the road from claim to merge', async () => {
   expect(stageOf({ ...lane, pr: 3, verdict: 'green' })).toEqual({ at: 4, trouble: false })
   expect(stageOf({ ...lane, pr: 3, verdict: 'merged' })).toEqual({ at: 5, trouble: false })
   expect(stageOf({ ...lane, activity: 'permission-prompt' })).toEqual({ at: 1, trouble: true })
+  expect(stageOf({ ...lane, activity: 'choked' })).toEqual({ at: 1, trouble: true })
+  expect(stageOf({ ...lane, activity: 'stale' })).toEqual({ at: 1, trouble: true })
+  expect(stageOf({ ...lane, activity: 'operator' })).toEqual({ at: 1, trouble: false })
+  expect(stageOf({ ...lane, activity: 'parked' })).toEqual({ at: 1, trouble: false })
 })
 
 test('the frames stay inside their cells', async () => {
@@ -229,5 +233,39 @@ test('the pane shows unpaced, stale snapshots with age, and closed gates', async
   ui = await $.ui.mount({ ...PANE, surface: 'terminal' })
   expect((await ui.find({ type: 'Text', text: /stale 15m old/ }))?.text).toMatch(/0 lanes of headroom/)
   expect((await ui.find({ type: 'Text', text: /stale 15m$/ }))?.text).toBe('stale 15m')
+  await ui.unmount()
+})
+
+test('the pane labels operator, choked, parked and stale lanes instead of working', async ($, on) => {
+  on('clock.now', () => ({ value: Date.parse('2026-12-12T19:11:10Z') }))
+  on('config.list', () => ({ value: [] }))
+
+  const parsed = parseStatus(
+    JSON.stringify([
+      { item: 'PVTI_s', ref: 'acme/widgets#9', status: 'In progress', lane: '1', host: 'local', activity: 'stale', last_sign_age_seconds: 7200, branch: 'fix/s', title: 'fix: s' },
+    ]),
+  )
+  expect(parsed[0]?.beatAge).toBe(7200)
+
+  const base = { ref: 'acme/widgets#1', status: 'In progress', pr: null as number | null, verdict: '', title: 't', gated: '', error: '' }
+  const current: Snapshot = {
+    ...SNAP,
+    lanes: [
+      { ...base, item: 'PVTI_op', lane: '1', activity: 'operator', beatAge: null, branch: 'feat/op' },
+      { ...base, item: 'PVTI_ch', lane: '2', activity: 'choked', beatAge: 900, branch: 'feat/ch' },
+      { ...base, item: 'PVTI_pk', lane: '3', activity: 'parked', beatAge: null, branch: 'feat/pk' },
+      { ...base, item: 'PVTI_st', lane: '4', activity: 'stale', beatAge: 7200, branch: 'feat/st' },
+      { ...base, item: 'PVTI_st2', lane: '5', activity: 'stale', beatAge: null, branch: 'feat/st2' },
+    ],
+  }
+  on('state.get', (_, e) => (e.key === 'snapshot' ? { value: { value: current, version: 1 } } : { value: { value: undefined, version: 0 } }))
+
+  const ui = await $.ui.mount({ ...PANE, props: { ...PANE.props, scroll: { offset: 0, bodyRows: 60 } }, surface: 'terminal' })
+  expect((await ui.find({ type: 'Text', text: /operator/ }))?.text).toMatch(/operator/)
+  expect((await ui.find({ type: 'Text', text: /choked/ }))?.text).toMatch(/choked/)
+  expect((await ui.find({ type: 'Text', text: /parked/ }))?.text).toMatch(/parked/)
+  expect((await ui.find({ type: 'Text', text: /stale 2h/ }))?.text).toMatch(/stale 2h/)
+  expect((await ui.find({ type: 'Text', text: /⚠ stale$/ }))?.text).toMatch(/⚠ stale$/)
+  expect(await ui.find({ type: 'Text', text: /\bworking\b/ })).toBeFalsy()
   await ui.unmount()
 })

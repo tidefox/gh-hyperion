@@ -25,7 +25,7 @@ export function parseStatus(text: string): Lane[] {
     status: str(r.status),
     lane: str(r.lane),
     activity: str(r.activity),
-    beatAge: num(r.beat_age_seconds),
+    beatAge: num(r.beat_age_seconds) ?? num(r.last_sign_age_seconds),
     branch: str(r.branch),
     pr: num(r.pr),
     verdict: str(r.verdict),
@@ -191,7 +191,7 @@ export function stageOf(l: Lane): { at: number; trouble: boolean } {
     if (l.verdict === 'green' || l.status === 'In review') return { at: i('review'), trouble: false }
     return { at: i('ci'), trouble: ['red', 'deadline', 'no-start'].includes(l.verdict) }
   }
-  if (l.activity === 'permission-prompt') return { at: i('work'), trouble: true }
+  if (l.activity === 'permission-prompt' || l.activity === 'choked' || l.activity === 'stale') return { at: i('work'), trouble: true }
   return { at: i('work'), trouble: false }
 }
 
