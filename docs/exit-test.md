@@ -16,8 +16,9 @@ Before starting a run:
 2. `.hyperion.toml` configures `commands.verify`, `commands.pre_pr` and `merge.auto`.
 3. The project's board has one small, low-risk item in Ready that satisfies the Ready contract
    and carries no human gate (`gates.human`).
-4. At least one lane slot is free and the foreman (`rex/foreman.lua`) is running against the
-   project.
+4. At least one lane slot is free and the foreman (`rex/foreman.lua`) is started against the
+   project with `claim=true` (the default); it claims from Ready on its first tick, without
+   needing an earlier lane to merge first.
 
 ## Pass bar
 

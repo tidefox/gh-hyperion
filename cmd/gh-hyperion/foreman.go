@@ -66,13 +66,16 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
   gh-hyperion foreman resume [-C dir] [--json]
       Clears the project's pause so the foreman may claim again. Repeatable.
   gh-hyperion foreman can-claim [-C dir] [--claims n] [--max-claims n]
-                                [--until time | --for dur] [--json]
+                                [--until time | --for dur]
+                                [--running n] [--max-lanes n] [--json]
       Whether the foreman may claim another item now ("allow" or "stop: <reason>"): checks
       the project's pause file, then --claims against --max-claims (0 means no limit), then
       now against --until (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM) or --for (a positive Go
       duration resolved from now), then any host quota pools configured for the project's
-      harness ($XDG_CONFIG_HOME/hyperion/pools.toml, ADR 0013). --json prints the decision
-      and the resolved RFC 3339 end time. Writes nothing.`
+      harness ($XDG_CONFIG_HOME/hyperion/pools.toml, ADR 0013). When --running is given, also
+      checks whether a lane slot is free against the effective lane width (--max-lanes, else
+      $HYPERION_MAX_LANES, else project.max_lanes) and reports slot_free and claim_on_start.
+      --json prints the decision and the resolved RFC 3339 end time. Writes nothing.`
 
 // foremanWait bounds one tick's reads.
 const foremanWait = 3 * time.Minute
@@ -868,8 +871,8 @@ func foremanResumeCmd(args []string, stdout, stderr io.Writer) int {
 
 func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 	var dir, untilStr, forStr string
-	var claims, maxClaims int
-	var asJSON bool
+	var claims, maxClaims, running, maxLanes int
+	var runningSet, maxLanesSet, asJSON bool
 	fs := flag.NewFlagSet("foreman can-claim", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
@@ -877,8 +880,22 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 	fs.IntVar(&maxClaims, "max-claims", 0, "at most this many claims in this run (0: no limit)")
 	fs.StringVar(&untilStr, "until", "", "end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM)")
 	fs.StringVar(&forStr, "for", "", "claiming window duration from now (for example 4h); mutually exclusive with --until")
+	fs.IntVar(&running, "running", 0, "lanes currently running on the board (when set, checks whether a slot is free)")
+	fs.IntVar(&maxLanes, "max-lanes", 0, "effective lane width (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || claims < 0 || maxClaims < 0 || (untilStr != "" && forStr != "") {
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+	fs.Visit(func(f *flag.Flag) {
+		switch f.Name {
+		case "running":
+			runningSet = true
+		case "max-lanes":
+			maxLanesSet = true
+		}
+	})
+	if runningSet && running < 0 {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
 		return 2
 	}
@@ -900,6 +917,13 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "foreman can-claim:", err)
 		return 1
+	}
+	var width lane.EffectiveMaxLanes
+	if runningSet || maxLanesSet {
+		if width, err = lane.ResolveMaxLanes(maxLanes, maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Project.MaxLanes); err != nil {
+			fmt.Fprintln(stderr, "foreman can-claim:", err)
+			return 1
+		}
 	}
 	jr, err := journal.New("")
 	if err != nil {
@@ -930,11 +954,27 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 			d.Quota = &chk
 		}
 	}
+	if runningSet {
+		slot := foreman.CheckStartClaim(foreman.StartClaimInput{
+			Running:  running,
+			MaxLanes: width.Value,
+			Gate:     d.ClaimDecision,
+		})
+		d.SlotFree = &slot.SlotFree
+		d.ClaimOnStart = &slot.ClaimOnStart
+		d.Running = &slot.Running
+		d.MaxLanes = slot.MaxLanes
+		d.FreeSlots = &slot.FreeSlots
+	}
 	if asJSON {
 		return printJSON(stdout, stderr, "foreman can-claim", d)
 	}
 	if d.Allow {
-		fmt.Fprintln(stdout, "allow")
+		if runningSet {
+			fmt.Fprintf(stdout, "allow (%d of %d lane slots free)\n", *d.FreeSlots, d.MaxLanes)
+		} else {
+			fmt.Fprintln(stdout, "allow")
+		}
 	} else {
 		fmt.Fprintf(stdout, "stop: %s\n", d.Reason)
 	}
@@ -942,7 +982,7 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 const (
-	stopQuota                 = "quota"
+	stopQuota                 = foreman.StopQuota
 	gateParked quota.GateKind = "parked"
 )
 
@@ -994,7 +1034,12 @@ func checkParkedPools(jr *journal.Journal, cfg quota.Config, harness string, now
 
 type claimGateDecision struct {
 	foreman.ClaimDecision
-	Quota *quota.WindowCheck `json:"quota,omitempty"`
+	Quota        *quota.WindowCheck `json:"quota,omitempty"`
+	SlotFree     *bool              `json:"slot_free,omitempty"`
+	ClaimOnStart *bool              `json:"claim_on_start,omitempty"`
+	Running      *int               `json:"running,omitempty"`
+	MaxLanes     int                `json:"max_lanes,omitempty"`
+	FreeSlots    *int               `json:"free_slots,omitempty"`
 }
 
 // claimHarness picks the harness that hyp claim would run for order: the first installed

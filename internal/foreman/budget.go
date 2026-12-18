@@ -25,6 +25,7 @@ const (
 	StopPaused    = "paused"
 	StopMaxClaims = "max_claims"
 	StopUntil     = "until"
+	StopQuota     = "quota"
 )
 
 // Pause is the owner's pause on new claims for a project, stored in its state directory.
