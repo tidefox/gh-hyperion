@@ -17,22 +17,23 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
-const chokeUsage = `  gh-hyperion choke [-C dir] (--screen-hash h | --screen file|-) [--frozen-minutes n] [--json] <item>
-      What a lane is doing, from outside: working, turn-ended, choked or permission-prompt.
-      It compares the lane's last heartbeat with the pane. The pane is given as a hash
-      (--screen-hash) or as its text (--screen, a file or - for standard input; hyp hashes it,
-      and also reads the end of it for a permission prompt or idle prompt, for a harness with
-      no hooks). The last hash and since when it has not changed are kept beside the journal as
-      <item>.choke, so call it once per look. turn-ended: the Stop hook ran after the lane's
-      latest claim or wake, or (for a harness with no Stop hook) the pane has stayed at its
-      idle prompt since the latest claim or wake and the worktree is clean. choked: the
+const chokeUsage = `  gh-hyperion choke [-C dir] (--screen-hash h | --screen file|- | --pane exited|missing) [--pane alive|exited|missing] [--frozen-minutes n] [--json] <item>
+      What a lane is doing, from outside: working, turn-ended, choked, stale, permission-prompt,
+      parked or operator. It compares the lane's last heartbeat with the pane. The pane is given
+      as a hash (--screen-hash) or as its text (--screen, a file or - for standard input; hyp
+      hashes it, and also reads the end of it for a permission prompt or idle prompt, for a
+      harness with no hooks). The last hash and since when it has not changed are kept beside
+      the journal as <item>.choke, so call it once per look. turn-ended: the Stop hook ran after
+      the lane's latest claim or wake, or (for a harness with no Stop hook) the pane has stayed
+      at its idle prompt since the latest claim or wake and the worktree is clean. choked: the
       heartbeat and the screen were both still for --frozen-minutes (default 10), or a verify
-      ran past deadlines.lane_turn_minutes. permission-prompt: a permission_prompt notification,
-      or a still screen that asks for a yes. <item> is a board item ID. Exit 0 with the answer,
-      1 on an error, 2 on bad usage.`
+      ran past deadlines.lane_turn_minutes. stale: the pane is gone or exited, or both heartbeat
+      and the last screen sample are older than --frozen-minutes. permission-prompt: a
+      permission_prompt notification, or a still screen that asks for a yes. <item> is a board
+      item ID. Exit 0 with the answer, 1 on an error, 2 on bad usage.`
 
 func chokeCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	var dir, hash, screen string
+	var dir, hash, screen, pane string
 	var frozen int
 	var asJSON bool
 	fs := flag.NewFlagSet("choke", flag.ContinueOnError)
@@ -40,10 +41,15 @@ func chokeCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
 	fs.StringVar(&hash, "screen-hash", "", "a hash of the lane's pane")
 	fs.StringVar(&screen, "screen", "", "the lane's pane: a file, or - for standard input")
+	fs.StringVar(&pane, "pane", "", "alive, exited or missing: the state of the lane's pane")
 	fs.IntVar(&frozen, "frozen-minutes", int(foreman.DefaultFrozen/time.Minute), "how long heartbeat and screen may both be still")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
 	rest, err := parseInterspersed(fs, args)
-	if err != nil || len(rest) != 1 || (hash == "") == (screen == "") || frozen < 1 {
+	paneValid := pane == "" || pane == foreman.PaneAlive || pane == foreman.PaneExited || pane == foreman.PaneMissing
+	paneGone := pane == foreman.PaneExited || pane == foreman.PaneMissing
+	bothScreens := hash != "" && screen != ""
+	noScreen := hash == "" && screen == ""
+	if err != nil || len(rest) != 1 || !paneValid || bothScreens || (noScreen && !paneGone) || frozen < 1 {
 		fmt.Fprintln(stderr, "usage:\n"+chokeUsage)
 		return 2
 	}
@@ -77,7 +83,7 @@ func chokeCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "choke:", err)
 		return 1
 	}
-	got, err := detectChoke(jr, a.Project.Name, rest[0], hash, text, time.Duration(frozen)*time.Minute,
+	got, err := detectChoke(jr, a.Project.Name, rest[0], hash, text, pane, time.Duration(frozen)*time.Minute,
 		time.Duration(a.Deadlines.LaneTurnMinutes)*time.Minute+2*time.Minute, clock())
 	if err != nil {
 		fmt.Fprintln(stderr, "choke:", err)
@@ -90,9 +96,9 @@ func chokeCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// detectChoke reads the lane's heartbeat and journal, records the screen's hash, and
-// classifies the lane.
-func detectChoke(jr *journal.Journal, project, item, hash, text string, frozen, turnLimit time.Duration, now time.Time) (foreman.Choke, error) {
+// detectChoke reads the lane's heartbeat and journal, records (or reads) the screen's hash,
+// and classifies the lane.
+func detectChoke(jr *journal.Journal, project, item, hash, text, pane string, frozen, turnLimit time.Duration, now time.Time) (foreman.Choke, error) {
 	entries, err := jr.Read(project, item)
 	if err != nil {
 		return foreman.Choke{}, err
@@ -109,8 +115,12 @@ func detectChoke(jr *journal.Journal, project, item, hash, text string, frozen, 
 		return foreman.Choke{}, err
 	}
 	var scr foreman.Screen
-	if hash != "" { // a pane that could not be read has no hash: it says nothing either way
+	if hash != "" {
 		if scr, err = foreman.ObserveScreen(p, hash, now); err != nil {
+			return foreman.Choke{}, err
+		}
+	} else {
+		if scr, err = foreman.ReadScreen(p); err != nil {
 			return foreman.Choke{}, err
 		}
 	}
@@ -141,6 +151,7 @@ func detectChoke(jr *journal.Journal, project, item, hash, text string, frozen, 
 		Text:          text,
 		IdleMarker:    idleMarker,
 		CleanWorktree: cleanWorktree,
+		Pane:          pane,
 		Now:           now,
 		Frozen:        frozen,
 		TurnLimit:     turnLimit,

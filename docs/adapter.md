@@ -986,22 +986,26 @@ you"` stays a plain status change and posts nothing.
 
 ### Telling a stalled lane from a working one: `hyp choke <item>`
 
-Given the pane as `--screen-hash h`, or its text with `--screen file|-` (hyp hashes it), it
-answers `working`, `turn-ended`, `choked`, `permission-prompt`, `parked` or `operator`. It compares the lane's
-heartbeat with the history of the screen's hash, kept beside the journal in `<item>.choke`.
+Given the pane as `--screen-hash h`, its text with `--screen file|-` (hyp hashes it), or its
+state with `--pane alive|exited|missing`, it answers `working`, `turn-ended`, `choked`,
+`stale`, `permission-prompt`, `parked` or `operator`. It compares the lane's heartbeat with
+the history of the screen's hash, kept beside the journal in `<item>.choke`.
 
 | Answer | When |
 |---|---|
 | `operator` | The lane is operator-run (`hyp claim --self`): it has no pane or heartbeat to compare, and is never judged |
 | `parked` | The lane hit a harness usage limit (`parked` entry in its journal) and waits for its reset |
 | `permission-prompt` | The last beat is a `permission_prompt` notification, or the screen asks for a yes in its last lines and has not changed for 20 seconds (a harness with no hooks) |
-| `turn-ended` | The Stop hook beat after the lane's latest claim, wake or resume. A Stop the foreman already answered with a wake or resume does not count |
-| `choked` | The heartbeat and the screen were both still for `--frozen-minutes` (default 10), or a `verify` ran past `lane_turn_minutes` plus 2 minutes |
-| `working` | Anything else: a recent beat, or a screen that changed |
+| `turn-ended` | The Stop hook beat after the lane's latest claim, wake or resume, or (for a harness with no Stop hook) the pane stayed at its idle prompt with a clean worktree. A Stop the foreman already answered with a wake or resume does not count |
+| `stale` | The lane's pane is missing or its harness exited, or both the heartbeat (or claim/wake) and the last screen sample in `<item>.choke` are older than `--frozen-minutes` (default 10) |
+| `choked` | On a fresh screen sample, the heartbeat and the screen were both still for `--frozen-minutes` (default 10), or a `verify` ran past `lane_turn_minutes` plus 2 minutes |
+| `working` | Anything else: a recent beat, or a fresh screen sample that changed |
 
-The heartbeat of a lane that has not beaten yet is its claim; with no screen to compare, a lane
-is never called choked. A choked lane is nudged (Esc, then "status?") within the wake budget
-for `choked`; past it, the screen is saved, the item goes to Needs you and the pane is closed.
+The heartbeat of a lane that has not beaten yet is its claim; with no live pane or no sign of
+life (beat or screen sample) within the frozen window, a lane reads as `stale` with its age
+rather than `working`. A choked or stale lane is nudged (Esc, then "status?") or reopened
+within the wake budget for `choked`; past it, the screen is saved, the item goes to Needs you
+and the pane is closed.
 
 ### Bringing a branch up to date: `hyp rebase`
 
@@ -1099,10 +1103,12 @@ number of running lanes and the width in force (`lanes: <running>/<width>`, with
 <project.max_lanes>)` when narrowed by `--max-lanes` or `$HYPERION_MAX_LANES`). When
 `foreman.pause` is set, a line shows the pause even when no lanes are running. Then one
 tab-separated line per lane (an item whose Lane is set), by slot: item id, issue reference,
-board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, `operator` for an
-operator-run lane, or `other-host` for a lane another host claimed), age of the last heartbeat,
-pull request, verdict, branch, title; `-` for nothing. `--json` prints lane objects (array),
-with the worktree and the reason. `--no-checks` reads only the board and the journal.
+board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, `choked`, `stale`,
+`parked`, `operator` for an operator-run lane, or `other-host` for a lane another host
+claimed), age of the last sign of life (heartbeat, or screen last seen / claim), pull request,
+verdict, branch, title; `-` for nothing. `--json` prints lane objects (array), with the
+worktree, `last_sign_age_seconds`, and the reason. `--no-checks` reads only the board, local
+state and Rex panes (when available).
 
 ### The operator's brief: `hyp brief --me`
 
