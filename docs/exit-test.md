@@ -120,3 +120,95 @@ Foreman log (`$XDG_STATE_HOME/hyperion/<project>/foreman.log`, `17:04Z`–`17:20
 |---|---|---|---|
 | `17:18:43Z` | Owner approved pull request | yes | — |
 | `17:18:49Z` | Owner merged pull request by hand (rebase) because auto-merge was not armed | no | `PVTI_lAHOCVZn7s4Bky6nzhS0qb8` — `feat(foreman): arm auto-merge after a lane's pull request opens` |
+
+## Run 2
+
+**Status:** complete — **pass** (5 of 5).
+
+| Field | Value |
+|---|---|
+| Date (UTC) | `2026-12-18` |
+| Project | redacted (real project; item size `M`, class `routine`) |
+| Harness / model | `agy` / `gemini-4-neon-high` (`model_class: pinned`) |
+| Foreman | started with no lanes running, `plan=false`, `max_claims=1`, `interval=60` |
+| Turns / wakes / CI attempts | `1` turn, `0` wakes, `1` CI attempt |
+| Claim to merge | `13m20s` (`23:06:34Z` to `23:19:54Z`) |
+| Claim to close | `14m14s` (`23:06:34Z` to `23:20:48Z`) |
+| Overall verdict | **pass** |
+
+Fixed since Run 1: the foreman arms auto-merge right after a lane's pull request opens, and it
+claims from Ready on start when a lane slot is free, so this run needed no earlier lane to merge.
+
+### Pass bar verdict
+
+| Criterion | Result | Notes |
+|---|---|---|
+| Foreman claims from Ready, opens lane, lane works without operator input | **pass** | Claimed on its first tick (`23:06:34Z`, `23:06:30Z` in journal), 20 s after start with no lanes running; worked 1 turn with 0 wakes and no operator input. |
+| `verify` and `pre_pr` pass; PR opens as App with valid attribution | **pass** | Lane ended its turn; foreman ran `hyp push` at `23:17:39Z` (`pre_pr` passed in 46 s); PR opened at `23:18:14Z` as the App with a conventional title and valid `Assisted-by` attribution. |
+| Auto-merge armed; CI goes green (or lane self-heals red CI); PR merges | **pass** | Auto-merge (rebase) armed at `23:18:28Z`, 14 s after the PR opened; all 6 checks green on attempt 1 by `23:19:50Z`; GitHub merged at `23:19:54Z` (merged by the App's armed auto-merge, not by a person). |
+| Foreman closes lane: worktree removed, board item Done, journal closed | **pass** | Foreman moved the item to Done (`23:20:42Z`), ran `hyp lane done` (`23:20:44Z`, worktree removed, branch deleted, journal `close` at `23:20:48Z`) and closed the pane (`23:20:51Z`). |
+| Operator's only actions are required project approvals | **pass** | One touch: the owner's required approval at `23:19:15Z`. |
+
+### Timings
+
+Elapsed times are measured from `23:06:34Z` (foreman `claimed`; journal `claim` at
+`23:06:30Z`).
+
+| Milestone | Timestamp (UTC) | Elapsed from claim |
+|---|---|---|
+| Foreman started (0 lanes) | `23:06:14Z` | `-0m20s` |
+| Claim (`claim` in journal / foreman `claimed`) | `23:06:30Z` / `23:06:34Z` | `0m00s` |
+| Lane's last commit | `23:14:54Z` | `8m20s` |
+| Foreman sees the turn ended; starts `hyp push` (`pre_pr`) | `23:17:39Z` | `11m05s` |
+| PR opened as the App (`push` in journal) | `23:18:14Z` (`23:18:19Z`) | `11m40s` |
+| Auto-merge armed (`automerge` in journal) | `23:18:28Z` | `11m54s` |
+| Owner approved PR (required approval) | `23:19:15Z` | `12m41s` |
+| CI green (6/6 checks, attempt 1) | `23:19:50Z` | `13m16s` |
+| GitHub merged PR (auto-merge, rebase) | `23:19:54Z` | `13m20s` |
+| Foreman closes lane (board Done, `hyp lane done`, journal `close`, pane closed) | `23:20:42Z`–`23:20:51Z` (`close` `23:20:48Z`) | `14m14s` (`14m17s` pane) |
+
+### Journal excerpt (redacted)
+
+```jsonl
+{"time":"2026-12-18T23:06:30.800703207Z","kind":"claim","fields":{"attended":false,"base":"origin/main","branch":"feat/<redacted-slug>","harness":"agy","lane":"1","model":"gemini-4-neon-high","model_class":"pinned","ref":"acme/widgets#<issue>"}}
+{"time":"2026-12-18T23:18:19.876649413Z","kind":"push","fields":{"branch":"feat/<redacted-slug>","pr":"<pr>","reviewers":["<owner>"],"sha":"<redacted-sha>","tier":"owner"}}
+{"time":"2026-12-18T23:18:28.870225677Z","kind":"automerge","fields":{"method":"rebase","pr":"<pr>"}}
+{"time":"2026-12-18T23:20:48.122462881Z","kind":"close","fields":{"branch":"feat/<redacted-slug>","branch_deleted":true,"ci_attempts":1,"forced":false,"harness":"agy","status":"Done","turns":1,"wakes":0}}
+```
+
+Foreman log (`23:06Z`–`23:21Z`):
+
+```text
+2026-12-18T23:06:14Z foreman: started: 0 lanes on the board, 0 claimed on this host; interval 60s, max 1 claims
+2026-12-18T23:06:34Z foreman: claimed: { "branch": "feat/<redacted-slug>", "harness": "agy", "item": "<item-id>", "lane": "1", "ref": "acme/widgets#<issue>" } (1 of 1 claims used)
+2026-12-18T23:06:34Z foreman: claim budget reached (1 of 1 claims used); claiming nothing more in this run (running lanes go on)
+2026-12-18T23:17:39Z foreman: <item-id> acme/widgets#<issue> push  - the lane ended its turn with commits that are not pushed
+2026-12-18T23:17:39Z foreman:   op 1: hyp push -C /path/to/acme-widgets-<redacted-slug>
+2026-12-18T23:18:25Z foreman: <item-id> acme/widgets#<issue> automerge  - pull request #<pr> opened with merge.auto = rebase: arming auto-merge
+2026-12-18T23:18:25Z foreman:   op 1: hyp automerge -C /path/to/acme-widgets --item <item-id> <pr>
+2026-12-18T23:18:28Z foreman:   automerge: acme/widgets#<pr>: auto-merge is on (rebase); GitHub merges it once the branch rules are met
+2026-12-18T23:20:42Z foreman: <item-id> acme/widgets#<issue> close  - #<pr> is merged
+2026-12-18T23:20:42Z foreman:   op 1: hyp board move -C /path/to/acme-widgets <item-id> Done
+2026-12-18T23:20:44Z foreman:   op 2: hyp lane done -C /path/to/acme-widgets <item-id>
+2026-12-18T23:20:51Z foreman:   op 3: close_pane
+```
+
+### Manual touches and findings
+
+| Timestamp (UTC) | Action | Required approval? | Finding / Inbox item |
+|---|---|---|---|
+| `23:19:15Z` | Owner approved pull request | yes | — |
+
+Findings that cost no touch:
+
+- **Turn-end detection takes up to about 1.5 minutes.** An `agy` lane has no turn-end hook, so
+  the foreman waits for the pane to sit still at the idle prompt for 30 s and sees it on its next
+  60 s tick: `2m45s` passed from the lane's last commit to `hyp push`, part of it the agent's own
+  summary. A shorter `interval` (for example 20 s) cuts the wait at little cost.
+- **`pre_pr` took 46 s** of the push, re-running the tests the lane had run; the GitHub calls
+  were a few seconds.
+- **The diff strayed outside the predicted paths:** the lane changed two files it had not
+  predicted (a move of a function into a predicted file, and wiring a new check into an
+  existing one), and said so in its summary. No path check refused it.
+- **The foreman's log went to its standard output** (the `rex do` output); nothing was appended
+  to `foreman.log` in the state directory during this run.
