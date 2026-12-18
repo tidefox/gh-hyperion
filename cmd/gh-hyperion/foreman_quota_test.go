@@ -78,7 +78,9 @@ func TestForemanCanClaimQuotaGates(t *testing.T) {
 		// A running lane is never stopped while a quota gate is closed.
 		head := e.commit(t)
 		e.pushed(t, head, 7)
-		e.beat(t, hook.Beat{Event: "Stop", Time: now})
+		// The beat takes the journal's clock, as the claim entry did: a beat at the fixed now
+		// would predate a claim made after that wall time and read as the run before's.
+		e.beat(t, hook.Beat{Event: "Stop"})
 		s := e.tick(t, "alive", "done\n")
 		if s.Action != foreman.ActWake || s.Kind != "ci_failed" {
 			t.Fatalf("running lane with red CI while quota closed: %+v", s)
