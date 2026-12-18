@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/attribution"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/cmdenv"
+	"github.com/tidefox/gh-hyperion/internal/commitmsg"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -40,8 +43,10 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       a lane, with a pull request to open, it first runs commands.pre_pr (read from the
       project's main checkout, run in the worktree, within deadlines.lane_turn_minutes); if
       that fails, nothing is pushed and the failure is journaled as pre_pr_failed. In a
-      lane, a pull request opened with no --title takes the item's title (outside one,
-      the subject of HEAD), and one opened with no body gets "Closes owner/name#N" for the
+      lane, a pull request opened with no --title takes a conventional commit subject of
+      at most 72 characters (the item's title when it qualifies, else the single commit's
+      subject, else normalized from it; outside a lane, the subject of HEAD, normalized if
+      needed; an explicit --title must already qualify), and one opened with no body gets "Closes owner/name#N" for the
       lane's issue (same repository only) and a line naming the lane; a --body-file body is
       kept, with that line added only if it does not already close the issue. Then commands.scan,
       if the project sets one, reads the title and the body (before any token exists); if it
@@ -132,9 +137,13 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	if title == "" && !noPR {
-		if title, err = defaultPRTitle(ctx, dir); err != nil {
-			return err
+	if !noPR {
+		if title == "" {
+			if title, err = defaultPRTitle(ctx, dir, branch); err != nil {
+				return err
+			}
+		} else if err := validPRTitle(title); err != nil {
+			return fmt.Errorf("refusing to push: --title is not a valid conventional commit subject: %w", err)
 		}
 	}
 	var body string
@@ -264,10 +273,15 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	return nil
 }
 
-// defaultPRTitle chooses the pull request title when --title is not given: in a lane, the
-// item's title from the authoritative lane record in the state directory (falling back to
-// the subject of HEAD if that record carries no title); outside a lane, the subject of HEAD.
-func defaultPRTitle(ctx context.Context, dir string) (string, error) {
+// defaultPRTitle chooses the pull request title when --title is not given and guarantees a
+// conventional commit subject of at most commitmsg.MaxSubject characters, safe to become a
+// squash commit headline:
+//   - In a lane, the item's title from the authoritative lane record when it already
+//     qualifies; otherwise the single commit's subject on the branch when there is one and
+//     it qualifies; otherwise the item's title (or HEAD's subject when blank) normalized into
+//     a conventional subject of at most 72 characters.
+//   - Outside a lane, the subject of HEAD when it qualifies, otherwise normalized.
+func defaultPRTitle(ctx context.Context, dir, branch string) (string, error) {
 	jr, err := journal.New("")
 	if err != nil {
 		return "", err
@@ -278,10 +292,184 @@ func defaultPRTitle(ctx context.Context, dir string) (string, error) {
 	}
 	if err == nil {
 		if t := strings.TrimSpace(rec.Title); t != "" {
-			return t, nil
+			if validPRTitle(t) == nil {
+				return t, nil
+			}
+			if subj, ok := singleCommitSubject(ctx, dir, rec.Base); ok && validPRTitle(subj) == nil {
+				return subj, nil
+			}
+			return formatPRTitle(t, branch), nil
 		}
 	}
-	return push.Subject(ctx, dir)
+	subj, err := push.Subject(ctx, dir)
+	if err != nil {
+		return "", err
+	}
+	if validPRTitle(subj) == nil {
+		return subj, nil
+	}
+	return formatPRTitle(subj, branch), nil
+}
+
+// validPRTitle reports whether s is a single-line conventional commit subject of at most
+// commitmsg.MaxSubject characters.
+func validPRTitle(s string) error {
+	if strings.ContainsAny(s, "\r\n") {
+		return errors.New("pull request title must be a single line")
+	}
+	if err := commitmsg.Subject(s); err != nil {
+		return err
+	}
+	if n := utf8.RuneCountInString(s); n > commitmsg.MaxSubject {
+		return fmt.Errorf("subject too long: %d characters, at most %d", n, commitmsg.MaxSubject)
+	}
+	return nil
+}
+
+// singleCommitSubject returns the subject of the sole non-merge commit ahead of a known
+// local base ref, or ("", false) when the branch has multiple commits or no base ref can be
+// resolved locally.
+func singleCommitSubject(ctx context.Context, dir, laneBase string) (string, bool) {
+	var refs []string
+	addRef := func(r string) {
+		if r = strings.TrimSpace(r); r != "" && !slices.Contains(refs, r) {
+			refs = append(refs, r)
+		}
+	}
+	addRef(laneBase)
+	if a, _, err := governingAdapter(dir); err == nil && a != nil {
+		addRef(a.Project.Base)
+	}
+	for _, r := range []string{"origin/main", "main", "origin/master", "master"} {
+		addRef(r)
+	}
+	clean := push.Env(os.Environ(), [2]string{"core.hooksPath", "/dev/null"}, [2]string{"core.fsmonitor", "false"})
+	for _, ref := range refs {
+		if _, err := push.Git(ctx, dir, clean, "rev-parse", "--verify", "--quiet", ref+"^{commit}"); err != nil {
+			continue
+		}
+		out, err := push.Git(ctx, dir, clean, "rev-list", "--no-merges", "--max-count=2", ref+"..HEAD")
+		if err != nil {
+			continue
+		}
+		var shas []string
+		for _, line := range strings.Split(out, "\n") {
+			if line = strings.TrimSpace(line); line != "" {
+				shas = append(shas, line)
+			}
+		}
+		if len(shas) != 1 {
+			return "", false
+		}
+		subj, err := push.Git(ctx, dir, clean, "log", "-1", "--format=%s", shas[0])
+		if err != nil {
+			return "", false
+		}
+		return strings.TrimSpace(subj), true
+	}
+	return "", false
+}
+
+var (
+	prTitlePrefix    = regexp.MustCompile(`(?i)^(` + strings.Join(commitmsg.Types, "|") + `)(\([a-z0-9][a-z0-9-]*\))?(!?):\s*`)
+	prTitleShortcode = regexp.MustCompile(`(^|\s):[a-z0-9_+-]+:(\s|$)`)
+)
+
+// formatPRTitle normalizes raw into a conventional commit subject of at most
+// commitmsg.MaxSubject runes, using branch's type prefix when raw has none.
+func formatPRTitle(raw, branch string) string {
+	s := stripPRTitleEmoji(raw)
+	s = strings.Join(strings.Fields(s), " ")
+
+	var prefix, summary string
+	if m := prTitlePrefix.FindStringSubmatchIndex(s); m != nil {
+		typ := strings.ToLower(s[m[2]:m[3]])
+		var scope, bang string
+		if m[4] >= 0 {
+			scope = strings.ToLower(s[m[4]:m[5]])
+		}
+		if m[6] >= 0 {
+			bang = s[m[6]:m[7]]
+		}
+		prefix = typ + scope + bang + ": "
+		summary = strings.TrimSpace(s[m[1]:])
+		if utf8.RuneCountInString(prefix) >= commitmsg.MaxSubject-1 {
+			prefix = typ + bang + ": "
+		}
+	} else {
+		prefix = branchType(branch) + ": "
+		summary = s
+	}
+
+	summary = strings.TrimRight(summary, ". ")
+	if summary == "" {
+		summary = branchSummary(branch)
+	}
+	avail := commitmsg.MaxSubject - utf8.RuneCountInString(prefix)
+	if utf8.RuneCountInString(summary) > avail {
+		runes := []rune(summary)
+		cut := string(runes[:avail])
+		if i := strings.LastIndexByte(cut, ' '); i > len(cut)/3 {
+			cut = cut[:i]
+		}
+		summary = strings.TrimRight(cut, ". ")
+		if summary == "" {
+			summary = strings.TrimRight(string(runes[:avail]), ". ")
+		}
+	}
+	if summary == "" {
+		summary = "update"
+	}
+	out := prefix + summary
+	if validPRTitle(out) != nil {
+		return branchType(branch) + ": update"
+	}
+	return out
+}
+
+func branchType(branch string) string {
+	head, _, _ := strings.Cut(strings.TrimSpace(branch), "/")
+	head = strings.ToLower(head)
+	if slices.Contains(commitmsg.Types, head) {
+		return head
+	}
+	return lane.DefaultType
+}
+
+func branchSummary(branch string) string {
+	_, rest, ok := strings.Cut(strings.TrimSpace(branch), "/")
+	if !ok {
+		rest = strings.TrimSpace(branch)
+	}
+	rest = strings.Join(strings.Fields(strings.NewReplacer("-", " ", "_", " ", "/", " ").Replace(rest)), " ")
+	rest = strings.TrimRight(rest, ". ")
+	if rest == "" {
+		return "update"
+	}
+	return rest
+}
+
+func stripPRTitleEmoji(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if (r >= 0x1F000 && r <= 0x1FAFF) ||
+			(r >= 0x2600 && r <= 0x27BF) ||
+			r == 0xFE0F ||
+			r == 0x200D ||
+			(r >= 0x2B50 && r <= 0x2B55) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	out := b.String()
+	for {
+		next := prTitleShortcode.ReplaceAllString(out, " ")
+		if next == out {
+			return out
+		}
+		out = next
+	}
 }
 
 // checkAttribution runs the attribution check (ADR 0001) on the commits HEAD holds that no
