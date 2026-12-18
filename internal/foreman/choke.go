@@ -25,6 +25,7 @@ const (
 	StatePermissionPrompt = "permission-prompt" // the harness waits for a human's yes
 	StateParked           = "parked"            // the lane hit a harness usage limit and waits for the reset
 	StateOperator         = "operator"          // an operator-run lane: the operator's own session works it, with no pane or hooks to judge
+	StateStale            = "stale"             // pane is gone, or no sign of life (heartbeat or screen sample) within the frozen window
 )
 
 // DefaultFrozen is how long a lane's heartbeat and screen may both stay still before it counts
@@ -57,6 +58,23 @@ func HashScreen(text string) string {
 	}
 	sum := sha256.Sum256([]byte(strings.TrimRight(strings.Join(lines, "\n"), "\n")))
 	return hex.EncodeToString(sum[:])
+}
+
+// ReadScreen reads the latest screen observation from path without modifying it.
+// Returns a zero Screen and nil error when the file does not exist or cannot be parsed.
+func ReadScreen(path string) (Screen, error) {
+	b, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Screen{}, nil
+	}
+	if err != nil {
+		return Screen{}, err
+	}
+	var s Screen
+	if json.Unmarshal(b, &s) != nil || s.Hash == "" {
+		return Screen{}, nil
+	}
+	return s, nil
 }
 
 // ObserveScreen records that the pane has hash now, in the file at path, and returns what is
@@ -98,10 +116,11 @@ func ObserveScreen(path, hash string, now time.Time) (Screen, error) {
 type ChokeInput struct {
 	Beat          *hook.Beat // the lane's last heartbeat; nil if it has not beaten
 	Entries       []journal.Entry
-	Screen        Screen // zero if the pane was not read
+	Screen        Screen // zero if the pane was not read (or loaded from <item>.choke)
 	Text          string // the pane's text, if read: used for prompts on hookless harnesses
 	IdleMarker    string // bottom-line idle prompt marker for a hookless harness; "" if the harness has a Stop hook
 	CleanWorktree bool   // true when the lane's worktree has no uncommitted or untracked changes
+	Pane          string // optional: PaneAlive, PaneExited, PaneMissing; "" if pane was not checked
 	Now           time.Time
 	Frozen        time.Duration // how long heartbeat and screen may both be still; DefaultFrozen if zero
 	TurnLimit     time.Duration // how long a verify may run; past it a silent lane is choked
@@ -109,13 +128,15 @@ type ChokeInput struct {
 
 // Choke is the answer.
 type Choke struct {
-	State         string `json:"state"`
-	Reason        string `json:"reason"`
-	BeatEvent     string `json:"beat_event,omitempty"`
-	BeatAgeSecs   int    `json:"beat_age_seconds"` // since the last sign of life, or the claim or wake after it
-	ScreenStillS  int    `json:"screen_unchanged_seconds"`
-	TurnFailed    bool   `json:"turn_failed,omitempty"` // for turn-ended: verify gave up
-	ScreenChecked bool   `json:"screen_checked"`
+	State           string `json:"state"`
+	Reason          string `json:"reason"`
+	BeatEvent       string `json:"beat_event,omitempty"`
+	BeatAgeSecs     int    `json:"beat_age_seconds"`                // since the last heartbeat, or the claim or wake after it
+	LastSignAgeSecs int    `json:"last_sign_age_seconds,omitempty"` // since the latest sign of life (beat, screen seen, or claim/wake)
+	HasLastSign     bool   `json:"-"`                               // true when LastSignAgeSecs was computed from a sign of life
+	ScreenStillS    int    `json:"screen_unchanged_seconds"`
+	TurnFailed      bool   `json:"turn_failed,omitempty"` // for turn-ended: verify gave up
+	ScreenChecked   bool   `json:"screen_checked"`
 }
 
 // Detect classifies a lane. The foreman learns what a lane does from hooks and the screen,
@@ -126,8 +147,10 @@ type Choke struct {
 // For a harness with no Stop hook (IdleMarker set), a screen that changed since the latest
 // claim or wake, stayed at the harness's idle prompt for idleStill, and has a clean worktree
 // reads as turn-ended.
-// Order: a permission prompt, then a Stop beat, then a silent verify past its limit, then a
-// hookless idle prompt, then both signs frozen for the window (choked), else working.
+// Order: operator, parked, permission prompt, Stop beat, silent verify past its limit,
+// hookless idle prompt, missing/exited pane (stale), both signs frozen on a fresh screen
+// sample (choked), no sign of life (beat or screen sample) within the frozen window (stale),
+// else working.
 func Detect(in ChokeInput) Choke {
 	if Operator(in.Entries) {
 		return Choke{State: StateOperator, Reason: "an operator-run lane: the operator's session works it, and nothing here judges it"}
@@ -155,21 +178,43 @@ func Detect(in ChokeInput) Choke {
 	if fresh && beat.Time.After(last) {
 		last = beat.Time
 	}
-	c := Choke{ScreenChecked: in.Screen.Hash != ""}
+	hasScreen := in.Screen.Hash != ""
+	screenSeen := in.Screen.Seen
+	if hasScreen && screenSeen.IsZero() {
+		// Callers that pass a live Screen without Seen observed the pane at Now.
+		screenSeen = in.Now
+	}
+	screenFromRun := hasScreen && (baseline.IsZero() || !screenSeen.Before(baseline))
+	screenSampledFresh := screenFromRun && in.Now.Sub(screenSeen) < frozen
+
+	lastSign := last
+	if screenFromRun && !in.Screen.Seen.IsZero() && in.Screen.Seen.After(lastSign) {
+		lastSign = in.Screen.Seen
+	}
+	c := Choke{ScreenChecked: hasScreen}
 	if !last.IsZero() {
 		c.BeatAgeSecs = secs(in.Now.Sub(last))
+	}
+	if !lastSign.IsZero() {
+		c.LastSignAgeSecs = secs(in.Now.Sub(lastSign))
+		c.HasLastSign = true
 	}
 	if fresh {
 		c.BeatEvent = beat.Event
 	}
-	if in.Screen.Hash != "" {
+	if hasScreen {
 		c.ScreenStillS = secs(in.Now.Sub(in.Screen.Since))
 	}
+
+	paneGone := in.Pane == PaneMissing || in.Pane == PaneExited
+	beatStale := !last.IsZero() && in.Now.Sub(last) >= frozen
+	signStale := !lastSign.IsZero() && in.Now.Sub(lastSign) >= frozen
+	screenFrozen := screenSampledFresh && in.Now.Sub(in.Screen.Since) >= frozen
 
 	switch {
 	case fresh && beat.Event == "Notification" && beat.NotificationType == "permission_prompt":
 		c.State, c.Reason = StatePermissionPrompt, "the harness is waiting for a permission"
-	case in.Screen.Hash != "" && in.Now.Sub(in.Screen.Since) >= promptStill && LooksLikePrompt(in.Text) && !(fresh && beat.Event == "Stop"):
+	case screenSampledFresh && in.Now.Sub(in.Screen.Since) >= promptStill && LooksLikePrompt(in.Text) && !(fresh && beat.Event == "Stop"):
 		c.State, c.Reason = StatePermissionPrompt, "the screen shows a prompt that has not changed"
 	case fresh && beat.Event == "Stop":
 		c.State, c.TurnFailed = StateTurnEnded, beat.Failed
@@ -177,19 +222,37 @@ func Detect(in ChokeInput) Choke {
 		if beat.Failed {
 			c.Reason = "the Stop hook ran and the verify budget ran out"
 		}
-	case fresh && beat.Event == "verify_start":
+	case fresh && beat.Event == "verify_start" && !paneGone:
 		// The pane is idle while the Stop hook runs the verify command, so a still screen
 		// says nothing; the command has its own limit, and only past it is the lane stuck.
 		c.State, c.Reason = StateWorking, "the verify command is running"
 		if in.TurnLimit > 0 && in.Now.Sub(beat.Time) > in.TurnLimit {
 			c.State, c.Reason = StateChoked, fmt.Sprintf("the verify command has run for more than %s", in.TurnLimit.Round(time.Minute))
 		}
-	case in.IdleMarker != "" && in.CleanWorktree && !baseline.IsZero() && in.Screen.Hash != "" && !in.Screen.Since.Before(baseline) && in.Now.Sub(in.Screen.Since) >= idleStill && AtIdlePrompt(in.Text, in.IdleMarker):
+	case in.IdleMarker != "" && in.CleanWorktree && !baseline.IsZero() && screenSampledFresh && !in.Screen.Since.Before(baseline) && in.Now.Sub(in.Screen.Since) >= idleStill && AtIdlePrompt(in.Text, in.IdleMarker):
 		c.State = StateTurnEnded
 		c.Reason = fmt.Sprintf("the pane has been at the idle prompt for %s and the worktree is clean", in.Now.Sub(in.Screen.Since).Round(time.Second))
-	case in.Now.Sub(last) >= frozen && in.Screen.Hash != "" && in.Now.Sub(in.Screen.Since) >= frozen && !last.IsZero():
+	case paneGone:
+		c.State = StateStale
+		if !lastSign.IsZero() {
+			c.Reason = fmt.Sprintf("pane %s; last sign of life %s ago", in.Pane, Age(in.Now, lastSign))
+		} else {
+			c.Reason = fmt.Sprintf("pane %s", in.Pane)
+		}
+	case beatStale && screenFrozen:
 		c.State = StateChoked
 		c.Reason = fmt.Sprintf("no heartbeat for %s and the screen has not changed for %s", in.Now.Sub(last).Round(time.Second), in.Now.Sub(in.Screen.Since).Round(time.Second))
+	case signStale && !screenSampledFresh:
+		c.State = StateStale
+		if screenFromRun && !in.Screen.Seen.IsZero() {
+			if !last.IsZero() {
+				c.Reason = fmt.Sprintf("no heartbeat for %s and screen last seen %s ago", Age(in.Now, last), Age(in.Now, in.Screen.Seen))
+			} else {
+				c.Reason = fmt.Sprintf("screen last seen %s ago", Age(in.Now, in.Screen.Seen))
+			}
+		} else {
+			c.Reason = fmt.Sprintf("no sign of life for %s", Age(in.Now, lastSign))
+		}
 	default:
 		c.State, c.Reason = StateWorking, "a recent heartbeat or a screen that changed"
 	}

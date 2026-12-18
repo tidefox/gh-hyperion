@@ -41,7 +41,7 @@ func TestDetect(t *testing.T) {
 		{"verify past its limit", ChokeInput{Beat: beat(2, "verify_start"), TurnLimit: 32 * time.Minute, Screen: screen(30), Now: at.Add(40 * time.Minute)}, StateChoked},
 		{"no heartbeat ever, screen frozen since the claim", ChokeInput{Screen: screen(0), Now: at.Add(12 * time.Minute)}, StateChoked},
 		{"no heartbeat ever, screen moving", ChokeInput{Screen: screen(11), Now: at.Add(12 * time.Minute)}, StateWorking},
-		{"no heartbeat, no screen read", ChokeInput{Now: at.Add(12 * time.Minute)}, StateWorking},
+		{"no heartbeat, no screen read, past frozen window", ChokeInput{Now: at.Add(12 * time.Minute)}, StateStale},
 		{"prompt words on a still screen", ChokeInput{Beat: beat(1, "PostToolUse"), Screen: screen(1), Text: "Edit file\n Do you want to proceed?\n 1. Yes\n 2. No", Now: at.Add(2 * time.Minute)}, StatePermissionPrompt},
 		{"prompt words on a screen that just changed", ChokeInput{Beat: beat(1, "PostToolUse"), Screen: Screen{Hash: "h", Since: at.Add(2*time.Minute - 5*time.Second)}, Text: "Do you want to proceed?", Now: at.Add(2 * time.Minute)}, StateWorking},
 		{"prompt words far up the screen", ChokeInput{Beat: beat(1, "PostToolUse"), Screen: screen(1), Text: "Do you want to proceed?\n" + "x\n" + "x\nx\nx\nx\nx\nx\nx\nx\nx\nx\nx\n", Now: at.Add(2 * time.Minute)}, StateWorking},
