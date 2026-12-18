@@ -419,7 +419,7 @@ func Plan(f Facts) Step {
 	switch state {
 	case StatePermissionPrompt:
 		return needsYou(KindPermissionPrompt, "the harness is waiting for a permission only a human can give", false)
-	case StateChoked:
+	case StateChoked, StateStale:
 		return wake(KindChoked, f.Choke.Reason)
 	case StateWorking:
 		return none("working: %s", f.Choke.Reason)
