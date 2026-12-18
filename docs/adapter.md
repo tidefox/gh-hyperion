@@ -275,6 +275,17 @@ recent push: Hyperion may push to the branch after arming it, and without that r
 approval could carry commits nobody reviewed. `hyp doctor` checks these rules on the base
 branch; `hyp automerge` does not re-check them on each arm.
 
+**Behaviour by merge method:**
+
+| Method | `hyp push` & `hyp automerge` | `hyp attribution check` | `hyp doctor` |
+|---|---|---|---|
+| `squash` | `hyp push` gives the pull request a conventional subject of at most 72 characters (the item's title when it qualifies, else the single commit's subject, else normalized); `hyp automerge` passes the distinct attribution trailers as the squash commit body (`squashBody`), leaving the headline as GitHub's default (the pull request title) | Checks non-merge commits in `base..head`; with `--pr-title`, also checks the pull request title as a conventional commit subject of at most 72 characters | Checks `allow_auto_merge`, `allow_squash_merge`, base rules, and that the repository's default squash commit uses `PR_TITLE` and `COMMIT_MESSAGES` ("Pull request title and commit details") so a manual squash merge keeps the title and trailers |
+| `rebase` | `hyp push` gives the pull request a conventional subject of at most 72 characters; `hyp automerge` arms rebase with no custom commit body (each commit lands verbatim) | Checks non-merge commits in `base..head` as before (`--pr-title` is ignored unless `--merge-method squash` is passed) | Checks `allow_auto_merge`, `allow_rebase_merge` and base rules; squash commit template settings are not checked |
+| `merge` | `hyp push` gives the pull request a conventional subject of at most 72 characters; `hyp automerge` arms merge commits with no custom commit body (each non-merge commit lands verbatim) | Checks non-merge commits in `base..head` as before (`--pr-title` is ignored unless `--merge-method squash` is passed) | Checks `allow_auto_merge`, `allow_merge_commit` and base rules; squash commit template settings are not checked |
+
+When `merge.auto` is unset and no `--merge-method` flag is given, passing `--pr-title` to
+`hyp attribution check` still checks the pull request title as a conventional commit subject.
+
 ### `[rebase]`
 
 Whether the foreman (`hyp tick`) may call `hyp rebase` on an open, green pull request that is
@@ -945,7 +956,10 @@ line per rule (App ID and key, installation, `hyp` on `PATH` and the only helper
 `useHttpPath`, the wrapper first on `PATH`), a `fix:` line under each failure, and exits 1 when
 any fails. With a valid adapter it goes on to the settings Hyperion relies on and that otherwise
 show only when a step fails, reading them as the App with a token of `metadata` read (revoked
-after): the repository allows auto-merge and the merge method `merge.auto` names, the base
+after): the repository allows auto-merge and the merge method `merge.auto` names (and when
+`merge.auto` is `squash`, that the repository's default squash commit title is `PR_TITLE` and
+its message is `COMMIT_MESSAGES`, "Pull request title and commit details", so a manual squash
+merge keeps both the pull request title and the commits' attribution trailers), the base
 branch has a required status checks rule, and when `merge.auto` is set, no rule on the base
 branch restricts its pull request merge methods to others than `merge.auto`, its pull request
 rule requires at least 1 approving review (or code owner review), and it either dismisses stale
@@ -1363,6 +1377,14 @@ whose head is this branch, open or not, and refuses with nothing pushed when:
   is passed;
 - **the branch adds no commits to the default branch** (when opening a pull request, i.e.
   without `--no-pr`), because the pull request would be empty.
+
+When opening a pull request (without `--no-pr`), `hyp push` guarantees that its title is a
+single-line conventional commit subject of at most 72 characters (safe to become a squash
+commit headline): with no `--title`, in a lane it uses the item's title when it qualifies,
+else the single commit's subject when the branch has one qualifying commit, else normalizes
+the item's title (or `HEAD`'s subject when blank) using the branch's type prefix; outside a
+lane it uses `HEAD`'s subject, normalized if needed. An explicit `--title` that does not
+qualify is refused before any token is minted.
 
 ## Asking for a review
 
