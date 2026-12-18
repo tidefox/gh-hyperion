@@ -11,11 +11,14 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
+	"github.com/tidefox/gh-hyperion/internal/gittest"
 )
 
-// TestMain points XDG_CONFIG_HOME at an empty directory, so no test reads the App ID or key
-// of the host it runs on. A test that wants a config file sets its own.
+// TestMain clears inherited GIT_* variables (so tests running git never touch the caller's
+// repository) and points XDG_CONFIG_HOME at an empty directory (so no test reads the App ID
+// or key of the host it runs on). A test that wants a config file sets its own.
 func TestMain(m *testing.M) {
+	gittest.ClearEnv()
 	dir, err := os.MkdirTemp("", "hyp-config-")
 	if err != nil {
 		panic(err)
