@@ -104,8 +104,12 @@ func (f repoFacts) complete() bool {
 type branchRule struct {
 	Type       string `json:"type"`
 	Parameters struct {
-		AllowedMergeMethods  []string `json:"allowed_merge_methods"`
-		RequiredStatusChecks []struct {
+		AllowedMergeMethods          []string `json:"allowed_merge_methods"`
+		RequiredApprovingReviewCount int      `json:"required_approving_review_count"`
+		RequireCodeOwnerReview       bool     `json:"require_code_owner_review"`
+		DismissStaleReviewsOnPush    bool     `json:"dismiss_stale_reviews_on_push"`
+		RequireLastPushApproval      bool     `json:"require_last_push_approval"`
+		RequiredStatusChecks         []struct {
 			Context string `json:"context"`
 		} `json:"required_status_checks"`
 	} `json:"parameters"`
@@ -233,6 +237,7 @@ func repoSettings(ctx context.Context, a *adapter.Adapter, acc doctorAccess, lin
 			}
 			line(ok, "the rules on "+base+" allow "+byRebase,
 				"Settings → Rules → Rulesets: add "+method+" to the pull request rule's allowed merge methods (now: "+orNone(dedupe(allowed))+"), or change merge.auto in .hyperion.toml")
+			baseReviewRules(base, settingsURL, rules, line)
 		}
 	}
 
@@ -258,6 +263,74 @@ func repoSettings(ctx context.Context, a *adapter.Adapter, acc doctorAccess, lin
 	}
 	line(len(blocking) == 0, laneRule,
 		"Settings → Rules → Rulesets: "+strings.Join(dedupe(blocking), ", ")+" applies to "+doctorLaneBranch+"; limit its target to "+base+", or add the App to the ruleset's bypass list ("+settingsURL+"/rules)")
+}
+
+// baseReviewRules checks that the base branch's pull request rules satisfy ADR 0008 when
+// merge.auto is set: at least one approving review (or code owner review), and either
+// dismissing stale reviews on push or requiring approval of the most recent push.
+func baseReviewRules(base, settingsURL string, rules []branchRule, line doctorLine) {
+	var hasPR, codeOwner, dismissStale, lastPush bool
+	var maxApprovals int
+	for _, r := range rules {
+		if r.Type != "pull_request" {
+			continue
+		}
+		hasPR = true
+		if r.Parameters.RequiredApprovingReviewCount > maxApprovals {
+			maxApprovals = r.Parameters.RequiredApprovingReviewCount
+		}
+		codeOwner = codeOwner || r.Parameters.RequireCodeOwnerReview
+		dismissStale = dismissStale || r.Parameters.DismissStaleReviewsOnPush
+		lastPush = lastPush || r.Parameters.RequireLastPushApproval
+	}
+
+	var reviewHave []string
+	if maxApprovals == 1 {
+		reviewHave = append(reviewHave, "1 approving review")
+	} else if maxApprovals > 1 {
+		reviewHave = append(reviewHave, fmt.Sprintf("%d approving reviews", maxApprovals))
+	}
+	if codeOwner {
+		reviewHave = append(reviewHave, "code owner review")
+	}
+	reviewRule := base + " requires a pull request review"
+	if len(reviewHave) > 0 {
+		reviewRule += " (" + strings.Join(reviewHave, ", ") + ")"
+	}
+	var reviewFix string
+	if !hasPR {
+		reviewFix = "Settings → Rules → Rulesets: add a pull request rule for " + base +
+			" requiring at least 1 approving review or code owner review (now: no pull request rule) (" +
+			settingsURL + "/rules), or auto-merge can merge without a person"
+	} else {
+		reviewFix = "Settings → Rules → Rulesets: require at least 1 approving review or code owner review in the pull request rule for " +
+			base + " (now: 0 approving reviews, code owner review off) (" +
+			settingsURL + "/rules), or auto-merge can merge without a person"
+	}
+	line(len(reviewHave) > 0, reviewRule, reviewFix)
+
+	var staleHave []string
+	if dismissStale {
+		staleHave = append(staleHave, "dismiss stale reviews on push")
+	}
+	if lastPush {
+		staleHave = append(staleHave, "require approval of the most recent push")
+	}
+	staleRule := base + " requires fresh approval after new commits"
+	if len(staleHave) > 0 {
+		staleRule += " (" + strings.Join(staleHave, ", ") + ")"
+	}
+	var staleFix string
+	if !hasPR {
+		staleFix = "Settings → Rules → Rulesets: add a pull request rule for " + base +
+			` that enables "Dismiss stale pull request approvals when new commits are pushed" or "Require approval of the most recent reviewable push" (now: no pull request rule) (` +
+			settingsURL + "/rules), or a push after approval can auto-merge unreviewed"
+	} else {
+		staleFix = "Settings → Rules → Rulesets: in the pull request rule for " + base +
+			`, enable "Dismiss stale pull request approvals when new commits are pushed" or "Require approval of the most recent reviewable push" (now: neither enabled) (` +
+			settingsURL + "/rules), or a push after approval can auto-merge unreviewed"
+	}
+	line(len(staleHave) > 0, staleRule, staleFix)
 }
 
 // boardSettings checks the board token's scope and that the board can be read with it.
