@@ -58,6 +58,7 @@ type Adapter struct {
 	Review      Review      `toml:"review" json:"review"`
 	Claim       Claim       `toml:"claim" json:"claim"`
 	Context     Context     `toml:"context" json:"context"`
+	Brief       Brief       `toml:"brief" json:"brief"`
 	Labels      Labels      `toml:"labels" json:"labels"`
 
 	// Host, Overlay and Origins come from the per-host overlay (overlay.go) and only Load
@@ -177,6 +178,11 @@ type Context struct {
 	Extra []string `toml:"extra" json:"extra"` // repository-relative globs
 }
 
+// Brief sets what goes into a lane's brief beyond the item.
+type Brief struct {
+	Habits string `toml:"habits" json:"habits"` // "ab" (half of the lanes, by item), "on" or "off" for every lane; default: "ab"
+}
+
 // Labels configures repository label synchronisation (hyp labels sync).
 type Labels struct {
 	File string `toml:"file" json:"file"` // path to the reviewed label file, relative to the project root
@@ -195,6 +201,7 @@ func Defaults() Adapter {
 		Review:      Review{Reviewers: []string{}, Teams: []string{}},
 		Claim:       Claim{TrustedAuthors: []string{}},
 		Context:     Context{Extra: []string{}},
+		Brief:       Brief{Habits: "ab"},
 		Labels:      Labels{File: DefaultLabelsFile},
 	}
 }
@@ -521,6 +528,12 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	}
 	if t.HumanCoauthor != "" && !coauthPat.MatchString(t.HumanCoauthor) {
 		bad("attribution.human_coauthor", `must look like "Name <email>", got %q`, t.HumanCoauthor)
+	}
+
+	switch a.Brief.Habits {
+	case "ab", "on", "off":
+	default:
+		bad("brief.habits", `must be "ab", "on" or "off", got %q`, a.Brief.Habits)
 	}
 
 	seen = map[string]bool{}

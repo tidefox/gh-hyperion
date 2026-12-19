@@ -116,6 +116,9 @@ trusted_authors = ["dana"]               # extra logins whose items hyp claim ma
 [context]
 extra = ["docs/agent-rules/**"]          # extra agent-context globs, read from the default branch
 
+[brief]
+habits = "ab"                            # habit block in the lane brief: "ab" (half of the lanes), "on" or "off"
+
 [labels]
 file = ".github/labels.yml"              # reviewed label file for hyp labels sync
 
@@ -382,6 +385,21 @@ set (`AGENTS.md`, `CLAUDE.md`, `GEMINI.md`, `.claude/**`, `.agents/**`, `.gemini
 The key is read from `.hyperion.toml` on the repository's default branch through GitHub,
 never from a lane's worktree or the local checkout (as `merge.auto`, ADR 0008). The adapter
 can only add globs; it can never remove or negate any built-in glob.
+
+### `[brief]`
+
+What goes into a lane's brief beyond the item.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `habits` | `"ab"`, `"on"` or `"off"` | `"ab"` | Whether the brief carries the habit block, five short working habits with their reasons that the binary holds (`internal/lane/habit.go`). `ab` gives it to half of the lanes, chosen by a stable hash of the item ID, so a reclaim of the same item gets the same variant; `on` and `off` force it for every lane |
+
+The environment variable `HYPERION_HABITS` (`ab`, `on` or `off`) overrides the key for the
+claims made from that session. The variant a lane ran is fixed at its claim: it is journaled
+in the `claim` entry as `habits` and kept on the lane record, so a rebuilt brief and a wake
+carry the same block. `hyp stats` splits first-push green, wakes, `pre_pr` failures and files
+outside the predicted paths by it. A lane claimed before this key existed has no variant and
+is in neither group.
 
 ### `[labels]`
 
