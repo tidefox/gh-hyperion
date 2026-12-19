@@ -28,7 +28,7 @@ bots           = ["367915257+tidefox-hyperion[bot]@users.noreply.github.com"]
 human_coauthor = "Tides <156657646+tidefox@users.noreply.github.com>"
 
 [merge]
-auto = "rebase"                          # main allows rebase only; GitHub waits for the owner's approval
+auto = "squash"                          # main allows squash only; GitHub waits for the owner's approval
 
 [review]
 reviewers = ["tidefox"]
