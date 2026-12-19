@@ -99,6 +99,7 @@ func Brief(in BriefInput) string {
 		b.WriteString("\n## Operator note\n\nThe operator wrote this for this step:\n\n" + n + "\n")
 	}
 	writeRules(&b, in)
+	writeHabits(&b, in)
 	writeLimits(&b, in)
 
 	hist := in.Journal

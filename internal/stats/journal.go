@@ -46,6 +46,7 @@ type LaneRun struct {
 	Harness      string
 	Model        string
 	Branch       string
+	Habits       string // "on" or "off": the habit-block variant the claim journaled; "" for a lane claimed before it existed
 	PR           int
 	Pushes       int
 	FirstPushAt  time.Time
@@ -157,6 +158,7 @@ func extractRuns(project, item string, entries []journal.Entry, until time.Time)
 				Harness:   strField(e.Fields, "harness"),
 				Model:     strField(e.Fields, "model"),
 				Branch:    strField(e.Fields, "branch"),
+				Habits:    strField(e.Fields, "habits"),
 			}
 			cur.Entries = append(cur.Entries, e)
 			active = true

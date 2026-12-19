@@ -379,9 +379,13 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 	if err != nil {
 		return lane.Info{}, fmt.Errorf("cannot find hyp's own path for the lane's hooks: %w", err)
 	}
+	habits, err := lane.ResolveHabits(item.ID, a.Brief.Habits, os.Getenv(lane.HabitsEnv))
+	if err != nil {
+		return lane.Info{}, err
+	}
 	info := lane.Info{
 		Project: a.Project.Name, Item: item.ID, Title: item.Title, Lane: plan.Slot, Size: item.Size, Branch: branch, Base: a.Project.Base,
-		Root: root, Worktree: wt, Brief: filepath.Join(wt, lane.Dir, "brief.md"), Session: session,
+		Root: root, Worktree: wt, Brief: filepath.Join(wt, lane.Dir, "brief.md"), Session: session, Habits: habits,
 	}
 	var choice lane.ModelChoice
 	if o.self {
@@ -508,7 +512,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 	claim := map[string]any{
 		"lane": info.Lane, "branch": branch, "worktree": wt, "base": a.Project.Base, "ref": info.Ref,
 		"session": session, "harness": info.Harness, "model": info.Model, "model_class": info.ModelClass,
-		"attended": o.attended, "host": locker.host,
+		"attended": o.attended, "host": locker.host, "habits": info.Habits,
 	}
 	if info.Routed {
 		claim["routed"] = true

@@ -249,6 +249,9 @@ func Build(opts Options, prs []PR, journals JournalData, quotaStats QuotaStats, 
 	// 5. Wakes and local gate friction in [since, until].
 	wakes := computeWakes(journals.ProjectRuns, sinceUTC, untilUTC)
 
+	// 6. The same, split by whether the lane's brief carried the habit block.
+	habits := computeHabits(journals.ProjectRuns, prByNum, sinceUTC, untilUTC)
+
 	return Report{
 		Project:     opts.Project,
 		Repo:        opts.Repo,
@@ -266,6 +269,7 @@ func Build(opts Options, prs []PR, journals JournalData, quotaStats QuotaStats, 
 		FirstPush: firstPush,
 		Rework:    rework,
 		Wakes:     wakes,
+		Habits:    habits,
 	}
 }
 

@@ -270,6 +270,19 @@
         }
       }
     },
+    "brief": {
+      "description": "What goes into a lane's brief beyond the item.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "habits": {
+          "description": "Whether the brief carries the habit block (internal/lane/habit.go): \"ab\" gives it to half of the lanes, chosen by a stable hash of the item ID, so stats can compare the two; \"on\" or \"off\" forces it for every lane. HYPERION_HABITS overrides this on one host.",
+          "type": "string",
+          "enum": ["ab", "on", "off"],
+          "default": "ab"
+        }
+      }
+    },
     "labels": {
       "description": "Repository label taxonomy synced by hyp labels sync.",
       "type": "object",

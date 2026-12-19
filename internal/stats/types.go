@@ -62,6 +62,7 @@ type Report struct {
 	FirstPush   FirstPushStats `json:"first_push"`
 	Rework      ReworkStats    `json:"rework"`
 	Wakes       WakeStats      `json:"wakes"`
+	Habits      HabitStats     `json:"habits"`
 }
 
 // MergedStats reports merged pull requests in the period, split by factory vs operator,
