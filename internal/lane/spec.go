@@ -59,7 +59,13 @@ type Spec struct {
 	// ConflictsWith names board items, by item ID, that this one must never run beside,
 	// whatever their paths say. The relation holds from either side.
 	ConflictsWith []string `toml:"conflicts_with,omitempty" json:"conflicts_with,omitempty"`
+	// Ruling holds an open question awaiting an operator's decision (ADR 0020). An item
+	// with a non-empty ruling cannot be claimed or promoted to Ready.
+	Ruling string `toml:"ruling,omitempty" json:"ruling,omitempty"`
 }
+
+// MaxRuling is the byte limit on Spec.Ruling (ADR 0020).
+const MaxRuling = 1000
 
 const (
 	maxPaths      = 200
@@ -257,6 +263,12 @@ func (s *Spec) validate() error {
 	}
 	if len(s.DoneWhen) > maxDoneWhen {
 		return fmt.Errorf("done_when is %d bytes, at most %d", len(s.DoneWhen), maxDoneWhen)
+	}
+	if strings.ContainsRune(s.Ruling, '\x00') {
+		return errors.New("ruling must not contain NUL bytes")
+	}
+	if len(s.Ruling) > MaxRuling {
+		return fmt.Errorf("ruling is %d bytes, at most %d", len(s.Ruling), MaxRuling)
 	}
 	if s.ModelClass != "" {
 		canon, ok := IsModelClass(s.ModelClass)

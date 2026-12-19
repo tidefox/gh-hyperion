@@ -522,6 +522,9 @@ func (b *builder) readyContract(t *Target, body string) {
 		b.fail("%s: %v", t.Name, err)
 		return
 	}
+	if q := strings.TrimSpace(spec.Ruling); q != "" {
+		b.fail("%s cannot be promoted to Ready: open ruling: %s", t.Name, clip(q))
+	}
 	if err := lane.CheckReadyContract(spec, t.Size); err != nil {
 		b.fail("%s cannot be promoted to Ready: %v", t.Name, err)
 	}
