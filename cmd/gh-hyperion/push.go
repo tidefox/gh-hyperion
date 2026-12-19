@@ -61,9 +61,9 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       review.reviewers or review.teams in the adapter (read like pre_pr), push asks them to
       review when it opens a pull request and again each time it updates one, forced or not,
       never the App or the author; a request that fails is a warning and the push stands. In a lane, when opening or updating a
-      pull request, push also sets the item's Tier field on the board to "owner" if the
-      pushed diff touches a path owned in the default branch's CODEOWNERS and "auto"
-      otherwise (a board without a Tier field is left alone; a failure is a warning and the
+      pull request, push also sets the item's Tier field on the board to S, M or L, derived
+      from the item's class and Size and whether the pushed diff touches a path owned in the
+      default branch's CODEOWNERS (docs/adr/0023; a board without a Tier field is left alone; a failure is a warning and the
       push stands). When the pushed diff touches any agent-context file (the built-in set
       plus [context] extra from the default branch, ADR 0017), push adds the first
       gates.human label to the pull request, never arms merge.auto, and journals
@@ -617,8 +617,8 @@ func requestReview(ctx context.Context, gh *ghapp.Client, dir string, remote pus
 	fmt.Fprintf(stdout, "push: requested review from %s\n", strings.Join(users, ", "))
 }
 
-// setPushTier computes the review tier ("owner" or "auto") from the default branch's
-// CODEOWNERS and writes it to the lane item's Tier field on the board. Outside a lane, or on
+// setPushTier derives the review tier (S, M or L) from the item's class and Size and the
+// default branch's CODEOWNERS and writes it to the lane item's Tier field on the board. Outside a lane, or on
 // a board without a single-select Tier field, it does nothing. Any failure (computing the
 // tier or writing the board) is a warning on stderr and in the journal: the push and pull
 // request already stand, and the Tier field is left as it was.
@@ -660,17 +660,43 @@ func setPushTier(ctx context.Context, gh *ghapp.Client, dir string, remote push.
 	if !t.HasTier() {
 		return
 	}
-	tier, err := pushTier(ctx, dir, stage, pushURL(remote), gh.GitAuthHeader(), base, head)
+	owned, err := pushOwned(ctx, dir, stage, pushURL(remote), gh.GitAuthHeader(), base, head)
 	if err != nil {
 		warn(err)
 		return
 	}
+	class, size, err := itemClassAndSize(ctx, t, rec.Item)
+	if err != nil {
+		warn(err)
+		return
+	}
+	tier := lane.Tier(class, size, owned)
 	if _, err := t.SetTier(ctx, rec.Item, tier); err != nil {
 		warn(err)
 		return
 	}
 	p.tier = tier
 	fmt.Fprintf(stdout, "push: tier %s\n", tier)
+}
+
+// itemClassAndSize reads the class from the hyperion block of the board item and its Size
+// field, the two facts besides CODEOWNERS the review tier is derived from. An item with no
+// block has no class, which lane.Tier takes as routine, and one with no size counts as M.
+func itemClassAndSize(ctx context.Context, t board.Tracker, id string) (class, size string, err error) {
+	items, err := t.List(ctx, "")
+	if err != nil {
+		return "", "", err
+	}
+	item, err := board.Find(items, id)
+	if err != nil {
+		return "", "", err
+	}
+	spec, _, err := lane.ParseSpec(item.Body)
+	if err != nil {
+		// A block that cannot be read could hide class architecture, so no tier is guessed.
+		return "", "", fmt.Errorf("the item's hyperion block: %w", err)
+	}
+	return spec.Class, item.Size, nil
 }
 
 // codeownersPaths are the locations GitHub searches for CODEOWNERS, in order of precedence.
@@ -683,15 +709,15 @@ type codeownersRule struct {
 	owned     bool
 }
 
-// tierForCodeowners returns board.TierOwner when any path in paths has at least one owner
-// under the GitHub CODEOWNERS rules in data, and board.TierAuto otherwise.
-func tierForCodeowners(data []byte, paths []string) string {
+// codeownersOwn reports whether any path in paths has at least one owner under the GitHub
+// CODEOWNERS rules in data. The review tier takes it as one of its inputs (lane.Tier).
+func codeownersOwn(data []byte, paths []string) bool {
 	if len(paths) == 0 {
-		return board.TierAuto
+		return false
 	}
 	rules := parseCodeowners(data)
 	if len(rules) == 0 {
-		return board.TierAuto
+		return false
 	}
 	for _, p := range paths {
 		p = strings.TrimPrefix(p, "/")
@@ -706,10 +732,10 @@ func tierForCodeowners(data []byte, paths []string) string {
 			}
 		}
 		if owned {
-			return board.TierOwner
+			return true
 		}
 	}
-	return board.TierAuto
+	return false
 }
 
 func parseCodeowners(data []byte) []codeownersRule {
@@ -1138,73 +1164,73 @@ func applyContextGate(ctx context.Context, gh *ghapp.Client, remote push.Remote,
 	fmt.Fprintf(stdout, "push: context-gated #%d (label %s; files: %s)\n", number, gateLabel, strings.Join(files, ", "))
 }
 
-// tierAt computes the review tier for the pull request diff between baseSHA and head in
-// repoDir, evaluating CODEOWNERS from baseSHA against the three-dot diff paths.
-func tierAt(ctx context.Context, repoDir string, env []string, baseSHA, head string) (string, error) {
+// ownedAt reports whether the pull request diff between baseSHA and head in repoDir touches a
+// path with a code owner, evaluating CODEOWNERS from baseSHA against the three-dot diff paths.
+func ownedAt(ctx context.Context, repoDir string, env []string, baseSHA, head string) (bool, error) {
 	paths, err := diffPathsAt(ctx, repoDir, env, baseSHA, head)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	if len(paths) == 0 {
-		return board.TierAuto, nil
+		return false, nil
 	}
 	co, ok, err := readCodeownersAt(ctx, repoDir, env, baseSHA)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	if !ok {
-		return board.TierAuto, nil
+		return false, nil
 	}
-	return tierForCodeowners(co, paths), nil
+	return codeownersOwn(co, paths), nil
 }
 
-// pushTier computes the review tier ("owner" or "auto") for the pushed pull request diff
-// between remote branch base on url and head, evaluating CODEOWNERS from base without
+// pushOwned reports whether the pushed pull request diff touches a path with a code owner, for
+// the diff between remote branch base on url and head, evaluating CODEOWNERS from base without
 // modifying dir. If dir already holds base's commit, the diff and CODEOWNERS are read
 // locally; otherwise base and the staged branch are delivered into a throwaway bare
 // repository so both are read against the real remote tip.
-func pushTier(ctx context.Context, dir string, stage *push.Stage, url, authHeader, base, head string) (string, error) {
+func pushOwned(ctx context.Context, dir string, stage *push.Stage, url, authHeader, base, head string) (bool, error) {
 	baseStage, err := push.NewFetchStage(ctx, dir, base)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer baseStage.Close()
 	baseSHA, err := baseStage.RemoteHead(ctx, url, authHeader)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	if baseSHA == "" {
-		return board.TierAuto, nil
+		return false, nil
 	}
 	clean := push.Env(os.Environ(), [2]string{"core.hooksPath", "/dev/null"}, [2]string{"core.fsmonitor", "false"})
 	if _, err := push.Git(ctx, dir, clean, "cat-file", "-e", baseSHA+"^{commit}"); err == nil {
-		return tierAt(ctx, dir, clean, baseSHA, head)
+		return ownedAt(ctx, dir, clean, baseSHA, head)
 	}
 	if ctx.Err() != nil {
-		return "", ctx.Err()
+		return false, ctx.Err()
 	}
 	if err := baseStage.Fetch(ctx, url, authHeader); err != nil {
-		return "", err
+		return false, err
 	}
 	tmp, err := os.MkdirTemp("", "hyp-tier-")
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	defer os.RemoveAll(tmp)
 	format, err := push.Git(ctx, dir, clean, "rev-parse", "--show-object-format")
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	if _, err := push.Git(ctx, tmp, clean, "init", "--quiet", "--bare", "--template=", "--object-format="+format); err != nil {
-		return "", err
+		return false, err
 	}
 	if err := baseStage.Deliver(ctx, tmp); err != nil {
-		return "", err
+		return false, err
 	}
 	if err := stage.Deliver(ctx, tmp); err != nil {
-		return "", err
+		return false, err
 	}
-	return tierAt(ctx, tmp, clean, "refs/remotes/origin/"+base, head)
+	return ownedAt(ctx, tmp, clean, "refs/remotes/origin/"+base, head)
 }
 
 // prePRFailure is a commands.pre_pr that did not pass, for the journal and the error.

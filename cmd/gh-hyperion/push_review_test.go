@@ -199,42 +199,42 @@ func TestReviewTargets(t *testing.T) {
 	}
 }
 
-func TestCodeownersTier(t *testing.T) {
+func TestCodeownersOwn(t *testing.T) {
 	cases := []struct {
 		name  string
 		rules string
 		paths []string
-		want  string
+		want  bool
 	}{
-		{"empty file", "", []string{"a.go"}, board.TierAuto},
-		{"comments only", "# nothing\n\n  # also comment\n", []string{"a.go"}, board.TierAuto},
-		{"star matches any path", "* @dana\n", []string{"a/b/c.go"}, board.TierOwner},
-		{"star on empty diff", "* @dana\n", nil, board.TierAuto},
-		{"later unowned rule resets ownership", "* @dana\ndocs/\n", []string{"docs/guide.md"}, board.TierAuto},
-		{"later unowned rule with inline comment", "* @dana\ndocs/ # unowned\n", []string{"docs/guide.md"}, board.TierAuto},
-		{"mixed owned and unowned files", "* @dana\ndocs/\n", []string{"docs/guide.md", "cmd/main.go"}, board.TierOwner},
-		{"anchored dir only at root", "/docs/ @dana\n", []string{"pkg/docs/guide.md"}, board.TierAuto},
-		{"anchored dir matches root subdir", "/docs/ @dana\n", []string{"docs/sub/guide.md"}, board.TierOwner},
-		{"unanchored dir matches anywhere", "docs/ @dana\n", []string{"pkg/docs/guide.md"}, board.TierOwner},
-		{"dir rule does not match file of same name", "docs/ @dana\n", []string{"docs"}, board.TierAuto},
-		{"direct children only with dir/*", "docs/* @dana\n", []string{"docs/guide.md"}, board.TierOwner},
-		{"dir/* does not match nested", "docs/* @dana\n", []string{"docs/sub/guide.md"}, board.TierAuto},
-		{"extension glob matches anywhere", "*.sql @dana\n", []string{"db/migrations/01.sql"}, board.TierOwner},
-		{"double star prefix directory", "**/logs @dana\n", []string{"build/logs/out.txt"}, board.TierOwner},
-		{"double star middle zero dirs", "a/**/b @dana\n", []string{"a/b"}, board.TierOwner},
-		{"double star middle nested", "a/**/b @dana\n", []string{"a/x/y/b/file.txt"}, board.TierOwner},
-		{"double star suffix", "internal/** @dana\n", []string{"internal/a/b.go"}, board.TierOwner},
-		{"double star suffix skips bare file", "internal/** @dana\n", []string{"internal"}, board.TierAuto},
-		{"literal prefix does not match partial segment", "/foo @dana\n", []string{"foobar.txt"}, board.TierAuto},
-		{"escaped space in pattern", `my\ dir/file.txt @dana` + "\n", []string{"my dir/file.txt"}, board.TierOwner},
-		{"negation line ignored", "!docs/ @dana\n", []string{"docs/a.md"}, board.TierAuto},
-		{"question mark wildcard", "a?.go @dana\n", []string{"pkg/a1.go"}, board.TierOwner},
-		{"question mark single char only", "a?.go @dana\n", []string{"pkg/a12.go"}, board.TierAuto},
+		{"empty file", "", []string{"a.go"}, false},
+		{"comments only", "# nothing\n\n  # also comment\n", []string{"a.go"}, false},
+		{"star matches any path", "* @dana\n", []string{"a/b/c.go"}, true},
+		{"star on empty diff", "* @dana\n", nil, false},
+		{"later unowned rule resets ownership", "* @dana\ndocs/\n", []string{"docs/guide.md"}, false},
+		{"later unowned rule with inline comment", "* @dana\ndocs/ # unowned\n", []string{"docs/guide.md"}, false},
+		{"mixed owned and unowned files", "* @dana\ndocs/\n", []string{"docs/guide.md", "cmd/main.go"}, true},
+		{"anchored dir only at root", "/docs/ @dana\n", []string{"pkg/docs/guide.md"}, false},
+		{"anchored dir matches root subdir", "/docs/ @dana\n", []string{"docs/sub/guide.md"}, true},
+		{"unanchored dir matches anywhere", "docs/ @dana\n", []string{"pkg/docs/guide.md"}, true},
+		{"dir rule does not match file of same name", "docs/ @dana\n", []string{"docs"}, false},
+		{"direct children only with dir/*", "docs/* @dana\n", []string{"docs/guide.md"}, true},
+		{"dir/* does not match nested", "docs/* @dana\n", []string{"docs/sub/guide.md"}, false},
+		{"extension glob matches anywhere", "*.sql @dana\n", []string{"db/migrations/01.sql"}, true},
+		{"double star prefix directory", "**/logs @dana\n", []string{"build/logs/out.txt"}, true},
+		{"double star middle zero dirs", "a/**/b @dana\n", []string{"a/b"}, true},
+		{"double star middle nested", "a/**/b @dana\n", []string{"a/x/y/b/file.txt"}, true},
+		{"double star suffix", "internal/** @dana\n", []string{"internal/a/b.go"}, true},
+		{"double star suffix skips bare file", "internal/** @dana\n", []string{"internal"}, false},
+		{"literal prefix does not match partial segment", "/foo @dana\n", []string{"foobar.txt"}, false},
+		{"escaped space in pattern", `my\ dir/file.txt @dana` + "\n", []string{"my dir/file.txt"}, true},
+		{"negation line ignored", "!docs/ @dana\n", []string{"docs/a.md"}, false},
+		{"question mark wildcard", "a?.go @dana\n", []string{"pkg/a1.go"}, true},
+		{"question mark single char only", "a?.go @dana\n", []string{"pkg/a12.go"}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := tierForCodeowners([]byte(tc.rules), tc.paths); got != tc.want {
-				t.Errorf("tierForCodeowners = %q, want %q", got, tc.want)
+			if got := codeownersOwn([]byte(tc.rules), tc.paths); got != tc.want {
+				t.Errorf("codeownersOwn = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -243,7 +243,7 @@ func TestCodeownersTier(t *testing.T) {
 const setTierReply = `{"data":{"updateProjectV2ItemFieldValue":{"projectV2Item":{` +
 	`"id":"PVTI_lADOacme0002","type":"ISSUE","isArchived":false,` +
 	`"content":{"title":"Fix gizmo crash","number":12,"repository":{"nameWithOwner":"acme/widgets"}},` +
-	`"status":{"name":"In progress"},"tier":{"name":"owner"}}}}}`
+	`"status":{"name":"In progress"},"tier":{"name":"M"}}}}}`
 
 // tierLane sets up a lane with a board server that has a Tier field and commits files onto
 // main (pushed to remote) before switching back to feat/x.
@@ -320,33 +320,33 @@ func TestPushSetsTierFromCodeowners(t *testing.T) {
 		".github/CODEOWNERS": "internal/sec/ @dana\n*.sql @dana\n",
 	})
 
-	// Touching an unowned path sets Tier to auto.
+	// Touching an unowned path sets Tier to S.
 	commitFile(t, laneDir, "README.md", "hello\n", "docs: add readme")
 	out, errb := pushOK(t, "-C", laneDir)
-	if !strings.Contains(out, "push: tier auto") || errb != "" {
-		t.Fatalf("auto push: out=%q err=%q", out, errb)
+	if !strings.Contains(out, "push: tier S") || errb != "" {
+		t.Fatalf("tier S push: out=%q err=%q", out, errb)
 	}
-	assertSetTierOption(t, bs, "opt_auto")
+	assertSetTierOption(t, bs, "opt_s")
 
-	// Updating the PR to touch an owned path switches Tier to owner.
+	// Updating the PR to touch an owned path lifts Tier to M.
 	commitFile(t, laneDir, "internal/sec/token.go", "package sec\n", "feat: add token helper")
 	out, errb = pushOK(t, "-C", laneDir)
-	if !strings.Contains(out, "push: tier owner") || errb != "" {
-		t.Fatalf("owner push: out=%q err=%q", out, errb)
+	if !strings.Contains(out, "push: tier M") || errb != "" {
+		t.Fatalf("tier M push: out=%q err=%q", out, errb)
 	}
-	assertSetTierOption(t, bs, "opt_owner")
+	assertSetTierOption(t, bs, "opt_m")
 
-	// Removing the owned change brings the net diff back to auto.
+	// Removing the owned change brings the net diff back to S.
 	gitIn(t, laneDir, "rm", "-q", "internal/sec/token.go")
 	gitIn(t, laneDir, "commit", "-q", "-m", "chore: drop token helper")
 	out, errb = pushOK(t, "-C", laneDir)
-	if !strings.Contains(out, "push: tier auto") || errb != "" {
+	if !strings.Contains(out, "push: tier S") || errb != "" {
 		t.Fatalf("reverted push: out=%q err=%q", out, errb)
 	}
-	assertSetTierOption(t, bs, "opt_auto")
+	assertSetTierOption(t, bs, "opt_s")
 
 	es, _ := jr.Read("acme-widgets", "PVTI_lADOacme0002")
-	if len(es) != 3 || es[0].Fields["tier"] != "auto" || es[1].Fields["tier"] != "owner" || es[2].Fields["tier"] != "auto" {
+	if len(es) != 3 || es[0].Fields["tier"] != "S" || es[1].Fields["tier"] != "M" || es[2].Fields["tier"] != "S" {
 		t.Errorf("journal = %+v", es)
 	}
 }
@@ -362,10 +362,10 @@ func TestPushTierDetectsRenameOutOfOwnedPath(t *testing.T) {
 	gitIn(t, laneDir, "mv", "internal/sec/old.go", "docs/new.go")
 	gitIn(t, laneDir, "commit", "-q", "-m", "refactor: move file out of sec")
 	out, errb := pushOK(t, "-C", laneDir)
-	if !strings.Contains(out, "push: tier owner") || errb != "" {
+	if !strings.Contains(out, "push: tier M") || errb != "" {
 		t.Fatalf("rename push: out=%q err=%q", out, errb)
 	}
-	assertSetTierOption(t, bs, "opt_owner")
+	assertSetTierOption(t, bs, "opt_m")
 }
 
 func TestPushTierCodeownersLocationsAndPrecedence(t *testing.T) {
@@ -373,14 +373,14 @@ func TestPushTierCodeownersLocationsAndPrecedence(t *testing.T) {
 		laneDir, _, bs, _ := tierLane(t, map[string]string{"CODEOWNERS": "api/ @dana\n"})
 		commitFile(t, laneDir, "api/v1.go", "package api\n", "feat: add api")
 		pushOK(t, "-C", laneDir)
-		assertSetTierOption(t, bs, "opt_owner")
+		assertSetTierOption(t, bs, "opt_m")
 	})
 
 	t.Run("docs CODEOWNERS", func(t *testing.T) {
 		laneDir, _, bs, _ := tierLane(t, map[string]string{"docs/CODEOWNERS": "api/ @dana\n"})
 		commitFile(t, laneDir, "api/v1.go", "package api\n", "feat: add api")
 		pushOK(t, "-C", laneDir)
-		assertSetTierOption(t, bs, "opt_owner")
+		assertSetTierOption(t, bs, "opt_m")
 	})
 
 	t.Run(".github wins over root", func(t *testing.T) {
@@ -390,13 +390,13 @@ func TestPushTierCodeownersLocationsAndPrecedence(t *testing.T) {
 		})
 		commitFile(t, laneDir, "api/v1.go", "package api\n", "feat: add api")
 		pushOK(t, "-C", laneDir)
-		assertSetTierOption(t, bs, "opt_auto")
+		assertSetTierOption(t, bs, "opt_s")
 	})
 
 	t.Run("no CODEOWNERS is auto", func(t *testing.T) {
 		laneDir, _, bs, _ := tierLane(t, nil)
 		pushOK(t, "-C", laneDir)
-		assertSetTierOption(t, bs, "opt_auto")
+		assertSetTierOption(t, bs, "opt_s")
 	})
 }
 
@@ -409,7 +409,7 @@ func TestPushTierReadsCodeownersFromRemoteBaseNotBranch(t *testing.T) {
 	commitFile(t, laneDir, ".github/CODEOWNERS", "", "chore: try clearing codeowners")
 	commitFile(t, laneDir, "internal/sec/auth.go", "package sec\n", "feat: touch auth")
 	pushOK(t, "-C", laneDir)
-	assertSetTierOption(t, bs, "opt_owner")
+	assertSetTierOption(t, bs, "opt_m")
 
 	// Now remote main advances (not fetched locally) to own docs/ too; a branch touching
 	// docs/ picks up the new rule from remote main.
@@ -422,7 +422,7 @@ func TestPushTierReadsCodeownersFromRemoteBaseNotBranch(t *testing.T) {
 	commitFile(t, other, ".github/CODEOWNERS", "docs/ @dana\n", "chore: own docs")
 	gitIn(t, other, "push", "-q", "origin", "main")
 	pushOK(t, "-C", laneDir)
-	assertSetTierOption(t, bs, "opt_owner")
+	assertSetTierOption(t, bs, "opt_m")
 }
 
 func TestPushTierSkipsNoPROutsideLaneAndBoardWithoutTier(t *testing.T) {
