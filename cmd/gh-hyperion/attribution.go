@@ -20,7 +20,14 @@ const attributionUsage = `  gh-hyperion attribution check [flags] <base> <head>
       the repository has an adapter), and no bot signs off. With --pr-title, also checks
       the pull request title as a conventional commit subject of at most 72 characters
       when the merge method (--merge-method, else the adapter's merge.auto) is squash or
-      unset; rebase and merge keep the per-commit checks unchanged.`
+      unset; rebase and merge keep the per-commit checks unchanged.
+
+  gh-hyperion attribution check [flags] --merged <rev>
+      Checks the one commit rev, as it stands on the default branch after a merge: a squash
+      commit by a bot must carry its Assisted-by trailer in the last paragraph (what git
+      interpret-trailers --parse reads) and no co-author but the supervising human. Bot
+      emails come from --bot-email or the adapter's attribution.bots. Run it on main's tip
+      after a squash merge; exit 1 reports a commit that lost its trailer.`
 
 func attributionCheck(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("attribution check", flag.ContinueOnError)
@@ -33,6 +40,7 @@ func attributionCheck(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&coauthors, "coauthor", "the supervising human a bot commit may name as co-author, \"Name <email>\" or an email (repeatable; default: the adapter's attribution.human_coauthor)")
 	prTitle := fs.String("pr-title", "", "pull request title to check as a conventional commit subject for squash merges")
 	mergeMethod := fs.String("merge-method", "", "merge method: squash, rebase or merge (default: the adapter's merge.auto)")
+	merged := fs.String("merged", "", "check this one commit as merged: bot trailers in its last paragraph (no range)")
 	dir := fs.String("C", ".", "git repository")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -50,7 +58,11 @@ func attributionCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "attribution check: invalid --merge-method %q (want squash, rebase or merge)\n", method)
 		return 2
 	}
-	if len(coauthors) == 0 || (prTitleSet && method == "") {
+	if *merged != "" && fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "attribution check: --merged takes a revision, not a range")
+		return 2
+	}
+	if len(coauthors) == 0 || len(bots) == 0 || (prTitleSet && method == "") {
 		a, _, err := adapter.Load(*dir)
 		var none *adapter.NotFoundError
 		switch {
@@ -65,12 +77,15 @@ func attributionCheck(args []string, stdout, stderr io.Writer) int {
 			if method == "" {
 				method = a.Merge.Auto
 			}
+			if *merged != "" && len(bots) == 0 {
+				bots = append(bots, a.Attribution.Bots...)
+			}
 		}
 	}
 	for i, c := range coauthors {
 		coauthors[i] = attribution.EmailOf(c)
 	}
-	if fs.NArg() != 2 {
+	if *merged == "" && fs.NArg() != 2 {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
@@ -86,7 +101,13 @@ func attributionCheck(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "attribution check: no bot emails given (--bot-email or --bots-file)")
 		return 2
 	}
-	commits, err := attribution.Log(*dir, fs.Arg(0), fs.Arg(1))
+	var commits []attribution.Commit
+	var err error
+	if *merged != "" {
+		commits, err = attribution.Log(*dir, *merged+"^", *merged)
+	} else {
+		commits, err = attribution.Log(*dir, fs.Arg(0), fs.Arg(1))
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 2
