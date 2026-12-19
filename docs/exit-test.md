@@ -40,7 +40,8 @@ All five lines must pass on the same run:
 After the run finishes (or stops on a failure):
 
 1. **Journal excerpt:** copy the relevant lines from
-   `$XDG_STATE_HOME/hyperion/<project>/<item>.jsonl` (and any relevant `foreman.log` lines)
+   `$XDG_STATE_HOME/hyperion/<project>/<item>.jsonl` (and any relevant lines of `foreman.log`
+   in the same directory, which the foreman appends to itself; no redirect is needed)
    and redact project, repository, branch, worktree, item ID, issue/PR numbers and host names.
 2. **Timings:** record UTC timestamps and elapsed time from `claim` through `push`, CI green,
    merge and `close`.
@@ -212,3 +213,4 @@ Findings that cost no touch:
   existing one), and said so in its summary. No path check refused it.
 - **The foreman's log went to its standard output** (the `rex do` output); nothing was appended
   to `foreman.log` in the state directory during this run.
+  The foreman now appends its log to that file itself (`docs/adapter.md`, "The foreman").

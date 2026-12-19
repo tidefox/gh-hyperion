@@ -378,7 +378,7 @@ return {
 	t.Run("claim on start with free slot and Ready item", func(t *testing.T) {
 		res := runScenario(t, `
 return {
-  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, claim = true, max_lanes = 2 },
+  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, logfile = false, claim = true, max_lanes = 2 },
   status = function(n)
     if n <= 1 then return '[]' end
     return '[{"item":"PVTI_1","ref":"acme/widgets#1","host":"local"}]'
@@ -406,7 +406,7 @@ return {
 	t.Run("no claim when claim=false", func(t *testing.T) {
 		res := runScenario(t, `
 return {
-  args = { project = "/tmp/acme", hyp = "hyp", interval = 5, plan = false, claim = false },
+  args = { project = "/tmp/acme", hyp = "hyp", interval = 5, plan = false, logfile = false, claim = false },
   status = function() return '[]' end,
   can_claim = function()
     return '{"allow":true,"reason":"ok","slot_free":true,"claim_on_start":true,"running":0,"max_lanes":2,"free_slots":2}'
@@ -422,7 +422,7 @@ return {
 	t.Run("no claim when every slot is taken", func(t *testing.T) {
 		res := runScenario(t, `
 return {
-  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, claim = true },
+  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, logfile = false, claim = true },
   status = function()
     return '[{"item":"PVTI_1","ref":"acme/widgets#1","host":"local"},{"item":"PVTI_2","ref":"acme/widgets#2","host":"local"}]'
   end,
@@ -444,7 +444,7 @@ return {
 	t.Run("gated start: paused then resumed", func(t *testing.T) {
 		res := runScenario(t, `
 return {
-  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, claim = true },
+  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, logfile = false, claim = true },
   extra_ticks = 2,
   status = function(n)
     if n <= 2 then return '[]' end
@@ -478,7 +478,7 @@ return {
 	t.Run("gated start: quota closed logs once then claims on reopen", func(t *testing.T) {
 		res := runScenario(t, `
 return {
-  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, claim = true },
+  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, logfile = false, claim = true },
   extra_ticks = 3,
   status = function(n)
     if n <= 3 then return '[]' end
@@ -512,7 +512,7 @@ return {
 	t.Run("gated start: until already ended claims nothing", func(t *testing.T) {
 		res := runScenario(t, `
 return {
-  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, claim = true, ["until"] = "2026-12-19T05:00:00Z" },
+  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, logfile = false, claim = true, ["until"] = "2026-12-19T05:00:00Z" },
   status = function() return '[]' end,
   can_claim = function()
     return '{"allow":false,"stopped_by":"until","reason":"claim window ended at 2026-12-19T05:00:00Z","until":"2026-12-19T05:00:00Z","slot_free":true,"claim_on_start":false,"running":0,"max_lanes":2,"free_slots":2}'
@@ -528,7 +528,7 @@ return {
 	t.Run("gated start: max_claims=1 counts the start-up claim", func(t *testing.T) {
 		res := runScenario(t, `
 return {
-  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, claim = true, max_claims = 1 },
+  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, logfile = false, claim = true, max_claims = 1 },
   extra_ticks = 2,
   status = function(n)
     if n <= 1 then return '[]' end
@@ -562,7 +562,7 @@ return {
 	t.Run("nothing Ready logs once and goes on watching", func(t *testing.T) {
 		res := runScenario(t, `
 return {
-  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, claim = true },
+  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "test-model", interval = 5, plan = false, logfile = false, claim = true },
   extra_ticks = 3,
   status = function() return '[]' end,
   can_claim = function(n)

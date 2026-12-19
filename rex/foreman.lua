@@ -2,7 +2,7 @@
 --
 --   rex do rex/foreman.lua project=DIR lane=PATH/TO/lane.lua [interval=60] [claim=true]
 --                          [max_lanes=N] [max_claims=N] [until=TIME | hours=H]
---                          [attended=false] [plan=true] [model=MODEL] [hyp=hyp] [once=true] [dry=true]
+--                          [attended=false] [plan=true] [logfile=true] [model=MODEL] [hyp=hyp] [once=true] [dry=true]
 --                          --for 12h
 --
 -- Every `interval` seconds, and whenever a harness exits, it looks at each lane this host
@@ -28,6 +28,7 @@
 --   hours      claiming window in hours from startup (mutually exclusive with until)
 --   attended   let that claim take a human-gated item (default false)
 --   plan      run `hyp plan` off the tick's critical path (default true); see below
+--   logfile   also append the log to foreman.log in the state directory (default true)
 --   model     the model for a claim (default $HYPERION_MODEL; pass model=auto to route by item, or omit when [models] route = true)
 --   once      run one tick and stop
 --   dry       print what each tick would do and run nothing
@@ -88,12 +89,39 @@ local max_claims = nil
 local until_arg = trim(args["until"])
 local hours_arg = trim(args.hours)
 
+-- The log goes to standard output and is also appended to foreman.log in the project's state
+-- directory ($XDG_STATE_HOME/hyperion/<project>/), so it outlives the terminal. The file is
+-- opened by setup_log_file once the arguments are checked; until then, and after a failure,
+-- a line goes to standard output only. A failure to write the file is printed once and never
+-- stops the foreman.
+local log_file = nil
+local log_file_failed = false
+
 local function log(...)
   local parts = {}
   for i = 1, select("#", ...) do
     parts[#parts + 1] = tostring((select(i, ...)))
   end
-  print(os.date("!%Y-%m-%dT%H:%M:%SZ") .. " foreman: " .. table.concat(parts, " "))
+  local line = os.date("!%Y-%m-%dT%H:%M:%SZ") .. " foreman: " .. table.concat(parts, " ")
+  print(line)
+  if log_file then
+    local ok, err = pcall(function()
+      local good, werr = log_file:write(line .. "\n")
+      if not good then
+        error(tostring(werr), 0)
+      end
+      log_file:flush()
+    end)
+    if not ok then
+      pcall(function() log_file:close() end)
+      log_file = nil
+      if not log_file_failed then
+        log_file_failed = true
+        print(os.date("!%Y-%m-%dT%H:%M:%SZ") .. " foreman: cannot write foreman.log (" .. tostring(err) ..
+          "); logging to standard output only")
+      end
+    end
+  end
 end
 
 local function die(msg)
@@ -170,6 +198,55 @@ local function hyp_json(hargs, opts)
   end
   return v
 end
+
+-- state_dir is $XDG_STATE_HOME/hyperion/<project> (a relative XDG_STATE_HOME is ignored, as
+-- in the journal), where <project> is the adapter's project.name.
+local function state_dir()
+  local adapter, err = hyp_json({ "adapter", "check", "-C", project, "--json" }, { timeout = 30 })
+  local name = adapter and adapter.project and adapter.project.name
+  if type(name) ~= "string" or not name:match("^[A-Za-z0-9][A-Za-z0-9._-]*$") then
+    return nil, "no project name from the adapter" .. (err and (": " .. tostring(err)) or "")
+  end
+  local root = os.getenv("XDG_STATE_HOME")
+  if not root or root:sub(1, 1) ~= "/" then
+    local home = os.getenv("HOME")
+    if not home or home == "" then
+      return nil, "no state directory: HOME is not set"
+    end
+    root = (home:gsub("/+$", "")) .. "/.local/state"
+  end
+  return (root:gsub("/+$", "")) .. "/hyperion/" .. name
+end
+
+-- setup_log_file opens foreman.log for appending, creating the state directory if needed. A
+-- failure is printed once and the foreman goes on with standard output alone.
+local function setup_log_file()
+  if falsy(args.logfile) then
+    return
+  end
+  local dir, err = state_dir()
+  local f = nil
+  if dir then
+    local r, merr = run({ "mkdir", "-p", dir }, { timeout = 10 })
+    if r == nil or not r.ok then
+      err = "cannot create " .. dir .. ": " .. (r and trim(r.stderr) or tostring(merr))
+    else
+      f, err = io.open(dir .. "/foreman.log", "a")
+      if not f then
+        err = tostring(err)
+      end
+    end
+  end
+  if f then
+    log_file = f
+  else
+    log_file_failed = true
+    print(os.date("!%Y-%m-%dT%H:%M:%SZ") .. " foreman: cannot write foreman.log (" .. tostring(err) ..
+      "); logging to standard output only")
+  end
+end
+
+setup_log_file()
 
 -- ---- the panes ----
 

@@ -44,7 +44,7 @@ local blocks = {
 }
 
 local fake_rex = {
-  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "claude-sonnet-5-5", interval = 5, plan = false },
+  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "claude-sonnet-5-5", interval = 5, plan = false, logfile = false },
   json = rex.json,
   on = function(ev, fn) if ev == "terminal.child_exited" then exit_cb = fn end end,
   session = {

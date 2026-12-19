@@ -848,6 +848,12 @@ opens and closes a throwaway pane and waits for the exit event, because a misspe
 fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
 the panes again on every tick, so it may be stopped and started at any time.
 
+**The log.** Every line the foreman logs goes to standard output and is also appended to
+`foreman.log` in the project's state directory (`$XDG_STATE_HOME/hyperion/<project>/`, created
+if needed), so the log survives the terminal and needs no redirect. If the file cannot be
+opened or written, the foreman prints one line saying so and goes on with standard output alone.
+`logfile=false` turns the file off.
+
 **The queue.** After watching the lanes, each tick polls any running `hyp plan -C DIR --json`
 process and starts the next one as its own bounded background process (`rex.exec.start`,
 `plan=false` turns it off; a `dry=true` foreman only says it would), so a tick never waits for
