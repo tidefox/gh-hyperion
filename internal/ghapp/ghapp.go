@@ -740,6 +740,19 @@ func apiError(data []byte) string {
 	return msg
 }
 
+// StatusError is GitHub answering a request with a status outside 2xx. It carries the status
+// and GitHub's message, never the token.
+type StatusError struct {
+	Method, Path string
+	Code         int    // 404
+	Status       string // "404 Not Found"
+	Message      string
+}
+
+func (e *StatusError) Error() string {
+	return fmt.Sprintf("%s %s: %s: %s", e.Method, e.Path, e.Status, e.Message)
+}
+
 // do sends one request. Errors carry the status and GitHub's message, never the token.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
@@ -770,7 +783,7 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 		return err
 	}
 	if resp.StatusCode/100 != 2 {
-		return fmt.Errorf("%s %s: %s: %s", method, strings.SplitN(path, "?", 2)[0], resp.Status, apiError(data))
+		return &StatusError{Method: method, Path: strings.SplitN(path, "?", 2)[0], Code: resp.StatusCode, Status: resp.Status, Message: apiError(data)}
 	}
 	if out == nil || len(data) == 0 {
 		return nil

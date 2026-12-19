@@ -39,7 +39,7 @@ const (
 )
 
 type briefAttention struct {
-	Kind    string `json:"kind"` // pull-request, needs-you, gate or quota
+	Kind    string `json:"kind"` // pull-request, needs-you, stale-lock, gate or quota
 	Item    string `json:"item,omitempty"`
 	Ref     string `json:"ref,omitempty"`
 	Title   string `json:"title"`
@@ -274,6 +274,13 @@ func attention(rep nextReport, items []board.Item, gates []string, quota opbrief
 		}
 		out = append(out, briefAttention{
 			Kind: "needs-you", Item: ny.Item, Ref: ny.Ref, Title: ny.Title, Why: why, PR: ny.PR,
+		})
+	}
+	for _, sl := range rep.StaleLocks {
+		out = append(out, briefAttention{
+			Kind: "stale-lock", Item: sl.Item, Ref: sl.Ref, Title: sl.Title,
+			Why:     fmt.Sprintf("claim lock on GitHub from host %s, %s old, and the board shows no lane; a claim of the item breaks it", sl.Host, ageSecs(sl.AgeSeconds)),
+			Command: sl.Command,
 		})
 	}
 	for _, it := range items {

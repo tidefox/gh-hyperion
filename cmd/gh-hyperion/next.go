@@ -89,6 +89,7 @@ type nextReport struct {
 	Lanes        []nextLane     `json:"lanes"`
 	PullRequests []nextPR       `json:"pull_requests"`
 	NeedsYou     []nextNeedsYou `json:"needs_you"`
+	StaleLocks   []staleLock    `json:"stale_locks,omitempty"`
 	Ready        []nextReady    `json:"ready"`
 	ReadyTotal   int            `json:"ready_total"`
 	Errors       []string       `json:"errors,omitempty"`
@@ -356,6 +357,13 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 		}
 		return rep.PullRequests[i].Number < rep.PullRequests[j].Number
 	})
+
+	// Claim locks left on items with no lane (ADR 0019). Reported, never deleted here.
+	if locks, err := staleLocksFor(ctx, e, gh, owner, repoName, items, stderr); err != nil {
+		rep.Errors = append(rep.Errors, "claim locks: "+oneLine(err.Error(), 200))
+	} else {
+		rep.StaleLocks = locks
+	}
 
 	// Build running lane summaries; check a lane's journaled PR even if it merged or closed.
 	prByItem := map[string]nextPR{}
@@ -1185,6 +1193,13 @@ func printNext(w io.Writer, r nextReport) {
 			}
 			parts = append(parts, ny.Title)
 			fmt.Fprintf(w, "  %s\n", strings.Join(parts, "  "))
+		}
+	}
+
+	if len(r.StaleLocks) > 0 {
+		fmt.Fprintf(w, "Stale claim locks (%d):\n", len(r.StaleLocks))
+		for _, sl := range r.StaleLocks {
+			fmt.Fprintf(w, "  %s (%s)\n", sl.line(), sl.Command)
 		}
 	}
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -119,6 +120,7 @@ func (f *fakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(201)
 		fmt.Fprint(w, `{}`)
 	default:
+		r.Body = io.NopCloser(bytes.NewReader(b)) // read above; the claim fake's writes need it
 		if handleActiveClaimContext(w, r) {
 			return
 		}

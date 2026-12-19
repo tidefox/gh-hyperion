@@ -627,13 +627,16 @@ leaves the item in Inbox.
 ## Claiming a lane
 
 `hyp claim [--attended] [--self] [--model m] [--harness h] [--max-lanes n] [--repo owner/name] [<item>]` does these, in this order.
-Everything that can refuse comes first, before anything changes on GitHub.
+Everything that can refuse comes first, before anything changes on GitHub; the one change
+that comes before the board's is the claim lock (step 5).
 
 1. Load the adapter; resolve the effective lane width (`--max-lanes`, else
    `$HYPERION_MAX_LANES`, else `project.max_lanes`; 1 to `project.max_lanes`); check the board
    has a Lane field and `project.base` names a commit (it does not fetch; run `git fetch`
    first).
-2. Take a lock on the project, so two claims on one host cannot pick the same item.
+2. Take a lock on the project (a flock in the state directory), so two claims on one host
+   cannot pick the same item. It stays, as the cheap first filter; it cannot see another host
+   (step 5).
 3. Pick the item and its slot (above); choose a free branch `{type}/{slug}` (a numbered
    `-2`, `-3` if the name is taken) and worktree path from `project.worktree`; choose the
    harness (the first of `harness.order` that is installed) and resolve the model: `--model`
@@ -652,17 +655,47 @@ Everything that can refuse comes first, before anything changes on GitHub.
    `web-flow`). Provenance is cached by commit SHA in the state directory. An API error
    refuses the claim (fail closed). If provenance does not hold, the claim refuses, the item
    moves to Needs you naming the file and commit, and `context_refused` is journaled.
-5. A draft becomes an issue, in `--repo`, else the repository of `project.base`'s remote.
+5. Take the item's **claim lock** on GitHub ([`adr/0019-several-hosts-one-board.md`](adr/0019-several-hosts-one-board.md)):
+   create the reference `refs/hyperion/claims/<item>` (the board item's ID) in the repository
+   of `project.base`'s remote, through the API as the App, never `--repo`: every host must
+   reach the same name. GitHub creates a name once (HTTP 422 the second time), so of two hosts
+   that claim one item, one gets it and the other is told. The reference points at an
+   annotated tag object whose message is JSON (`project`, `item`, `host`, `time`); `host` is
+   a random ID the first claim writes to `host.id` in the state directory, never the
+   machine's name, because the repository's references are as public as the repository. Then
+   the board is read again, and the item is passed over if it now holds a lane (a host that
+   has not upgraded takes no lock).
+   - A claim that **loses** says `claimed on another host (host <id>, <age> ago)`. A bare
+     claim then takes the next Ready item, from the pick on; a claim that named the item
+     refuses, with that message, before any write.
+   - A lock older than 15 minutes on an item the board shows with no lane is **stale**. The
+     claim says so on standard error, deletes it only if it still names the tag it judged
+     stale, appends `lock_broken` to the item's journal and tries the create again, which is
+     the tie-break when two hosts do this at once. A lock younger than that is never broken.
+   - Any other API error refuses the claim and leaves nothing behind (fail closed).
+   - A claim that fails after taking the lock, at any later step, deletes it again.
+   - `hyp lane done` deletes it (below); `hyp status`, `hyp next` and `hyp brief --me` list
+     the stale ones and never delete one.
+   - **Not yet built** from the ADR: the slot locks that hold `max_lanes` across hosts, the
+     host overlay, and `hyp doctor`'s list of locks. Until then two hosts can still pick one
+     free slot for two different items.
+   - The App needs `contents: write` on the repository, which ADR 0003 gives it for pushes.
+     That GitHub accepts references outside `refs/heads/` and `refs/tags/` through this API as
+     the App, that no branch ruleset or workflow trigger reacts to them, and that it accepts
+     a tag object without a `tagger` from an installation token, is not verified here: the
+     tests use a fake that behaves as the documented API does.
+6. A draft becomes an issue, in `--repo`, else the repository of `project.base`'s remote.
    An item that is already an issue is not converted again.
-6. `git worktree add --no-track -b {type}/{slug} <path> <base>`.
-7. Write the lane's record and harness settings to the state directory, and the brief, a
+7. `git worktree add --no-track -b {type}/{slug} <path> <base>`.
+8. Write the lane's record and harness settings to the state directory, and the brief, a
    copy of the record and the attribution hook into the worktree's `.hyperion/` (below).
-8. Set Lane to the slot and Status to In progress, and append a `claim` line to the journal
-   (recording `harness`, `model` and `model_class`, which is `small`, `medium`, `large` or
-   `pinned`).
+9. Set Lane to the slot and Status to In progress, and append a `claim` line to the journal
+   (recording `harness`, `model`, `model_class`, which is `small`, `medium`, `large` or
+   `pinned`, and the `host` ID).
 
-If anything after step 6 fails, the worktree and branch are removed, the lane is freed and a
-`claim_aborted` line is journaled; the item is Ready again, as an issue if step 5 ran. The
+If anything after step 7 fails, the worktree and branch are removed, the lane is freed, the
+claim lock is deleted and a `claim_aborted` line is journaled; the item is Ready again, as an
+issue if step 6 ran. The
 command prints the lane as JSON (`hyp claim` is what `rex/lane.lua` runs): item, ref, lane,
 branch, worktree, root (the project's main checkout, where the adapter is read from), brief,
 session, settings, harness, model, `model_class` (`small`, `medium`, `large`, or `pinned`),
@@ -818,8 +851,13 @@ branch has no commits beyond the base, appends a `close` line to the journal (re
 `harness`, `model`, `model_class`, `ci_attempts`, `wakes` and `turns`, plus usage and cost when
 snapshots are present), removes the
 lane's record and settings from the state directory, and clears the item's Lane, which frees
-the slot. A failing cleanup, or a worktree with uncommitted work, stops it with nothing
-removed; `--force` goes past both. Any other local branch is kept and the output says why:
+the slot. Only then does it delete the item's claim lock, `refs/hyperion/claims/<item>`: a
+lock already gone is not an error, and a failed delete is a warning and a `lock_release_failed`
+journal line, never a failed close. Run `lane done` again to retry it: the lane is free by then,
+and that run does only the delete (`lock_released`). `--force` also deletes a stale lock on an
+item that holds no lane, which is how `hyp brief --me` tells you to clear one. A failing
+cleanup, or a worktree with uncommitted work, stops it with nothing removed; `--force` goes
+past both. Any other local branch is kept and the output says why:
 `lane done` never force-deletes a branch and never touches a remote branch. It can be
 run again, and skips what is done. A lane this host has no record of claiming is refused
 without `--force`, which only frees the slot. It does not move the item on the board: by hand,
@@ -1132,7 +1170,9 @@ board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, `cho
 claimed), age of the last sign of life (heartbeat, or screen last seen / claim), pull request,
 verdict, branch, title; `-` for nothing. `--json` prints lane objects (array), with the
 worktree, `last_sign_age_seconds`, and the reason. `--no-checks` reads only the board, local
-state and Rex panes (when available).
+state and Rex panes (when available). Without it, one more line per stale claim lock follows
+the lanes (`stale claim lock on <item>: host <id>, <age> old, and the board shows no lane`, with
+the `hyp lane done --force` that clears it); `--json` stays the lane rows.
 
 ### The operator's brief: `hyp brief --me`
 
@@ -1142,7 +1182,10 @@ journals and open pull requests, as `hyp next` reads them (it runs the same code
 two cannot disagree). It changes nothing on GitHub or the board. Sections, in this order:
 
 1. **Needs you**: pull requests with green CI that await review or are approved, items in
-   Needs you and why, and Ready items a human gate (`[gates] human`) holds back.
+   Needs you and why, stale claim locks (`stale-lock`: a lock on GitHub older than 15 minutes
+   on an item the board shows with no lane, with the `hyp lane done --force` that clears it;
+   `hyp next` lists them too, and none is deleted by reading), and Ready items a human gate
+   (`[gates] human`) holds back.
 2. **In flight**: each lane with its pull request and CI verdict (`hyp status`'s rows).
 3. **Since last brief**: the journal's events after the last brief, and Inbox items created
    after it. Events are `claimed`, `in-review`, `closed` (the lane was closed, which the
@@ -1291,6 +1334,10 @@ and `already` when auto-merge was already on; written by `hyp automerge --item`)
 `review_wake` (`review_id`, `pr`, `author`, `head`, `round`, `submitted_at`, `body`, `comments`; written by `hyp lane review-wake`),
 `parked` (`pool`, `harness`, `reset_at`, `reason`, `screen_hash`; written by `hyp lane park`),
 `resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` and `review_requested`. Names are in `internal/lanerec`.
+
+The claim lock adds three, written by `hyp claim` and `hyp lane done`: `lock_broken` (`ref`, `host`,
+`since`, `age_seconds`: a claim deleted a stale lock), `lock_release_failed` (`ref`, `error`) and
+`lock_released` (`ref`: a rerun of `lane done` deleted what a failed delete had left).
 
 ## Arming auto-merge: `hyp automerge`
 

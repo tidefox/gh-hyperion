@@ -55,6 +55,7 @@ type nextFakeGitHub struct {
 	perms     []map[string]any
 	revoked   int
 	queries   int
+	refs      *fakeRefs // claim locks
 }
 
 func (f *nextFakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -90,6 +91,12 @@ func (f *nextFakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Header.Get("Authorization") != "Bearer "+f.wantToken {
 		w.WriteHeader(http.StatusUnauthorized)
 		fmt.Fprint(w, `{"message": "Bad credentials"}`)
+		return
+	}
+	if f.refs == nil {
+		f.refs = newFakeRefs() // no claim locks unless a test plants some
+	}
+	if f.refs.serve(w, r, "/repos/acme/widgets") {
 		return
 	}
 	if r.Method != http.MethodPost || r.URL.Path != "/graphql" {
@@ -310,7 +317,7 @@ func newNextEnv(t *testing.T) *nextEnv {
 	now := time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC)
 
 	bs := boardtest.New(t).On("Project", "project.json")
-	gh := &nextFakeGitHub{t: t, wantToken: boardtest.Token, failPR: map[int]bool{}}
+	gh := &nextFakeGitHub{t: t, wantToken: boardtest.Token, failPR: map[int]bool{}, refs: newFakeRefs()}
 	ghSrv := httptest.NewServer(gh)
 
 	oldBoardAPI, oldAPIBase, oldGhToken, oldClock, oldForeman := boardAPI, apiBase, ghToken, clock, findForeman
