@@ -19,10 +19,12 @@ import (
 
 const briefMeUsage = `  gh-hyperion brief --me [-C dir] [--json | --markdown] [--peek]
       Briefs the operator on the project: what needs them (pull requests to review or merge,
-      items in Needs you, human gates, closed quota gates), the lanes in flight with their
-      pull request and CI state, host quota pace and lane headroom, what happened since the
-      last brief (from the journals, plus new Inbox items), Ready in claim order with its
-      blocks, the top of Inbox, and the next one to three acts.
+      items in Needs you, human gates, closed quota gates, proposed ADRs referenced by open
+      items, split parents whose parts are all Done, and Inbox items missing Ready contract
+      fields), the lanes in flight with their pull request and CI state, host quota pace and
+      lane headroom, what happened since the last brief (from the journals, plus new Inbox
+      items), Ready in claim order with its blocks, the top of Inbox, and the next one to
+      three acts.
       It is hyp next and hyp status in one output, and changes nothing on GitHub or the board.
       The time of each brief is kept in the state directory, so a second brief shows only
       what changed since the first; --peek leaves that time alone. A brief taken from inside
@@ -39,14 +41,15 @@ const (
 )
 
 type briefAttention struct {
-	Kind    string `json:"kind"` // pull-request, needs-you, stale-lock, gate or quota
-	Item    string `json:"item,omitempty"`
-	Ref     string `json:"ref,omitempty"`
-	Title   string `json:"title"`
-	Why     string `json:"why"`
-	PR      int    `json:"pr,omitempty"`
-	URL     string `json:"url,omitempty"`
-	Command string `json:"command,omitempty"`
+	Kind    string   `json:"kind"` // pull-request, needs-you, stale-lock, gate, quota, proposed-adr, split-parent or inbox-incomplete
+	Item    string   `json:"item,omitempty"`
+	Ref     string   `json:"ref,omitempty"`
+	Title   string   `json:"title"`
+	Why     string   `json:"why"`
+	Missing []string `json:"missing,omitempty"`
+	PR      int      `json:"pr,omitempty"`
+	URL     string   `json:"url,omitempty"`
+	Command string   `json:"command,omitempty"`
 }
 
 type briefEvent struct {
@@ -192,6 +195,10 @@ func doBriefMe(ctx context.Context, dir string, stderr io.Writer) (operatorBrief
 		return operatorBrief{}, run, err
 	}
 	quotaSummary := opbrief.SummarizeQuotas(quotas)
+	designAtt, err := opbrief.DesignAttention(e.root, items)
+	if err != nil {
+		return operatorBrief{}, run, err
+	}
 	last, haveLast, err := opbrief.ReadState(e.jr, e.a.Project.Name)
 	if err != nil {
 		return operatorBrief{}, run, err
@@ -208,7 +215,7 @@ func doBriefMe(ctx context.Context, dir string, stderr io.Writer) (operatorBrief
 		Ready:       rep.Ready,
 		ReadyTotal:  rep.ReadyTotal,
 		Errors:      rep.Errors,
-		Attention:   attention(rep, items, e.a.Gates.Human, quotaSummary),
+		Attention:   attention(rep, items, e.a.Gates.Human, quotaSummary, designAtt),
 		Next:        rep.Next,
 	}
 	if len(b.Next) > briefNextLimit {
@@ -249,8 +256,10 @@ func doBriefMe(ctx context.Context, dir string, stderr io.Writer) (operatorBrief
 // attention is section one: what waits on the operator, most urgent first. Pull requests
 // come from hyp next's classes, so "awaiting review" means CI is green and nobody has
 // reviewed it; gates are Ready items a human gate holds back until the operator names them;
-// closed quota gates explain why claims are waiting without filing an item alert.
-func attention(rep nextReport, items []board.Item, gates []string, quota opbrief.QuotaSummary) []briefAttention {
+// closed quota gates explain why claims are waiting without filing an item alert; design
+// attention flags proposed ADRs referenced by open items, split parents whose parts are all
+// Done, and Inbox items missing Ready contract fields.
+func attention(rep nextReport, items []board.Item, gates []string, quota opbrief.QuotaSummary, design []opbrief.Attention) []briefAttention {
 	out := []briefAttention{}
 	for _, state := range []string{"ready-to-merge", "awaiting-review"} {
 		for _, pr := range rep.PullRequests {
@@ -303,6 +312,17 @@ func attention(rep nextReport, items []board.Item, gates []string, quota opbrief
 			Kind:  "quota",
 			Title: p.Pool + " quota gate closed",
 			Why:   p.Closed,
+		})
+	}
+	for _, d := range design {
+		out = append(out, briefAttention{
+			Kind:    d.Kind,
+			Item:    d.Item,
+			Ref:     d.Ref,
+			Title:   d.Title,
+			Why:     d.Why,
+			Missing: d.Missing,
+			Command: d.Command,
 		})
 	}
 	return out
@@ -380,8 +400,8 @@ func renderBrief(w io.Writer, b operatorBrief, md bool) {
 	}
 	for _, a := range b.Attention {
 		line := fmt.Sprintf("%s: %s (%s)", a.Kind, a.Title, a.Why)
-		if a.Ref != "" && a.Kind != "pull-request" {
-			line = fmt.Sprintf("%s: %s %s (%s)", a.Kind, a.Ref, a.Title, a.Why)
+		if label := labelOf(a.Ref, a.Item); label != "" && a.Kind != "pull-request" {
+			line = fmt.Sprintf("%s: %s %s (%s)", a.Kind, label, a.Title, a.Why)
 		}
 		if a.URL != "" {
 			line += " " + a.URL
