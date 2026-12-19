@@ -23,6 +23,7 @@ const (
 	KindGate             = "gate"                  // CI is green and a human gate holds the item
 	KindPushFailed       = "push_failed"           // hyp push failed twice
 	KindPrePRFailed      = lanerec.KindPrePRFailed // commands.pre_pr failed in hyp push: the lane can fix it
+	KindRuling           = "ruling"                // an open question waiting on the operator's decision (ADR 0020)
 )
 
 // Wakeable lists the kinds for which a wake can help: the agent can fix a failing check, a

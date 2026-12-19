@@ -197,6 +197,7 @@ runs the filter first, before the text leaves:
 | an issue's title and body | `issue_title`, `issue_body` | `hyp issue create` and `edit` |
 | a draft's title and body | `issue_title`, `issue_body` | `hyp board add` (on the board), `hyp board convert` and the `hyp claim` that turns a draft into an issue (the draft's text as it stands on the board) |
 | the title and whole body of each item a change set adds or rewrites | `issue_title`, `issue_body` | `hyp board edit`, `split`, `block`, `unblock` and `apply`, all before the first write, and in a dry run too |
+| a ruling question or answer and the updated item body | `issue_body` | `hyp needs-you --kind ruling` and `hyp ruling`, before any write |
 
 It does not cover what Hyperion writes from fixed words and values it has checked, or what is
 not text a person reads: the block `hyp plan` writes into an item's body (its type, paths that
@@ -561,6 +562,7 @@ conflicts_with = ["PVTI_yyyy"]                          # items this must never 
 | `model_class` | Optional proposed model class (`small`, `medium`, or `large`), checked against the deterministic routing rule when `model=auto` or `[models] route = true` is active |
 | `depends_on` | Board item IDs (as `board list` prints them) that must be Done before a claim picks this item. An item that is not on the board any more (archived once done) is not waited for |
 | `conflicts_with` | Board item IDs this item must never run beside, whatever the paths say. It holds from either side: a running lane that names the claimed item blocks it too |
+| `ruling` | Optional open question awaiting an operator ruling (no `\x00`, at most 1000 bytes; ADR 0020). While non-empty, `hyp claim` passes the item over and `hyp board apply` refuses to promote it to Ready. Written by `hyp needs-you --kind ruling` and cleared by `hyp ruling` |
 
 The block is read strictly: an unknown key, a second block, a block never closed or a bad
 value makes the claim pass the item over and say why. A block inside another fenced code
@@ -591,6 +593,7 @@ the order its items were added. It passes over, and says why for each:
 - an item gated by a `gates.human` label (compared without regard to case), unless
   `--attended`;
 - an item whose `hyperion` block cannot be read;
+- an item with a non-empty `ruling` field in its `hyperion` block (an open question awaiting `hyp ruling`; `--attended` does not bypass it);
 - an item missing any Ready contract field (`acceptance`, `paths`, `done_when` or `class` in
   its `hyperion` block, or an empty `Size` field on the board; `--attended` does not bypass
   it);
@@ -1088,19 +1091,35 @@ so asking twice gives one answer; `--record` also appends the `wake` entry (fiel
 `failure_kind`, `n`, `reason`) and refuses when the answer is not `wake`. Only `ci_failed`,
 `conflict`, `verify_failed`, `pre_pr_failed` and `choked` can be woken: the agent can fix those. Everything
 else (`permission_prompt`, `action_required`, `ci_no_start`, `ci_deadline`, `ci_cancelled`,
-`ci_infra`, `pr_closed`, `gate`, and any kind not listed) is `needs-you` at once. A `wake`
+`ci_infra`, `pr_closed`, `gate`, `ruling`, and any kind not listed) is `needs-you` at once. A `wake`
 entry also starts the Stop hook's verify tries again.
 
 ### Needs you: `hyp needs-you --kind k --reason r <item>`
 
 Moves the item to Needs you and posts **one line** on its issue, as the App (`issues: write`)
 or else with the board token: `hyperion: needs you (lane 2): ci_failed: <reason>`. The reason
-is cut to one short line and loses any `@`. It journals `needs_you` (kind, reason, whether the
-line was posted) and, with `--screen`, keeps the last 100 lines of the lane's pane as
-`<item>.screen.txt` beside the journal. It is safe to call on every tick: an item already in
-Needs you whose line was posted is left alone, and a line that failed to post is posted by the
-next call without moving the item again (exit 1 until it is). `hyp board move <item> "Needs
+is cut to one short line and loses any `@`. It journals `needs_you` (kind, reason,
+`previous_status`, whether the line was posted) and, with `--screen`, keeps the last 100 lines
+of the lane's pane as `<item>.screen.txt` beside the journal. With `--kind ruling`, it scans
+the question with `commands.scan`, writes `ruling = <reason>` into the item's `hyperion` block
+(for drafts and issues alike) before moving the item to Needs you, and posts the one-line
+comment when the item is an issue (ADR 0020). It is safe to call on every tick: an item already
+in Needs you whose line was posted is left alone, and a line that failed to post is posted by
+the next call without moving the item again (exit 1 until it is). `hyp board move <item> "Needs
 you"` stays a plain status change and posts nothing.
+
+### Recording a ruling: `hyp ruling <item> --answer <text>`
+
+Records the operator's decision for an item in Needs you that is awaiting a ruling (ADR 0020).
+Accepts `--answer <text>` or `--answer-file <file|->` (non-empty, no `\x00`, at most 4000 bytes)
+and `--json`. Refuses without writing if the item is not in Needs you, if it is not awaiting a
+ruling (neither a non-empty `ruling` field in its `hyperion` block nor a pending `needs_you`
+journal entry of kind `ruling`), or if `commands.scan` stops the answer or updated body.
+Otherwise it appends a dated entry (question and answer) under `## Rulings` in the item's body
+and clears `ruling` from its `hyperion` block, moves the item back to `previous_status` from
+the local journal (`Ready` still checks the Ready contract and falls back to `Inbox` if unmet;
+with no `previous_status`, moves to `In progress` when `Lane` is set, else `Inbox`), and
+journals `ruling` (`question`, `answer`, `from_status`, `to_status`).
 
 ### Telling a stalled lane from a working one: `hyp choke <item>`
 
@@ -1391,7 +1410,7 @@ and `already` when auto-merge was already on; written by `hyp automerge --item`)
 `failure` (`failure_kind`, `head`, `reason`, `output`, and for `ci_failed` `log`), `wake` (`failure_kind`, `n`, `reason`),
 `review_wake` (`review_id`, `pr`, `author`, `head`, `round`, `submitted_at`, `body`, `comments`; written by `hyp lane review-wake`),
 `parked` (`pool`, `harness`, `reset_at`, `reason`, `screen_hash`; written by `hyp lane park`),
-`resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` and `review_requested`. Names are in `internal/lanerec`.
+`resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` (`failure_kind`, `reason`, `previous_status`, `commented`), `ruling` (`question`, `answer`, `from_status`, `to_status`; written by `hyp ruling`) and `review_requested`. Names are in `internal/lanerec`.
 
 The claim lock adds three, written by `hyp claim` and `hyp lane done`: `lock_broken` (`ref`, `host`,
 `since`, `age_seconds`: a claim deleted a stale lock), `lock_release_failed` (`ref`, `error`) and

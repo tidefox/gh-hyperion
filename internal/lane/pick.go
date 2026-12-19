@@ -278,6 +278,9 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 	if err != nil {
 		return Spec{}, err.Error()
 	}
+	if q := strings.TrimSpace(spec.Ruling); q != "" {
+		return Spec{}, fmt.Sprintf("open ruling: %s", clipRuling(q, 160))
+	}
 	if !in.Attended {
 		if l := gateLabel(in.Gates, it.Labels, spec.Labels); l != "" {
 			return Spec{}, fmt.Sprintf("human-gated by %q; claim it attended", l)
@@ -370,6 +373,21 @@ func orDash(s string) string {
 		return "-"
 	}
 	return s
+}
+
+func clipRuling(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= max {
+		return s
+	}
+	cut := 0
+	for i := range s {
+		if i > max {
+			break
+		}
+		cut = i
+	}
+	return s[:cut] + "..."
 }
 
 // conflicts reports whether either item names the other in its conflicts_with.

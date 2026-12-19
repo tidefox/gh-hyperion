@@ -20,7 +20,7 @@ const wakeUsage = `  gh-hyperion wake-decision [-C dir] [--record] [--reason tex
       Whether the foreman may wake this lane again for this kind of failure: "wake" or
       "needs-you". At most 2 wakes per kind per item, counted in the journal since the lane's
       latest claim; kinds a wake cannot fix (permission_prompt, action_required, ci_no_start,
-      ci_deadline, ci_cancelled, ci_infra, pr_closed, gate) and unknown kinds are needs-you
+      ci_deadline, ci_cancelled, ci_infra, pr_closed, gate, ruling) and unknown kinds are needs-you
       at once. Only ci_failed, conflict, verify_failed and choked can be woken. It only
       reads, so asking twice gives one answer; --record also appends the "wake" entry when
       the answer is wake, and refuses (exit 1) when it is not. <item> is a board item ID
@@ -28,7 +28,9 @@ const wakeUsage = `  gh-hyperion wake-decision [-C dir] [--record] [--reason tex
 
 const needsYouUsage = `  gh-hyperion needs-you [-C dir] --kind k --reason text [--screen file|-] [--json] <item>
       Moves the item to Needs you and posts one line on its issue, as the GitHub App
-      (HYPERION_APP_ID, else the app-id file beside app.pem) or else with the board token, then journals "needs_you". With
+      (HYPERION_APP_ID, else the app-id file beside app.pem) or else with the board token, then journals "needs_you" (recording previous_status). With --kind ruling it scans the
+      question with commands.scan and writes ruling = <reason> into the item's hyperion block
+      (for drafts and issues alike) before moving the item. With
       --screen (a file, or - for standard input) it keeps the last 100 lines of the lane's
       pane beside the journal as <item>.screen.txt. An item already in Needs you whose line
       was posted is left alone, so the foreman may call it on every tick. If the line cannot
@@ -174,6 +176,9 @@ type handoff struct {
 }
 
 func doNeedsYou(ctx context.Context, dir, ref, kind, reason, pane string, stderr io.Writer) (needsYouResult, error) {
+	if kind == foreman.KindRuling {
+		return doNeedsYouRuling(ctx, dir, ref, reason, pane, stderr)
+	}
 	return doHandoff(ctx, dir, ref, func(it board.Item) handoff {
 		return handoff{
 			status: board.NeedsYou, entry: lanerec.KindNeedsYou, line: needsYouLine(kind, reason, it.Lane), pane: pane,
@@ -227,6 +232,11 @@ func doHandoff(ctx context.Context, dir, ref string, plan func(board.Item) hando
 		res.Moved = true
 	}
 	fields := h.fields
+	if h.entry == lanerec.KindNeedsYou {
+		if prev := previousStatusForNeedsYou(item.Status, entries); prev != "" {
+			fields["previous_status"] = prev
+		}
+	}
 	if h.pane != "" {
 		p, err := jr.File(a.Project.Name, item.ID, ".screen.txt")
 		if err == nil {
