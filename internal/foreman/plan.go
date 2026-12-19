@@ -37,8 +37,23 @@ const (
 	ActResume    = "resume"    // a parked lane's reset time has passed: resume its session
 	ActNeedsYou  = "needs-you" // a human must look
 	ActReview    = "review"    // CI is green: the item goes to In review
+	ActReviewer  = "reviewer"  // tier M: a fresh reviewer reads the head once, before the push
 	ActClose     = "close"     // the pull request merged: finish the lane
 )
+
+// The tier M reviewer's kinds (docs/adr/0023-prove-a-lane-by-tier.md). KindReviewerBlocked is a
+// wakeable failure: the lane fixes what the reviewer found, within the wake budget.
+// KindReviewerRounds is never woken for: the reviewer sent the lane back more often than
+// MaxReviewerRounds, and a person decides.
+const (
+	KindReviewerBlocked = lanerec.KindReviewerBlocked
+	KindReviewerRounds  = "reviewer_rounds"
+)
+
+// MaxReviewerRounds is how many times the reviewer may send a lane back with blocking
+// findings. It is the wake budget, so one rule counts both: the next blocking review goes to
+// Needs you.
+const MaxReviewerRounds = MaxWakes
 
 // ClaimGrace is how long after a claim a lane is not judged for want of a pane or a stalled
 // harness: about three ticks of the foreman's default minute. A tick can land between the
@@ -93,6 +108,12 @@ type Facts struct {
 	// its base. When non-empty, the foreman plans no automatic wake (nor review wake or park
 	// resume): a red run or a choke goes straight to Needs you, naming the files.
 	ContextFiles []string
+
+	// Tier is the lane's derived review tier (board.TierS, TierM or TierL). ReviewerOn says the
+	// adapter on the default branch names a reviewer. Only tier M with a reviewer is read before
+	// the push.
+	Tier       string
+	ReviewerOn bool
 
 	// Model routing and escalation state. When Routed is false (all pinned lanes), the lane
 	// never escalates and goes to Needs you as before.
@@ -446,6 +467,24 @@ func Plan(f Facts) Step {
 				return wake(KindPrePRFailed, why)
 			}
 		}
+		// Tier M: a fresh reviewer reads this head once, before it is pushed. Its answer is
+		// keyed to the head, so a new commit is read again, and a passed or skipped review lets
+		// the push go on. Blocking findings wake the lane, up to the cap. It comes after the
+		// pre_pr check above, so no review is spent on a head hyp push already refused.
+		if f.ReviewerOn && f.Tier == board.TierM && (f.Pushed == "" || f.Head != f.Pushed) {
+			e, ok := ReviewerAt(f.Entries, f.Head)
+			switch {
+			case !ok:
+				s.Action, s.Reason = ActReviewer, "tier M: a fresh reviewer reads this head before it is pushed"
+				s.Ops = []Op{hyp("", "reviewer", f.Item.ID)}
+				return s
+			case e.Kind == lanerec.KindReviewerBlocked:
+				if n := ReviewerRounds(f.Entries); n > MaxReviewerRounds {
+					return needsYou(KindReviewerRounds, fmt.Sprintf("the reviewer sent the lane back %d times with blocking findings (cap %d)", n-1, MaxReviewerRounds), false)
+				}
+				return wake(KindReviewerBlocked, "the reviewer found blocking points in this head (they are in the brief)")
+			}
+		}
 		if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
 			return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n), false)
 		}
@@ -540,6 +579,33 @@ func Plan(f Facts) Step {
 		return n
 	}
 	return none("pull request verdict %s", v.Verdict)
+}
+
+// ReviewerAt is the tier M reviewer's entry for the commit sha in this run (passed, blocked or
+// skipped), or false when no review was journaled for it. One entry per head is what makes the
+// reviewer run once per head.
+func ReviewerAt(entries []journal.Entry, sha string) (journal.Entry, bool) {
+	es := Run(entries)
+	for i := len(es) - 1; i >= 0; i-- {
+		switch es[i].Kind {
+		case lanerec.KindReviewerPassed, lanerec.KindReviewerBlocked, lanerec.KindReviewerSkipped:
+			if sha != "" && str(es[i], "sha") == sha {
+				return es[i], true
+			}
+		}
+	}
+	return journal.Entry{}, false
+}
+
+// ReviewerRounds is how many reviews of this run found blocking points.
+func ReviewerRounds(entries []journal.Entry) int {
+	n := 0
+	for _, e := range Run(entries) {
+		if e.Kind == lanerec.KindReviewerBlocked {
+			n++
+		}
+	}
+	return n
 }
 
 // harnessBeating says whether the lane's hooks fired within ClaimGrace, in this run: a sign

@@ -33,7 +33,7 @@ const (
 // conflict, its own verify, a failing pre_pr, or a stall. Any other kind goes straight to the human, and so
 // does one nobody has listed: the budget is a list of what to try, not of what to skip.
 var wakeable = map[string]bool{
-	watch.KindCIFailed: true, watch.KindConflict: true, KindVerifyFailed: true, KindPrePRFailed: true, KindChoked: true,
+	watch.KindCIFailed: true, watch.KindConflict: true, KindVerifyFailed: true, KindPrePRFailed: true, KindChoked: true, KindReviewerBlocked: true,
 }
 
 // IsWakeable says whether a wake is ever worth sending for this kind.

@@ -293,13 +293,6 @@
           "maximum": 50,
           "default": 1
         },
-        "max_rounds": {
-          "description": "Times the reviewer may send a lane back with blocking findings before the item goes to Needs you.",
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 5,
-          "default": 2
-        },
         "weekly_cap": {
           "description": "Reviews that may run in any seven days; at the cap a review is skipped and journaled, never passed.",
           "type": "integer",

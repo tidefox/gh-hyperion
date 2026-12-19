@@ -173,13 +173,11 @@ type Reviewer struct {
 	Model          string `toml:"model" json:"model"`                     // the reviewer's model; empty: no reviewer
 	TimeoutMinutes int    `toml:"timeout_minutes" json:"timeout_minutes"` // the longest one review may take
 	BudgetUSD      int    `toml:"budget_usd" json:"budget_usd"`           // the most one review may spend, in whole dollars
-	MaxRounds      int    `toml:"max_rounds" json:"max_rounds"`           // times the reviewer may send a lane back before the item goes to Needs you
 	WeeklyCap      int    `toml:"weekly_cap" json:"weekly_cap"`           // reviews that may run in any seven days
 }
 
 // Reviewer limits and defaults.
 const (
-	MaxReviewerRounds    = 5
 	MaxReviewerWeeklyCap = 1000
 	MaxReviewerBudgetUSD = 50
 )
@@ -221,7 +219,7 @@ func Defaults() Adapter {
 		Deadlines:   Deadlines{CIMinutes: 45, CIStartMinutes: 10, LaneTurnMinutes: 30},
 		Attribution: Attribution{Enabled: true, Trailer: "Assisted-by", Bots: []string{}},
 		Review:      Review{Reviewers: []string{}, Teams: []string{}},
-		Reviewer:    Reviewer{TimeoutMinutes: 10, BudgetUSD: 1, MaxRounds: 2, WeeklyCap: 20},
+		Reviewer:    Reviewer{TimeoutMinutes: 10, BudgetUSD: 1, WeeklyCap: 20},
 		Claim:       Claim{TrustedAuthors: []string{}},
 		Context:     Context{Extra: []string{}},
 		Brief:       Brief{Habits: "ab"},
@@ -565,9 +563,6 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	}
 	if rv.BudgetUSD < 1 || rv.BudgetUSD > MaxReviewerBudgetUSD {
 		bad("reviewer.budget_usd", "must be 1 to %d dollars, got %d", MaxReviewerBudgetUSD, rv.BudgetUSD)
-	}
-	if rv.MaxRounds < 1 || rv.MaxRounds > MaxReviewerRounds {
-		bad("reviewer.max_rounds", "must be 1 to %d, got %d", MaxReviewerRounds, rv.MaxRounds)
 	}
 	if rv.WeeklyCap < 1 || rv.WeeklyCap > MaxReviewerWeeklyCap {
 		bad("reviewer.weekly_cap", "must be 1 to %d, got %d", MaxReviewerWeeklyCap, rv.WeeklyCap)
