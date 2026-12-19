@@ -301,15 +301,18 @@ func findRecord(dir string) (Info, string, error) {
 
 // The journal entry kinds lanes write (docs/plan.md, "Memory"). The brief reads them back.
 const (
-	KindClaim          = "claim"           // a lane was claimed: worktree, branch, session, harness, model, model_class, size, usage snapshot, and mode "operator" for an operator-run lane
-	KindClaimAborted   = "claim_aborted"   // a claim failed after it began, and its worktree was taken back
-	KindContextRefused = "context_refused" // a claim refused because agent-context files differed from the default branch, lacked provenance, or could not be verified
-	KindContextGated   = "context_gated"   // hyp push gated a pull request whose diff touched agent-context files: sha, branch, pr, url, files, label (or label_error)
-	KindVerifyFailed   = "verify_failed"   // the Stop hook ran the verify command and it failed: try, output
-	KindVerifyPassed   = "verify_passed"   // ...and it passed
-	KindFailure        = "failure"         // a try budget ran out: reason, output
-	KindWake           = "wake"            // the foreman woke the lane: reason
-	KindClose          = "close"           // `lane done` finished: the lane is free; carries harness, model, model_class, ci_attempts, wakes, turns, plus usage snapshot and measured cost when snapshots are present
+	KindClaim           = "claim"               // a lane was claimed: worktree, branch, session, harness, model, model_class, size, usage snapshot, and mode "operator" for an operator-run lane
+	KindClaimAborted    = "claim_aborted"       // a claim failed after it began, and its worktree was taken back
+	KindContextRefused  = "context_refused"     // a claim refused because agent-context files differed from the default branch, lacked provenance, or could not be verified
+	KindContextGated    = "context_gated"       // hyp push gated a pull request whose diff touched agent-context files: sha, branch, pr, url, files, label (or label_error)
+	KindVerifyFailed    = "verify_failed"       // the Stop hook ran the verify command and it failed: try, output
+	KindVerifyPassed    = "verify_passed"       // ...and it passed
+	KindFailure         = "failure"             // a try budget ran out: reason, output
+	KindWake            = "wake"                // the foreman woke the lane: reason
+	KindLockBroken      = "lock_broken"         // a claim deleted a stale claim lock on GitHub and took the item: ref, host, since, age_seconds
+	KindLockReleaseFail = "lock_release_failed" // deleting a claim lock failed, at `lane done` or when a claim was undone: ref, error; `lane done` can be run again
+	KindLockReleased    = "lock_released"       // a rerun of `lane done` deleted the claim lock a failed delete had left: ref
+	KindClose           = "close"               // `lane done` finished: the lane is free; carries harness, model, model_class, ci_attempts, wakes, turns, plus usage snapshot and measured cost when snapshots are present
 
 	// The foreman's own entries (docs/adapter.md, "The foreman").
 	KindPush            = "push"             // hyp push put a head commit on GitHub: sha, pr, url, and reviewers or review_error when review was wanted

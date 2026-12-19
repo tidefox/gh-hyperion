@@ -354,6 +354,9 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	for _, r := range rep.rows {
 		fmt.Fprintln(stdout, statusLine(r))
 	}
+	for _, sl := range rep.locks {
+		fmt.Fprintf(stdout, "%s (%s)\n", sl.line(), sl.Command)
+	}
 	return 0
 }
 
@@ -365,6 +368,7 @@ func formatLanesHeader(running int, width lane.EffectiveMaxLanes) string {
 }
 
 type statusReport struct {
+	locks    []staleLock
 	rows     []statusRow
 	maxLanes lane.EffectiveMaxLanes
 	paused   *foreman.Pause
@@ -459,7 +463,15 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 		rows = append(rows, r)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return laneRank(rows[i].Lane) < laneRank(rows[j].Lane) })
-	return statusReport{rows: rows, maxLanes: width, paused: paused, quotas: quotas, now: e.now}, nil
+	var locks []staleLock
+	if !noChecks {
+		// Only the text shows them; --json stays the rows. A lock that cannot be read says so.
+		var lerr error
+		if locks, lerr = staleLocksFor(ctx, e, nil, "", "", items, stderr); lerr != nil {
+			fmt.Fprintln(stderr, "status: claim locks:", oneLine(lerr.Error(), 200))
+		}
+	}
+	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, quotas: quotas, now: e.now}, nil
 }
 
 func laneRank(s string) int {

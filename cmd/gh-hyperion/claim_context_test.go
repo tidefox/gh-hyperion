@@ -71,6 +71,9 @@ type fakeContextAPI struct {
 
 	calls    []string
 	comments []string
+
+	// refs is GitHub's references and tag objects: the claim locks live here.
+	refs *fakeRefs
 }
 
 func newFakeContextAPI(t *testing.T, repoDir string) *fakeContextAPI {
@@ -108,6 +111,7 @@ func newFakeContextAPI(t *testing.T, repoDir string) *fakeContextAPI {
 		reviewsByPR:       map[int][]byte{},
 		codeownersByRef:   map[string]map[string][]byte{},
 		teamMembers:       map[string][]byte{},
+		refs:              newFakeRefs(),
 	}
 }
 
@@ -131,6 +135,9 @@ func (f *fakeContextAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 
 	prefix := fmt.Sprintf("/repos/%s/%s", f.owner, f.repo)
+	if f.refs.serve(w, r, prefix) {
+		return
+	}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == prefix:
 		w.Header().Set("Content-Type", "application/json")
@@ -279,7 +286,7 @@ func handleActiveClaimContext(w http.ResponseWriter, r *http.Request) bool {
 	}
 	p := r.URL.Path
 	if strings.HasPrefix(p, "/repos/acme/widgets/branches/") ||
-		strings.HasPrefix(p, "/repos/acme/widgets/git/trees/") ||
+		strings.HasPrefix(p, "/repos/acme/widgets/git/") ||
 		strings.HasPrefix(p, "/repos/acme/widgets/commits") ||
 		strings.HasPrefix(p, "/orgs/") {
 		activeClaimContextAPI.ServeHTTP(w, r)
@@ -299,7 +306,7 @@ func wrapFakeClaimApp(api *fakeAPI, ctxAPI *fakeContextAPI) http.Handler {
 		p := r.URL.Path
 		if ctxAPI != nil && (p == "/repos/acme/widgets" ||
 			strings.HasPrefix(p, "/repos/acme/widgets/branches/") ||
-			strings.HasPrefix(p, "/repos/acme/widgets/git/trees/") ||
+			strings.HasPrefix(p, "/repos/acme/widgets/git/") ||
 			strings.HasPrefix(p, "/repos/acme/widgets/contents/") ||
 			strings.HasPrefix(p, "/repos/acme/widgets/commits") ||
 			strings.HasPrefix(p, "/orgs/")) {

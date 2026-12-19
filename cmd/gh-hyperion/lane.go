@@ -14,6 +14,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
@@ -30,8 +31,12 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       local branch when the lane's pull request merged at its tip or it has no commits
       beyond the base (anything else stays and says why; never force-deleted, never touches
       a remote branch), appends a "close" line to the journal, and clears the item's Lane
-      on the board, which frees the slot. It can be run again: a step already done is
-      skipped. When the lane's pull request merged at its tip, it also moves the item to
+      on the board, which frees the slot, and then deletes the item's claim lock on GitHub
+      (refs/hyperion/claims/<item>, ADR 0019; one already gone is not an error, and a failed
+      delete is a warning and a lock_release_failed journal line, not a failed close). It can
+      be run again: a step already done is skipped, and a rerun retries a delete that failed.
+      --force also drops a stale claim lock on an item that holds no lane (hyp brief and hyp
+      next name them). When the lane's pull request merged at its tip, it also moves the item to
       Done ("status Done"; an item already there is left alone, and a failed board write is
       reported as "status not set: ..." without undoing the close). A lane closed any other
       way, or with --force, keeps its Status: where that item goes is a person's decision.
@@ -423,6 +428,9 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 		if b, _ := claim.Fields["base"].(string); b != "" {
 			base = b
 		}
+	case item.Lane == "" && (force || lockReleasePending(entries)):
+		// The lane is already free: what is left is a claim lock a delete failed to drop,
+		// or a stale one that --force names.
 	case item.Lane == "":
 		return doneResult{}, fmt.Errorf("%s is in no lane", lane.Describe(item))
 	case !hasClaim(entries) && !force:
@@ -470,7 +478,48 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 	} else {
 		step("lane already free")
 	}
+	// The lane is free on the board; only now is its claim lock dropped, so a claim that sees
+	// the lock gone sees the lane gone too (ADR 0019).
+	releaseDoneLock(ctx, a, repo, jr, item.ID, lockReleasePending(entries), step, stderr)
 	return res, nil
+}
+
+// releaseDoneLock drops the item's claim lock on GitHub once its lane is free. A lock that is
+// already gone is not an error. A failed delete never fails `lane done`: it is a warning and
+// a lock_release_failed journal line, and running `lane done` again tries it once more.
+func releaseDoneLock(ctx context.Context, a *adapter.Adapter, repo lane.Repo, jr *journal.Journal, item string, retry bool, step func(string, ...any), stderr io.Writer) {
+	fail := func(err error) {
+		step("claim lock not released: %v", err)
+		fmt.Fprintf(stderr, "lane done: could not release the claim lock on %s (%v); run lane done again to retry\n", item, err)
+		if _, jerr := jr.Append(a.Project.Name, item, lanerec.KindLockReleaseFail, map[string]any{"ref": claimRef(item), "error": err.Error()}); jerr != nil {
+			fmt.Fprintln(stderr, "lane done: could not journal lock_release_failed:", jerr)
+		}
+	}
+	rem, err := repo.Remote(ctx, a.Project.Base)
+	if err != nil {
+		fail(err)
+		return
+	}
+	gh, err := openGitHub(ctx, rem.Owner, rem.Repo, lockPerms, stderr)
+	if err != nil {
+		fail(err)
+		return
+	}
+	defer gh.Close()
+	switch err := gh.DeleteRef(ctx, rem.Owner, rem.Repo, claimRef(item)); {
+	case errors.Is(err, ghapp.ErrRefNotFound):
+		step("claim lock already gone")
+	case err != nil:
+		fail(err)
+		return
+	default:
+		step("claim lock released")
+	}
+	if retry {
+		if _, jerr := jr.Append(a.Project.Name, item, lanerec.KindLockReleased, map[string]any{"ref": claimRef(item)}); jerr != nil {
+			fmt.Fprintln(stderr, "lane done: could not journal lock_released:", jerr)
+		}
+	}
 }
 
 // recordCloseUsage records the harness's usage snapshot on the close journal line and, when

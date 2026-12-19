@@ -33,7 +33,8 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       claim.trusted_authors; passes over human-gated items (gates.human labels, on the issue
       or in the item's hyperion block) unless --attended; passes over any Ready item missing
       a field of the Ready contract (acceptance, paths, done_when, class in its hyperion
-      block, and Size on the board); refuses when the effective lane
+      block, and Size on the board); passes over an item whose claim lock another host holds
+      (see below; a named item refuses, naming that host); refuses when the effective lane
       width is full (--max-lanes, else $HYPERION_MAX_LANES, else project.max_lanes; 1 up to
       project.max_lanes, which is the project's ceiling), passes over an item whose
       predicted paths overlap a running lane's, and refuses when a host quota pool configured
@@ -44,7 +45,14 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       {type}/{slug} at the adapter's worktree, the lane's record and harness settings in the
       state directory (never the worktree), .hyperion/brief.md, the attribution commit-msg
       hook, Lane and In progress on the board, and a "claim" line in the journal. Every
-      refusal comes before the first change on GitHub. Pinned is the default: --model or
+      refusal comes before the first change on GitHub. The first change is the item's claim
+      lock, the reference refs/hyperion/claims/<item> in the repository of project.base's
+      remote, created through the API (ADR 0019): GitHub creates a name once, so two hosts
+      that claim one item cannot both get it. The host that loses passes over the item (a
+      bare claim takes the next Ready item) and says which host holds it. A lock older than
+      15 minutes on an item with no lane is stale: the claim breaks it, says so and journals
+      "lock_broken". The lock is dropped again if the claim fails, and by lane done. The
+      flock in the state directory stays, as the first filter on one host. Pinned is the default: --model or
       $HYPERION_MODEL always wins (as "pinned"); without one, an item labelled
       model:<class or name> (on the issue or in its hyperion block) pins that item, mapping
       small, medium or large through [models.<harness>] with nearest-mapped fallback. The
@@ -83,6 +91,7 @@ type claimOpts struct {
 	attended, self                  bool
 	maxLanes                        int
 	maxLanesSet                     bool
+	lost                            map[string]string // items another host holds, by ID, with why
 }
 
 func claimCmd(args []string, stdout, stderr io.Writer) int {
@@ -135,9 +144,36 @@ func printJSON(stdout, stderr io.Writer, name string, v any) int {
 	return 0
 }
 
-// doClaim runs a claim. Everything that can refuse comes first; after the first write to
-// the board a failure takes the worktree back, so the item is Ready and claimable again.
+// claimLostError says another host holds the claim lock of the item a claim picked.
+type claimLostError struct {
+	Item   board.Item
+	Reason string
+}
+
+func (e *claimLostError) Error() string { return lane.Describe(e.Item) + ": " + e.Reason }
+
+// doClaim runs a claim. A bare claim that loses the race for an item's claim lock to another
+// host runs again without it, and so takes the next Ready item; a claim that named the item
+// refuses, naming the host that holds it.
 func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, error) {
+	for {
+		info, err := doClaimOnce(ctx, o, stderr)
+		var lost *claimLostError
+		if !errors.As(err, &lost) || o.item != "" {
+			return info, err
+		}
+		fmt.Fprintf(stderr, "claim: passed over %s: %s\n", lane.Describe(lost.Item), lost.Reason)
+		if o.lost == nil {
+			o.lost = map[string]string{}
+		}
+		o.lost[lost.Item.ID] = lost.Reason
+	}
+}
+
+// doClaimOnce is one round of a claim. Everything that can refuse comes first; after the
+// first write to the board a failure takes the worktree back, so the item is Ready and
+// claimable again.
+func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, error) {
 	a, adapterPath, err := loadProject(o.dir)
 	if err != nil {
 		return lane.Info{}, err
@@ -246,6 +282,20 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 			}
 			chosenModel = choice
 			modelPicked = true
+			return "", nil
+		}
+	}
+	if len(o.lost) > 0 {
+		// Items another host took while this claim ran an earlier round: passed over, not
+		// asked about again.
+		inner := allowItem
+		allowItem = func(it board.Item, spec lane.Spec) (string, error) {
+			if reason, ok := o.lost[it.ID]; ok {
+				return reason, nil
+			}
+			if inner != nil {
+				return inner(it, spec)
+			}
 			return "", nil
 		}
 	}
@@ -359,6 +409,23 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		return lane.Info{}, handleContextRefusal(ctx, a, root, t, jr, item, err, stderr)
 	}
 
+	// Every refusal is behind us: take the item's claim lock on GitHub (ADR 0019). A host that
+	// loses the race passes over this item (a bare claim goes round again for the next Ready
+	// item; a named one refuses, naming the host). The lock is dropped on any way out but a
+	// claim; `lane done` drops it then.
+	locker, closeLocker, err := openClaimLocker(ctx, a, repo, root, jr, stderr)
+	if err != nil {
+		return lane.Info{}, err
+	}
+	defer closeLocker()
+	defer locker.releaseHeld()
+	if reason, err := lockClaimItem(ctx, locker, t, item, stderr); err != nil {
+		return lane.Info{}, err
+	} else if reason != "" {
+		return lane.Info{}, &claimLostError{Item: item, Reason: reason}
+	}
+	lockedID := item.ID // converting a draft hands back the item, but the lock is under the ID read here
+
 	// From here on the claim writes. A draft becomes an issue first: it is the one step that
 	// cannot be taken back, so nothing that can fail for local reasons comes after it.
 	if item.Kind == board.KindDraft {
@@ -386,7 +453,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 	claim := map[string]any{
 		"lane": info.Lane, "branch": branch, "worktree": wt, "base": a.Project.Base, "ref": info.Ref,
 		"session": session, "harness": info.Harness, "model": info.Model, "model_class": info.ModelClass,
-		"attended": o.attended,
+		"attended": o.attended, "host": locker.host,
 	}
 	if info.Routed {
 		claim["routed"] = true
@@ -415,6 +482,7 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		}
 		return fail(err)
 	}
+	locker.keep(lockedID)
 	return info, nil
 }
 
