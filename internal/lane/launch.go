@@ -179,11 +179,20 @@ func ClaudeSettings(hyp string, stopSeconds int, project, item string) ([]byte, 
 			"PostToolUse":  hook("*", cmd("heartbeat")),
 			"Notification": hook("", cmd("heartbeat")),
 			"Stop":         hook("", stop),
+			// A compaction drops the brief from the lane's context. This hook runs when the
+			// session restarts after one and prints the brief, which Claude Code adds back to
+			// the context. It reads the file each time, so it gives the brief as it is now.
+			"SessionStart": hook("compact", map[string]any{"type": "command", "command": compactHook}),
 		},
 	}
 	b, err := json.MarshalIndent(settings, "", "  ")
 	return append(b, '\n'), err
 }
+
+// compactHook is the command of the SessionStart hook with matcher compact: it prints the
+// lane's brief. CLAUDE_PROJECT_DIR is the directory the session started in, the lane's
+// worktree, so the hook still finds the brief after the session has changed directory.
+const compactHook = `cat "${CLAUDE_PROJECT_DIR:-.}/` + Dir + `/` + FileBrief + `"`
 
 // claudeDeny is the lane's permissions.deny list in its Claude Code settings: the acts that
 // belong to Hyperion, not to a lane (pushing, opening or merging a pull request, the App's
