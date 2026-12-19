@@ -139,6 +139,7 @@ func TestPushGatesPRTouchingAgentsMD(t *testing.T) {
 		"AGENTS.md":      "# Rules\n",
 	})
 	commitFile(t, laneDir, "AGENTS.md", "# Rules\n- new rule\n", "docs: update AGENTS.md")
+	passHead(t, jr, "acme-widgets", "PVTI_ctx", laneDir)
 
 	out, errb := pushOK(t, "-C", laneDir)
 	if !strings.Contains(out, "opened #5") || !strings.Contains(out, "context-gated #5") {
@@ -164,6 +165,7 @@ func TestPushGatesPRTouchingAgentsMD(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[0].Kind != lanerec.KindPush || es[1].Kind != lanerec.KindContextGated {
 		t.Fatalf("journal = %+v, want [push, context_gated]", es)
 	}
@@ -180,6 +182,7 @@ func TestPushLeavesNormalLaneUnchanged(t *testing.T) {
 		"AGENTS.md":      "# Rules\n",
 	})
 	commitFile(t, laneDir, "internal/widget.go", "package internal\n", "feat: add widget")
+	passHead(t, jr, "acme-widgets", "PVTI_ctx", laneDir)
 
 	out, errb := pushOK(t, "-C", laneDir)
 	if !strings.Contains(out, "opened #5") || strings.Contains(out, "context-gated") {
@@ -201,6 +204,7 @@ func TestPushLeavesNormalLaneUnchanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	es = nonVerifyEntries(es)
 	if len(es) != 1 || es[0].Kind != lanerec.KindPush {
 		t.Fatalf("journal = %+v, want only [push]", es)
 	}
@@ -216,12 +220,14 @@ func TestPushGatesExtraContextGlobFromRemoteBaseIgnoringBranchTampering(t *testi
 	// context.extra in its own branch's .hyperion.toml. Remote main's adapter must govern.
 	commitFile(t, laneDir, "prompts/system.md", "changed\n", "feat: edit prompt")
 	commitFile(t, laneDir, ".hyperion.toml", scanAdapterFile(""), "chore: try clearing gates")
+	passHead(t, jr, "acme-widgets", "PVTI_ctx", laneDir)
 
 	pushOK(t, "-C", laneDir)
 	if !reflect.DeepEqual(api.labels, [][]string{{"security:gate"}}) {
 		t.Fatalf("labels added = %v, want [[security:gate]]", api.labels)
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_ctx")
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[1].Kind != lanerec.KindContextGated {
 		t.Fatalf("journal = %+v", es)
 	}
@@ -238,12 +244,14 @@ func TestPushGatesRenameOutOfAgentsMD(t *testing.T) {
 	})
 	gitIn(t, laneDir, "mv", "AGENTS.md", "NOTES.md")
 	gitIn(t, laneDir, "commit", "-q", "-m", "refactor: rename AGENTS.md")
+	passHead(t, jr, "acme-widgets", "PVTI_ctx", laneDir)
 
 	pushOK(t, "-C", laneDir)
 	if !reflect.DeepEqual(api.labels, [][]string{{"risk:high"}}) {
 		t.Fatalf("labels added = %v, want [[risk:high]]", api.labels)
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_ctx")
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[1].Kind != lanerec.KindContextGated || !reflect.DeepEqual(es[1].Fields["files"], []any{"AGENTS.md"}) {
 		t.Fatalf("journal = %+v", es)
 	}
@@ -256,12 +264,14 @@ func TestPushContextGateWithoutHumanGateLabelStillJournals(t *testing.T) {
 		"AGENTS.md":      "# Rules\n",
 	})
 	commitFile(t, laneDir, "AGENTS.md", "# Updated\n", "docs: edit AGENTS.md")
+	passHead(t, jr, "acme-widgets", "PVTI_ctx", laneDir)
 
 	pushOK(t, "-C", laneDir)
 	if len(api.labels) != 0 {
 		t.Fatalf("labels = %v, want none when gates.human is empty", api.labels)
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_ctx")
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[1].Kind != lanerec.KindContextGated {
 		t.Fatalf("journal = %+v", es)
 	}
@@ -278,12 +288,14 @@ func TestPushContextGateWarnsAndJournalsOnLabelError(t *testing.T) {
 	})
 	api.failLabel = true
 	commitFile(t, laneDir, "AGENTS.md", "# Updated\n", "docs: edit AGENTS.md")
+	passHead(t, jr, "acme-widgets", "PVTI_ctx", laneDir)
 
 	out, errb := pushOK(t, "-C", laneDir)
 	if !strings.Contains(out, "opened #5") || !strings.Contains(errb, "human-gate label") {
 		t.Fatalf("out=%q err=%q", out, errb)
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_ctx")
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[1].Kind != lanerec.KindContextGated {
 		t.Fatalf("journal = %+v", es)
 	}
@@ -301,6 +313,7 @@ func TestPushContextGateFetchesUnfetchedRemoteMainAdapter(t *testing.T) {
 		".hyperion.toml": ad,
 	})
 	commitFile(t, laneDir, "prompts/guide.md", "hi\n", "docs: add prompt")
+	passHead(t, jr, "acme-widgets", "PVTI_ctx", laneDir)
 
 	// Advance remote main (not fetched into laneDir) with a new [context] extra and gates.human.
 	other := filepath.Join(t.TempDir(), "other")
@@ -314,6 +327,7 @@ func TestPushContextGateFetchesUnfetchedRemoteMainAdapter(t *testing.T) {
 		t.Fatalf("labels added = %v, want [[sec:review]]", api.labels)
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_ctx")
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[1].Kind != lanerec.KindContextGated || !reflect.DeepEqual(es[1].Fields["files"], []any{"prompts/guide.md"}) {
 		t.Fatalf("journal = %+v", es)
 	}

@@ -40,6 +40,7 @@ func strayLane(t *testing.T, want []string, files ...string) (dir string, jr *jo
 	}
 	gitIn(t, dir, "add", ".")
 	gitIn(t, dir, "commit", "-q", "-m", "feat: change files")
+	passHead(t, jr, rec.Project, rec.Item, dir)
 	old := predictedPaths
 	predictedPaths = func(context.Context, lanerec.Info) ([]string, error) { return want, nil }
 	t.Cleanup(func() { predictedPaths = old })
@@ -49,6 +50,7 @@ func strayLane(t *testing.T, want []string, files ...string) (dir string, jr *jo
 func pushedStrays(t *testing.T, jr *journal.Journal) []any {
 	t.Helper()
 	es, err := jr.Read("acme-widgets", "PVTI_x")
+	es = nonVerifyEntries(es)
 	if err != nil || len(es) != 1 || es[0].Kind != lanerec.KindPush {
 		t.Fatalf("journal %+v, %v", es, err)
 	}

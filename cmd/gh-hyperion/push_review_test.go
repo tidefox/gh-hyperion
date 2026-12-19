@@ -66,6 +66,7 @@ func TestPushRequestsReviewOnOpenAndUpdate(t *testing.T) {
 	}
 
 	gitIn(t, laneDir, "commit", "-q", "--allow-empty", "-m", "fix: another commit")
+	passHead(t, jr, "acme-widgets", "PVTI_x", laneDir)
 	out, _ = pushOK(t, "-C", laneDir)
 	if !strings.Contains(out, "updated #5") || len(api.reviews) != 2 || !reflect.DeepEqual(api.reviews[1], want) {
 		t.Fatalf("a plain update: out %q, requests %v", out, api.reviews)
@@ -73,12 +74,14 @@ func TestPushRequestsReviewOnOpenAndUpdate(t *testing.T) {
 
 	// A rebase, which rewrites the branch: forced.
 	gitIn(t, laneDir, "commit", "-q", "--amend", "--allow-empty", "-m", "fix: another commit, reworded")
+	passHead(t, jr, "acme-widgets", "PVTI_x", laneDir)
 	out, _ = pushOK(t, "-C", laneDir, "--force")
 	if !strings.Contains(out, "updated #5") || len(api.reviews) != 3 || !reflect.DeepEqual(api.reviews[2], want) {
 		t.Fatalf("a forced update: out %q, requests %v", out, api.reviews)
 	}
 
 	es, _ := jr.Read("acme-widgets", "PVTI_x")
+	es = nonVerifyEntries(es)
 	if len(es) != 3 || !reflect.DeepEqual(es[0].Fields["reviewers"], []any{"dana", "lee", "team maintainers"}) {
 		t.Errorf("journal %+v", es)
 	}
@@ -174,6 +177,7 @@ func TestPushWarnsWhenReviewCannotBeRequested(t *testing.T) {
 		t.Error("the branch was not pushed")
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_x")
+	es = nonVerifyEntries(es)
 	if len(es) != 1 || es[0].Kind != "push" || es[0].Fields["pr"] != float64(5) ||
 		!strings.Contains(es[0].Fields["review_error"].(string), "collaborators") || es[0].Fields["reviewers"] != nil {
 		t.Fatalf("journal %+v", es)
@@ -322,6 +326,7 @@ func TestPushSetsTierFromCodeowners(t *testing.T) {
 
 	// Touching an unowned path sets Tier to S.
 	commitFile(t, laneDir, "README.md", "hello\n", "docs: add readme")
+	passHead(t, jr, "acme-widgets", "PVTI_lADOacme0002", laneDir)
 	out, errb := pushOK(t, "-C", laneDir)
 	if !strings.Contains(out, "push: tier S") || errb != "" {
 		t.Fatalf("tier S push: out=%q err=%q", out, errb)
@@ -330,6 +335,7 @@ func TestPushSetsTierFromCodeowners(t *testing.T) {
 
 	// Updating the PR to touch an owned path lifts Tier to M.
 	commitFile(t, laneDir, "internal/sec/token.go", "package sec\n", "feat: add token helper")
+	passHead(t, jr, "acme-widgets", "PVTI_lADOacme0002", laneDir)
 	out, errb = pushOK(t, "-C", laneDir)
 	if !strings.Contains(out, "push: tier M") || errb != "" {
 		t.Fatalf("tier M push: out=%q err=%q", out, errb)
@@ -339,6 +345,7 @@ func TestPushSetsTierFromCodeowners(t *testing.T) {
 	// Removing the owned change brings the net diff back to S.
 	gitIn(t, laneDir, "rm", "-q", "internal/sec/token.go")
 	gitIn(t, laneDir, "commit", "-q", "-m", "chore: drop token helper")
+	passHead(t, jr, "acme-widgets", "PVTI_lADOacme0002", laneDir)
 	out, errb = pushOK(t, "-C", laneDir)
 	if !strings.Contains(out, "push: tier S") || errb != "" {
 		t.Fatalf("reverted push: out=%q err=%q", out, errb)
@@ -346,6 +353,7 @@ func TestPushSetsTierFromCodeowners(t *testing.T) {
 	assertSetTierOption(t, bs, "opt_s")
 
 	es, _ := jr.Read("acme-widgets", "PVTI_lADOacme0002")
+	es = nonVerifyEntries(es)
 	if len(es) != 3 || es[0].Fields["tier"] != "S" || es[1].Fields["tier"] != "M" || es[2].Fields["tier"] != "S" {
 		t.Errorf("journal = %+v", es)
 	}
@@ -361,6 +369,7 @@ func TestPushTierDetectsRenameOutOfOwnedPath(t *testing.T) {
 	}
 	gitIn(t, laneDir, "mv", "internal/sec/old.go", "docs/new.go")
 	gitIn(t, laneDir, "commit", "-q", "-m", "refactor: move file out of sec")
+	passLaneHead(t, laneDir)
 	out, errb := pushOK(t, "-C", laneDir)
 	if !strings.Contains(out, "push: tier M") || errb != "" {
 		t.Fatalf("rename push: out=%q err=%q", out, errb)
@@ -372,6 +381,7 @@ func TestPushTierCodeownersLocationsAndPrecedence(t *testing.T) {
 	t.Run("root CODEOWNERS", func(t *testing.T) {
 		laneDir, _, bs, _ := tierLane(t, map[string]string{"CODEOWNERS": "api/ @dana\n"})
 		commitFile(t, laneDir, "api/v1.go", "package api\n", "feat: add api")
+		passLaneHead(t, laneDir)
 		pushOK(t, "-C", laneDir)
 		assertSetTierOption(t, bs, "opt_m")
 	})
@@ -379,6 +389,7 @@ func TestPushTierCodeownersLocationsAndPrecedence(t *testing.T) {
 	t.Run("docs CODEOWNERS", func(t *testing.T) {
 		laneDir, _, bs, _ := tierLane(t, map[string]string{"docs/CODEOWNERS": "api/ @dana\n"})
 		commitFile(t, laneDir, "api/v1.go", "package api\n", "feat: add api")
+		passLaneHead(t, laneDir)
 		pushOK(t, "-C", laneDir)
 		assertSetTierOption(t, bs, "opt_m")
 	})
@@ -389,12 +400,14 @@ func TestPushTierCodeownersLocationsAndPrecedence(t *testing.T) {
 			"CODEOWNERS":         "api/ @dana\n",
 		})
 		commitFile(t, laneDir, "api/v1.go", "package api\n", "feat: add api")
+		passLaneHead(t, laneDir)
 		pushOK(t, "-C", laneDir)
 		assertSetTierOption(t, bs, "opt_s")
 	})
 
 	t.Run("no CODEOWNERS is auto", func(t *testing.T) {
 		laneDir, _, bs, _ := tierLane(t, nil)
+		passLaneHead(t, laneDir)
 		pushOK(t, "-C", laneDir)
 		assertSetTierOption(t, bs, "opt_s")
 	})
@@ -408,6 +421,7 @@ func TestPushTierReadsCodeownersFromRemoteBaseNotBranch(t *testing.T) {
 	// CODEOWNERS still governs.
 	commitFile(t, laneDir, ".github/CODEOWNERS", "", "chore: try clearing codeowners")
 	commitFile(t, laneDir, "internal/sec/auth.go", "package sec\n", "feat: touch auth")
+	passLaneHead(t, laneDir)
 	pushOK(t, "-C", laneDir)
 	assertSetTierOption(t, bs, "opt_m")
 
@@ -417,6 +431,7 @@ func TestPushTierReadsCodeownersFromRemoteBaseNotBranch(t *testing.T) {
 		".github/CODEOWNERS": "internal/sec/ @dana\n",
 	})
 	commitFile(t, laneDir, "docs/guide.md", "hi\n", "docs: add guide")
+	passLaneHead(t, laneDir)
 	other := filepath.Join(t.TempDir(), "other")
 	gitIn(t, filepath.Dir(other), "clone", "-q", "-b", "main", remote, other)
 	commitFile(t, other, ".github/CODEOWNERS", "docs/ @dana\n", "chore: own docs")
@@ -428,6 +443,7 @@ func TestPushTierReadsCodeownersFromRemoteBaseNotBranch(t *testing.T) {
 func TestPushTierSkipsNoPROutsideLaneAndBoardWithoutTier(t *testing.T) {
 	laneDir, _, bs, _ := tierLane(t, map[string]string{".github/CODEOWNERS": "* @dana\n"})
 	commitFile(t, laneDir, "a.go", "package a\n", "feat: add a")
+	passLaneHead(t, laneDir)
 	pushOK(t, "-C", laneDir, "--no-pr")
 	if len(bs.Ops()) != 0 {
 		t.Errorf("--no-pr touched the board: %v", bs.Ops())
@@ -448,6 +464,7 @@ func TestPushTierSkipsNoPROutsideLaneAndBoardWithoutTier(t *testing.T) {
 	laneDir, _, bs, _ = tierLane(t, map[string]string{".github/CODEOWNERS": "* @dana\n"})
 	bs.Reset("Project").On("Project", "project-no-lane.json")
 	commitFile(t, laneDir, "a.go", "package a\n", "feat: add a")
+	passLaneHead(t, laneDir)
 	out, errb := pushOK(t, "-C", laneDir)
 	if strings.Contains(out, "push: tier") || errb != "" {
 		t.Errorf("board without Tier: out=%q err=%q", out, errb)
@@ -461,6 +478,7 @@ func TestPushWarnsWhenTierCannotBeSet(t *testing.T) {
 	laneDir, _, bs, jr := tierLane(t, map[string]string{".github/CODEOWNERS": "* @dana\n"})
 	bs.Reset("SetField").OnRaw("SetField", 502, `{"message":"Bad gateway"}`)
 	commitFile(t, laneDir, "a.go", "package a\n", "feat: add a")
+	passHead(t, jr, "acme-widgets", "PVTI_lADOacme0002", laneDir)
 	out, errb := pushOK(t, "-C", laneDir)
 	if !strings.Contains(out, "opened #5") || strings.Contains(out, "push: tier") {
 		t.Errorf("out %q", out)
@@ -472,6 +490,7 @@ func TestPushWarnsWhenTierCannotBeSet(t *testing.T) {
 		t.Fatal("board token reached output")
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_lADOacme0002")
+	es = nonVerifyEntries(es)
 	if len(es) != 1 || es[0].Fields["tier"] != nil || !strings.Contains(es[0].Fields["tier_error"].(string), "502") {
 		t.Fatalf("journal %+v", es)
 	}
@@ -481,6 +500,7 @@ func TestPushWarnsWhenCodeownersReadFails(t *testing.T) {
 	laneDir, remote, bs, jr := tierLane(t, nil)
 	// Commit a file on feat/x so the PR diff is non-empty and tier computation reads CODEOWNERS.
 	commitFile(t, laneDir, "README.md", "hello\n", "docs: add readme")
+	passHead(t, jr, "acme-widgets", "PVTI_lADOacme0002", laneDir)
 
 	// Advance main with CODEOWNERS (pushed to remote and kept locally) without merging it into
 	// feat/x, then remove its CODEOWNERS blob from the local object store so reading CODEOWNERS
@@ -512,6 +532,7 @@ func TestPushWarnsWhenCodeownersReadFails(t *testing.T) {
 		t.Error("SetField was called despite CODEOWNERS read failure")
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_lADOacme0002")
+	es = nonVerifyEntries(es)
 	if len(es) != 1 || es[0].Kind != "push" || es[0].Fields["pr"] != float64(5) || es[0].Fields["tier"] != nil {
 		t.Fatalf("journal %+v", es)
 	}
@@ -530,6 +551,7 @@ func TestPushWarnsWhenCodeownersReadFails(t *testing.T) {
 		gitIn(t, laneDir, "push", "-q", remote, "main")
 		blob := gitIn(t, laneDir, "rev-parse", "main:.github/CODEOWNERS")
 		gitIn(t, laneDir, "switch", "-q", "feat/x")
+		passLaneHead(t, laneDir)
 		if err := os.Remove(filepath.Join(laneDir, ".git", "objects", blob[:2], blob[2:])); err != nil {
 			t.Fatal(err)
 		}

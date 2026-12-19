@@ -177,7 +177,7 @@ func TestPushJournalsTheArm(t *testing.T) {
 				t.Fatal(err)
 			}
 			var kinds []string
-			for _, e := range es {
+			for _, e := range nonVerifyEntries(es) {
 				kinds = append(kinds, e.Kind)
 				if e.Kind == c.kind && e.Fields["pr"] != float64(5) {
 					t.Errorf("entry %+v", e)

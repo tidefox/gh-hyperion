@@ -377,6 +377,7 @@ func TestPushJournalsInALane(t *testing.T) {
 	if err := lanerec.Save(jr, rec); err != nil {
 		t.Fatal(err)
 	}
+	passHead(t, jr, rec.Project, rec.Item, laneDir)
 	// The agent points the worktree's copy at another lane: the push is still journaled as
 	// this lane's, from the state directory's record.
 	os.WriteFile(lanerec.RecordPath(laneDir), []byte(`{"project":"acme-widgets","item":"PVTI_elsewhere","worktree":"`+laneDir+`"}`), 0o644)
@@ -389,6 +390,7 @@ func TestPushJournalsInALane(t *testing.T) {
 		t.Fatalf("a push was journaled in a lane the worktree's copy named: %+v", other)
 	}
 	head := gitIn(t, laneDir, "rev-parse", "HEAD")
+	es = nonVerifyEntries(es)
 	if err != nil || len(es) != 1 || es[0].Kind != "push" || es[0].Fields["sha"] != head || es[0].Fields["pr"] != float64(5) ||
 		es[0].Fields["branch"] != "feat/x" || !strings.Contains(es[0].Fields["url"].(string), "/pull/5") {
 		t.Fatalf("journal %+v, %v", es, err)
@@ -396,11 +398,13 @@ func TestPushJournalsInALane(t *testing.T) {
 
 	// The default branch is refused after the token was minted: a failure, journaled.
 	exec.Command("git", "-C", laneDir, "switch", "-q", "main").Run()
+	passHead(t, jr, rec.Project, rec.Item, laneDir)
 	out.Reset()
 	if code := run([]string{"push", "-C", laneDir, "--no-pr"}, &out, &errb); code != 1 {
 		t.Fatalf("code %d", code)
 	}
 	es, _ = jr.Read("acme-widgets", "PVTI_x")
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[1].Kind != "push_failed" || !strings.Contains(es[1].Fields["output"].(string), "default branch") {
 		t.Fatalf("journal %+v", es)
 	}
@@ -452,7 +456,10 @@ func prePRLane(t *testing.T, prePR string) (laneDir string, jr *journal.Journal,
 // commands.pre_pr runs in the lane's worktree, from the adapter in the project's main
 // checkout, before anything is pushed; a pass changes nothing else.
 func TestPushRunsPrePR(t *testing.T) {
-	laneDir, jr, api := prePRLane(t, "pwd > ran.txt; env > env.txt")
+	outDir := t.TempDir()
+	ranFile := filepath.Join(outDir, "ran.txt")
+	envFile := filepath.Join(outDir, "env.txt")
+	laneDir, jr, api := prePRLane(t, "pwd > "+ranFile+"; env > "+envFile)
 	t.Setenv("PRE_PR_CHECK", "x") // anything in hyp's environment reaches the check, bar credentials and HYPERION_ variables
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
@@ -461,11 +468,11 @@ func TestPushRunsPrePR(t *testing.T) {
 	if !strings.Contains(out.String(), "running commands.pre_pr") || !strings.Contains(out.String(), "opened #5") {
 		t.Fatalf("out %q", &out)
 	}
-	ran, err := os.ReadFile(filepath.Join(laneDir, "ran.txt"))
+	ran, err := os.ReadFile(ranFile)
 	if err != nil || strings.TrimSpace(string(ran)) != laneDir {
 		t.Fatalf("pre_pr ran in %q, %v; want the worktree %s", ran, err, laneDir)
 	}
-	env, _ := os.ReadFile(filepath.Join(laneDir, "env.txt"))
+	env, _ := os.ReadFile(envFile)
 	for _, v := range []string{"HYPERION_APP_ID=", "HYPERION_APP_KEY="} {
 		if strings.Contains(string(env), v) {
 			t.Errorf("the check saw %s", v)
@@ -475,7 +482,7 @@ func TestPushRunsPrePR(t *testing.T) {
 		t.Errorf("the check lost the rest of the environment")
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_x")
-	if len(es) != 1 || es[0].Kind != "push" || len(api.perms) != 2 {
+	if len(es) != 2 || es[0].Kind != lanerec.KindVerifyPassed || es[1].Kind != lanerec.KindPush || len(api.perms) != 2 {
 		t.Fatalf("journal %+v, tokens %v", es, api.perms)
 	}
 }
@@ -512,15 +519,17 @@ func TestPushStopsOnFailingPrePR(t *testing.T) {
 // A project with no pre_pr, and a push that opens no pull request, run nothing.
 func TestPushWithoutPrePRRunsNothing(t *testing.T) {
 	laneDir, jr, _ := prePRLane(t, "")
+	passHead(t, jr, "acme-widgets", "PVTI_x", laneDir)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 || strings.Contains(out.String(), "pre_pr") {
 		t.Fatalf("code %d, out %q, err %q", code, &out, &errb)
 	}
-	if es, _ := jr.Read("acme-widgets", "PVTI_x"); len(es) != 1 || es[0].Kind != "push" {
+	if es, _ := jr.Read("acme-widgets", "PVTI_x"); len(nonVerifyEntries(es)) != 1 || nonVerifyEntries(es)[0].Kind != "push" {
 		t.Fatalf("journal %+v", es)
 	}
 
 	laneDir, jr, _ = prePRLane(t, "exit 1")
+	passHead(t, jr, "acme-widgets", "PVTI_x", laneDir)
 	out.Reset()
 	if code := run([]string{"push", "-C", laneDir, "--no-pr"}, &out, &errb); code != 0 {
 		t.Fatalf("--no-pr: code %d, err %q", code, &errb)

@@ -51,6 +51,7 @@ func newRebaseEnv(t *testing.T, verify string) *rebaseEnv {
 	e := &rebaseEnv{t: t, lane: lane, remote: remote, api: api, jr: jr, rec: rec}
 	gitIn(t, lane, "reset", "-q", "--hard", "main")
 	e.commit("a.txt", "one\n", "feat: add a"+widgetTrailer)
+	passHead(t, jr, rec.Project, rec.Item, lane)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", lane}, &out, &errb); code != 0 {
 		t.Fatalf("push: %s", &errb)
@@ -214,7 +215,7 @@ func TestRebaseUpToDateDoesNothing(t *testing.T) {
 	if len(e.api.perms) != 1 || e.api.perms[0]["contents"] != "read" {
 		t.Fatalf("tokens %v: only the fetch's read token is wanted", e.api.perms)
 	}
-	if got := strings.Join(e.kinds(), ","); got != "push" {
+	if got := strings.Join(e.kinds(), ","); got != "verify_passed,push" {
 		t.Fatalf("journal %s", got)
 	}
 }
@@ -490,6 +491,7 @@ func TestRebaseConflictLaneResolvesAndForcePushSucceeds(t *testing.T) {
 	if rebasedHead == e.pushedA || gitIn(t, e.lane, "rev-parse", "HEAD~1") != main2 {
 		t.Fatalf("lane did not rebase onto main2: head %s", rebasedHead)
 	}
+	passHead(t, e.jr, e.rec.Project, e.rec.Item, e.lane)
 
 	// Plain push is refused as non-fast-forward.
 	var out, errb bytes.Buffer

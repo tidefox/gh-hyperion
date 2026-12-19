@@ -224,6 +224,7 @@ func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebase
 		}
 	}
 
+	dirtyBefore := worktreeDirty(ctx, wt)
 	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
 	out, code, timedOut := hook.ShellEnv(ctx, wt, verifyCmd, cmdenv.Adapter(lane.LaneEnv(os.Environ())), timeout)
 	if code != 0 || timedOut {
@@ -232,6 +233,13 @@ func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebase
 			why = "it did not finish within " + timeout.String()
 		}
 		return fail(foreman.KindVerifyFailed, fmt.Sprintf("`%s` fails after rebasing onto origin/%s (%s): run `git rebase origin/%s` to reproduce it, fix it, and end the turn", verifyCmd, def, why, def), out, nil)
+	}
+	after, aerr := g.run(ctx, "rev-parse", "HEAD")
+	dirty := dirtyBefore || worktreeDirty(ctx, wt) || aerr != nil || after != res.Head
+	if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindVerifyPassed, map[string]any{
+		"state": lanerec.VerdictPass, "sha": res.Head, "dirty": dirty, "command": verifyCmd, "source": "rebase",
+	}); err != nil {
+		return res, fmt.Errorf("the journal cannot be written, so the verdict at %s is lost: %w", short(res.Head), err)
 	}
 
 	// The same push a lane's turn gets, forced and leased on what hyp last pushed. A failed

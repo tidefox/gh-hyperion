@@ -29,6 +29,7 @@ func TestPushTitleInLaneUsesItemTitle(t *testing.T) {
 	if err := lanerec.Save(mustJournal(t), rec); err != nil {
 		t.Fatal(err)
 	}
+	passLaneHead(t, laneDir)
 	// Editing the worktree's copy of lane.json must not override the state record's title.
 	os.WriteFile(lanerec.RecordPath(laneDir), []byte(`{"project":"acme-widgets","item":"PVTI_title","title":"spoofed title","worktree":"`+laneDir+`"}`), 0o644)
 
@@ -58,6 +59,7 @@ func TestPushTitleInLaneBlankFallsBackToHeadSubject(t *testing.T) {
 	if err := lanerec.Save(mustJournal(t), rec); err != nil {
 		t.Fatal(err)
 	}
+	passLaneHead(t, laneDir)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
@@ -104,6 +106,7 @@ func TestPushTitleExplicitFlagWins(t *testing.T) {
 				if err := lanerec.Save(mustJournal(t), rec); err != nil {
 					t.Fatal(err)
 				}
+				passLaneHead(t, dir)
 			}
 			const explicit = "fix(widgets): explicit PR title"
 			var out, errb bytes.Buffer
@@ -141,6 +144,7 @@ func TestPushTitleInLaneIsScanned(t *testing.T) {
 	if err := lanerec.Save(jr, rec); err != nil {
 		t.Fatal(err)
 	}
+	passHead(t, jr, rec.Project, rec.Item, laneDir)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
