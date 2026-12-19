@@ -149,7 +149,7 @@ calls them; it does not parse them.
 | Key | Default | Meaning |
 |---|---|---|
 | `verify` | **required** | Must pass before a lane's turn ends as done. Runs in the lane's worktree; `{root}` expands to the project's main checkout (below) |
-| `pre_pr` | none | A check `hyp push` runs before it pushes a lane's branch and opens its pull request. It runs in the lane's worktree, but from Hyperion and not the lane: the command is read from the adapter at the project's main checkout, never the worktree (ADR 0005), `{root}` expands to the project's main checkout (below), with no GitHub credential and no `HYPERION_` variable in its environment, and must finish within `deadlines.lane_turn_minutes`. A non-zero exit or a timeout stops the push: nothing is pushed and no pull request is opened or updated. It is journaled as `pre_pr_failed` with the end of the output, and the foreman wakes the lane to fix it (below). A project that leaves it out sees no change, and a push with `--no-pr`, or outside a lane, does not run it |
+| `pre_pr` | none | A check `hyp push` runs before it pushes a lane's branch and opens its pull request. It runs in the lane's worktree, but from Hyperion and not the lane: the command is read from the adapter at the project's main checkout, never the worktree (ADR 0005), `{root}` expands to the project's main checkout (below), with no GitHub credential and no `HYPERION_` variable in its environment, and must finish within `deadlines.lane_turn_minutes`. When it passes at the head, `hyp push` journals a `pass` verdict (`verify_passed`, recording whether the worktree was dirty or `HEAD` moved) for that commit so an operator-run lane or harness with no Stop hook can still push. A non-zero exit or a timeout stops the push: nothing is pushed and no pull request is opened or updated. It is journaled as `pre_pr_failed` with the end of the output, and the foreman wakes the lane to fix it (below). A project that leaves it out runs no command, and a push with `--no-pr`, or outside a lane, does not run it |
 | `scan` | none | A filter for the text Hyperion sends to GitHub that someone or something other than Hyperion wrote: a pull request's title and body, an issue's, a comment, a draft's title and body (`hyp push`, `hyp needs-you`, `hyp in-review`, `hyp issue`, `hyp board add`, `hyp board convert`, `hyp claim`; the list below says what is and is not covered). The text arrives on standard input, whole and unchanged. `HYPERION_SCAN_KIND` says which text it is: `pr_title`, `pr_body`, `issue_title`, `issue_body` or `comment`. It runs in the project's main checkout, never a lane's worktree, so it is the project's own code and not the lane's, with no GitHub credential in its environment (the lane's environment, as `pre_pr` has it) and no `HYPERION_` variable but `HYPERION_SCAN_KIND`, and must finish within 60 seconds. A non-zero exit or a timeout means the text is not posted; the end of its output is shown. It runs before any token is minted. A project that leaves it out sees no change. **Whose filter it is:** in a lane, the adapter is the project root's, named by the lane record, so the lane cannot change it. Outside a lane, it is the adapter of the repository at `-C`, and a directory with no adapter has no filter; so outside a lane the filter is the caller's own choice, the operator's tool, and not a boundary against the caller |
 | `deliver` | none | Reserved, and **not run**: it is validated so a project may name it, but nothing in Hyperion hands a finished lane over, and what that would mean (which harness, what it may touch) is not decided. A decision to run it is its own change |
 | `cleanup` | none | Removes what a finished lane left behind. Runs in the lane's worktree; `{root}` expands to the project's main checkout (below) |
@@ -1498,7 +1498,7 @@ It does not request a reviewer, because the adapter names no one to ask.
 ### Journal entries the foreman adds
 
 `push` (`sha`, `branch`, `pr`, `url`, and `review_reply` / `review_reply_error` when `.hyperion/review-reply.md` was present; written by `hyp push` in a lane), `push_failed`, `pre_pr_failed`
-(`sha`, `branch`, `command`, `exit`, `timed_out`, `reason`, `output`: the last 8000 bytes; `hyp push`
+(`sha`, `branch`, `reason`, plus `command`, `exit`, `timed_out`, `output` — the last 8000 bytes — when `commands.pre_pr` failed, or `verdict` when refused because the head's verdict was not `pass`; `hyp push`
 stopped before pushing, and the brief shows it as the last failure), `automerge` (`pr`, `method`,
 and `already` when auto-merge was already on; written by `hyp automerge --item`),
 `automerge_failed` (`pr`, `error`; reported in `hyp brief --me`, never fails the lane), `rebase`
@@ -1673,7 +1673,16 @@ hyp issue comment [-C dir] <n> --body-file f
 ## Pushing a branch: `hyp push`
 
 `hyp push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr]` pushes the
-checked-out branch as the GitHub App and opens a pull request if none is open. Before pushing,
+checked-out branch as the GitHub App and opens a pull request if none is open.
+
+In a lane, before any token is minted, `hyp push` reads the latest verify verdict for the head
+SHA it is about to push (`adr/0023-prove-a-lane-by-tier.md`): from the Stop hook's `verify`, a
+passing `hyp rebase` verify, or a `commands.pre_pr` that just passed cleanly at that head. It
+refuses `fail`, `blocked` and `not_verified` (no run at that commit, or only a run over a dirty
+tree or moving head), naming the state and the SHA, and journals `pre_pr_failed` so the foreman
+wakes the lane. Outside a lane, no verdict is checked.
+
+Before pushing,
 the push token (contents write, pull requests read, metadata read) looks up every pull request
 whose head is this branch, open or not, and refuses with nothing pushed when:
 

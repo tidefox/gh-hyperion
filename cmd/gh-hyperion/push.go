@@ -44,7 +44,11 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       open), or (unless --no-pr) when the branch adds no commits to the default branch. In
       a lane, with a pull request to open, it first runs commands.pre_pr (read from the
       project's main checkout, run in the worktree, within deadlines.lane_turn_minutes); if
-      that fails, nothing is pushed and the failure is journaled as pre_pr_failed. In a
+      that fails, nothing is pushed and the failure is journaled as pre_pr_failed; when
+      commands.pre_pr passes at the head, push journals a pass verdict for that SHA. In a
+      lane, push then reads the verdict for the head SHA it is about to push and refuses
+      fail, blocked and not_verified (naming the state and the SHA, journaling
+      pre_pr_failed and minting no token); outside a lane there is no verdict check. In a
       lane, a pull request opened with no --title takes a conventional commit subject of
       at most 72 characters (the item's title when it qualifies, else the single commit's
       subject, else normalized from it; outside a lane, the subject of HEAD, normalized if
@@ -194,6 +198,19 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 			pushed.prePR, pushed.branch = fail, branch
 			return errors.New(fail.message())
 		}
+	}
+	// In a lane, a push goes on only when the verdict at the head it pushes is pass: from
+	// the Stop hook's verify, a passing rebase verify, or the commands.pre_pr that just
+	// passed above. Outside a lane this does nothing.
+	verifiedSHA, vfail, err := verdictGate(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if vfail != nil {
+		pushed.prePR, pushed.branch = vfail, branch
+		return errors.New(vfail.message())
+	}
+	if !noPR {
 		// The title, body and any review reply are what GitHub will show, so the project's
 		// filter sees them, once, as they will be sent: the project's command, before any token.
 		scanK := []string{scanPRTitle, scanPRBody}
@@ -220,6 +237,17 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 		return err
 	}
 	defer stage.Close()
+	if verifiedSHA != "" {
+		stagedHead, err := stage.Head(ctx)
+		if err != nil {
+			return err
+		}
+		if stagedHead != verifiedSHA {
+			fail := &prePRFailure{sha: stagedHead, verdict: lanerec.VerdictNotVerified}
+			pushed.prePR, pushed.branch = fail, branch
+			return errors.New(fail.message())
+		}
+	}
 
 	app, err := loadApp()
 	if err != nil {
@@ -1233,11 +1261,13 @@ func pushOwned(ctx context.Context, dir string, stage *push.Stage, url, authHead
 	return ownedAt(ctx, tmp, clean, "refs/remotes/origin/"+base, head)
 }
 
-// prePRFailure is a commands.pre_pr that did not pass, for the journal and the error.
+// prePRFailure is a commands.pre_pr that did not pass, or a head SHA whose verify verdict
+// is not pass, for the journal and the error.
 type prePRFailure struct {
 	sha, command, why, output string
 	exit                      int
 	timedOut                  bool
+	verdict                   string // non-empty when refused by verdictGate rather than commands.pre_pr
 }
 
 // Output limits, as the Stop hook's verify has them: what the journal keeps, what the error
@@ -1248,10 +1278,16 @@ const (
 )
 
 func (f *prePRFailure) reason() string {
+	if f.verdict != "" {
+		return fmt.Sprintf("the verdict at %s is %s, not pass: run commands.verify on a clean tree, commit, and end your turn", f.sha, f.verdict)
+	}
 	return fmt.Sprintf("`%s` failed before the pull request was opened (%s): run it in the worktree, fix what it reports, commit, and end your turn", oneLine(f.command, 200), f.why)
 }
 
 func (f *prePRFailure) message() string {
+	if f.verdict != "" {
+		return "refusing to push, so nothing was pushed: " + f.reason()
+	}
 	return fmt.Sprintf("commands.pre_pr failed, so nothing was pushed: %s\nthe end of its output:\n%s", f.reason(), tailText(f.output, prePRErrorOutput))
 }
 
@@ -1297,8 +1333,19 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 	}
 	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * minuteUnit
 	fmt.Fprintf(stdout, "push: running commands.pre_pr: %s\n", oneLine(command, 200))
+	dirtyBefore := worktreeDirty(ctx, rec.Worktree)
 	out, code, timedOut := hook.ShellEnv(ctx, rec.Worktree, command, env, timeout)
 	if code == 0 && !timedOut {
+		// A pass at the head journals a pass verdict so a lane without a Stop hook (such as
+		// an operator-run lane or agy) can push. Like hook.Verify, dirty marks whether the
+		// tree had uncommitted/untracked changes or HEAD moved during the run.
+		after, aerr := push.Git(ctx, rec.Worktree, push.Env(os.Environ()), "rev-parse", "HEAD")
+		dirty := dirtyBefore || worktreeDirty(ctx, rec.Worktree) || aerr != nil || after != sha
+		if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindVerifyPassed, map[string]any{
+			"state": lanerec.VerdictPass, "sha": sha, "dirty": dirty, "command": command, "source": "pre_pr",
+		}); err != nil {
+			return nil, fmt.Errorf("the journal cannot be written, so the verdict at %s is lost: %w", sha, err)
+		}
 		return nil, nil
 	}
 	why := fmt.Sprintf("exit code %d", code)
@@ -1306,6 +1353,44 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 		why = "it did not finish within " + timeout.String()
 	}
 	return &prePRFailure{sha: sha, command: command, why: why, output: strings.TrimRight(out, "\n"), exit: code, timedOut: timedOut}, nil
+}
+
+// worktreeDirty reports whether dir has modified or untracked files. A tree whose status
+// cannot be read counts as dirty, so nothing unverified is treated as clean.
+func worktreeDirty(ctx context.Context, dir string) bool {
+	out, err := push.Git(ctx, dir, push.Env(os.Environ(), [2]string{"core.fsmonitor", "false"}), "status", "--porcelain", "--untracked-files=normal")
+	return err != nil || strings.TrimSpace(out) != ""
+}
+
+// verdictGate refuses a lane's push unless the journal holds a passing verdict for the head
+// SHA it is about to push (lanerec.VerdictAt == lanerec.VerdictPass). Outside a lane it
+// returns ("", nil, nil). A refusal is a *prePRFailure so journalPush records pre_pr_failed
+// at that SHA, which the foreman already knows how to wake for.
+func verdictGate(ctx context.Context, dir string) (string, *prePRFailure, error) {
+	jr, err := journal.New("")
+	if err != nil {
+		return "", nil, err
+	}
+	rec, err := lanerec.FindState(jr, dir)
+	if errors.Is(err, lanerec.ErrNoLane) {
+		return "", nil, nil
+	}
+	if err != nil {
+		return "", nil, err
+	}
+	sha, err := push.Git(ctx, rec.Worktree, push.Env(os.Environ()), "rev-parse", "HEAD")
+	if err != nil {
+		return "", nil, err
+	}
+	entries, err := jr.Read(rec.Project, rec.Item)
+	if err != nil {
+		return "", nil, fmt.Errorf("the journal cannot be read, so the verdict at %s is unknown: %w", sha, err)
+	}
+	state := lanerec.VerdictAt(entries, sha)
+	if state == lanerec.VerdictPass {
+		return sha, nil, nil
+	}
+	return "", &prePRFailure{sha: sha, verdict: state}, nil
 }
 
 // checkBranchPRs refuses a branch whose pull request already merged (always) or closed
@@ -1725,10 +1810,18 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 	case err == nil && f != nil:
 		// Not a push failure: the lane can fix it, so the foreman wakes it (and counts push_failed
 		// only for a push that failed). The branch is recorded with the commit that was checked.
-		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPrePRFailed, map[string]any{
-			"sha": f.sha, "branch": p.branch, "command": f.command, "exit": f.exit, "timed_out": f.timedOut,
-			"reason": f.reason(), "output": tailText(f.output, prePRJournalOutput),
-		})
+		fields := map[string]any{
+			"sha": f.sha, "branch": p.branch, "reason": f.reason(),
+		}
+		if f.verdict != "" {
+			fields["verdict"] = f.verdict
+		} else {
+			fields["command"] = f.command
+			fields["exit"] = f.exit
+			fields["timed_out"] = f.timedOut
+			fields["output"] = tailText(f.output, prePRJournalOutput)
+		}
+		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPrePRFailed, fields)
 	case err == nil && pushErr != nil:
 		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPushFailed, map[string]any{"reason": "push failed", "output": clipText(pushErr.Error(), 1500)})
 	}

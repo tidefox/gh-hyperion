@@ -26,6 +26,7 @@ func TestPushSquashTitleFallsBackToSingleCommitWhenItemTitleLong(t *testing.T) {
 	if err := lanerec.Save(mustJournal(t), rec); err != nil {
 		t.Fatal(err)
 	}
+	passLaneHead(t, laneDir)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
@@ -54,6 +55,7 @@ func TestPushSquashTitleFallsBackToSingleCommitWhenItemTitleNotConventional(t *t
 	if err := lanerec.Save(mustJournal(t), rec); err != nil {
 		t.Fatal(err)
 	}
+	passLaneHead(t, laneDir)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
@@ -79,6 +81,7 @@ func TestPushSquashTitleNormalizesLongItemTitleWithMultipleCommits(t *testing.T)
 	if err := lanerec.Save(mustJournal(t), rec); err != nil {
 		t.Fatal(err)
 	}
+	passLaneHead(t, laneDir)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
@@ -111,6 +114,7 @@ func TestPushSquashTitleNormalizesPlainItemTitleWithMultipleCommits(t *testing.T
 	if err := lanerec.Save(mustJournal(t), rec); err != nil {
 		t.Fatal(err)
 	}
+	passLaneHead(t, laneDir)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)

@@ -35,6 +35,7 @@ func TestPushPostsReviewReplyAndRequestsReviewAgain(t *testing.T) {
 
 	// Lane addresses review with a commit and a point-by-point reply.
 	gitIn(t, laneDir, "commit", "-q", "--allow-empty", "-m", "fix: return error on empty rows")
+	passHead(t, jr, "acme-widgets", "PVTI_x", laneDir)
 	reply := "- csv.go:42: now returns ErrEmpty on empty input\n- csv_test.go:18: added TestWriteCSVEmpty"
 	replyPath := writeReviewReply(t, laneDir, reply)
 
@@ -59,6 +60,7 @@ func TestPushPostsReviewReplyAndRequestsReviewAgain(t *testing.T) {
 		t.Errorf("revoked %d of %d tokens", api.revoked, len(api.perms))
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_x")
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[1].Fields["review_reply"] != true {
 		t.Errorf("journal = %+v", es)
 	}
@@ -86,6 +88,7 @@ func TestPushPostsReviewReplyWithNoCodeChange(t *testing.T) {
 		t.Errorf("review-reply.md still exists after pushback")
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_x")
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[1].Fields["review_reply"] != true {
 		t.Errorf("journal = %+v", es)
 	}
@@ -147,6 +150,7 @@ func TestPushKeepsReplyOnCommentErrorAndSkipsEmptyOrNoPR(t *testing.T) {
 		t.Errorf("reply file must stay on disk when comment post fails: %v", err)
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_x")
+	es = nonVerifyEntries(es)
 	if len(es) != 2 || es[0].Kind != "push" || es[0].Fields["review_reply_error"] == nil || es[1].Kind != "push_failed" {
 		t.Fatalf("journal = %+v", es)
 	}

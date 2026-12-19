@@ -129,6 +129,7 @@ func scanLane(t *testing.T, scan string) (laneDir, root string, api *fakeAPI) {
 	if err := lanerec.Save(jr, rec); err != nil {
 		t.Fatal(err)
 	}
+	passHead(t, jr, rec.Project, rec.Item, laneDir)
 	return laneDir, root, api
 }
 

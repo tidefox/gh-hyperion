@@ -75,6 +75,7 @@ func TestPushWritesTheIssueIntoTheBody(t *testing.T) {
 	if err := lanerec.Save(jr, rec); err != nil {
 		t.Fatal(err)
 	}
+	passHead(t, jr, rec.Project, rec.Item, laneDir)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
@@ -107,6 +108,7 @@ func TestPushKeepsABodyFileAndAddsTheKeyword(t *testing.T) {
 			if err := lanerec.Save(mustJournal(t), rec); err != nil {
 				t.Fatal(err)
 			}
+			passLaneHead(t, laneDir)
 			f := filepath.Join(t.TempDir(), "body.md")
 			os.WriteFile(f, []byte(c.file), 0o644)
 			var out, errb bytes.Buffer

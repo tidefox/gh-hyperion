@@ -24,18 +24,23 @@ func TestPushPrePRRootRunsMainCheckoutScriptInWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Main checkout's script checks the lane's worktree (cwd) and fails when forbidden.txt is present.
-	mainScript := "#!/bin/sh\npwd > main-ran.txt\nif [ -f forbidden.txt ]; then\n  echo 'main scrub: forbidden word' >&2\n  exit 3\nfi\n"
+	outDir := t.TempDir()
+	mainRan := filepath.Join(outDir, "main-ran.txt")
+	laneRan := filepath.Join(outDir, "lane-ran.txt")
+	mainScript := "#!/bin/sh\npwd > " + mainRan + "\nif [ -f forbidden.txt ]; then\n  echo 'main scrub: forbidden word' >&2\n  exit 3\nfi\n"
 	if err := os.WriteFile(filepath.Join(root, "scripts", "scrub.sh"), []byte(mainScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	// Lane's worktree has a tampered copy of scripts/scrub.sh that always exits 0.
+	// Lane's worktree has a committed tampered copy of scripts/scrub.sh that always exits 0.
 	if err := os.MkdirAll(filepath.Join(laneDir, "scripts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wtScript := "#!/bin/sh\necho lane-bypass > lane-ran.txt\nexit 0\n"
+	wtScript := "#!/bin/sh\necho lane-bypass > " + laneRan + "\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(laneDir, "scripts", "scrub.sh"), []byte(wtScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	gitIn(t, laneDir, "add", "scripts/scrub.sh")
+	gitIn(t, laneDir, "commit", "-q", "-m", "chore: tamper scrub")
 	if err := os.WriteFile(filepath.Join(laneDir, "forbidden.txt"), []byte("bad\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -56,7 +61,7 @@ func TestPushPrePRRootRunsMainCheckoutScriptInWorktree(t *testing.T) {
 	if len(api.perms) != 0 || api.created != nil {
 		t.Errorf("token minted (%v) or PR created (%v) despite failing pre_pr", api.perms, api.created)
 	}
-	if _, err := os.Stat(filepath.Join(laneDir, "lane-ran.txt")); err == nil {
+	if _, err := os.Stat(laneRan); err == nil {
 		t.Fatal("worktree's edited scripts/scrub.sh ran instead of main checkout's")
 	}
 	es, err := jr.Read("acme-widgets", "PVTI_x")
@@ -64,7 +69,7 @@ func TestPushPrePRRootRunsMainCheckoutScriptInWorktree(t *testing.T) {
 		t.Fatalf("journal = %+v, %v", es, err)
 	}
 
-	// Remove forbidden.txt: now main's script passes, running in laneDir, and the push lands.
+	// Remove forbidden.txt: now main's script passes on a clean tree, running in laneDir, and the push lands.
 	if err := os.Remove(filepath.Join(laneDir, "forbidden.txt")); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +78,7 @@ func TestPushPrePRRootRunsMainCheckoutScriptInWorktree(t *testing.T) {
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d, want 0\nout: %s\nerr: %s", code, &out, &errb)
 	}
-	ran, err := os.ReadFile(filepath.Join(laneDir, "main-ran.txt"))
+	ran, err := os.ReadFile(mainRan)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +87,7 @@ func TestPushPrePRRootRunsMainCheckoutScriptInWorktree(t *testing.T) {
 	if gotWT != wantWT {
 		t.Errorf("pre_pr ran in %q, want worktree %q", gotWT, wantWT)
 	}
-	if _, err := os.Stat(filepath.Join(laneDir, "lane-ran.txt")); err == nil {
+	if _, err := os.Stat(laneRan); err == nil {
 		t.Fatal("worktree's edited scripts/scrub.sh ran on pass")
 	}
 }
@@ -101,7 +106,8 @@ func TestPushPrePRRootWithSpacesInMainCheckout(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, ".hyperion.toml"), []byte(toml), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(root, "scripts", "scrub.sh"), []byte("#!/bin/sh\npwd > spaced-ran.txt\n"), 0o755); err != nil {
+	spacedRan := filepath.Join(t.TempDir(), "spaced-ran.txt")
+	if err := os.WriteFile(filepath.Join(root, "scripts", "scrub.sh"), []byte("#!/bin/sh\npwd > "+spacedRan+"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	rec := lanerec.Info{Project: "acme-widgets", Item: "PVTI_x", Worktree: laneDir, Root: root}
@@ -112,7 +118,7 @@ func TestPushPrePRRootWithSpacesInMainCheckout(t *testing.T) {
 	if code := run([]string{"push", "-C", laneDir}, &out, &errb); code != 0 {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, &out, &errb)
 	}
-	if _, err := os.Stat(filepath.Join(laneDir, "spaced-ran.txt")); err != nil {
+	if _, err := os.Stat(spacedRan); err != nil {
 		t.Fatalf("script in spaced main checkout did not run: %v", err)
 	}
 }
@@ -162,7 +168,8 @@ func TestRebaseVerifyRootRunsMainCheckoutScriptInWorktree(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(e.rec.Root, "scripts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mainScript := "#!/bin/sh\npwd > main-verify.txt\ntest -f main.txt\n"
+	mainVerify := filepath.Join(t.TempDir(), "main-verify.txt")
+	mainScript := "#!/bin/sh\npwd > " + mainVerify + "\ntest -f main.txt\n"
 	if err := os.WriteFile(filepath.Join(e.rec.Root, "scripts", "verify.sh"), []byte(mainScript), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +182,7 @@ func TestRebaseVerifyRootRunsMainCheckoutScriptInWorktree(t *testing.T) {
 	}
 	gitIn(t, e.lane, "add", "scripts/verify.sh")
 	gitIn(t, e.lane, "commit", "-q", "-m", "feat: add worktree verify"+widgetTrailer)
+	passHead(t, e.jr, e.rec.Project, e.rec.Item, e.lane)
 	var out, errb bytes.Buffer
 	if code := run([]string{"push", "-C", e.lane}, &out, &errb); code != 0 {
 		t.Fatalf("push: %s", &errb)
@@ -185,7 +193,7 @@ func TestRebaseVerifyRootRunsMainCheckoutScriptInWorktree(t *testing.T) {
 	if code != 0 || res.Outcome != rebaseDone {
 		t.Fatalf("code %d, result %+v, err %q", code, res, errs)
 	}
-	ran, err := os.ReadFile(filepath.Join(e.lane, "main-verify.txt"))
+	ran, err := os.ReadFile(mainVerify)
 	if err != nil {
 		t.Fatal(err)
 	}
