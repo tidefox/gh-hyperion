@@ -24,8 +24,9 @@ const chokeUsage = `  gh-hyperion choke [-C dir] (--screen-hash h | --screen fil
       hashes it, and also reads the end of it for a permission prompt or idle prompt, for a
       harness with no hooks). The last hash and since when it has not changed are kept beside
       the journal as <item>.choke, so call it once per look. turn-ended: the Stop hook ran after
-      the lane's latest claim or wake, or (for a harness with no Stop hook) the pane has stayed
-      at its idle prompt since the latest claim or wake and the worktree is clean. choked: the
+      the lane's latest claim or wake, (for a harness with no Stop hook) the pane has stayed at
+      its idle prompt since the latest claim or wake and the worktree is clean, or the turn's
+      commits are already pushed. choked: the
       heartbeat and the screen were both still for --frozen-minutes (default 10), or a verify
       ran past deadlines.lane_turn_minutes. stale: the pane is gone or exited, or both heartbeat
       and the last screen sample are older than --frozen-minutes. permission-prompt: a
