@@ -46,6 +46,24 @@ change lands.
   allowed `Co-authored-by`) from the pull request's commits as the squash commit body
   (`squashBody`), leaving the headline as the pull request title.
 
+- **Where the trailers must land.** `git interpret-trailers --parse` reads only the last
+  paragraph of a message, so for `squash` the contract is that `Assisted-by` is in the
+  final trailer block of the commit on the default branch, not merely somewhere in it. The
+  template stays `COMMIT_MESSAGES` (not `PR_BODY`): the trailers then come from the commits,
+  which `hyp attribution check` and the `commit-msg` hook hold, and not from a description
+  anyone with write access can edit after the checks ran. `squashBody` writes the trailers as
+  one block with no blank line in it, so a headline and that body end in one trailer block.
+  On 2026-12-19 a hand-made squash merge (#204) ended with GitHub's own `Co-authored-by` block,
+  naming the App, after the block holding `Assisted-by`: the message had the trailer, but
+  `--parse` listed only the co-author. Whether the armed path (`commitBody`) ends the same
+  way is not known until one is merged and read; `hyp` cannot make that merge. So the contract
+  is checked after the fact: `hyp attribution check --merged <rev>` reads one commit on the
+  default branch and reports a bot's squash commit whose last paragraph lacks `Assisted-by`
+  (saying when it sits in an earlier paragraph) or names a co-author other than the
+  supervising human, the App included. If it reports GitHub's appended block, the fix is a
+  further decision (for example, who the squash commit's author is), recorded as a new ADR
+  rather than guessed here.
+
 - **Superseding earlier wording.** This decision supersedes the rebase-only merging rule in
   ADR 0002 ("Merging"), the "by rebase" wording in ADR 0015, and the stale "This repository
   does not opt in" sentence in ADR 0008. Everything else in those ADRs stands.

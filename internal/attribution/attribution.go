@@ -86,6 +86,21 @@ func Trailers(msg string) []Trailer {
 	return out
 }
 
+// inEarlierParagraph says whether a line of msg that is not in its last paragraph starts
+// with key and a colon: the trailer was written but is not where git reads trailers.
+func inEarlierParagraph(msg, key string) bool {
+	msg = strings.ReplaceAll(msg, "\r\n", "\n")
+	paras := blankLines.Split(strings.TrimSpace(msg), -1)
+	for _, para := range paras[1:max(len(paras)-1, 1)] {
+		for _, line := range strings.Split(para, "\n") {
+			if m := trailerLine.FindStringSubmatch(line); m != nil && strings.EqualFold(m[1], key) && m[2] != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // EmailOf returns the address in "Name <email>", or s itself, trimmed, when it has no angle
 // brackets.
 func EmailOf(s string) string {
@@ -139,6 +154,8 @@ func Check(p Policy, commits []Commit) []Violation {
 		switch {
 		case byBot && malformed:
 			add(c, "malformed %s: want %q", key, key+": <harness>:<model>")
+		case byBot && tools == 0 && inEarlierParagraph(c.Message, key):
+			add(c, "bot-authored commit has no %s trailer in its last paragraph (it is in an earlier paragraph, where git interpret-trailers does not look: a squash merge put another block after it)", key)
 		case byBot && tools == 0:
 			add(c, "bot-authored commit has no %s trailer", key)
 		}
