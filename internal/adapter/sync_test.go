@@ -90,6 +90,9 @@ func goPaths(t reflect.Type, prefix string, out map[string]reflect.Kind) {
 		if name == "" {
 			panic("field " + f.Name + " has no toml tag")
 		}
+		if name == "-" { // not in the file: filled in from the host overlay by Load
+			continue
+		}
 		if j := f.Tag.Get("json"); j != name {
 			panic(fmt.Sprintf("field %s: json tag %q differs from toml tag %q", f.Name, j, name))
 		}
