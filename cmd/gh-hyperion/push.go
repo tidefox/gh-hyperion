@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -23,6 +24,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/cmdenv"
 	"github.com/tidefox/gh-hyperion/internal/commitmsg"
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -173,6 +175,12 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 		if replyText, replyPath, err = readReviewReply(dir); err != nil {
 			return err
 		}
+	}
+	// A lane's diff outside its item's predicted paths is named, never refused: in the pull
+	// request body and in the journal's push entry, where hyp brief reads the count.
+	pushed.strays = strayFiles(ctx, dir, stderr)
+	if !noPR {
+		body = withStrays(body, pushed.strays)
 	}
 
 	// The project's own check, before anything leaves this machine and before any token
@@ -1627,6 +1635,7 @@ type pushRecord struct {
 	contextFiles     []string      // agent-context files touched by the pushed diff
 	contextGateLabel string        // human-gate label added to the pull request
 	contextGateErr   string        // why the human-gate label was not added, when adding it failed
+	strays           []string      // files the pushed diff changed outside the item's predicted paths
 }
 
 // journalPush records a push in the lane's journal when dir is a lane: the commit pushed and
@@ -1661,6 +1670,9 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 		}
 		if p.tier != "" {
 			fields["tier"] = p.tier
+		}
+		if len(p.strays) > 0 {
+			fields["stray_files"] = p.strays
 		}
 		if p.tierErr != "" {
 			fields["tier_error"] = clipText(p.tierErr, 500)
@@ -1720,4 +1732,113 @@ func tailText(s string, n int) string {
 		s = s[1:]
 	}
 	return "(cut)\n" + s
+}
+
+// maxStrayLines bounds the stray files a pull request body lists; the journal keeps them all.
+const maxStrayLines = 50
+
+// predictedPaths reads the predicted paths of the board item of the lane rec. It is a variable
+// so a test needs no board. A nil result means the paths are unknown, and nothing is compared.
+var predictedPaths = func(ctx context.Context, rec lanerec.Info) ([]string, error) {
+	a, _, err := loadProject(rec.Root)
+	if err != nil {
+		return nil, err
+	}
+	t, err := openTracker(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	items, err := t.List(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	item, err := board.Find(items, rec.Item)
+	if err != nil {
+		return nil, err
+	}
+	spec, _, err := lane.ParseSpec(item.Body)
+	if err != nil {
+		return nil, err
+	}
+	return spec.Paths, nil
+}
+
+// strayFiles returns the files the branch in dir changed outside its item's predicted paths,
+// sorted, or nil outside a lane, for an item that predicts none, or when they cannot be read:
+// the check never stops a push, so a failure is a warning.
+func strayFiles(ctx context.Context, dir string, stderr io.Writer) []string {
+	jr, err := journal.New("")
+	if err != nil {
+		return nil
+	}
+	rec, err := lanerec.FindState(jr, dir)
+	if err != nil {
+		return nil
+	}
+	warn := func(err error) []string {
+		fmt.Fprintln(stderr, "push: warning: files outside the predicted paths were not checked:", err)
+		return nil
+	}
+	want, err := predictedPaths(ctx, rec)
+	if err != nil {
+		return warn(err)
+	}
+	if len(want) == 0 {
+		return nil
+	}
+	base := rec.Base
+	if base == "" {
+		base = "origin/main"
+	}
+	changed, err := diffPathsAt(ctx, dir, nil, base, "HEAD")
+	if err != nil {
+		return warn(err)
+	}
+	var out []string
+	for _, f := range changed {
+		if !slices.ContainsFunc(want, func(p string) bool { return p == "." || f == p || strings.HasPrefix(f, p+"/") }) {
+			out = append(out, f)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// withStrays adds one fixed line per stray file to a pull request body. A file name is the
+// branch's text, so it is shown quoted inside a code span and cannot start markup.
+func withStrays(body string, strays []string) string {
+	if len(strays) == 0 {
+		return body
+	}
+	var b strings.Builder
+	b.WriteString(strings.TrimRight(body, "\n"))
+	fmt.Fprintf(&b, "\n\nFiles outside the predicted paths (%d):\n", len(strays))
+	for i, f := range strays {
+		if i == maxStrayLines {
+			fmt.Fprintf(&b, "- and %d more\n", len(strays)-i)
+			break
+		}
+		q := strings.ReplaceAll(strconv.QuoteToGraphic(f), "`", "'")
+		fmt.Fprintf(&b, "- stray: `%s`\n", q)
+	}
+	return b.String()
+}
+
+// strayCount is how many files the lane's latest push in its current run changed outside the
+// item's predicted paths.
+func strayCount(entries []journal.Entry) int {
+	run := foreman.Run(entries)
+	for i := len(run) - 1; i >= 0; i-- {
+		if run[i].Kind != lanerec.KindPush {
+			continue
+		}
+		switch v := run[i].Fields["stray_files"].(type) {
+		case []string:
+			return len(v)
+		case []any:
+			return len(v)
+		}
+		return 0
+	}
+	return 0
 }

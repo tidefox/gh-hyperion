@@ -135,6 +135,7 @@ type nextLane struct {
 	LastSeen        string `json:"last_seen,omitempty"`
 	LastAgeSecs     int    `json:"last_age_seconds,omitempty"`
 	UnpushedCommits int    `json:"unpushed_commits,omitempty"`
+	StrayFiles      int    `json:"stray_files,omitempty"`
 	Branch          string `json:"branch,omitempty"`
 	Worktree        string `json:"worktree,omitempty"`
 	PR              int    `json:"pr,omitempty"`
@@ -411,6 +412,7 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 				}
 				nl.UnpushedCommits = countUnpushed(ctx, ls.local.Worktree, base, ls.local.Entries)
 			}
+			nl.StrayFiles = strayCount(ls.local.Entries)
 			if ls.prNum > 0 {
 				nl.PR = ls.prNum
 				if amErr := foreman.AutoMergeError(ls.local.Entries, ls.prNum); amErr != "" {

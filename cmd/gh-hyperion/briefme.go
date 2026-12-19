@@ -412,6 +412,9 @@ func renderBrief(w io.Writer, b operatorBrief, md bool) {
 		if l.UnpushedCommits > 0 {
 			parts = append(parts, fmt.Sprintf("%d unpushed", l.UnpushedCommits))
 		}
+		if l.StrayFiles > 0 {
+			parts = append(parts, fmt.Sprintf("%d outside predicted paths", l.StrayFiles))
+		}
 		if l.AutoMergeError != "" {
 			parts = append(parts, "automerge failed: "+oneLine(l.AutoMergeError, 160))
 		}

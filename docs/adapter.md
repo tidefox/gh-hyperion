@@ -1500,6 +1500,29 @@ the item's title (or `HEAD`'s subject when blank) using the branch's type prefix
 lane it uses `HEAD`'s subject, normalized if needed. An explicit `--title` that does not
 qualify is refused before any token is minted.
 
+## Files outside the predicted paths
+
+In a lane, `hyp push` compares the files the branch changed against the default branch (the
+lane record's `base`) with the `paths` of the item's `hyperion` block, read from the board. A
+predicted path stands for itself and everything below it, as in claim's overlap check, and
+`.` stands for everything. Claim only checks running lanes against each other by predicted
+paths, so a file outside them could collide with another lane unseen; this makes it visible.
+
+- **Never a refusal.** A push with strays pushes. Nothing is checked for an item that predicts
+  no paths, outside a lane, or when the paths or the diff cannot be read: the last is a
+  warning on standard error (`push: warning: files outside the predicted paths were not
+  checked: ...`).
+- **In the pull request body.** A pull request this push opens gets a `Files outside the
+  predicted paths (N):` section after the body, one `- stray: ...` line per file (names are
+  quoted and sit in a code span; the first 50 are listed, then `- and N more`). A push that
+  updates an open pull request leaves its body alone. The body is scanned with `commands.scan`
+  as before.
+- **In the journal.** The lane's `push` entry gets `stray_files`, the sorted list, only when
+  there are any. Each push rewrites the picture: a later push inside the paths has no field.
+- **In `hyp brief --me`.** An in-flight lane whose latest push in this run has strays shows
+  `N outside predicted paths`, and `hyp next --json` and `hyp brief --me --json` carry it as
+  the lane's `stray_files`.
+
 ## Asking for a review
 
 With `[review]` set (`reviewers`, `teams`), `hyp push` asks those people to review a lane's
