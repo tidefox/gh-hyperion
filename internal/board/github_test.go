@@ -489,14 +489,14 @@ func TestSetTier(t *testing.T) {
 			`"status":{"name":"In progress"},"tier":{"name":"` + tier + `"}}}}}`
 	}
 	s := boardtest.New(t).On("Project", "project.json").On("Items", "plan-items.json").
-		OnRaw("SetField", 200, setTierResp(board.TierOwner))
+		OnRaw("SetField", 200, setTierResp(board.TierM))
 	g := open(t, s, acme)
-	it, err := g.SetTier(context.Background(), "PVTI_plan0001", " OWNER ")
-	if err != nil || it.Tier != board.TierOwner {
+	it, err := g.SetTier(context.Background(), "PVTI_plan0001", " m ")
+	if err != nil || it.Tier != board.TierM {
 		t.Fatalf("item = %+v, %v", it, err)
 	}
 	req, _ := s.Last("SetField")
-	if req.Vars["field"] != "PVTSSF_tier" || !reflect.DeepEqual(req.Vars["value"], map[string]any{"singleSelectOptionId": "opt_owner"}) {
+	if req.Vars["field"] != "PVTSSF_tier" || !reflect.DeepEqual(req.Vars["value"], map[string]any{"singleSelectOptionId": "opt_m"}) {
 		t.Errorf("SetField vars = %v", req.Vars)
 	}
 
@@ -521,8 +521,8 @@ func TestSetTierRefusals(t *testing.T) {
 		want string
 	}{
 		"unknown option": {false, "project.json", "manual", `no option "manual"`},
-		"no field":       {false, "project-no-lane.json", board.TierOwner, "no single-select Tier field"},
-		"text field":     {true, projectWithTierField(`{"id":"PVTF_tier","name":"Tier","dataType":"TEXT"}`), board.TierOwner, "no single-select Tier field"},
+		"no field":       {false, "project-no-lane.json", board.TierM, "no single-select Tier field"},
+		"text field":     {true, projectWithTierField(`{"id":"PVTF_tier","name":"Tier","dataType":"TEXT"}`), board.TierM, "no single-select Tier field"},
 	} {
 		s := boardtest.New(t).On("Items", "plan-items.json")
 		if tc.raw {

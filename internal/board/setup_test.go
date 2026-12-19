@@ -38,7 +38,7 @@ func TestSetupFixesANewProject(t *testing.T) {
 		"Lane: created (text)",
 		"Priority: created (single select with P0, P1, P2, P3)",
 		"Size: created (single select with XS, S, M, L, XL)",
-		"Tier: created (single select with owner, auto)",
+		"Tier: created (single select with S, M, L)",
 	}
 	if !reflect.DeepEqual(rep.Changes, wantChanges) {
 		t.Errorf("changes = %q", rep.Changes)
@@ -87,7 +87,7 @@ func TestSetupFixesANewProject(t *testing.T) {
 		for _, opt := range opts(t, reqs[6]) {
 			tierNames = append(tierNames, opt["name"].(string))
 		}
-		if !reflect.DeepEqual(tierNames, []string{"owner", "auto"}) {
+		if !reflect.DeepEqual(tierNames, []string{"S", "M", "L"}) {
 			t.Errorf("tier options = %v, want [owner auto]", tierNames)
 		}
 	}
