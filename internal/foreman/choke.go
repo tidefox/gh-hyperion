@@ -137,6 +137,11 @@ type Choke struct {
 	ScreenStillS    int    `json:"screen_unchanged_seconds"`
 	TurnFailed      bool   `json:"turn_failed,omitempty"` // for turn-ended: verify gave up
 	ScreenChecked   bool   `json:"screen_checked"`
+	// RecheckSecs is when to look at the lane again, when waiting for the interval would
+	// be too long: a hookless harness's pane is at its idle prompt but has not yet stayed
+	// still for idleStill, so the turn end shows after this many seconds (rounded up).
+	// Zero when there is nothing to look at again.
+	RecheckSecs int `json:"recheck_seconds,omitempty"`
 }
 
 // Detect classifies a lane. The foreman learns what a lane does from hooks and the screen,
@@ -255,6 +260,13 @@ func Detect(in ChokeInput) Choke {
 		}
 	default:
 		c.State, c.Reason = StateWorking, "a recent heartbeat or a screen that changed"
+		// A hookless lane whose pane has gone idle but not yet still: say when it will have been,
+		// so the next look is not a whole interval away.
+		if in.IdleMarker != "" && in.CleanWorktree && !baseline.IsZero() && screenSampledFresh && !in.Screen.Since.Before(baseline) && AtIdlePrompt(in.Text, in.IdleMarker) {
+			if left := idleStill - in.Now.Sub(in.Screen.Since); left > 0 {
+				c.RecheckSecs = int((left + time.Second - 1) / time.Second)
+			}
+		}
 	}
 	return c
 }
