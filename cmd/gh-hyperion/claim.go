@@ -44,7 +44,10 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       With <item> (an ID, or owner/name#12) it claims that Ready item instead of picking one.
       Then: draft to issue (in --repo, else the remote of project.base), git worktree add -b
       {type}/{slug} at the adapter's worktree, the lane's record and harness settings in the
-      state directory (never the worktree), .hyperion/brief.md, the attribution commit-msg
+      state directory (never the worktree), for a Claude Code lane its private config
+      directory there too (<item>.claude, with CLAUDE_CONFIG_DIR and the owner's token from
+      the claude-oauth-token file in the launch; no token file, or an unusable one, refuses
+      the claim and says to run claude setup-token; ADR 0021), .hyperion/brief.md, the attribution commit-msg
       hook, Lane and In progress on the board, and a "claim" line in the journal. Every
       refusal comes before the first change on GitHub. The first change is the item's claim
       lock, the reference refs/hyperion/claims/<item> in the repository of project.base's
@@ -132,7 +135,46 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "claim:", err)
 		return 1
 	}
+	// The token goes to the launch alone: it is in what rex/lane.lua is handed, not in the
+	// lane's record on disk.
+	if info, err = launchWithToken(info); err != nil {
+		fmt.Fprintf(stderr, "claim: %s is claimed, but its launch has no token (%v); run lane done on it and fix the token file\n", lane.Describe(board.Item{ID: info.Item, Title: info.Title}), err)
+		return 1
+	}
 	return printJSON(stdout, stderr, "claim", info)
+}
+
+// claudeTokenPath is the Claude Code token file in the config directory.
+func claudeTokenPath() (string, error) {
+	dir, err := configDir()
+	if err != nil {
+		return "", fmt.Errorf("no config directory to look for %s in: %w", lane.ClaudeTokenFile, err)
+	}
+	return filepath.Join(dir, lane.ClaudeTokenFile), nil
+}
+
+// readClaudeToken reads the owner's Claude Code token (ADR 0021). Errors name the file, never
+// the token.
+func readClaudeToken() (string, error) {
+	p, err := claudeTokenPath()
+	if err != nil {
+		return "", err
+	}
+	return lane.ReadClaudeToken(p)
+}
+
+// launchWithToken adds the token to the launch of a lane the foreman will start with Claude
+// Code. An operator-run lane, which nothing launches, and any other harness are returned as
+// they are.
+func launchWithToken(info lane.Info) (lane.Info, error) {
+	if info.Harness != "claude" || info.Operator() || info.ConfigDir == "" {
+		return info, nil
+	}
+	tok, err := readClaudeToken()
+	if err != nil {
+		return info, err
+	}
+	return lane.WithClaudeToken(info, tok), nil
 }
 
 func printJSON(stdout, stderr io.Writer, name string, v any) int {
@@ -396,6 +438,18 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 			// Outside every worktree: the harness reads this file again on a resume, and the agent
 			// must not be able to take its hooks out of it.
 			if info.Settings, err = jr.File(info.Project, info.Item, lanerec.SettingsExt); err != nil {
+				return lane.Info{}, err
+			}
+		}
+		if chosenHarness == "claude" {
+			// A Claude Code lane signs in with the owner's token and runs from a config
+			// directory of its own (ADR 0021). With no usable token the claim refuses here, before
+			// it makes a worktree, and never falls back to the user's own login. A lane that falls
+			// to agy needs neither.
+			if _, err := readClaudeToken(); err != nil {
+				return lane.Info{}, fmt.Errorf("%s is still Ready: %w", lane.Describe(item), err)
+			}
+			if info.ConfigDir, err = jr.File(info.Project, info.Item, lanerec.ConfigExt); err != nil {
 				return lane.Info{}, err
 			}
 		}
@@ -777,7 +831,11 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal
 		)
 		switch info.Harness {
 		case "claude":
-			b, err = lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60+stopMargin, info.Project, info.Item)
+			var deny []string
+			if info.ConfigDir != "" {
+				deny = append(deny, lane.ClaudeConfigDeny(info.ConfigDir))
+			}
+			b, err = lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60+stopMargin, info.Project, info.Item, deny...)
 		case "agy":
 			b, err = lane.AgySettings(info.Worktree)
 		default:
@@ -788,6 +846,11 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal
 		}
 		if err := lanerec.WriteFilePrivate(info.Settings, b); err != nil {
 			return err
+		}
+	}
+	if info.ConfigDir != "" {
+		if err := lane.SeedClaudeConfig(info.ConfigDir, info.Worktree); err != nil {
+			return fmt.Errorf("the lane's Claude Code config directory: %w", err)
 		}
 	}
 	verifyCmd, err := adapter.ExpandRoot(a.Commands.Verify, info.Root)

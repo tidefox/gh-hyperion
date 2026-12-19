@@ -1,211 +1,132 @@
 package lane
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"unicode"
 )
 
-// TrustStatus reports whether a harness has already trusted a repository so an unattended
-// lane will not stop at a folder-trust prompt. Checking only reads the harness's config;
-// Hyperion never marks a folder trusted on its own.
-type TrustStatus struct {
-	Harness string // harness name from harness.order (e.g. "claude")
-	Repo    string // repository path checked
-	Config  string // harness configuration file read
-	Trusted bool   // true when the harness has trusted Repo
-	Reason  string // why Trusted is false, or "" when Trusted is true
-	Fix     string // human action to trust Repo, or "" when Trusted is true
-}
+// A Claude Code lane runs with a config directory of its own (docs/adr/0021-lane-private-claude-config.md):
+// no user skills, plugins, settings or MCP servers, and a login that is a token the owner
+// saved, never the user's .credentials.json.
+const (
+	// ClaudeTokenFile is the file in the config directory (~/.config/hyperion) that holds the
+	// token `claude setup-token` prints, mode 0600, owned by the user running hyp.
+	ClaudeTokenFile = "claude-oauth-token"
+	// ClaudeTokenEnv is the variable Claude Code reads the token from.
+	ClaudeTokenEnv = "CLAUDE_CODE_OAUTH_TOKEN"
+	// ClaudeConfigEnv is the variable that points Claude Code at its config directory.
+	ClaudeConfigEnv = "CLAUDE_CONFIG_DIR"
+)
 
-// ClaudeConfigPath returns the path to Claude Code's global state file where folder trust
-// is recorded: $CLAUDE_CONFIG_DIR/.claude.json when CLAUDE_CONFIG_DIR is set, else
-// <home>/.claude.json.
-func ClaudeConfigPath(getenv func(string) string, home string) (string, error) {
-	if getenv != nil {
-		if dir := strings.TrimSpace(getenv("CLAUDE_CONFIG_DIR")); dir != "" {
-			return filepath.Join(filepath.Clean(dir), ".claude.json"), nil
-		}
+// ReadClaudeToken returns the token in path. It refuses a file that is missing, is not a
+// regular file, is empty, holds whitespace or control characters, can be read by anyone but
+// its owner, or belongs to someone else, and the refusal names the file and the fix. It never
+// falls back to the user's own login, and no error holds the token.
+func ReadClaudeToken(path string) (string, error) {
+	fix := "; run `claude setup-token` and save the token it prints to " + path + " (mode 0600, owned by you)"
+	fi, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errors.New("no " + ClaudeTokenFile + " file: " + path + " does not exist" + fix)
 	}
-	home = strings.TrimSpace(home)
-	if home == "" {
-		return "", errors.New("home directory is not set")
-	}
-	return filepath.Join(filepath.Clean(home), ".claude.json"), nil
-}
-
-// CheckHarnessTrust checks folder trust for every harness in order that requires the
-// operator to trust a repository ahead of time. Harnesses whose lanes carry per-session
-// trust settings (agy) need no pre-trust and are skipped.
-func CheckHarnessTrust(ctx context.Context, order []string, dir string, getenv func(string) string, home string) []TrustStatus {
-	var out []TrustStatus
-	seen := map[string]bool{}
-	for _, h := range order {
-		if seen[h] {
-			continue
-		}
-		seen[h] = true
-		switch h {
-		case "claude":
-			out = append(out, CheckClaudeTrust(ctx, dir, getenv, home))
-		case "agy":
-			// agy receives per-session trustedWorkspaces via --settings for each lane's
-			// worktree, so it does not prompt on a new repository.
-		}
-	}
-	return out
-}
-
-// CheckClaudeTrust reports whether Claude Code has accepted the folder-trust prompt for
-// the repository containing dir. It only reads Claude Code's config file and never creates
-// or modifies it.
-func CheckClaudeTrust(ctx context.Context, dir string, getenv func(string) string, home string) TrustStatus {
-	repo, candidates := trustTargets(ctx, dir)
-	fix := claudeTrustFix(repo)
-
-	cfgPath, err := ClaudeConfigPath(getenv, home)
 	if err != nil {
-		return TrustStatus{Harness: "claude", Repo: repo, Reason: err.Error(), Fix: fix}
+		return "", fmt.Errorf("%s: %w", path, err)
 	}
-	data, err := os.ReadFile(cfgPath)
+	switch {
+	case !fi.Mode().IsRegular():
+		return "", errors.New(path + " is not a regular file" + fix)
+	case fi.Mode().Perm()&0o077 != 0:
+		return "", errors.New(path + " can be read by others; run chmod 600 on it, and replace the token, as it may have been seen" + fix)
+	case !ownedByCaller(fi):
+		return "", errors.New(path + " belongs to another user" + fix)
+	}
+	b, err := os.ReadFile(path)
 	if err != nil {
-		reason := fmt.Sprintf("could not read %s: %v", cfgPath, err)
-		if errors.Is(err, os.ErrNotExist) {
-			reason = cfgPath + " does not exist"
-		}
-		return TrustStatus{Harness: "claude", Repo: repo, Config: cfgPath, Reason: reason, Fix: fix}
+		return "", fmt.Errorf("%s: %w", path, err)
 	}
-	var cfg struct {
-		Projects map[string]struct {
-			HasTrustDialogAccepted bool `json:"hasTrustDialogAccepted"`
-		} `json:"projects"`
+	tok := strings.TrimSpace(string(b))
+	if tok == "" {
+		return "", errors.New(path + " is empty" + fix)
 	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return TrustStatus{
-			Harness: "claude",
-			Repo:    repo,
-			Config:  cfgPath,
-			Reason:  fmt.Sprintf("could not parse %s: %v", cfgPath, err),
-			Fix:     fix,
-		}
+	if strings.IndexFunc(tok, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) >= 0 {
+		return "", errors.New(path + " has whitespace or control characters inside the token" + fix)
 	}
-
-	entries := make(map[string]bool, len(cfg.Projects))
-	for k, proj := range cfg.Projects {
-		if strings.TrimSpace(k) == "" {
-			continue
-		}
-		ck := filepath.Clean(k)
-		recordTrustEntry(entries, ck, proj.HasTrustDialogAccepted)
-		if rk, err := filepath.EvalSymlinks(ck); err == nil && rk != ck {
-			recordTrustEntry(entries, rk, proj.HasTrustDialogAccepted)
-		}
-	}
-
-	stopDirs := map[string]bool{}
-	if h := strings.TrimSpace(home); h != "" {
-		ch := filepath.Clean(h)
-		stopDirs[ch] = true
-		if rh, err := filepath.EvalSymlinks(ch); err == nil {
-			stopDirs[rh] = true
-		}
-	}
-
-	if isPathTrusted(candidates, entries, stopDirs) {
-		return TrustStatus{Harness: "claude", Repo: repo, Config: cfgPath, Trusted: true}
-	}
-	return TrustStatus{
-		Harness: "claude",
-		Repo:    repo,
-		Config:  cfgPath,
-		Reason:  fmt.Sprintf("%s is not trusted in %s", repo, cfgPath),
-		Fix:     fix,
-	}
+	return tok, nil
 }
 
-func claudeTrustFix(repo string) string {
-	return fmt.Sprintf("run claude once in %s and accept the folder-trust prompt (Hyperion does not mark folders trusted on its own)", repo)
-}
-
-func recordTrustEntry(entries map[string]bool, key string, trusted bool) {
-	if prev, ok := entries[key]; !ok || !prev {
-		entries[key] = trusted
+// WithClaudeToken returns a copy of i whose launch environment also holds the token. The
+// token belongs to the launch only: it is added to what a command prints for rex/lane.lua,
+// never to the lane's record, its settings, the brief or the journal.
+func WithClaudeToken(i Info, token string) Info {
+	env := make(map[string]string, len(i.Launch.Env)+1)
+	for k, v := range i.Launch.Env {
+		env[k] = v
 	}
+	env[ClaudeTokenEnv] = token
+	i.Launch.Env = env
+	return i
 }
 
-// trustTargets resolves dir to its repository root (preferring the main checkout root for
-// linked git worktrees) and returns the display path plus candidate directories to match.
-func trustTargets(ctx context.Context, dir string) (string, []string) {
-	absDir, err := filepath.Abs(dir)
+// ClaudeConfig is the content of the lane's .claude.json: onboarding done, and trust for the
+// lane's worktree alone, with symlinks resolved as Claude Code compares its working directory.
+// It trusts no other path, and nothing is written to the user's own ~/.claude.json.
+func ClaudeConfig(worktree string) ([]byte, error) {
+	wt, err := resolvedWorktree(worktree, "claude config")
 	if err != nil {
-		absDir = filepath.Clean(dir)
+		return nil, err
 	}
-	var mainRoot, toplevel string
-	if common, err := Git(ctx, absDir, "rev-parse", "--git-common-dir"); err == nil && common != "" {
-		if !filepath.IsAbs(common) {
-			common = filepath.Join(absDir, common)
-		}
-		common = filepath.Clean(common)
-		if filepath.Base(common) == ".git" {
-			mainRoot = filepath.Dir(common)
-		}
+	cfg := map[string]any{
+		"hasCompletedOnboarding": true,
+		"projects": map[string]any{
+			wt: map[string]any{
+				"hasTrustDialogAccepted":        true,
+				"hasCompletedProjectOnboarding": true,
+			},
+		},
 	}
-	if top, err := Git(ctx, absDir, "rev-parse", "--show-toplevel"); err == nil && top != "" {
-		toplevel = filepath.Clean(top)
-	}
-
-	var cands []string
-	add := func(p string) {
-		if p == "" {
-			return
-		}
-		for _, have := range cands {
-			if have == p {
-				return
-			}
-		}
-		cands = append(cands, p)
-	}
-	add(mainRoot)
-	add(toplevel)
-	if len(cands) == 0 {
-		add(absDir)
-	}
-	return cands[0], cands
+	b, err := json.MarshalIndent(cfg, "", "  ")
+	return append(b, '\n'), err
 }
 
-func isPathTrusted(candidates []string, entries, stopDirs map[string]bool) bool {
-	for _, cand := range candidates {
-		aliases := []string{cand}
-		if real, err := filepath.EvalSymlinks(cand); err == nil && real != cand {
-			aliases = append(aliases, real)
-		}
-		explicitFalse := false
-		for _, a := range aliases {
-			if trusted, ok := entries[a]; ok {
-				if trusted {
-					return true
-				}
-				explicitFalse = true
-			}
-		}
-		if explicitFalse {
-			continue
-		}
-		for _, a := range aliases {
-			for cur := filepath.Dir(a); cur != filepath.Dir(cur); cur = filepath.Dir(cur) {
-				if stopDirs[cur] {
-					break
-				}
-				if entries[cur] {
-					return true
-				}
-			}
-		}
+// SeedClaudeConfig creates the lane's private Claude Code config directory (mode 0700) and
+// writes the one file Hyperion puts there, .claude.json (ClaudeConfig). A directory that is
+// already there is reused, so a relaunch finds its session again.
+func SeedClaudeConfig(dir, worktree string) error {
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("claude config: empty directory")
 	}
-	return false
+	b, err := ClaudeConfig(worktree)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return err
+	}
+	p := filepath.Join(dir, ".claude.json")
+	if err := os.WriteFile(p, b, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(p, 0o600)
+}
+
+// resolvedWorktree is worktree as an absolute path with symlinks resolved.
+func resolvedWorktree(worktree, what string) (string, error) {
+	if strings.TrimSpace(worktree) == "" {
+		return "", errors.New(what + ": empty worktree path")
+	}
+	wt, err := filepath.Abs(worktree)
+	if err != nil {
+		return "", err
+	}
+	if r, err := filepath.EvalSymlinks(wt); err == nil {
+		wt = r
+	}
+	return wt, nil
 }

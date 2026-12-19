@@ -41,10 +41,13 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       reported as "status not set: ..." without undoing the close). A lane closed any other
       way, or with --force, keeps its Status: where that item goes is a person's decision.
       Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
-  gh-hyperion lane record [-C dir] <item>
+  gh-hyperion lane record [-C dir] [--with-token] <item>
       Prints a claimed lane's record as JSON, from the state directory: what rex/lane.lua
       reopens a lane from (the command, the variables to remove, the settings). <item> is
-      the board item's ID. Never reads the worktree, which the agent controls.
+      the board item's ID. Never reads the worktree, which the agent controls. A Claude Code
+      lane's record holds no token (ADR 0021); --with-token adds the owner's token to the
+      printed launch environment, for rex/lane.lua, and refuses when the token file is not
+      usable. Without it nothing secret is printed.
   gh-hyperion lane sweep [-C dir] [--dry-run] [--json]
       Removes local branches and their worktrees whose GitHub pull request merged at the
       exact local tip (with no open PR for the branch) and whose worktree is clean (no
@@ -134,9 +137,11 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 // laneRecordCmd prints a lane's record from the state directory.
 func laneRecordCmd(args []string, stdout, stderr io.Writer) int {
 	var dir string
+	var withToken bool
 	fs := flag.NewFlagSet("lane record", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.BoolVar(&withToken, "with-token", false, "add the owner's Claude Code token to the launch environment (for rex/lane.lua)")
 	rest, err := parseInterspersed(fs, args)
 	if err != nil || len(rest) != 1 {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
@@ -156,6 +161,12 @@ func laneRecordCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "lane record:", err)
 		return 1
+	}
+	if withToken {
+		if rec, err = launchWithToken(rec); err != nil {
+			fmt.Fprintln(stderr, "lane record:", err)
+			return 1
+		}
 	}
 	return printJSON(stdout, stderr, "lane record", rec)
 }

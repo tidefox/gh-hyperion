@@ -116,9 +116,8 @@ func withRepoFakes(t *testing.T, lane string, api http.Handler) *doctorFakes {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
-	writeClaudeConfig(t, filepath.Join(home, ".claude.json"), map[string]map[string]any{
-		lane: {"hasTrustDialogAccepted": true},
-	})
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	writeClaudeToken(t)
 
 	scopes := "project, read:user"
 	fake := &repoFake{t: t, next: api, repo: "repo-ok.json", user: "repo-ok.json", rules: "rules-ok.json", lane: "lane-rules-ok.json", scopes: &scopes}
@@ -160,7 +159,7 @@ func TestDoctorReportsHealthyRepositorySettings(t *testing.T) {
 		"the rules on a lane branch let the App create, update and force-push it",
 		"the board token has the project scope",
 		"the board acme/3 is reachable",
-		"claude trusts ",
+		"the Claude Code token file is usable",
 	} {
 		found := false
 		for _, l := range lines(out, "ok") {
@@ -358,31 +357,22 @@ func TestDoctorListsAgentContextOutsideTheRepository(t *testing.T) {
 		}
 	}
 	mk(filepath.Join(home, ".claude", "CLAUDE.md"), "rules\n", 0o644)
-	mk(filepath.Join(home, ".claude", "settings.json"), "{}\n", 0o444)
 	shared := filepath.Join(home, ".agents", "skills", "hyperion")
 	mk(filepath.Join(shared, "SKILL.md"), "x\n", 0o644)
-	if err := os.MkdirAll(filepath.Join(home, ".claude", "skills"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(shared, filepath.Join(home, ".claude", "skills", "hyperion")); err != nil {
-		t.Fatal(err)
-	}
 	mk(filepath.Join(home, ".gemini", "config", "skills.json"), "{}\n", 0o644)
 
 	code, out := doctor(t, lane)
 	if code != 0 {
 		t.Fatalf("listing the context must never fail the run: code %d\n%s", code, out)
 	}
-	if os.Geteuid() == 0 {
-		t.Skip("root can write a read-only file")
-	}
 	info := strings.Join(lines(out, "info"), "\n")
+	if strings.Contains(info, filepath.Join(home, ".claude", "CLAUDE.md")) {
+		t.Errorf("the user's own Claude Code config is listed as context a lane loads\n%s", out)
+	}
 	for _, want := range []string{
-		"claude: " + filepath.Join(home, ".claude", "CLAUDE.md") + " (writable)",
-		"claude: " + filepath.Join(home, ".claude", "settings.json") + " (read-only)",
-		"claude: " + filepath.Join(home, ".claude.json") + " (writable)",
-		"claude: " + filepath.Join(home, ".claude", "skills", "hyperion") + " -> " + shared + " (writable)",
+		"claude: lanes run with a private config directory, ",
 		"agy: " + filepath.Join(home, ".gemini", "config", "skills.json") + " (writable)",
+		"agy: " + filepath.Join(home, ".agents", "skills", "hyperion") + " (writable)",
 		"agy: " + filepath.Join(home, ".gemini", "GEMINI.md") + " (absent",
 	} {
 		if !strings.Contains(info, want) {
@@ -401,15 +391,5 @@ func TestDoctorListsOnlyTheHarnessesTheAdapterOrders(t *testing.T) {
 	}
 	if !strings.Contains(out, "info  agy: ") {
 		t.Fatalf("no agy lines\n%s", out)
-	}
-}
-
-func TestDoctorHonoursClaudeConfigDir(t *testing.T) {
-	lane, _, _, _ := doctorHost(t)
-	dir := t.TempDir()
-	t.Setenv("CLAUDE_CONFIG_DIR", dir)
-	_, out := doctor(t, lane)
-	if !strings.Contains(out, "claude: "+filepath.Join(dir, "CLAUDE.md")) {
-		t.Fatalf("CLAUDE_CONFIG_DIR not used\n%s", out)
 	}
 }

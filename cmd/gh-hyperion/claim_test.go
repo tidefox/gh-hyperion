@@ -82,6 +82,10 @@ func newClaimEnvOn(t *testing.T, adapterToml, project, items string, ops ...func
 	t.Setenv(board.TokenEnv, boardtest.Token)
 	t.Setenv("HYPERION_APP_ID", "")
 	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
+	if !filepath.IsAbs(os.Getenv("XDG_CONFIG_HOME")) { // a test may have put a pools.toml there
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	}
+	writeClaudeToken(t) // a Claude Code claim refuses without one (ADR 0021)
 	t.Setenv("HYPERION_MODEL", "claude-sonnet-5-5")
 	t.Setenv(lane.MaxLanesEnv, "")
 	t.Setenv("GIT_CONFIG_GLOBAL", filepath.Join(t.TempDir(), "gitconfig"))
@@ -191,6 +195,11 @@ func TestClaimPicksAndSetsUpALane(t *testing.T) {
 		!strings.Contains(string(brief), "make verify") {
 		t.Errorf("brief = %q, %v", brief, err)
 	}
+	// The printed launch holds the owner's token for rex/lane.lua; the records on disk do not.
+	if info.Launch.Env[lane.ClaudeTokenEnv] != testClaudeToken {
+		t.Errorf("the printed launch has no token: %v", info.Launch.Env)
+	}
+	info = withoutToken(info)
 	rec, err := lane.FindRecord(wt)
 	if err != nil || !reflect.DeepEqual(rec, info) {
 		t.Errorf("lane.json = %+v, %v", rec, err)
@@ -503,8 +512,8 @@ func TestLaneRecordIgnoresTheWorktreesCopy(t *testing.T) {
 		t.Fatalf("code %d, stderr %q", code, errb)
 	}
 	var got lane.Info
-	if err := json.Unmarshal([]byte(out), &got); err != nil || !reflect.DeepEqual(got, info) {
-		t.Errorf("record = %+v, %v; want %+v", got, err, info)
+	if err := json.Unmarshal([]byte(out), &got); err != nil || !reflect.DeepEqual(got, withoutToken(info)) {
+		t.Errorf("record = %+v, %v; want %+v", got, err, withoutToken(info))
 	}
 	if code, _, errb := hyp("lane", "record", "-C", e.root, "PVTI_nope"); code != 1 || !strings.Contains(errb, "no lane record") {
 		t.Errorf("an unknown lane: code %d, stderr %q", code, errb)
@@ -1329,6 +1338,7 @@ func writePoolsConfig(t *testing.T, body string) {
 	t.Helper()
 	cfg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", cfg)
+	writeClaudeToken(t)
 	dir := filepath.Join(cfg, "hyperion")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		t.Fatal(err)
