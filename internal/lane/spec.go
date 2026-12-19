@@ -8,6 +8,7 @@ package lane
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"path"
 	"reflect"
 	"regexp"
@@ -47,13 +48,17 @@ var Classes = []string{ClassRoutine, ClassArchitecture}
 // Every key is optional, and a body with no block is a Spec with no keys. Entering Ready or
 // being claimed requires the Ready contract (CheckReadyContract).
 type Spec struct {
-	Type       string   `toml:"type,omitempty" json:"type,omitempty"`               // commit type, and so branch type
-	Class      string   `toml:"class,omitempty" json:"class,omitempty"`             // routine or architecture
-	Acceptance []string `toml:"acceptance,omitempty" json:"acceptance,omitempty"`   // acceptance criteria
-	Paths      []string `toml:"paths,omitempty" json:"paths,omitempty"`             // predicted paths, repository-relative
-	Labels     []string `toml:"labels,omitempty" json:"labels,omitempty"`           // labels a draft will carry; gates read them
-	DoneWhen   string   `toml:"done_when,omitempty" json:"done_when,omitempty"`     // the check that says the work is done
-	ModelClass string   `toml:"model_class,omitempty" json:"model_class,omitempty"` // optional proposed model class: small, medium, or large
+	Type       string   `toml:"type,omitempty" json:"type,omitempty"`                 // commit type, and so branch type
+	Class      string   `toml:"class,omitempty" json:"class,omitempty"`               // routine or architecture
+	Goal       string   `toml:"goal,omitempty" json:"goal,omitempty"`                 // optional one-line outcome
+	Why        string   `toml:"why,omitempty" json:"why,omitempty"`                   // optional motivation or context
+	OutOfScope []string `toml:"out_of_scope,omitempty" json:"out_of_scope,omitempty"` // optional explicit non-goals
+	Pointers   []string `toml:"pointers,omitempty" json:"pointers,omitempty"`         // optional repository paths or URLs to read first
+	Acceptance []string `toml:"acceptance,omitempty" json:"acceptance,omitempty"`     // acceptance criteria
+	Paths      []string `toml:"paths,omitempty" json:"paths,omitempty"`               // predicted paths, repository-relative
+	Labels     []string `toml:"labels,omitempty" json:"labels,omitempty"`             // labels a draft will carry; gates read them
+	DoneWhen   string   `toml:"done_when,omitempty" json:"done_when,omitempty"`       // the check that says the work is done
+	ModelClass string   `toml:"model_class,omitempty" json:"model_class,omitempty"`   // optional proposed model class: small, medium, or large
 	// DependsOn names board items, by item ID, that must be Done before this one is claimed.
 	DependsOn []string `toml:"depends_on,omitempty" json:"depends_on,omitempty"`
 	// ConflictsWith names board items, by item ID, that this one must never run beside,
@@ -67,6 +72,11 @@ const (
 	maxDoneWhen   = 1000
 	maxRefs       = 50
 	maxAcceptance = 50
+	maxGoal       = 256
+	maxWhy        = 1000
+	maxOutOfScope = 50
+	maxPointers   = 50
+	maxEntryBytes = 1000
 )
 
 var (
@@ -182,7 +192,7 @@ func SetSpec(body string, s Spec) (string, error) {
 
 // normalize makes nil and empty lists equal, for comparing two specs.
 func normalize(s Spec) Spec {
-	for _, l := range []*[]string{&s.Acceptance, &s.Paths, &s.Labels, &s.DependsOn, &s.ConflictsWith} {
+	for _, l := range []*[]string{&s.OutOfScope, &s.Pointers, &s.Acceptance, &s.Paths, &s.Labels, &s.DependsOn, &s.ConflictsWith} {
 		if len(*l) == 0 {
 			*l = nil
 		}
@@ -225,6 +235,42 @@ func (s *Spec) validate() error {
 		if !ok {
 			return fmt.Errorf("class %q must be one of %s", s.Class, strings.Join(Classes, ", "))
 		}
+	}
+	if strings.ContainsAny(s.Goal, "\n\r\x00") {
+		return errors.New("goal must be one line with no NUL bytes")
+	}
+	if len(s.Goal) > maxGoal {
+		return fmt.Errorf("goal is %d bytes, at most %d", len(s.Goal), maxGoal)
+	}
+	if strings.ContainsRune(s.Why, '\x00') {
+		return errors.New("why must not contain NUL bytes")
+	}
+	if len(s.Why) > maxWhy {
+		return fmt.Errorf("why is %d bytes, at most %d", len(s.Why), maxWhy)
+	}
+	if len(s.OutOfScope) > maxOutOfScope {
+		return fmt.Errorf("out_of_scope has %d entries, at most %d", len(s.OutOfScope), maxOutOfScope)
+	}
+	for i, o := range s.OutOfScope {
+		if strings.TrimSpace(o) == "" {
+			return fmt.Errorf("out_of_scope[%d]: is empty", i)
+		}
+		if strings.ContainsRune(o, '\x00') {
+			return fmt.Errorf("out_of_scope[%d]: must not contain NUL bytes", i)
+		}
+		if len(o) > maxEntryBytes {
+			return fmt.Errorf("out_of_scope[%d]: is %d bytes, at most %d", i, len(o), maxEntryBytes)
+		}
+	}
+	if len(s.Pointers) > maxPointers {
+		return fmt.Errorf("pointers has %d entries, at most %d", len(s.Pointers), maxPointers)
+	}
+	for i, p := range s.Pointers {
+		c, err := cleanPointer(p)
+		if err != nil {
+			return fmt.Errorf("pointers[%d]: %w", i, err)
+		}
+		s.Pointers[i] = c
 	}
 	if len(s.Acceptance) > maxAcceptance {
 		return fmt.Errorf("acceptance has %d entries, at most %d", len(s.Acceptance), maxAcceptance)
@@ -346,6 +392,34 @@ func cleanPath(p string) (string, error) {
 		return "", fmt.Errorf("%q leaves the repository", p)
 	}
 	return c, nil
+}
+
+// cleanPointer checks a reading-hint pointer: either an http:// or https:// URL with a host
+// and no whitespace or control characters, or a repository-relative path by cleanPath's rules.
+func cleanPointer(p string) (string, error) {
+	if strings.TrimSpace(p) == "" {
+		return "", errors.New("is empty")
+	}
+	if len(p) > maxEntryBytes {
+		return "", fmt.Errorf("is %d bytes, at most %d", len(p), maxEntryBytes)
+	}
+	if strings.ContainsFunc(p, unicode.IsControl) {
+		return "", fmt.Errorf("%q must not contain control characters", p)
+	}
+	if strings.Contains(p, "://") {
+		if !strings.HasPrefix(p, "http://") && !strings.HasPrefix(p, "https://") {
+			return "", fmt.Errorf("%q must be an http:// or https:// URL, or a repository-relative path", p)
+		}
+		if strings.ContainsFunc(p, unicode.IsSpace) {
+			return "", fmt.Errorf("%q must not contain whitespace", p)
+		}
+		u, err := url.Parse(p)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
+			return "", fmt.Errorf("%q is not a valid http:// or https:// URL with a host", p)
+		}
+		return p, nil
+	}
+	return cleanPath(p)
 }
 
 // Overlap reports whether two sets of predicted paths could touch the same file. A path

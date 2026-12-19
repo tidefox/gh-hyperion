@@ -531,14 +531,18 @@ same as an empty one. Entering Ready (`hyp board apply` with `promote`) and bein
 
 ````
 ```hyperion
-type       = "feat"                                 # commit and branch type; default: the title's, else feat
-class      = "routine"                              # routine or architecture (Ready contract)
-acceptance = ["export writes one row per widget"]   # acceptance criteria (Ready contract)
-paths      = ["internal/export/", "docs/export.md"] # predicted paths (Ready contract)
-labels     = ["risk:high"]                          # labels the item carries or will carry
-done_when  = "acme export prints a CSV"             # the check that says it is done (Ready contract)
-depends_on     = ["PVTI_xxxx"]                      # items (board item IDs) that must be Done first
-conflicts_with = ["PVTI_yyyy"]                      # items this must never run beside
+type           = "feat"                                 # commit and branch type; default: the title's, else feat
+class          = "routine"                              # routine or architecture (Ready contract)
+goal           = "Export widgets as RFC 4180 CSV"       # optional one-line outcome
+why            = "Operators import the table into spreadsheets." # optional motivation or context
+out_of_scope   = ["JSON export"]                        # optional explicit non-goals
+pointers       = ["docs/export.md"]                     # optional repo paths or URLs to read first
+acceptance     = ["export writes one row per widget"]   # acceptance criteria (Ready contract)
+paths          = ["internal/export/", "docs/export.md"] # predicted paths (Ready contract)
+labels         = ["risk:high"]                          # labels the item carries or will carry
+done_when      = "acme export prints a CSV"             # the check that says it is done (Ready contract)
+depends_on     = ["PVTI_xxxx"]                          # items (board item IDs) that must be Done first
+conflicts_with = ["PVTI_yyyy"]                          # items this must never run beside
 ```
 ````
 
@@ -546,6 +550,10 @@ conflicts_with = ["PVTI_yyyy"]                      # items this must never run 
 |---|---|
 | `type` | One of the conventional-commit types (`feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `build`, `ci`, `chore`, `revert`). It names the branch, `{type}/{slug}`. Without it the title's own prefix (`fix(board): ...`) is used, else `feat` |
 | `class` | `routine` or `architecture` (`docs/adr/0014-proof-and-architecture-gates.md`). Required by the Ready contract |
+| `goal` | Optional one-line outcome (`docs/adr/0020-ticket-fields-and-a-ruling-state.md`): no `\n`, `\r` or `\x00`, at most 256 bytes. Shown in the lane brief ahead of the lane's rules when present |
+| `why` | Optional motivation or context; may span lines: no `\x00`, at most 1000 bytes. Shown in the lane brief ahead of the lane's rules when present |
+| `out_of_scope` | Optional explicit non-goals for this slice: at most 50 non-empty entries (not whitespace-only), no `\x00`, at most 1000 bytes each. Shown in the lane brief ahead of the lane's rules when present |
+| `pointers` | Optional repository paths or `http://`/`https://` URLs worth reading first: at most 50 non-empty entries, at most 1000 bytes each. Paths follow the same rules as `paths` (cleaned, relative, no `..` leaving the repository, no globs, backslashes or control characters); URLs must have a host and no whitespace or control characters. Reading hints only: never counted toward path overlap or architecture-path classification. Shown in the lane brief ahead of the lane's rules when present |
 | `acceptance` | Non-empty acceptance criteria (at most 50 entries, 1000 bytes each). Required by the Ready contract |
 | `paths` | Where the work is expected to touch: files or directories, relative to the repository root, no globs, no `..`. A path stands for itself and everything below it. Required by the Ready contract |
 | `labels` | A draft has no labels, since GitHub holds labels on issues only. Labels here count as the item's own when the claim checks `gates.human`; an issue's real labels count too |
