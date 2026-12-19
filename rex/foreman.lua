@@ -12,6 +12,10 @@
 -- that fails. The decisions are Go code with tests (internal/foreman); a Lua `if` here
 -- could only be syntax-checked.
 --
+-- When `hyp tick` names a time (recheck_seconds: a hookless lane's pane is idle but not yet
+-- still long enough to count as a turn end), it looks at that one lane again then, instead of
+-- at the next interval. It only schedules the look; `hyp tick` still decides.
+--
 -- It holds no state. Which lanes exist comes from the board (a lane is an item whose Lane is
 -- set), which of them this host runs from the journal, how each is doing from the heartbeat
 -- and the pane, and what the pull request says from GitHub, all read again on every tick, so
@@ -762,6 +766,102 @@ end
 
 local busy = false
 
+-- hyp tick may say "look at this lane again in N seconds" (recheck_seconds): a hookless
+-- lane's pane is at its idle prompt but has not yet been still long enough to count as a turn
+-- end, and a whole interval is too long to wait. This script only schedules the look; whether
+-- the turn has ended is still decided by `hyp tick`. One look per lane is pending at a time.
+local rechecks = {}
+local recheck_lane
+
+-- tick_lane looks at one lane this host runs: it captures the pane, asks `hyp tick` and carries
+-- out the ops. `map` is the panes by label.
+local function tick_lane(row, map)
+  local block = map["hyp:" .. row.item]
+  local state = pane_state(block)
+  local screen = ""
+  if state == "alive" or state == "exited" then
+    screen = capture(block)
+  end
+  local targs = { "tick", "-C", project, "--pane", state, "--screen", "-", "--claims", tostring(claims) }
+  if max_claims then
+    targs[#targs + 1] = "--max-claims"
+    targs[#targs + 1] = tostring(max_claims)
+  end
+  if budget_until ~= "" then
+    targs[#targs + 1] = "--until"
+    targs[#targs + 1] = budget_until
+  end
+  targs[#targs + 1] = row.item
+  local function run_tick()
+    local step, terr = hyp_json(targs, { stdin = screen, timeout = 180 })
+    if step == nil then
+      log(row.item, "tick failed: " .. tostring(terr))
+      return nil, false
+    end
+    if step.action ~= "none" then
+      log(row.item, row.ref or "", step.action, step.kind or "", "-", step.reason or "")
+    end
+    local ctx = { block = (state ~= "missing") and block or nil, screen = screen, item = row.item }
+    local good, why = run_ops(step, ctx)
+    if not good then
+      log(row.item, "stopped: " .. tostring(why))
+      return step, false
+    end
+    return step, true
+  end
+  local step, good = run_tick()
+  -- Right after `hyp push` opens a pull request, ask `hyp tick` once more immediately so
+  -- auto-merge is armed without waiting for the next interval when merge.auto is set.
+  if good and step and step.action == "push" and not dry then
+    step, good = run_tick()
+  end
+  if good and step then
+    if step.claim_next or step.claim_blocked == "paused" or step.claim_blocked == "quota" then
+      want_claim = true
+    elseif step.claim_blocked and step.claim_blocked ~= "" then
+      if announced_stop ~= step.claim_blocked then
+        log("not claiming: " .. tostring(step.no_claim_reason or step.claim_blocked) .. "; claiming nothing more in this run (running lanes go on)")
+        announced_stop = step.claim_blocked
+      end
+      want_claim = false
+    end
+    local secs = tonumber(step.recheck_seconds) or 0
+    if secs > 0 and step.action == "none" and not once and not rechecks[row.item] then
+      -- A second past the time `hyp tick` named, so the look is never a moment early.
+      rechecks[row.item] = true
+      rex.after(secs + 1, function()
+        rechecks[row.item] = nil
+        recheck_lane(row, 1)
+      end)
+    end
+  end
+end
+
+-- recheck_lane looks at one lane again, outside the interval. The next interval is never
+-- moved. A tick that is running when the time comes gets one retry a little later: past that
+-- the lane waits for the next interval, as it did before.
+recheck_lane = function(row, retries)
+  if busy then
+    if (retries or 0) > 0 then
+      rex.after(2, function() recheck_lane(row, retries - 1) end)
+    end
+    return
+  end
+  busy = true
+  local ok, err = pcall(function()
+    local map, perr = panes()
+    if map == nil then
+      log(perr)
+      return
+    end
+    tick_lane(row, map)
+  end)
+  busy = false
+  if not ok then
+    log("recheck error: " .. tostring(err))
+  end
+end
+
 local function tick()
   if busy then
     log("a tick is still running; skipping this one")
@@ -781,56 +881,7 @@ local function tick()
     end
     for _, row in ipairs(rows) do
       if row.host == "local" then
-        local block = map["hyp:" .. row.item]
-        local state = pane_state(block)
-        local screen = ""
-        if state == "alive" or state == "exited" then
-          screen = capture(block)
-        end
-        local targs = { "tick", "-C", project, "--pane", state, "--screen", "-", "--claims", tostring(claims) }
-        if max_claims then
-          targs[#targs + 1] = "--max-claims"
-          targs[#targs + 1] = tostring(max_claims)
-        end
-        if budget_until ~= "" then
-          targs[#targs + 1] = "--until"
-          targs[#targs + 1] = budget_until
-        end
-        targs[#targs + 1] = row.item
-        local function run_tick()
-          local step, terr = hyp_json(targs, { stdin = screen, timeout = 180 })
-          if step == nil then
-            log(row.item, "tick failed: " .. tostring(terr))
-            return nil, false
-          end
-          if step.action ~= "none" then
-            log(row.item, row.ref or "", step.action, step.kind or "", "-", step.reason or "")
-          end
-          local ctx = { block = (state ~= "missing") and block or nil, screen = screen, item = row.item }
-          local good, why = run_ops(step, ctx)
-          if not good then
-            log(row.item, "stopped: " .. tostring(why))
-            return step, false
-          end
-          return step, true
-        end
-        local step, good = run_tick()
-        -- Right after `hyp push` opens a pull request, ask `hyp tick` once more immediately so
-        -- auto-merge is armed without waiting for the next interval when merge.auto is set.
-        if good and step and step.action == "push" and not dry then
-          step, good = run_tick()
-        end
-        if good and step then
-          if step.claim_next or step.claim_blocked == "paused" or step.claim_blocked == "quota" then
-            want_claim = true
-          elseif step.claim_blocked and step.claim_blocked ~= "" then
-            if announced_stop ~= step.claim_blocked then
-              log("not claiming: " .. tostring(step.no_claim_reason or step.claim_blocked) .. "; claiming nothing more in this run (running lanes go on)")
-              announced_stop = step.claim_blocked
-            end
-            want_claim = false
-          end
-        end
+        tick_lane(row, map)
       end
     end
     local plan_running = false

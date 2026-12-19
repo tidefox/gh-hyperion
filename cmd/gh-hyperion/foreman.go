@@ -55,7 +55,11 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       is never advanced; when a lane's diff against its base touches agent-context files
       (ADR 0017), no automatic wake is planned and a red run or choke goes straight to
       Needs you naming those files; never kills a lane to enforce a pause or budget. rex/foreman.lua runs
-      it once per lane per tick.
+      it once per lane per tick. A hookless harness's pane that is at its idle prompt with a clean
+      worktree but has not yet stayed still for 30 s (the turn counts as ended only then) comes with
+      "recheck_seconds": how long until it will have, rounded up, and the foreman looks at that
+      lane once more then instead of at the next interval, so the push follows the idle prompt
+      by about 30 s plus a few, not by up to a whole interval more. A lane with a Stop hook has none.
   gh-hyperion in-review [-C dir] [--pr url] [--json] <item>
       CI is green and no human gate holds the item: moves it to In review and posts one
       line on its issue (as for needs-you), then journals "review_requested". Repeating it
