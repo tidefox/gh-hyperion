@@ -891,6 +891,35 @@ to `agy`'s own `settings.json`, removed by `hyp lane done`), and without hook se
 hook contract is not known here, so its heartbeat falls back to the screen (`docs/plan.md`,
 "Harnesses").
 
+### What a lane inherits
+
+A lane runs as the user who runs `hyp`, so its harness loads that user's own configuration
+as well as what Hyperion gives it. `hyp doctor` lists these paths (below).
+
+| | Claude Code | `agy` |
+|---|---|---|
+| **Given by Hyperion** | `--settings` from the state directory: the hooks, attribution off, the status line, and `permissions.deny` (below) | `--settings` from the state directory: `trustedWorkspaces` for this worktree only; `--mode auto` |
+| **Taken away** | The credential variables (`HYPERION_BOARD_TOKEN`, `HYPERION_APP_ID`, `HYPERION_APP_KEY`, `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise ones) | The same |
+| **Still inherited from the user** | `$CLAUDE_CONFIG_DIR` (else `~/.claude/`): `CLAUDE.md`, `settings.json` (with its hooks, allow rules and plugins), skills, plugins, the login; `~/.claude.json`: MCP servers, folder trust | `~/.gemini/`: `GEMINI.md`, `settings.json`, `config/` (skills, plugins, MCP); `~/.agents/skills` |
+| **From the worktree** | The project's agent-context files, trusted only as the default branch holds them (`docs/adr/0017-agent-context-trust.md`) | The same |
+
+`--settings` adds to the user's settings and never replaces them. Hyperion's deny list is
+joined to the user's, and a deny wins over any allow. The lane's Claude Code settings deny:
+
+- **Hyperion's acts:** `git push`, `gh pr create`, `gh pr merge`, `gh pr review`, `gh auth`,
+  and `push`, `automerge` and `credential` under `hyp`, `gh hyperion` and `gh-hyperion`.
+- **Reading credential files:** `~/.config/hyperion/` (the App key, the board token),
+  `~/.config/gh/`, `~/.claude/.credentials.json`, `~/.git-credentials` and `~/.ssh/`.
+
+These rules catch mistakes, not attacks. A Bash rule matches the start of a command, so
+`sh -c`, an alias or a binary called by its full path gets past it. A Read rule does not stop
+`cat` in Bash. What holds is that the lane's environment has no credential, and Hyperion, not
+the lane, pushes. The App key and board token files are still readable by the lane's user.
+`agy` has no deny settings Hyperion relies on and no documented way to start
+without the user's `~/.gemini/`, so an `agy` lane inherits all of it. That is a known limit.
+A lane-private Claude Code config directory, with no user skills, plugins or MCP servers, is
+not built yet.
+
 ## Finishing a lane
 
 `hyp lane done [--force] <item>` runs `commands.cleanup` in the lane's worktree (with

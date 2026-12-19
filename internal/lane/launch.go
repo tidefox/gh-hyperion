@@ -147,7 +147,8 @@ func AgySettings(worktree string) ([]byte, error) {
 
 // ClaudeSettings is the settings file the lane's Claude Code session loads with --settings:
 // the three lane hooks, the harness's own attribution switched off (the commit-msg hook
-// stamps the trailer instead, so it is not doubled) and a status line that records the quota. hyp is the path of this binary;
+// stamps the trailer instead, so it is not doubled), a status line that records the quota
+// and the lane's deny rules (claudeDeny). hyp is the path of this binary;
 // stopSeconds is how long the harness lets the Stop hook run, which must be longer than the
 // verify command's own limit, so that hyp, not the harness, ends a slow verify and records it.
 //
@@ -171,7 +172,8 @@ func ClaudeSettings(hyp string, stopSeconds int, project, item string) ([]byte, 
 		"attribution": map[string]any{"commit": "", "pr": "", "sessionUrl": false},
 		// The status line is where Claude Code reports the account's quota: every lane records
 		// it for the pacing of claims (docs/adr/0013-subscription-pacing.md).
-		"statusLine": map[string]any{"type": "command", "command": shq(hyp) + " usage record --harness claude"},
+		"statusLine":  map[string]any{"type": "command", "command": shq(hyp) + " usage record --harness claude"},
+		"permissions": map[string]any{"deny": ClaudeDeny()},
 		"hooks": map[string]any{
 			"PreToolUse":   hook("*", cmd("no-wait")),
 			"PostToolUse":  hook("*", cmd("heartbeat")),
@@ -182,6 +184,28 @@ func ClaudeSettings(hyp string, stopSeconds int, project, item string) ([]byte, 
 	b, err := json.MarshalIndent(settings, "", "  ")
 	return append(b, '\n'), err
 }
+
+// claudeDeny is the lane's permissions.deny list in its Claude Code settings: the acts that
+// belong to Hyperion, not to a lane (pushing, opening or merging a pull request, the App's
+// write commands), and the files that hold a credential. Claude Code joins it to any deny
+// list in the user's settings, and a deny wins over an allow.
+//
+// It catches mistakes, not attacks: a Bash rule matches a command's prefix, so `sh -c`, an
+// alias or a binary called by its full path gets past it, and a Read rule does not stop
+// `cat` in Bash. The barriers that hold are the credential variables removed from the
+// lane's environment (credentialVars) and the pushes Hyperion makes for it.
+var claudeDeny = []string{
+	"Bash(git push:*)",
+	"Bash(gh pr create:*)", "Bash(gh pr merge:*)", "Bash(gh pr review:*)", "Bash(gh auth:*)",
+	"Bash(hyp push:*)", "Bash(hyp automerge:*)", "Bash(hyp credential:*)",
+	"Bash(gh hyperion push:*)", "Bash(gh hyperion automerge:*)", "Bash(gh hyperion credential:*)",
+	"Bash(gh-hyperion push:*)", "Bash(gh-hyperion automerge:*)", "Bash(gh-hyperion credential:*)",
+	"Read(~/.config/hyperion/**)", "Read(~/.config/gh/**)",
+	"Read(~/.claude/.credentials.json)", "Read(~/.git-credentials)", "Read(~/.ssh/**)",
+}
+
+// ClaudeDeny returns a copy of the deny rules a Claude Code lane's settings carry.
+func ClaudeDeny() []string { return append([]string(nil), claudeDeny...) }
 
 // CredentialVars lists the environment variables that hold a GitHub credential, which
 // nothing that runs a model may inherit.
