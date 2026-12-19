@@ -331,7 +331,7 @@ local PUSH_TIMEOUT = 7500
 -- naming a merge. The plan comes from hyp, but this script does not take its word for it.
 local ALLOWED = {
   brief = true, ["wake-decision"] = true, ["needs-you"] = true, ["in-review"] = true,
-  board = true, lane = true, push = true, rebase = true, automerge = true,
+  board = true, lane = true, push = true, rebase = true, automerge = true, reviewer = true,
 }
 
 local function op_allowed(op)
@@ -395,7 +395,7 @@ local function run_ops(step, ctx)
           stdin = ctx.screen or ""
         end
         local timeout = HYP_TIMEOUT
-        if op.argv[1] == "push" or op.argv[1] == "rebase" then
+        if op.argv[1] == "push" or op.argv[1] == "rebase" or op.argv[1] == "reviewer" then
           timeout = PUSH_TIMEOUT
         end
         local r, rerr = run(argv, { stdin = stdin, timeout = timeout })
