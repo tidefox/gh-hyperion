@@ -105,7 +105,7 @@ narrows what this host claims, and the ceiling still counts every host's lanes.
 | Door | For | Token holds | Cannot |
 |---|---|---|---|
 | `hyp credential` | `git push`, `git fetch` | contents write, metadata read | approve a pull request; open one; push `.github/workflows/` (the App has no workflows permission). It could merge one that already meets the ruleset, as contents write allows |
-| `hyp token` (the wrapper) | `gh pr view`, `gh issue`, `gh run`, `gh api` | issues write; pull requests, contents, checks, statuses, actions, metadata read | approve, merge, push, open a pull request (use `hyp push`) |
+| `hyp token` (the wrapper) | `gh pr view`, `gh issue`, `gh run`, `gh api` | issues write; pull requests, contents, checks, statuses, actions, metadata read | approve, merge, push, open a pull request. The wrapper refuses `gh pr create` and `gh pr edit` (naming `hyp push`) and `gh pr merge` (the owner merges) before minting |
 | `hyp gh -- ...` | scripts that must not write | the same reads, no write | write |
 | `hyp push` | a lane's branch and its pull request | minted per act, revoked after | push the default branch |
 
@@ -130,3 +130,7 @@ prefix or length: GitHub changes its format.
 - The board is a user-owned Project, which an App cannot reach: it keeps its own token (ADR 0004),
   read from `HYPERION_BOARD_TOKEN`, else `~/.config/hyperion/board-token` (mode 600), so a bare
   session needs no variable.
+- Keep no `gh` login on the host. The wrapper passes `gh auth` through, and a login's token
+  can approve and merge, so an agent that hits a refusal could reach for it. With the board
+  token in its file, `gh auth logout` leaves nothing to fall back to, and the board needs
+  no login.

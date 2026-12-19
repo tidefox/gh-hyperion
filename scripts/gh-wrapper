@@ -12,7 +12,8 @@
 # extension), and any run where GH_TOKEN or GITHUB_TOKEN is already set, which is how `hyp gh`
 # and a person with their own token reach the real gh. Commands an App installation token
 # cannot serve (project, gist, codespace, ssh-key, gpg-key, org, status) stop with an
-# explanation and the GH_TOKEN workaround unless a token or --help is passed. If no token can
+# explanation unless a token or --help is passed. gh pr create, edit and merge stop too and
+# name hyp push, or the owner, instead. If no token can
 # be minted, gh is not run: hyp says why on standard error and this exits 1.
 # The real gh is the first `gh` on PATH that is not this file, so the wrapper never calls itself.
 set -u
@@ -55,16 +56,51 @@ project | gist | codespace | ssh-key | gpg-key | org | status)
 	if [ "$cmd" = "project" ]; then
 		printf '%s\n' \
 			'gh wrapper: gh project cannot run as the GitHub App (the App cannot see user-owned projects)' \
-			'  run with your own token (scope: project):' \
-			'    GH_TOKEN="$(gh auth token)" gh project ...' >&2
+			'  use hyp board for the board; a person may run gh project with a token of their own (scope: project) in GH_TOKEN' >&2
 	else
 		printf 'gh wrapper: gh %s cannot run as the GitHub App (the App cannot serve user-account commands)\n' "$cmd" >&2
-		printf '  run with your own token:\n' >&2
-		printf '    GH_TOKEN="$(gh auth token)" gh %s ...\n' "$cmd" >&2
+		printf '  a person may run it with a token of their own in GH_TOKEN; this host has no gh login by design\n' >&2
 	fi
 	exit 1
 	;;
 esac
+
+# A pull request is opened and updated by `hyp push`, and merged by the owner. The token below
+# cannot do either; saying what to run beats a 403 that sends an agent looking for another
+# credential. The first two words that are not -R/--repo and its value name the command.
+sub=
+verb=
+skip=
+for a in "$@"; do
+	if [ -n "$skip" ]; then
+		skip=
+		continue
+	fi
+	case $a in
+	-h | --help) exec "$real" "$@" ;;
+	-R | --repo) skip=1 ;;
+	-R?* | --repo=*) ;;
+	*)
+		if [ -z "$sub" ]; then
+			sub=$a
+		elif [ -z "$verb" ]; then
+			verb=$a
+		fi
+		;;
+	esac
+done
+if [ "$sub" = "pr" ]; then
+	case $verb in
+	create | edit)
+		printf 'gh wrapper: gh pr %s is refused on this host: open or update a pull request with hyp push (it pushes the branch and opens the pull request as the GitHub App)\n' "$verb" >&2
+		exit 1
+		;;
+	merge)
+		printf 'gh wrapper: gh pr merge is refused on this host: only the owner merges (auto-merge, where the project allows it, is armed by hyp automerge)\n' >&2
+		exit 1
+		;;
+	esac
+fi
 
 repo=${GH_REPO:-}
 prev=

@@ -166,11 +166,14 @@ func TestGhWrapperExplainsProjectCannotRunAsApp(t *testing.T) {
 		"GitHub App",
 		"user-owned projects",
 		"scope: project",
-		`GH_TOKEN="$(gh auth token)" gh project`,
+		"hyp board",
 	} {
 		if !strings.Contains(errb, want) {
 			t.Errorf("stderr %q missing %q", errb, want)
 		}
+	}
+	if strings.Contains(errb, "gh auth token") {
+		t.Errorf("stderr %q points at a gh login", errb)
 	}
 	if h.log("hyp") != "" {
 		t.Errorf("hyp was called: %q", h.log("hyp"))
@@ -194,9 +197,11 @@ func TestGhWrapperExplainsOtherUserOnlyCommandsCannotRunAsApp(t *testing.T) {
 		if code != 1 {
 			t.Errorf("%v: code %d, want 1; stderr %q", args, code, errb)
 		}
-		wantCmd := `GH_TOKEN="$(gh auth token)" gh ` + args[0]
-		if !strings.Contains(errb, "GitHub App") || !strings.Contains(errb, wantCmd) {
-			t.Errorf("%v: stderr %q missing explanation or %q", args, errb, wantCmd)
+		if !strings.Contains(errb, "GitHub App") || !strings.Contains(errb, "gh "+args[0]) {
+			t.Errorf("%v: stderr %q missing the explanation", args, errb)
+		}
+		if strings.Contains(errb, "gh auth token") {
+			t.Errorf("%v: stderr %q points at a gh login", args, errb)
 		}
 		if h.log("hyp") != "" {
 			t.Errorf("%v: hyp was called: %q", args, h.log("hyp"))
@@ -230,6 +235,49 @@ func TestGhWrapperAllowsUserOnlyCommandsWithTokenOrHelp(t *testing.T) {
 		want := "args=" + strings.Join(tc.args, " ")
 		if !strings.HasSuffix(h.log("gh"), want) {
 			t.Errorf("%s: real gh ran as %q, want suffix %q", tc.name, h.log("gh"), want)
+		}
+	}
+}
+
+// A pull request is opened and updated by `hyp push` and merged by the owner: the wrapper's
+// token cannot do either, so it says what to run instead of letting GitHub answer 403, which
+// tempts an agent to look for another credential.
+func TestGhWrapperRefusesPullRequestWritesWithTheRightCommand(t *testing.T) {
+	h := newWrapperHost(t)
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"pr", "create", "--fill"}, "hyp push"},
+		{[]string{"pr", "edit", "12", "--title", "x"}, "hyp push"},
+		{[]string{"-R", "acme/widgets", "pr", "create"}, "hyp push"},
+		{[]string{"pr", "merge", "12"}, "owner"},
+	} {
+		code, errb := h.run(nil, tc.args...)
+		if code != 1 {
+			t.Errorf("%v: code %d, want 1; stderr %q", tc.args, code, errb)
+		}
+		if !strings.Contains(errb, tc.want) {
+			t.Errorf("%v: stderr %q missing %q", tc.args, errb, tc.want)
+		}
+		if strings.Contains(errb, "gh auth token") {
+			t.Errorf("%v: stderr %q points at a gh login", tc.args, errb)
+		}
+		if h.log("hyp") != "" || h.log("gh") != "" {
+			t.Errorf("%v: ran hyp %q or gh %q", tc.args, h.log("hyp"), h.log("gh"))
+		}
+	}
+	// Reads, help, and a run with its own token still pass.
+	for _, tc := range []struct {
+		env  []string
+		args []string
+	}{
+		{nil, []string{"pr", "view", "12"}},
+		{nil, []string{"pr", "create", "--help"}},
+		{[]string{"GH_TOKEN=theirs"}, []string{"pr", "create", "--fill"}},
+	} {
+		if code, errb := h.run(tc.env, tc.args...); code != 0 {
+			t.Errorf("%v: code %d, stderr %q", tc.args, code, errb)
 		}
 	}
 }
