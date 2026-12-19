@@ -56,8 +56,10 @@ func TestBriefMeSinceLastBrief(t *testing.T) {
 	if !b.Saved {
 		t.Fatal("first brief did not keep its time")
 	}
-	if len(b.Attention) != 1 || b.Attention[0].Kind != "gate" || b.Attention[0].Item != "PVTI_gated" {
-		t.Errorf("needs you = %+v, want the one human gate", b.Attention)
+	if len(b.Attention) != 2 ||
+		b.Attention[0].Kind != "gate" || b.Attention[0].Item != "PVTI_gated" ||
+		b.Attention[1].Kind != "inbox-incomplete" || b.Attention[1].Item != "PVTI_old" {
+		t.Errorf("needs you = %+v, want the human gate and incomplete inbox item", b.Attention)
 	}
 	if b.ReadyTotal != 2 || len(b.Inbox) != 1 || len(b.Next) == 0 || len(b.Next) > 3 {
 		t.Errorf("ready=%d inbox=%d next=%d", b.ReadyTotal, len(b.Inbox), len(b.Next))
