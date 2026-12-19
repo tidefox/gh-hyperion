@@ -20,6 +20,7 @@ type MaxLanesSource string
 const (
 	MaxLanesFlag    MaxLanesSource = "flag"
 	MaxLanesEnvSrc  MaxLanesSource = "env"
+	MaxLanesHost    MaxLanesSource = "overlay" // the host overlay's host.lanes
 	MaxLanesAdapter MaxLanesSource = "adapter"
 )
 
@@ -35,6 +36,13 @@ type EffectiveMaxLanes struct {
 // then environment (HYPERION_MAX_LANES), then the adapter's project.max_lanes (the project's
 // ceiling). The floor is 1, and any value above ceiling is an error naming both numbers.
 func ResolveMaxLanes(flagVal int, flagSet bool, envVal string, ceiling int) (EffectiveMaxLanes, error) {
+	return ResolveHostMaxLanes(flagVal, flagSet, envVal, 0, ceiling)
+}
+
+// ResolveHostMaxLanes is ResolveMaxLanes with the host overlay's host.lanes (0 when it sets
+// none) between the environment and the ceiling: flag, environment, overlay, then the
+// project's ceiling (ADR 0019).
+func ResolveHostMaxLanes(flagVal int, flagSet bool, envVal string, hostVal, ceiling int) (EffectiveMaxLanes, error) {
 	if ceiling < 1 {
 		return EffectiveMaxLanes{}, fmt.Errorf("project.max_lanes must be at least 1, got %d", ceiling)
 	}
@@ -59,6 +67,12 @@ func ResolveMaxLanes(flagVal int, flagSet bool, envVal string, ceiling int) (Eff
 			return EffectiveMaxLanes{}, fmt.Errorf("%s=%d exceeds project.max_lanes (%d)", MaxLanesEnv, n, ceiling)
 		}
 		return EffectiveMaxLanes{Value: n, Ceiling: ceiling, Source: MaxLanesEnvSrc}, nil
+	}
+	if hostVal != 0 {
+		if hostVal < 1 || hostVal > ceiling {
+			return EffectiveMaxLanes{}, fmt.Errorf("host.lanes %d must be 1 to project.max_lanes (%d)", hostVal, ceiling)
+		}
+		return EffectiveMaxLanes{Value: hostVal, Ceiling: ceiling, Source: MaxLanesHost}, nil
 	}
 	return EffectiveMaxLanes{Value: ceiling, Ceiling: ceiling, Source: MaxLanesAdapter}, nil
 }

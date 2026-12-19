@@ -35,7 +35,8 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       a field of the Ready contract (acceptance, paths, done_when, class in its hyperion
       block, and Size on the board); passes over an item whose claim lock another host holds
       (see below; a named item refuses, naming that host); refuses when the effective lane
-      width is full (--max-lanes, else $HYPERION_MAX_LANES, else project.max_lanes; 1 up to
+      width is full (--max-lanes, else $HYPERION_MAX_LANES, else host.lanes of the host
+      overlay, else project.max_lanes; 1 up to
       project.max_lanes, which is the project's ceiling), passes over an item whose
       predicted paths overlap a running lane's, and refuses when a host quota pool configured
       for the chosen harness ($XDG_CONFIG_HOME/hyperion/pools.toml) would cross its weekly
@@ -178,7 +179,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 	if err != nil {
 		return lane.Info{}, err
 	}
-	width, err := lane.ResolveMaxLanes(o.maxLanes, o.maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Project.MaxLanes)
+	width, err := lane.ResolveHostMaxLanes(o.maxLanes, o.maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes)
 	if err != nil {
 		return lane.Info{}, err
 	}

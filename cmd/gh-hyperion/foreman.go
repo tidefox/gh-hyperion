@@ -28,8 +28,8 @@ import (
 
 const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks] [--json]
       The lanes: every board item whose Lane is set. A leading line shows the running count
-      and the lane width in force (--max-lanes, else $HYPERION_MAX_LANES, else
-      project.max_lanes; when narrowed below project.max_lanes, the ceiling is shown too).
+      and the lane width in force (--max-lanes, else $HYPERION_MAX_LANES, else host.lanes of
+      the host overlay, else project.max_lanes; when narrowed below project.max_lanes, the ceiling is shown too).
       When the foreman is paused, a line shows the pause. When host quota pools are
       configured ($XDG_CONFIG_HOME/hyperion/pools.toml), lines show each pool's windows
       (use, pace or limit, reset) and the gates in force. Then one tab-separated line per
@@ -385,7 +385,7 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 	if err != nil {
 		return statusReport{}, err
 	}
-	width, err := lane.ResolveMaxLanes(maxLanes, maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Project.MaxLanes)
+	width, err := lane.ResolveHostMaxLanes(maxLanes, maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes)
 	if err != nil {
 		return statusReport{}, err
 	}
@@ -936,7 +936,7 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	var width lane.EffectiveMaxLanes
 	if runningSet || maxLanesSet {
-		if width, err = lane.ResolveMaxLanes(maxLanes, maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Project.MaxLanes); err != nil {
+		if width, err = lane.ResolveHostMaxLanes(maxLanes, maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes); err != nil {
 			fmt.Fprintln(stderr, "foreman can-claim:", err)
 			return 1
 		}
