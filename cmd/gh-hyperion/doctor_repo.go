@@ -67,6 +67,7 @@ func doctorRepo(ctx context.Context, dir string, acc doctorAccess, line doctorLi
 	repoSettings(ctx, a, acc, line, stderr)
 	boardSettings(ctx, a, line)
 	harnessTrust(ctx, filepath.Dir(path), a.Harness.Order, line)
+	hostOverlay(a, stdout)
 	agentContext(a.Harness.Order, stdout)
 }
 

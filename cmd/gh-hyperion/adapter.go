@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
@@ -17,7 +18,11 @@ import (
 const adapterUsage = `  gh-hyperion adapter check [-C dir] [--json]
       Finds .hyperion.toml from dir up to the repository root and checks it
       (docs/adapter.md). Prints every bad key, one per line, and exits 1; --json
-      prints the file with its defaults filled in instead of the summary line. When a board
+      prints the file with its defaults filled in instead of the summary line. The host
+      overlay ($XDG_CONFIG_HOME/hyperion/<project>.toml) is read after the adapter and may set
+      host keys only (host.name, host.lanes, host.worktree, harness.order, models); a policy or
+      unknown key in it is an error naming the key. With an overlay, the summary is followed
+      by the keys it set and each host key's value and source file. When a board
       token is at hand ($HYPERION_BOARD_TOKEN or the board-token file; gh is not asked) it
       also opens the board and warns on standard error if it has no Lane field, so lanes
       cannot run; a board it cannot read is a note. Neither changes the exit code.`
@@ -53,6 +58,7 @@ func adapterCheck(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintf(stdout, "adapter: %s ok (project %s, board %s, %d lane%s)\n",
 			path, a.Project.Name, a.Project.Board, a.Project.MaxLanes, plural(a.Project.MaxLanes))
+		printOverlay(stdout, a)
 	}
 	checkBoardLane(stderr, a)
 	return 0
@@ -86,4 +92,17 @@ func plural(n int) string {
 		return ""
 	}
 	return "s"
+}
+
+// printOverlay says, after the summary line, which overlay file this host read and the host
+// keys it set, then every host key with its value and the file it came from. It prints
+// nothing when no overlay is in force and no host key is set outside the defaults.
+func printOverlay(w io.Writer, a *adapter.Adapter) {
+	if a.Overlay == "" {
+		return
+	}
+	fmt.Fprintf(w, "overlay: %s sets %s\n", a.Overlay, strings.Join(a.OverlayKeys(), ", "))
+	for _, k := range a.HostKeys() {
+		fmt.Fprintf(w, "  %s = %s (%s)\n", k.Key, k.Value, k.Source)
+	}
 }
