@@ -36,9 +36,11 @@ adapter file (`.hyperion.toml`). The design and build order are in `docs/plan.md
 
 - This file is the one rulebook, for humans and agents. A rule belongs here only if a check
   holds it or it needs judgment; prefer the check (`docs/adr/0002-repo-governance.md`).
-- Branch per change, small PRs into `main`, merged by rebase only. Each commit lands as it
-  is, so each must pass on its own form: conventional subject of at most 72 characters, no
-  emojis, no fixup commits (`hyp commits check`, CI's `commits`).
+- Branch per change, small PRs into `main`, merged by squash (`docs/adr/0018-merge-methods.md`).
+  The pull request title becomes the subject on `main`, so it must be a conventional subject of
+  at most 72 characters with no emojis (`hyp push`, CI's `attribution`). Attribution trailers
+  reach `main` from the branch's commits, and each commit still passes `hyp commits check`
+  (conventional subject of at most 72 characters, no emojis, no fixup commits; CI's `commits`).
 - Agents commit as the GitHub App and hold no GitHub credential; `hyp push` pushes their
   branch and opens the PR as the App (`docs/adr/0003-agent-credentials.md`). Only the owner
   approves and merges. Never merge, approve, or change `.github/workflows/` (GitHub refuses

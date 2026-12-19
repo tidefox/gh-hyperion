@@ -27,8 +27,10 @@ get() { gh api "repos/$repo$1" 2>/dev/null || true; }
 echo "repo-settings: $repo, read as $(gh api user --jq .login 2>/dev/null || echo '(no gh login)')"
 
 r=$(get "")
-want "merge: rebase only" \
-	'.allow_rebase_merge == true and .allow_squash_merge == false and .allow_merge_commit == false' "$r"
+want "merge: squash only" \
+	'.allow_squash_merge == true and .allow_rebase_merge == false and .allow_merge_commit == false' "$r"
+want "merge: squash commit uses pull request title and commit details (PR_TITLE + COMMIT_MESSAGES)" \
+	'.squash_merge_commit_title == "PR_TITLE" and .squash_merge_commit_message == "COMMIT_MESSAGES"' "$r"
 want "merge: head branch deleted after merge" '.delete_branch_on_merge == true' "$r"
 want "secret scanning on" '.security_and_analysis.secret_scanning.status == "enabled"' "$r"
 want "secret scanning push protection on" \
@@ -40,8 +42,8 @@ rules=$(get "/rules/branches/$branch")
 want "$branch: pull request required, 1+ approval, stale approvals dismissed, code owner review" \
 	'any(.[]; .type == "pull_request" and .parameters.required_approving_review_count >= 1
 		and .parameters.dismiss_stale_reviews_on_push and .parameters.require_code_owner_review)' "$rules"
-want "$branch: pull request merged by rebase only, threads resolved" \
-	'any(.[]; .type == "pull_request" and .parameters.allowed_merge_methods == ["rebase"]
+want "$branch: pull request merged by squash only, threads resolved" \
+	'any(.[]; .type == "pull_request" and .parameters.allowed_merge_methods == ["squash"]
 		and .parameters.required_review_thread_resolution)' "$rules"
 want "$branch: may merge behind $branch, without a rerun (ADR 0015)" \
 	'any(.[]; .type == "required_status_checks" and .parameters.strict_required_status_checks_policy == false)' "$rules"
