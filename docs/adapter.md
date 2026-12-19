@@ -711,8 +711,8 @@ that comes before the board's is the claim lock (step 5).
    - A claim that fails after taking the lock, at any later step, deletes it again.
    - `hyp lane done` deletes it (below); `hyp status`, `hyp next` and `hyp brief --me` list
      the stale ones and never delete one.
-   - **Not yet built** from the ADR: the slot locks that hold `max_lanes` across hosts, the
-     host overlay, and `hyp doctor`'s list of locks. Until then two hosts can still pick one
+   - **Not yet built** from the ADR: the slot locks that hold `max_lanes` across hosts, and
+     `hyp doctor`'s list of locks. Until then two hosts can still pick one
      free slot for two different items.
    - The App needs `contents: write` on the repository, which ADR 0003 gives it for pushes.
      That GitHub accepts references outside `refs/heads/` and `refs/tags/` through this API as
