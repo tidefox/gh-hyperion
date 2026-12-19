@@ -454,7 +454,7 @@ board and its issues do.
 | Priority | single select, text or number | Claim order, best first: `P0`, `P1`, ... (`P` and a number), or `urgent`/`critical`, `high`, `medium`/`normal`, `low`, or a bare number. An unset or unknown value comes last |
 | Size | single select or text | Written by `hyp plan` (a single select needs the options it offers; a text field takes `XS`, `S`, `M`, `L` or `XL`). Number fields are not written. A board with no Size field is planned without sizes |
 | Lane | text, number or single select, **required** to run lanes | The slot a running lane holds, `1` to `max_lanes`. Hyperion writes it at claim and clears it at `hyp lane done`. A single select needs an option per slot. A board with no Lane field cannot run lanes: `hyp claim` says so before it changes anything, and `hyp board list` and `hyp adapter check` warn of it on standard error |
-| Tier | single select | `owner` or `auto`: written by `hyp push` for a lane's pull request from the pushed diff against the default branch's `CODEOWNERS` (`owner` when any touched path has a code owner, `auto` otherwise). A board with no single-select Tier field is left alone |
+| Tier | single select | `S`, `M` or `L`, the review tier (ADR 0023): written by `hyp push` for a lane's pull request, derived in code from the item's class and Size and the pushed diff against the default branch's `CODEOWNERS` (see "Recording the review tier"). Never set by hand. A board with no single-select Tier field is left alone |
 
 Status and Lane are the two fields a board must have. An item is **running** while its Lane is
 set, whatever its status.
@@ -480,7 +480,7 @@ option.
   Status field that is missing is created with the six.
 - **Lane, Priority, Size, Tier.** Each is created when the project has no field of that name:
   Lane as text, Priority as a single select (`P0` to `P3`), Size as a single select (`XS` to
-  `XL`), Tier as a single select (`owner`, `auto`). A field that exists is not touched, but one
+  `XL`), Tier as a single select (`S`, `M`, `L`). A field that exists is not touched, but one
   of a type the table above does not allow (for example a date Lane, a number Size, or a text
   Tier) stops setup before it writes anything.
 - It prints one line per change, or `nothing to change`, then a line per option it kept. A
@@ -1745,9 +1745,16 @@ In a lane, each push that opens or updates a pull request (including a forced pu
 `hyp rebase`, never `--no-pr` and never outside a lane) sets the lane item's single-select
 `Tier` field on the board:
 
-- **`owner`** when any file touched by the pushed diff (`merge-base(base, head)..head`, with
-  renames counted on both old and new paths) has an owner in the repository's `CODEOWNERS`.
-- **`auto`** when no touched path has a code owner, or the repository has no `CODEOWNERS`.
+- **`L`** when the item's `class` is `architecture`, or its Size is `L` or `XL`.
+- **`M`** when its Size is `M`, or any file touched by the pushed diff
+  (`merge-base(base, head)..head`, with renames counted on both old and new paths) has an
+  owner in the repository's `CODEOWNERS`.
+- **`S`** when its Size is `XS` or `S` and no touched path has a code owner, or the repository
+  has no `CODEOWNERS`.
+- **The highest rule wins, and a missing size counts as `M`**, never `S`: an item with no Size
+  field value, or one that is not `XS` to `XL`, is `M` at least. An item with no `hyperion`
+  block is `routine`; one whose block cannot be read gets no tier (a warning, below), since the
+  block might say `architecture`.
 - **`CODEOWNERS` is read from GitHub's tip of the default branch**, never from the lane's
   worktree or branch, checking `.github/CODEOWNERS`, `CODEOWNERS` and `docs/CODEOWNERS` in
   GitHub's order (first regular file wins; later matching rules win, and a rule with no owners
@@ -1758,7 +1765,10 @@ In a lane, each push that opens or updates a pull request (including a forced pu
   computing the diff, or writing the board is a warning on standard error
   (`push: warning: tier was not set: ...`) and a `tier_error` field on the lane's `push`
   journal entry, leaving `Tier` as it was, and the exit code is 0. A write that succeeds prints
-  `push: tier <owner|auto>` and records `tier` on that entry.
+  `push: tier <S|M|L>` and records `tier` on that entry.
+- **A board made before ADR 0023 keeps its old options.** `hyp board setup` does not touch a
+  Tier field that exists, so such a board needs `S`, `M` and `L` added as options by hand; until
+  then a write finds no option of that name and is the warning above, never a failed push.
 
 ## Checking fix commits: `hyp commits check-fix`
 

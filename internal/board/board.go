@@ -139,14 +139,16 @@ type Tracker interface {
 // DefaultSizes are the sizes a text Size field is offered, smallest first.
 var DefaultSizes = []string{"XS", "S", "M", "L", "XL"}
 
-// Review tiers recorded on an item's Tier field.
+// Review tiers recorded on an item's Tier field, lightest first. They are derived in code from
+// class, size and CODEOWNERS (lane.Tier, docs/adr/0023-prove-a-lane-by-tier.md).
 const (
-	TierOwner = "owner"
-	TierAuto  = "auto"
+	TierS = "S"
+	TierM = "M"
+	TierL = "L"
 )
 
 // Tiers lists the options Setup creates for the Tier single-select field.
-var Tiers = []string{TierOwner, TierAuto}
+var Tiers = []string{TierS, TierM, TierL}
 
 // MaxBody is GitHub's limit on the body of an issue, and so of a draft.
 const MaxBody = 65536

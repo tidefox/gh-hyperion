@@ -96,12 +96,16 @@
               "dataType": "SINGLE_SELECT",
               "options": [
                 {
-                  "id": "opt_owner",
-                  "name": "owner"
+                  "id": "opt_s",
+                  "name": "S"
                 },
                 {
-                  "id": "opt_auto",
-                  "name": "auto"
+                  "id": "opt_m",
+                  "name": "M"
+                },
+                {
+                  "id": "opt_l",
+                  "name": "L"
                 }
               ]
             }
