@@ -98,6 +98,12 @@ func Harness(order []string, model string, i Info, hyp string, lookPath func(str
 		}
 		switch h {
 		case "claude":
+			// A lane's Claude Code runs with its own config directory when the claim made one
+			// (docs/adr/0021-lane-private-claude-config.md). The token is not set here: this
+			// record is written to disk, and the token belongs to the launch only (WithClaudeToken).
+			if i.ConfigDir != "" {
+				i.Launch.Env[ClaudeConfigEnv] = i.ConfigDir
+			}
 			i.Launch.Argv = []string{"claude", "--session-id", i.Session, "--model", model, "--settings", i.Settings, Prompt}
 		case "agy":
 			// Per-session settings trust only this lane's worktree so agy starts without its
@@ -128,15 +134,9 @@ func WantsSettings(order []string) bool {
 // working directory against), so agy starts without its folder-trust prompt and never adds the
 // worktree to the user's own settings.json.
 func AgySettings(worktree string) ([]byte, error) {
-	if strings.TrimSpace(worktree) == "" {
-		return nil, errors.New("agy settings: empty worktree path")
-	}
-	wt, err := filepath.Abs(worktree)
+	wt, err := resolvedWorktree(worktree, "agy settings")
 	if err != nil {
 		return nil, err
-	}
-	if r, err := filepath.EvalSymlinks(wt); err == nil {
-		wt = r
 	}
 	settings := map[string]any{
 		"trustedWorkspaces": []string{wt},
@@ -155,7 +155,10 @@ func AgySettings(worktree string) ([]byte, error) {
 // Each hook is given its project and item, which pick the lane's record in the state
 // directory: the file lives outside every worktree, so what a hook is told cannot be changed
 // from inside one.
-func ClaudeSettings(hyp string, stopSeconds int, project, item string) ([]byte, error) {
+//
+// denyMore are rules added to the deny list: for a lane with a private config directory, that
+// directory's .credentials.json (ClaudeConfigDeny).
+func ClaudeSettings(hyp string, stopSeconds int, project, item string, denyMore ...string) ([]byte, error) {
 	cmd := func(sub string) map[string]any {
 		return map[string]any{"type": "command", "command": shq(hyp) + " hook " + sub + " --project " + shq(project) + " --item " + shq(item)}
 	}
@@ -173,7 +176,7 @@ func ClaudeSettings(hyp string, stopSeconds int, project, item string) ([]byte, 
 		// The status line is where Claude Code reports the account's quota: every lane records
 		// it for the pacing of claims (docs/adr/0013-subscription-pacing.md).
 		"statusLine":  map[string]any{"type": "command", "command": shq(hyp) + " usage record --harness claude"},
-		"permissions": map[string]any{"deny": ClaudeDeny()},
+		"permissions": map[string]any{"deny": append(ClaudeDeny(), denyMore...)},
 		"hooks": map[string]any{
 			"PreToolUse":   hook("*", cmd("no-wait")),
 			"PostToolUse":  hook("*", cmd("heartbeat")),
@@ -215,6 +218,14 @@ var claudeDeny = []string{
 
 // ClaudeDeny returns a copy of the deny rules a Claude Code lane's settings carry.
 func ClaudeDeny() []string { return append([]string(nil), claudeDeny...) }
+
+// ClaudeConfigDeny is the deny rule that keeps a lane off the .credentials.json in its own
+// private config directory (docs/adr/0021-lane-private-claude-config.md). Claude Code does not
+// put a login there while CLAUDE_CODE_OAUTH_TOKEN is set, so this catches a mistake, as the
+// rest of the list does. The path is absolute, which a Read rule spells with two slashes.
+func ClaudeConfigDeny(configDir string) string {
+	return "Read(/" + filepath.ToSlash(filepath.Join(configDir, ".credentials.json")) + ")"
+}
 
 // CredentialVars lists the environment variables that hold a GitHub credential, which
 // nothing that runs a model may inherit.

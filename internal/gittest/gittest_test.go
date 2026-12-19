@@ -138,7 +138,7 @@ func TestSentinelRepoUntouchedUnderGitEnv(t *testing.T) {
 		"TestCommitMsgHookWithoutTheCheck",
 		"TestHookWithACommitTemplateCoauthor",
 		"TestCheckSkipsMergeCommitsAndNoFixRange",
-		"TestCheckClaudeTrustMatchesExactAncestorSymlinkAndWorktree",
+		"TestRepoBranchTipAheadAndDeleteAt",
 		"TestReadTreeListsTheWholeRepositoryAtBase",
 		"TestStagePushIgnoresTheLanesConfigAndHooks",
 	}, "|") + ")$"

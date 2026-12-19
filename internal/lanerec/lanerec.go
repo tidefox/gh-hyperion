@@ -32,6 +32,9 @@ const (
 	StateExt    = ".lane.json"
 	SettingsExt = ".settings.json"
 	ReviewExt   = ".review.json"
+	// ConfigExt is the lane's private Claude Code config directory (docs/adr/0021-lane-private-claude-config.md):
+	// a directory, not a file, which RemoveState removes whole.
+	ConfigExt = ".claude"
 )
 
 // FileReviewReply is the file a lane writes inside .hyperion/ with its point-by-point reply
@@ -50,12 +53,13 @@ type Info struct {
 	Size       string `json:"size,omitempty"`
 	Branch     string `json:"branch"`
 	Base       string `json:"base"`
-	Root       string `json:"root"`     // absolute path of the project's main checkout: where the adapter is read from
-	Worktree   string `json:"worktree"` // absolute path
-	Brief      string `json:"brief"`    // absolute path of .hyperion/brief.md
-	Settings   string `json:"settings"` // absolute path of the harness hook settings, in the state directory; "" for a harness with none
-	Session    string `json:"session"`  // the harness session ID, a UUID
-	Harness    string `json:"harness"`  // claude or agy
+	Root       string `json:"root"`                 // absolute path of the project's main checkout: where the adapter is read from
+	Worktree   string `json:"worktree"`             // absolute path
+	Brief      string `json:"brief"`                // absolute path of .hyperion/brief.md
+	Settings   string `json:"settings"`             // absolute path of the harness hook settings, in the state directory; "" for a harness with none
+	ConfigDir  string `json:"config_dir,omitempty"` // absolute path of a Claude Code lane's private config directory, in the state directory; "" for any other lane
+	Session    string `json:"session"`              // the harness session ID, a UUID
+	Harness    string `json:"harness"`              // claude or agy
 	Model      string `json:"model"`
 	ModelClass string `json:"model_class,omitempty"` // small, medium, large, or pinned
 	Routed     bool   `json:"routed,omitempty"`      // true when claimed via opt-in model-class routing (model=auto or [models] route = true)
@@ -128,10 +132,16 @@ func ReadState(jr *journal.Journal, project, item string) (Info, error) {
 	return i, nil
 }
 
-// RemoveState deletes a lane's record, settings and pending review payload from the state
-// directory; a lane that is finished needs none of them. Files already gone are not an error.
+// RemoveState deletes a lane's record, settings, pending review payload and private Claude
+// Code config directory from the state directory; a lane that is finished needs none of them.
+// Files already gone are not an error.
 func RemoveState(jr *journal.Journal, project, item string) error {
 	var first error
+	if p, err := jr.File(project, item, ConfigExt); err != nil {
+		first = err
+	} else if err := os.RemoveAll(p); err != nil {
+		first = err
+	}
 	for _, ext := range []string{StateExt, SettingsExt, ReviewExt} {
 		p, err := jr.File(project, item, ext)
 		if err == nil {

@@ -790,6 +790,7 @@ be taking it from the agent. What constrains a lane lives in the state directory
 |---|---|
 | `<item>.lane.json` | The lane's record, as `hyp claim` printed it (`mode` is `operator` for a `--self` lane), with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
 | `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done`. An operator-run lane has none |
+| `<item>.claude/` | A Claude Code lane's private config directory (`CLAUDE_CONFIG_DIR`, "What a lane inherits" below). Mode 0700; holds `.claude.json`, which `hyp claim` seeds, and what Claude Code adds while the lane runs. Removed by `hyp lane done`, `hyp lane sweep` and the undo of a failed claim. A `--self` lane and an `agy` lane have none |
 
 The adapter the Stop hook runs `commands.verify` from is `root`'s, not the worktree's: a
 branch that edits `.hyperion.toml` is verified by the adapter on the project's main checkout
@@ -882,9 +883,10 @@ so the trailer the commit-msg hook adds is not doubled. The Stop hook's `timeout
 `hyp` ends a slow verify and records it before the harness would kill it. A hook that cannot read its input, its
 journal or its record never blocks the agent: it says so on standard error and exits 0. The
 exception is a verify whose record is gone: that cannot pass. Claude Code stores folder trust
-in `$CLAUDE_CONFIG_DIR/.claude.json` (else `~/.claude.json`), outside `--settings`: on a new
-repository, run `claude` once by hand and accept the folder-trust prompt before unattended lanes
-start (`hyp doctor` checks this and never marks folders trusted on its own).
+in `.claude.json` in its config directory, outside `--settings`; a lane's own directory has that
+file, seeded by `hyp claim` to trust the lane's worktree alone, so nobody runs `claude` by hand
+to accept a trust prompt and the user's own `~/.claude.json` is never written
+("What a lane inherits", below).
 The `agy` harness is started with `--settings` pointing to its state-directory settings file,
 which sets `trustedWorkspaces` to the lane's own worktree alone (per-session, never written
 to `agy`'s own `settings.json`, removed by `hyp lane done`), and without hook settings: its
@@ -898,9 +900,9 @@ as well as what Hyperion gives it. `hyp doctor` lists these paths (below).
 
 | | Claude Code | `agy` |
 |---|---|---|
-| **Given by Hyperion** | `--settings` from the state directory: the hooks, attribution off, the status line, and `permissions.deny` (below) | `--settings` from the state directory: `trustedWorkspaces` for this worktree only; `--mode auto` |
+| **Given by Hyperion** | `--settings` from the state directory: the hooks, attribution off, the status line, and `permissions.deny` (below); a private `CLAUDE_CONFIG_DIR` and the owner's token (below) | `--settings` from the state directory: `trustedWorkspaces` for this worktree only; `--mode auto` |
 | **Taken away** | The credential variables (`HYPERION_BOARD_TOKEN`, `HYPERION_APP_ID`, `HYPERION_APP_KEY`, `GH_TOKEN`, `GITHUB_TOKEN` and the enterprise ones) | The same |
-| **Still inherited from the user** | `$CLAUDE_CONFIG_DIR` (else `~/.claude/`): `CLAUDE.md`, `settings.json` (with its hooks, allow rules and plugins), skills, plugins, the login; `~/.claude.json`: MCP servers, folder trust | `~/.gemini/`: `GEMINI.md`, `settings.json`, `config/` (skills, plugins, MCP); `~/.agents/skills` |
+| **Still inherited from the user** | Nothing from the user's Claude Code config: the lane's own directory has no `CLAUDE.md`, `settings.json`, skills, plugins or MCP servers (below). What is left is the rest of the user's account: the files, tools and network the lane's user can reach | `~/.gemini/`: `GEMINI.md`, `settings.json`, `config/` (skills, plugins, MCP); `~/.agents/skills` |
 | **From the worktree** | The project's agent-context files, trusted only as the default branch holds them (`docs/adr/0017-agent-context-trust.md`) | The same |
 
 `--settings` adds to the user's settings and never replaces them. Hyperion's deny list is
@@ -908,8 +910,9 @@ joined to the user's, and a deny wins over any allow. The lane's Claude Code set
 
 - **Hyperion's acts:** `git push`, `gh pr create`, `gh pr merge`, `gh pr review`, `gh auth`,
   and `push`, `automerge` and `credential` under `hyp`, `gh hyperion` and `gh-hyperion`.
-- **Reading credential files:** `~/.config/hyperion/` (the App key, the board token),
-  `~/.config/gh/`, `~/.claude/.credentials.json`, `~/.git-credentials` and `~/.ssh/`.
+- **Reading credential files:** `~/.config/hyperion/` (the App key, the board token, the
+  Claude Code token), `~/.config/gh/`, `~/.claude/.credentials.json`, `~/.git-credentials` and
+  `~/.ssh/`, and the `.credentials.json` in the lane's own config directory (named per lane).
 
 These rules catch mistakes, not attacks. A Bash rule matches the start of a command, so
 `sh -c`, an alias or a binary called by its full path gets past it. A Read rule does not stop
@@ -919,8 +922,40 @@ the lane, pushes. The App key and board token files are still readable by the la
 `--settings` only adds keys, so an `agy` lane inherits the user's `~/.gemini/` and cannot be
 isolated. That is a known limit, and `hyp doctor` prints an `info` line saying so whenever
 `agy` is in `harness.order`.
-A lane-private Claude Code config directory, with no user skills, plugins or MCP servers, is
-not built yet.
+
+**A Claude Code lane's private config directory** (`docs/adr/0021-lane-private-claude-config.md`).
+`hyp claim` creates `<state>/hyperion/<project>/<item>.claude/` (mode 0700), writes
+`.claude.json` in it, and starts the lane with `CLAUDE_CONFIG_DIR` set to it, so the lane loads
+none of the user's `CLAUDE.md`, `settings.json` (hooks, allow rules), skills, plugins or MCP
+servers. `.claude.json` is the only file Hyperion writes there: onboarding marked complete
+(`hasCompletedOnboarding`), and for the lane's worktree alone, with symlinks resolved,
+`hasTrustDialogAccepted` and `hasCompletedProjectOnboarding`. Claude Code's own session
+transcript and caches go there too, so a wake that resumes the session finds them. A relaunch
+reuses the directory. `hyp lane done`, `hyp lane sweep` and the undo of a failed claim remove it.
+Hyperion's `--settings` file is unchanged. Claude Code does not document the keys in
+`.claude.json`; a test checks them against the installed `claude`, and a release that renames
+one stops the lane at a prompt, which the foreman sees as it sees any stall.
+
+The lane signs in with a token, not with the user's login. The owner runs `claude setup-token`
+and saves what it prints to `claude-oauth-token` in the config directory (`~/.config/hyperion/`,
+beside `board-token`), mode 0600, owned by the user running `hyp`, with nobody else able to
+read it. The token goes into the lane's environment as `CLAUDE_CODE_OAUTH_TOKEN` at launch and
+nowhere else: the lane record, the settings file, `.claude.json`, the journal, the brief and
+every error message hold none. `hyp claim` prints it in the launch's environment, which
+`rex/lane.lua` reads; `hyp lane record --with-token` does the same for a reopen, and plain
+`hyp lane record` does not. The user's own `.credentials.json` is never read, linked or copied,
+because Claude Code rotates a refresh token on renewal and two sessions holding one would sign
+each other out. A lane can read the token from its environment: revoke it with
+`claude setup-token` again. The lane still holds no GitHub credential.
+
+A claim of a Claude Code lane refuses when `claude-oauth-token` is absent, empty, readable by
+anyone but its owner, or owned by someone else. It refuses before it makes a worktree, names
+the file and says to run `claude setup-token`, and leaves the item Ready. It never falls back to
+the user's login or config directory. A lane that falls to `agy` does not need the token, and a
+`--self` lane is the operator's own session, with their own config and login, untouched.
+`hyp doctor` checks the same file (present, mode, owner, not empty) when `claude` is in
+`harness.order`, and never prints it or runs `claude`; its list of outside context shows the
+lane's private directory for Claude Code and says it holds nothing from the user.
 
 ## Finishing a lane
 
@@ -943,8 +978,10 @@ run again, and skips what is done. A lane this host has no record of claiming is
 without `--force`, which only frees the slot. It does not move the item on the board: by hand,
 after a merge, run `hyp board move <item> done` as well (the foreman's close step does both).
 
-`hyp lane record <item>` prints a claimed lane's record from the state directory, as JSON; it
-is what `rex/lane.lua` reopens a lane from.
+`hyp lane record [--with-token] <item>` prints a claimed lane's record from the state directory,
+as JSON; it is what `rex/lane.lua` reopens a lane from. A Claude Code lane's record holds no
+token: `--with-token`, which `rex/lane.lua` passes, adds it to the launch environment, and
+refuses when the token file is not usable.
 
 ## The foreman
 

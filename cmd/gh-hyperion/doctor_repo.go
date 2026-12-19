@@ -19,6 +19,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
+	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
@@ -59,32 +60,34 @@ func (a doctorAccess) why() string {
 // is a FAIL, never an ok. It then lists the agent context a lane loads from outside the
 // repository, which never fails the run.
 func doctorRepo(ctx context.Context, dir string, acc doctorAccess, line doctorLine, stdout, stderr io.Writer) {
-	a, path, err := loadProject(dir)
+	a, _, err := loadProject(dir)
 	line(err == nil, "the adapter loads", fmt.Sprint(err)+"\nrun hyp adapter check in the project, or pass -C")
 	if err != nil {
 		return
 	}
 	repoSettings(ctx, a, acc, line, stderr)
 	boardSettings(ctx, a, line)
-	harnessTrust(ctx, filepath.Dir(path), a.Harness.Order, line)
+	claudeToken(a.Harness.Order, line)
 	hostOverlay(a, stdout)
 	agentContext(a.Harness.Order, stdout)
 }
 
-// harnessTrust checks that each harness in order needing folder trust ahead of time has
-// already trusted root, without ever marking a folder trusted on its own.
-func harnessTrust(ctx context.Context, root string, order []string, line doctorLine) {
-	home, _ := os.UserHomeDir()
-	for _, st := range lane.CheckHarnessTrust(ctx, order, root, os.Getenv, home) {
-		fix := st.Reason
-		if st.Fix != "" {
-			if fix != "" {
-				fix += "\n"
-			}
-			fix += st.Fix
-		}
-		line(st.Trusted, st.Harness+" trusts "+st.Repo, fix)
+// claudeToken checks the Claude Code token file when claude is in order: a lane signs in with
+// it and never with the user's own login (docs/adr/0021-lane-private-claude-config.md). It
+// reads the file to check it is usable and never prints it, and never runs claude.
+func claudeToken(order []string, line doctorLine) {
+	if !slices.Contains(order, "claude") {
+		return
 	}
+	p, err := claudeTokenPath()
+	if err == nil {
+		_, err = lane.ReadClaudeToken(p)
+	}
+	name := "the Claude Code token file is usable"
+	if p != "" {
+		name += " (" + p + ")"
+	}
+	line(err == nil, name, fmt.Sprint(err))
 }
 
 // repoFacts is the part of GET /repos/{owner}/{repo} doctor reads. A setting GitHub does
@@ -446,13 +449,14 @@ func agentContext(order []string, stdout io.Writer) {
 		var files, dirs []string
 		switch h {
 		case "claude":
-			dir := os.Getenv("CLAUDE_CONFIG_DIR")
-			if dir == "" {
-				dir = filepath.Join(home, ".claude")
+			// A lane's own directory, so nothing in the user's config reaches it (ADR 0021).
+			root, err := journal.DefaultRoot()
+			if err != nil {
+				root = "<state>/hyperion"
 			}
-			files = []string{filepath.Join(dir, "CLAUDE.md"), filepath.Join(dir, "settings.json"),
-				filepath.Join(home, ".claude.json")}
-			dirs = []string{filepath.Join(dir, "skills"), filepath.Join(dir, "plugins")}
+			fmt.Fprintf(stdout, "info  claude: lanes run with a private config directory, %s, which holds nothing from the user: no CLAUDE.md, settings, skills, plugins or MCP servers\n",
+				filepath.Join(root, "<project>", "<item>.claude"))
+			continue
 		case "agy":
 			limit = "known limit: lanes inherit the user's ~/.gemini config and cannot be isolated (no config-dir variable; --settings only adds keys)"
 			files = []string{filepath.Join(home, ".gemini", "GEMINI.md"), filepath.Join(home, ".gemini", "settings.json"),
