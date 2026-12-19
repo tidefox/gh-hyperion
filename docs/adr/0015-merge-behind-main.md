@@ -1,6 +1,6 @@
 # 15. A green pull request merges behind main without a rerun; main's own CI is the net
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-17
 
 ## Context

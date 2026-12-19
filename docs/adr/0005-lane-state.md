@@ -1,6 +1,6 @@
 # 5. A lane is a Lane value on the board; its files are the worktree's own, and its hooks hold no credential
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 
 ## Context

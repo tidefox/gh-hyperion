@@ -1,6 +1,6 @@
 # 16. A reviewer's "Request changes" wakes a lane, bounded by default-branch reviewers and three rounds
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-17
 
 ## Context

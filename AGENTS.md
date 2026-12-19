@@ -57,8 +57,8 @@ adapter file (`.hyperion.toml`). The design and build order are in `docs/plan.md
   `HYPERION_HARNESS` and `HYPERION_MODEL` set. Run `scripts/scrub.sh` to catch misses before
   a push.
 - Write an ADR (`docs/adr/`) only for a decision that is hard to reverse, cuts across
-  modules, or that an agent might undo; one page, in the same PR as the change. Agents
-  write it as `proposed`; the owner sets `accepted`. Never edit an accepted ADR's body:
-  supersede it. `adr_test.go` checks the form.
+  modules, or that an agent might undo; one page, in the same PR as the change. Write it
+  as `accepted`: merging its PR, which only the owner approves, accepts it. Never edit a merged
+  ADR's body: supersede it. `adr_test.go` checks the form.
 - Deterministic code owns every act. An LLM may only propose, in a JSON shape the code checks
   (`docs/plan.md`, "The LLM as planner").

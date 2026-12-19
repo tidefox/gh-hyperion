@@ -1,6 +1,6 @@
 # 19. Several hosts share one board through GitHub-held claim locks and a per-host overlay
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-19
 
 ## Context

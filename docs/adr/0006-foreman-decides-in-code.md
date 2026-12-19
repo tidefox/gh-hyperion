@@ -1,6 +1,6 @@
 # 6. The foreman's decisions are Go; its script carries them out, and its reads are the App's
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 
 ## Context

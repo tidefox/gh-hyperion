@@ -1,6 +1,6 @@
 # 14. Routine work advances on proof; architecture waits for the operator and an agent together
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-16
 
 ## Context

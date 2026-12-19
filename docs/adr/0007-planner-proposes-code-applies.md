@@ -1,6 +1,6 @@
 # 7. The planner proposes in checked JSON; the board's order is the queue's order
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 
 ## Context

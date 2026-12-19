@@ -1,6 +1,6 @@
 # 17. A lane trusts agent-context files only as the reviewed default branch holds them
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-17
 
 ## Context
