@@ -340,6 +340,9 @@ const (
 	KindReviewWake      = "review_wake"      // the foreman woke the lane for a reviewer's CHANGES_REQUESTED review: review_id, pr, author, head, round, body, comments
 	KindParked          = "parked"           // the lane hit a harness usage limit: pool, harness, reset_at, reason, screen_hash
 	KindResumed         = "resumed"          // the foreman resumed a parked lane after its reset: pool, reset_at
+	KindReviewerPassed  = "reviewer_passed"  // the tier M reviewer read a head commit and found nothing blocking: sha, harness, model, source, findings (non-blocking), nits
+	KindReviewerBlocked = "reviewer_blocked" // ...and found blocking findings: sha, harness, model, source, round, spec, standards, nits, summary
+	KindReviewerSkipped = "reviewer_skipped" // ...or did not run: sha and why (not_built, pool_low, weekly_cap, down, timeout, over_budget, error, invalid, too_large), with detail
 	KindEscalate        = "escalate"         // the foreman escalated a routed lane one model class up: from_class, to_class, from_model, to_model, failure_kind, reason
 )
 

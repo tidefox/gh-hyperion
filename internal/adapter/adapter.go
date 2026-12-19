@@ -56,6 +56,7 @@ type Adapter struct {
 	Merge       Merge       `toml:"merge" json:"merge"`
 	Rebase      Rebase      `toml:"rebase" json:"rebase"`
 	Review      Review      `toml:"review" json:"review"`
+	Reviewer    Reviewer    `toml:"reviewer" json:"reviewer"`
 	Claim       Claim       `toml:"claim" json:"claim"`
 	Context     Context     `toml:"context" json:"context"`
 	Brief       Brief       `toml:"brief" json:"brief"`
@@ -165,6 +166,27 @@ type Review struct {
 	Teams     []string `toml:"teams" json:"teams"`         // team slugs in the repository's organization
 }
 
+// Reviewer turns on the tier M reviewer (docs/adr/0023-prove-a-lane-by-tier.md): one fresh,
+// toolless model session that reads a lane's head commit once before the push. It is read
+// from the default branch, so a lane cannot weaken its own review. An empty Model is off.
+type Reviewer struct {
+	Model          string `toml:"model" json:"model"`                     // the reviewer's model; empty: no reviewer
+	TimeoutMinutes int    `toml:"timeout_minutes" json:"timeout_minutes"` // the longest one review may take
+	BudgetUSD      int    `toml:"budget_usd" json:"budget_usd"`           // the most one review may spend, in whole dollars
+	MaxRounds      int    `toml:"max_rounds" json:"max_rounds"`           // times the reviewer may send a lane back before the item goes to Needs you
+	WeeklyCap      int    `toml:"weekly_cap" json:"weekly_cap"`           // reviews that may run in any seven days
+}
+
+// Reviewer limits and defaults.
+const (
+	MaxReviewerRounds    = 5
+	MaxReviewerWeeklyCap = 1000
+	MaxReviewerBudgetUSD = 50
+)
+
+// Enabled says whether a reviewer is named.
+func (r Reviewer) Enabled() bool { return r.Model != "" }
+
 // Claim names extra GitHub logins whose board items hyp claim may claim, in addition to the
 // repository owner and the App.
 type Claim struct {
@@ -199,6 +221,7 @@ func Defaults() Adapter {
 		Deadlines:   Deadlines{CIMinutes: 45, CIStartMinutes: 10, LaneTurnMinutes: 30},
 		Attribution: Attribution{Enabled: true, Trailer: "Assisted-by", Bots: []string{}},
 		Review:      Review{Reviewers: []string{}, Teams: []string{}},
+		Reviewer:    Reviewer{TimeoutMinutes: 10, BudgetUSD: 1, MaxRounds: 2, WeeklyCap: 20},
 		Claim:       Claim{TrustedAuthors: []string{}},
 		Context:     Context{Extra: []string{}},
 		Brief:       Brief{Habits: "ab"},
@@ -528,6 +551,26 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	}
 	if t.HumanCoauthor != "" && !coauthPat.MatchString(t.HumanCoauthor) {
 		bad("attribution.human_coauthor", `must look like "Name <email>", got %q`, t.HumanCoauthor)
+	}
+
+	rv := a.Reviewer
+	if rv.Model != "" && !modelPat.MatchString(rv.Model) {
+		bad("reviewer.model", "must be one word with no spaces or ':', got %q", rv.Model)
+	}
+	if set("reviewer.model") && rv.Model == "" {
+		bad("reviewer.model", "is set but empty; leave the key out to turn the reviewer off")
+	}
+	if rv.TimeoutMinutes < 1 || rv.TimeoutMinutes > MaxMinutes {
+		bad("reviewer.timeout_minutes", "must be 1 to %d minutes, got %d", MaxMinutes, rv.TimeoutMinutes)
+	}
+	if rv.BudgetUSD < 1 || rv.BudgetUSD > MaxReviewerBudgetUSD {
+		bad("reviewer.budget_usd", "must be 1 to %d dollars, got %d", MaxReviewerBudgetUSD, rv.BudgetUSD)
+	}
+	if rv.MaxRounds < 1 || rv.MaxRounds > MaxReviewerRounds {
+		bad("reviewer.max_rounds", "must be 1 to %d, got %d", MaxReviewerRounds, rv.MaxRounds)
+	}
+	if rv.WeeklyCap < 1 || rv.WeeklyCap > MaxReviewerWeeklyCap {
+		bad("reviewer.weekly_cap", "must be 1 to %d, got %d", MaxReviewerWeeklyCap, rv.WeeklyCap)
 	}
 
 	switch a.Brief.Habits {

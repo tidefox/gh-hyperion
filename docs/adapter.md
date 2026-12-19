@@ -110,6 +110,13 @@ auto = true                              # let the foreman call hyp rebase on ou
 reviewers = ["dana"]                     # users hyp push asks to review; absent or empty: nobody
 teams     = ["maintainers"]              # team slugs in the repository's organization
 
+[reviewer]
+model           = "acme-reviewer-model"  # tier M reviewer's model, read from the default branch; absent: off
+timeout_minutes = 10                     # the longest one review may take
+budget_usd      = 1                      # the most one review may spend, in whole dollars
+max_rounds      = 2                      # times it may send a lane back before the item goes to Needs you
+weekly_cap      = 20                     # reviews that may run in any seven days
+
 [claim]
 trusted_authors = ["dana"]               # extra logins whose items hyp claim may claim
 
