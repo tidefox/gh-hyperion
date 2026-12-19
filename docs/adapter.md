@@ -915,8 +915,10 @@ These rules catch mistakes, not attacks. A Bash rule matches the start of a comm
 `sh -c`, an alias or a binary called by its full path gets past it. A Read rule does not stop
 `cat` in Bash. What holds is that the lane's environment has no credential, and Hyperion, not
 the lane, pushes. The App key and board token files are still readable by the lane's user.
-`agy` has no deny settings Hyperion relies on and no documented way to start
-without the user's `~/.gemini/`, so an `agy` lane inherits all of it. That is a known limit.
+`agy` has no deny settings Hyperion relies on, no documented config-dir variable, and
+`--settings` only adds keys, so an `agy` lane inherits the user's `~/.gemini/` and cannot be
+isolated. That is a known limit, and `hyp doctor` prints an `info` line saying so whenever
+`agy` is in `harness.order`.
 A lane-private Claude Code config directory, with no user skills, plugins or MCP servers, is
 not built yet.
 
@@ -1105,11 +1107,13 @@ token can read is a `FAIL`, never an `ok`. When `claude` is in `harness.order`, 
 that Claude Code has accepted the folder-trust prompt for the repository (`hasTrustDialogAccepted`
 in `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`), failing with the fix to run
 `claude` once in the repository by hand and never marking a folder trusted on its own (`agy`
-carries per-session `trustedWorkspaces` and needs no pre-trust). It last prints one `info` line for each path a lane's
-harness (each in `harness.order`) loads from outside the repository: user instruction files,
-settings, MCP configuration, skills (with where each link leads) and plugins, and whether the
-user running `hyp` can write it. Those never fail the run: that context is a known limit of
-what a lane is shown, so it is reported, not enforced.
+carries per-session `trustedWorkspaces` and needs no pre-trust). It last prints an `info`
+section for each harness in `harness.order`: for any harness whose user config cannot be
+isolated (such as `agy`, which inherits the user's `~/.gemini`), one `info` line stating that
+known limit plainly, followed by one `info` line for each path the harness loads from outside
+the repository (user instruction files, settings, MCP configuration, skills with where each
+link leads, and plugins) and whether the user running `hyp` can write it. Those never fail the
+run: that context is a known limit of what a lane is shown, so it is reported, not enforced.
 
 ### Retries: `hyp wake-decision <item> <kind>`
 

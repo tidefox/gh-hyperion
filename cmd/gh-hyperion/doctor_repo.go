@@ -436,10 +436,13 @@ func orNone(list []string) string {
 // context from outside the repository: user-level instruction files, skills and where their
 // links lead, plugins, settings and MCP configuration. It says whether the user running hyp
 // can write each one, since whatever a lane's user can write is instruction the lane's agent
-// may follow. It reports only: the context is a known limit, not a rule that fails.
+// may follow. For any harness whose user config cannot be isolated from a lane, it prints one
+// info line stating that known limit plainly. It reports only: the context is a known limit,
+// not a rule that fails.
 func agentContext(order []string, stdout io.Writer) {
 	home, _ := os.UserHomeDir()
 	for _, h := range order {
+		var limit string
 		var files, dirs []string
 		switch h {
 		case "claude":
@@ -451,11 +454,15 @@ func agentContext(order []string, stdout io.Writer) {
 				filepath.Join(home, ".claude.json")}
 			dirs = []string{filepath.Join(dir, "skills"), filepath.Join(dir, "plugins")}
 		case "agy":
+			limit = "known limit: lanes inherit the user's ~/.gemini config and cannot be isolated (no config-dir variable; --settings only adds keys)"
 			files = []string{filepath.Join(home, ".gemini", "GEMINI.md"), filepath.Join(home, ".gemini", "settings.json"),
 				filepath.Join(home, ".gemini", "config", "skills.json")}
 			dirs = []string{filepath.Join(home, ".agents", "skills")}
 		default:
 			continue
+		}
+		if limit != "" {
+			fmt.Fprintf(stdout, "info  %s: %s\n", h, limit)
 		}
 		for _, p := range files {
 			fmt.Fprintf(stdout, "info  %s: %s (%s)\n", h, p, pathState(p))
