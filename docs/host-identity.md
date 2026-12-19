@@ -34,6 +34,72 @@ are `docs/adr/0012-host-app-identity.md`; this page is the setup.
    Claude Code trusts the repository), with the fix under each failure, and exits 1 when any
    fails.
 
+## A second host on the same board
+
+A second machine joins a project by being set up the way this page says (the App key, the
+credential helper, the `gh` wrapper, `hyp` on `PATH`), cloned from the same repository, with
+the board token (ADR 0004). It needs a `hyp` built from a `main` that has the claim lock and the
+host overlay (ADR 0019, `docs/adapter.md`): a host on an older build takes no lock and can still
+race one that has. Every host on a board must be upgraded together.
+
+What is shared and what is not:
+
+- **One board, one ceiling.** The board is the one place a lane is recorded (ADR 0005), and
+  `project.max_lanes` in the committed `.hyperion.toml` is the ceiling on lanes anywhere. The
+  foreman leaves a lane another host holds alone; `hyp status` and `hyp next` show it as
+  `other-host`.
+- **A claim lock on GitHub.** `hyp claim` creates the reference `refs/hyperion/claims/<item>` in
+  the repository, as the App, before it changes anything else. GitHub creates a name once, so of
+  two hosts claiming one Ready item one wins and the other is told
+  (`claimed on another host`). The reference carries a random host ID kept in the state
+  directory (`host.id`), never the machine's name. `hyp lane done` deletes it. A lock older
+  than 15 minutes on an item the board shows with no lane is stale and the next claim breaks
+  it. This needs the App's `contents: write`, which pushes already use. Not built yet: the slot
+  locks that hold `max_lanes` across hosts, so two hosts can still pick one free slot for two
+  different items, and the list of locks in `hyp doctor`.
+- **Not shared: the state directory and the worktrees.** Each host has its own journal, lane
+  records, `host.id` and worktrees.
+
+## Choose the harness per host with the overlay
+
+The committed adapter names the project's default harness (`[harness] order`). A host that
+should run another one says so in a file of its own, with no commit:
+
+```toml
+# ~/.config/hyperion/<project>.toml   (<project> is project.name)
+[host]
+name = "second"            # a label shown in hyp status; optional
+
+[harness]
+order = ["claude"]         # this host runs Claude Code
+```
+
+Only host keys are allowed there (`[host] name`, `lanes`, `worktree`, `[harness] order` and
+`[models]`; the list is in `docs/adapter.md`, "The host overlay"). Any other key, such as a
+`[merge]` table, stops `hyp claim` and `hyp adapter check` and names the key: policy stays in
+the adapter on the default branch, which a lane cannot write. The file is read from the
+operator's config directory and never from a checkout or a worktree.
+
+To bring a host up on Claude Code:
+
+1. Write the overlay as above.
+2. Open `claude` once in the repository's main checkout and accept the folder-trust prompt
+   (step 5 above). `hyp doctor` looks for the trust of the repository's main checkout, which
+   is what it resolves a linked worktree to.
+3. Run `hyp adapter check`. After its summary line it prints `overlay: <file> sets <keys>` and
+   each host key with the file it came from, so `harness.order = claude (<overlay file>)`
+   shows the overlay won over `.hyperion.toml`.
+4. Run `hyp doctor` in the clone. It reads the adapter with the overlay, so the harness
+   it checks for folder trust is the one the overlay names: with `claude` it prints
+   `ok  claude trusts <repo>` and, when the folder is not trusted yet, a `FAIL` line with the
+   fix. It also prints `info  host overlay: <file> sets <keys>`, and fails "the adapter loads",
+   naming the key, when the overlay is not valid.
+5. Claim a lane. `hyp claim` uses the overlay's harness order; the committed adapter is not
+   touched, and another host still runs its own.
+
+The overlay also sets this host's width (`[host] lanes`, 1 up to `project.max_lanes`). It
+narrows what this host claims, and the ceiling still counts every host's lanes.
+
 ## What each door does
 
 | Door | For | Token holds | Cannot |
