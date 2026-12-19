@@ -447,7 +447,12 @@ A new GitHub Project has a Status field with Todo, In Progress and Done, which `
 refuses. `hyp board setup [-C dir]` fits the project named by `project.board`; its token is
 the board's (`$HYPERION_BOARD_TOKEN`, else the `board-token` file in the config directory,
 `~/.config/hyperion/` or `$XDG_CONFIG_HOME/hyperion/`, mode 600 or it is refused, else
-`gh auth token`; with the `project` scope).
+`gh auth token`). **Scopes (ADR 0022):** a classic token with `project` for the board itself; a
+user-owned board with a private repository also needs `repo`, because converting a draft to an
+issue (`hyp board convert`, and the `hyp claim` that does it) fails with `Could not resolve to a
+Repository` when the token cannot see the repository. `repo` reaches every private repository of
+the account; an organization board, where the App can hold the Project permission, is the later
+option.
 
 - **Status.** An option that matches one of the six without regard to case is renamed to the
   spelling above (`In Progress` becomes `In progress`), keeping its ID, so its items stay. Any
@@ -669,8 +674,9 @@ the whole report. Exit 0 when a plan was made (a fallback is a plan), 1 if a wri
 board could not be read, 2 on bad usage. Journal entries: `plan` (in `planner.jsonl`),
 `shaped` and `plan_held` (on the item).
 
-A body of an issue is written with the board's token, which may then need more than the
-`project` scope; drafts are written as drafts. A write the token cannot make is reported and
+A body of an issue is written with the board's token, which then needs `repo` as well as
+`project` on a user-owned board with private repositories (ADR 0022); drafts are written as
+drafts. A write the token cannot make is reported and
 leaves the item in Inbox.
 
 ## Claiming a lane
@@ -734,7 +740,10 @@ that comes before the board's is the claim lock (step 5).
      a tag object without a `tagger` from an installation token, is not verified here: the
      tests use a fake that behaves as the documented API does.
 6. A draft becomes an issue, in `--repo`, else the repository of `project.base`'s remote.
-   An item that is already an issue is not converted again.
+   An item that is already an issue is not converted again. The board's token must see the
+   repository: on a user-owned board with a private repository that is a classic token with
+   `project` and `repo` (ADR 0022); with `project` alone the conversion fails with `Could not
+   resolve to a Repository`.
 7. `git worktree add --no-track -b {type}/{slug} <path> <base>`.
 8. Write the lane's record and harness settings to the state directory, and the brief, a
    copy of the record and the attribution hook into the worktree's `.hyperion/` (below).
