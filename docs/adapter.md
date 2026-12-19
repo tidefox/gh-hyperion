@@ -1543,7 +1543,7 @@ and `already` when auto-merge was already on; written by `hyp automerge --item`)
 `review_wake` (`review_id`, `pr`, `author`, `head`, `round`, `submitted_at`, `body`, `comments`; written by `hyp lane review-wake`),
 `reviewer_passed`, `reviewer_blocked` and `reviewer_skipped` (`sha`, plus findings or `why`; written by `hyp reviewer`, see "The tier M reviewer"),
 `parked` (`pool`, `harness`, `reset_at`, `reason`, `screen_hash`; written by `hyp lane park`),
-`resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` (`failure_kind`, `reason`, `previous_status`, `commented`), `ruling` (`question`, `answer`, `from_status`, `to_status`; written by `hyp ruling`) and `review_requested`. Names are in `internal/lanerec`.
+`resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` (`failure_kind`, `reason`, `previous_status`, `commented`), `report` (`reason`; written by `hyp lane report`, followed by `needs_you` with kind `blocked`), `ruling` (`question`, `answer`, `from_status`, `to_status`; written by `hyp ruling`) and `review_requested`. Names are in `internal/lanerec`.
 
 The claim lock adds three, written by `hyp claim` and `hyp lane done`: `lock_broken` (`ref`, `host`,
 `since`, `age_seconds`: a claim deleted a stale lock), `lock_release_failed` (`ref`, `error`) and

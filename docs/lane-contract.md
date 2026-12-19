@@ -192,6 +192,23 @@ in the adapter.
 **Nobody in Hyperion merges.** Only the human merges and approves. The foreman sees the
 merge and then closes the lane.
 
+## Blocked: `hyp lane report`
+
+A lane that cannot go on, because its environment is broken or the task is unclear, has no
+other way to hand itself back than a last message, which may go unread. It runs
+`hyp lane report "<reason>"` in its worktree. The command:
+
+1. Finds the lane from its record in the state directory, by the worktree it runs in. Outside
+   a lane's worktree it refuses and changes nothing.
+2. Appends a `report` entry to the journal with the reason, joined to one line and cut at
+   300 bytes (`...` marks a cut).
+3. Moves the item to Needs you with failure kind `blocked` and the same reason, as
+   `hyp needs-you` does: one line on the issue, and a `needs_you` entry.
+
+The foreman does not wake a lane whose item is in Needs you, and `blocked` is not a kind a
+wake can fix, so nothing wakes the lane until the operator hands it back. The brief's End of
+turn section names the command. The lane ends its turn after running it.
+
 ## Finishing: `hyp lane done`
 
 The lane never runs this; it needs the board credential the lane does not hold. The foreman

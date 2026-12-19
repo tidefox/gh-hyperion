@@ -247,14 +247,19 @@ func writeLimits(b *strings.Builder, in BriefInput) {
 // endOfTurn is the last line of the brief: how this lane ends a turn.
 func endOfTurn(in BriefInput) string {
 	if in.Lane.Operator() {
-		return "End your turn when the pull request is pushed and CI is green, or when you are stuck. Say which in your last message."
+		return "End your turn when the pull request is pushed and CI is green, or when you are stuck. Say which in your last message." + blockedText
 	}
 	done := "committed your work"
 	if in.Verify != "" {
 		done = "committed your work and the verify command passes"
 	}
-	return "When you have " + done + ", end your turn: Hyperion pushes the branch, watches CI and wakes you with the result. If you are stuck, say so in your last message and end your turn."
+	return "When you have " + done + ", end your turn: Hyperion pushes the branch, watches CI and wakes you with the result. If you are stuck, say so in your last message and end your turn." + blockedText
 }
+
+// blockedText is what a lane does when it cannot go on: its environment is broken or the task
+// is unclear. A last message alone may go unread, and `hyp lane report` is the way to hand the
+// item to a person.
+const blockedText = " If you are blocked because your environment is broken or the task is unclear, run `hyp lane report \"<reason>\"` with one line saying why, then end your turn: the item moves to Needs you and nothing wakes you until the operator hands it back."
 
 // WriteBrief writes the brief to the lane's .hyperion/brief.md and returns its path.
 //
