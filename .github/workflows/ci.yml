@@ -3,6 +3,8 @@ name: ci
 # No secrets, no self-hosted runners, no pull_request_target. Actions are pinned by commit.
 on:
   pull_request:
+    # edited: a squash merge takes the pull request title, so a title edit reruns the checks
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 
@@ -63,7 +65,8 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
-        run: go run ./cmd/gh-hyperion attribution check --bots-file .github/hyperion-bots.txt "$BASE" "$HEAD"
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: go run ./cmd/gh-hyperion attribution check --bots-file .github/hyperion-bots.txt --pr-title "$PR_TITLE" "$BASE" "$HEAD"
 
   # Every commit in the pull request lands on main as it is (rebase merge), so each is checked.
   commits:
