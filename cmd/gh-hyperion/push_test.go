@@ -127,6 +127,13 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if tokenOnly() {
 			fmt.Fprint(w, `{"default_branch": "main"}`)
 		}
+	case "GET /repos/acme/widgets/contents/.hyperion.toml":
+		// push reads merge.auto from the default branch after opening a pull request; this
+		// repository has no adapter there, so nothing is armed.
+		if tokenOnly() {
+			w.WriteHeader(404)
+			fmt.Fprint(w, `{"message": "Not Found"}`)
+		}
 	case "GET /repos/acme/widgets/pulls":
 		if !tokenOnly() {
 			return

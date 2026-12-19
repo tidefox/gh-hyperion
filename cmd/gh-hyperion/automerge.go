@@ -74,6 +74,11 @@ func journalAutomerge(dir, item string, pr int, res automergeResult, armErr erro
 		fmt.Fprintln(stderr, "automerge: warning: the journal was not written:", err)
 		return
 	}
+	appendAutomerge(a.Project.Name, item, pr, res, armErr, stderr)
+}
+
+// appendAutomerge writes journalAutomerge's entry for a project and item already known.
+func appendAutomerge(project, item string, pr int, res automergeResult, armErr error, stderr io.Writer) {
 	jr, err := journal.New("")
 	if err != nil {
 		fmt.Fprintln(stderr, "automerge: warning: the journal was not written:", err)
@@ -81,7 +86,7 @@ func journalAutomerge(dir, item string, pr int, res automergeResult, armErr erro
 	}
 	jr.Now = clock
 	if armErr != nil {
-		_, err = jr.Append(a.Project.Name, item, lanerec.KindAutoMergeFailed, map[string]any{
+		_, err = jr.Append(project, item, lanerec.KindAutoMergeFailed, map[string]any{
 			"pr":    pr,
 			"error": clipText(oneLine(armErr.Error(), 500), 500),
 		})
@@ -90,7 +95,7 @@ func journalAutomerge(dir, item string, pr int, res automergeResult, armErr erro
 		if res.already {
 			fields["already"] = true
 		}
-		_, err = jr.Append(a.Project.Name, item, lanerec.KindAutoMerge, fields)
+		_, err = jr.Append(project, item, lanerec.KindAutoMerge, fields)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "automerge: warning: the journal was not written:", err)
@@ -128,12 +133,19 @@ func doAutomerge(ctx context.Context, dir string, n int, stdout, stderr io.Write
 	if err != nil {
 		return automergeResult{}, err
 	}
+	return armPullRequest(ctx, gh, remote, inst.AppSlug, a, n, stdout)
+}
+
+// armPullRequest arms auto-merge on pull request n with the method of a, the adapter on the
+// default branch that mergeAdapter returned, after the checks that make it Hyperion's to arm.
+// gh needs contents write and pull requests write. Auto-merge already on is said, not an error.
+func armPullRequest(ctx context.Context, gh *ghapp.Client, remote push.Remote, appSlug string, a *adapter.Adapter, n int, stdout io.Writer) (automergeResult, error) {
 	st, err := gh.MergeState(ctx, remote.Owner, remote.Repo, n)
 	if err != nil {
 		return automergeResult{}, err
 	}
 	where := fmt.Sprintf("%s/%s#%d", remote.Owner, remote.Repo, n)
-	if err := armable(st, remote, inst.AppSlug); err != nil {
+	if err := armable(st, remote, appSlug); err != nil {
 		return automergeResult{}, fmt.Errorf("%s: %w", where, err)
 	}
 	if st.AutoMerge {
@@ -155,6 +167,18 @@ func doAutomerge(ctx context.Context, dir string, n int, stdout, stderr io.Write
 	return automergeResult{method: a.Merge.Auto}, nil
 }
 
+// automergeOff is what mergeAdapter returns when auto-merge is off for the project: the
+// default branch has no adapter, or its adapter does not set merge.auto. That is the project's
+// choice and not a failure, so hyp push stays quiet about it (isAutomergeOff).
+type automergeOff string
+
+func (e automergeOff) Error() string { return string(e) }
+
+func isAutomergeOff(err error) bool {
+	var off automergeOff
+	return errors.As(err, &off)
+}
+
 // mergeAdapter reads the adapter on the repository's default branch and verifies merge.auto
 // is set. A default branch with no adapter, an adapter without the key, and an adapter that
 // is not valid all mean auto-merge is off, and each says which.
@@ -166,7 +190,7 @@ func mergeAdapter(ctx context.Context, gh *ghapp.Client, remote push.Remote) (*a
 	where := fmt.Sprintf("the default branch (%s) of %s/%s", repo.DefaultBranch, remote.Owner, remote.Repo)
 	data, err := gh.FileAt(ctx, remote.Owner, remote.Repo, adapter.FileName, repo.DefaultBranch)
 	if errors.Is(err, ghapp.ErrNotFound) {
-		return nil, fmt.Errorf("%s has no %s, so merge.auto is not set and auto-merge is off", where, adapter.FileName)
+		return nil, automergeOff(fmt.Sprintf("%s has no %s, so merge.auto is not set and auto-merge is off", where, adapter.FileName))
 	}
 	if err != nil {
 		return nil, err
@@ -177,7 +201,7 @@ func mergeAdapter(ctx context.Context, gh *ghapp.Client, remote push.Remote) (*a
 		return nil, fmt.Errorf("the adapter on %s is not valid, so merge.auto is unknown: %w", where, err)
 	}
 	if a.Merge.Auto == "" {
-		return nil, fmt.Errorf(`merge.auto is not set in the adapter on %s, so auto-merge is off for this project; set [merge] auto = "squash", "merge" or "rebase" there to allow it`, where)
+		return nil, automergeOff(fmt.Sprintf(`merge.auto is not set in the adapter on %s, so auto-merge is off for this project; set [merge] auto = "squash", "merge" or "rebase" there to allow it`, where))
 	}
 	return a, nil
 }
