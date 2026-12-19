@@ -1491,9 +1491,14 @@ from the worktree. Its text is fixed ("read
 `.hyperion/brief.md`, fix what failed, commit, end your turn"); CI output is never typed into a
 pane.
 
-`hyp in-review [--pr url] <item>` moves the item to In review and posts
+`hyp in-review [--pr url] [--sha sha] <item>` moves the item to In review and posts
 `hyperion: ready for review: <url> (CI is green)`, the same way `needs-you` does; it is repeatable.
-It does not request a reviewer, because the adapter names no one to ask.
+When the lane has a pushed head (from `--sha`, which `hyp tick` passes from the green pull request's
+head, else its latest `push` entry in the journal) and a pull request, it also posts or updates one
+App comment on the pull request carrying the deterministic proof line plus `, CI green at <sha>`
+(built from the journal and board with no model text, and scanned with `commands.scan` as `comment`
+before any token is minted): a new head appends a new line to that comment, and the same SHA is
+never duplicated. It does not request a reviewer, because the adapter names no one to ask.
 
 ### Journal entries the foreman adds
 
@@ -1775,6 +1780,13 @@ In a lane, each push that opens or updates a pull request (including a forced pu
   (`push: warning: tier was not set: ...`) and a `tier_error` field on the lane's `push`
   journal entry, leaving `Tier` as it was, and the exit code is 0. A write that succeeds prints
   `push: tier <S|M|L>` and records `tier` on that entry.
+- **One proof line in the pull request body.** When `hyp push` opens a lane's pull request
+  and derives a tier, it appends one fixed line built by code from the journal and board
+  (`hyperion: proof: tier <S|M|L>, verify pass at <sha>, paths in scope` or
+  `outside paths: ...`), with no model text in it, and passes the body through `commands.scan`
+  before opening the pull request. An open pull request's body is not rewritten on later
+  pushes; instead `hyp in-review` posts or updates one App comment on the pull request with
+  the same line plus `, CI green at <sha>` when CI goes green.
 - **A board made before ADR 0023 keeps its old options.** `hyp board setup` does not touch a
   Tier field that exists, so such a board needs `S`, `M` and `L` added as options by hand; until
   then a write finds no option of that name and is the warning above, never a failed push.
