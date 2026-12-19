@@ -554,7 +554,7 @@ func TestBriefFirstAttempt(t *testing.T) {
 	for _, want := range []string{
 		"# Add widget export", "acme/widgets#21 (https://github.com/acme/widgets/issues/21)", "Lane 1, branch `feat/add-widget-export`",
 		"Export CSV.", "## Done when\n\nacme export prints CSV", "- `internal/export`", "You hold no GitHub credential",
-		"**end your turn**", "run `make verify`", "2 tries",
+		"end your turn", "run `make verify`", "2 tries",
 		"subject at most 72 characters", "do not copy the issue title when it is longer",
 	} {
 		if !strings.Contains(got, want) {

@@ -795,7 +795,7 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal
 		return fmt.Errorf("commands.verify: %w", err)
 	}
 	if _, err := lane.WriteBrief(info.Worktree, lane.Brief(lane.BriefInput{
-		Item: item, Spec: spec, Lane: info, Verify: verifyCmd, Journal: prior,
+		Item: item, Spec: spec, Lane: info, Verify: verifyCmd, Journal: prior, Limits: briefLimits(a),
 	})); err != nil {
 		return err
 	}
