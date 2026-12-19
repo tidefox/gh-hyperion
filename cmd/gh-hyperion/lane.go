@@ -75,6 +75,15 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       Journals "review_wake" once per review ID for a lane woken to address a reviewer's
       CHANGES_REQUESTED review, carrying any bounded review payload saved by hyp tick.
       Repeatable.
+  gh-hyperion lane report [-C dir] [--json] "<reason>"
+      For a lane that is blocked (its environment is broken, or the task is unclear) and has
+      no other way to hand itself back. Run inside the lane's worktree. Journals "report"
+      with the reason (one line, cut at 300 bytes and marked "..." when cut), then moves the lane's item to
+      Needs you with failure kind "blocked" and the same reason, as hyp needs-you does: the
+      issue gets one line and the move is journaled. The foreman does not wake a lane in
+      Needs you, so nothing wakes it until the operator hands it back. Outside a lane's
+      worktree it refuses and changes nothing. Exit 0 on success, 1 on a refusal or error,
+      2 on bad usage.
   gh-hyperion lane escalate [-C dir] --class small|medium|large --model m --kind k [--reason text] [--json] <item>
       Moves a routed lane up one model class: updates its state-directory record and launch
       command to the higher class and model, and appends "escalate" to its journal with the
@@ -101,6 +110,9 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "escalate" {
 		return laneEscalateCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "report" {
+		return laneReportCmd(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "done" {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
@@ -389,6 +401,84 @@ func laneEscalateCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stdout, "%s already escalated to %s (%s)\n", rest[0], esc.ToClass, esc.ToModel)
 	}
 	return 0
+}
+
+// reportKind is the failure kind of a lane's own report. No wake can fix it, so the foreman
+// treats it as a move to Needs you at once.
+const reportKind = "blocked"
+
+// reportReasonMax bounds the reason a lane reports: one line, as long as other reasons.
+const reportReasonMax = 300
+
+// laneReportCmd lets a lane that is blocked hand itself back: it journals the reason and moves
+// the item to Needs you, so a person looks and the foreman wakes nothing.
+func laneReportCmd(args []string, stdout, stderr io.Writer) int {
+	var dir string
+	var asJSON bool
+	fs := flag.NewFlagSet("lane report", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the lane's worktree")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	rest, err := parseInterspersed(fs, args)
+	reason := oneLine(strings.Join(rest, " "), reportReasonMax)
+	if err != nil || reason == "" {
+		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
+		return 2
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	res, err := doLaneReport(ctx, dir, reason, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane report:", err)
+		if res.Item != "" && asJSON {
+			printJSON(stdout, stderr, "lane report", res)
+		}
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "lane report", res)
+	}
+	if !res.Moved && res.Commented {
+		fmt.Fprintf(stdout, "%s is already in Needs you\n", res.Item)
+	} else {
+		fmt.Fprintf(stdout, "%s moved to Needs you: %s\n", res.Item, res.Line)
+	}
+	return 0
+}
+
+// doLaneReport finds the lane dir is the worktree of, from the state directory's record and
+// never from the worktree, journals the report and hands the item to a person. A report
+// repeated for the same reason, as after a board or comment failure, journals once.
+func doLaneReport(ctx context.Context, dir, reason string, stderr io.Writer) (needsYouResult, error) {
+	jr, err := journal.New("")
+	if err != nil {
+		return needsYouResult{}, err
+	}
+	rec, err := lanerec.FindState(jr, dir)
+	if errors.Is(err, lanerec.ErrNoLane) {
+		return needsYouResult{}, fmt.Errorf("not in a lane: run it from the worktree of a claimed lane (no lane record names a worktree above %s)", dir)
+	}
+	if err != nil {
+		return needsYouResult{}, err
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		return needsYouResult{}, err
+	}
+	if a.Project.Name != rec.Project {
+		return needsYouResult{}, fmt.Errorf("the lane belongs to project %s, but %s is project %s", rec.Project, dir, a.Project.Name)
+	}
+	entries, err := jr.Read(rec.Project, rec.Item)
+	if err != nil {
+		return needsYouResult{}, err
+	}
+	if last, ok := lastEntry(entries, lanerec.KindReport); !ok || last.Fields["reason"] != reason || last.Time.Before(claimTime(entries)) {
+		jr.Now = clock
+		if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindReport, map[string]any{"reason": reason}); err != nil {
+			return needsYouResult{}, err
+		}
+	}
+	return doNeedsYou(ctx, dir, rec.Item, reportKind, reason, "", stderr)
 }
 
 // doneResult says what `lane done` did.
