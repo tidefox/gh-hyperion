@@ -151,11 +151,13 @@ type Choke struct {
 // Stop beat the foreman has already answered must not read as a turn that just ended.
 // For a harness with no Stop hook (IdleMarker set), a screen that changed since the latest
 // claim or wake, stayed at the harness's idle prompt for idleStill, and has a clean worktree
-// reads as turn-ended.
+// reads as turn-ended. Once a push is recorded after the latest claim, wake, resume or
+// escalation (with no newer non-Stop heartbeat), a missing/exited pane or a frozen/stale
+// screen reads as turn-ended rather than choked or stale while the lane waits on CI or review.
 // Order: operator, parked, permission prompt, Stop beat, silent verify past its limit,
-// hookless idle prompt, missing/exited pane (stale), both signs frozen on a fresh screen
-// sample (choked), no sign of life (beat or screen sample) within the frozen window (stale),
-// else working.
+// hookless idle prompt, already-pushed turn that would otherwise read as stale/choked,
+// missing/exited pane (stale), both signs frozen on a fresh screen sample (choked), no sign
+// of life (beat or screen sample) within the frozen window (stale), else working.
 func Detect(in ChokeInput) Choke {
 	if Operator(in.Entries) {
 		return Choke{State: StateOperator, Reason: "an operator-run lane: the operator's session works it, and nothing here judges it"}
@@ -215,11 +217,15 @@ func Detect(in ChokeInput) Choke {
 	beatStale := !last.IsZero() && in.Now.Sub(last) >= frozen
 	signStale := !lastSign.IsZero() && in.Now.Sub(lastSign) >= frozen
 	screenFrozen := screenSampledFresh && in.Now.Sub(in.Screen.Since) >= frozen
+	pushedAt := pushedSinceBaseline(in.Entries)
+	activeAfterPush := fresh && !pushedAt.IsZero() && beat.Time.After(pushedAt)
+	pushedTurnEnded := !pushedAt.IsZero() && !activeAfterPush
+	wouldStall := paneGone || (beatStale && screenFrozen) || (signStale && !screenSampledFresh)
 
 	switch {
 	case fresh && beat.Event == "Notification" && beat.NotificationType == "permission_prompt":
 		c.State, c.Reason = StatePermissionPrompt, "the harness is waiting for a permission"
-	case screenSampledFresh && in.Now.Sub(in.Screen.Since) >= promptStill && LooksLikePrompt(in.Text) && !(fresh && beat.Event == "Stop"):
+	case screenSampledFresh && in.Now.Sub(in.Screen.Since) >= promptStill && LooksLikePrompt(in.Text) && !(fresh && beat.Event == "Stop") && !pushedTurnEnded:
 		c.State, c.Reason = StatePermissionPrompt, "the screen shows a prompt that has not changed"
 	case fresh && beat.Event == "Stop":
 		c.State, c.TurnFailed = StateTurnEnded, beat.Failed
@@ -237,6 +243,9 @@ func Detect(in ChokeInput) Choke {
 	case in.IdleMarker != "" && in.CleanWorktree && !baseline.IsZero() && screenSampledFresh && !in.Screen.Since.Before(baseline) && in.Now.Sub(in.Screen.Since) >= idleStill && AtIdlePrompt(in.Text, in.IdleMarker):
 		c.State = StateTurnEnded
 		c.Reason = fmt.Sprintf("the pane has been at the idle prompt for %s and the worktree is clean", in.Now.Sub(in.Screen.Since).Round(time.Second))
+	case pushedTurnEnded && wouldStall:
+		c.State = StateTurnEnded
+		c.Reason = "the turn's commits are already pushed"
 	case paneGone:
 		c.State = StateStale
 		if !lastSign.IsZero() {
@@ -278,6 +287,21 @@ func baseline(entries []journal.Entry) time.Time {
 		switch entries[i].Kind {
 		case lanerec.KindClaim, lanerec.KindWake, lanerec.KindReviewWake, lanerec.KindResumed, lanerec.KindEscalate:
 			return entries[i].Time
+		}
+	}
+	return time.Time{}
+}
+
+// pushedSinceBaseline returns the time of the latest push recorded after the lane's latest
+// turn-starting event (claim, wake, review wake, resume or escalation) or run end (close or
+// claim_aborted). Once a turn's commits are pushed, the lane is waiting on CI or review.
+func pushedSinceBaseline(entries []journal.Entry) time.Time {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch entries[i].Kind {
+		case lanerec.KindPush:
+			return entries[i].Time
+		case lanerec.KindClaim, lanerec.KindWake, lanerec.KindReviewWake, lanerec.KindResumed, lanerec.KindEscalate, lanerec.KindClose, lanerec.KindClaimAborted:
+			return time.Time{}
 		}
 	}
 	return time.Time{}
