@@ -21,6 +21,41 @@ belongs to another project. No file is an error; Hyperion does not guess.
 A lane's worktree holds its own copy of the file (it is tracked), so a lane reads the
 adapter of the branch it works on.
 
+### The host overlay
+
+A host may choose who runs a lane and where without a commit, in a file of its own:
+`$XDG_CONFIG_HOME/hyperion/<project>.toml` (default `~/.config/hyperion/`), named by
+`project.name` (ADR 0019). It is read after `.hyperion.toml`, by `hyp` commands that load the
+project's adapter, and from there only: never from the checkout or a lane's worktree, which an
+agent can write. A missing file changes nothing.
+
+It takes a closed list of host keys, and nothing else:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `[host] name` | string | A label for this host: letters, digits, `.`, `_`, `-`, at most 40 |
+| `[host] lanes` | integer | This host's lane width, 1 to `project.max_lanes`. It sits below `--max-lanes` and `HYPERION_MAX_LANES` and above the ceiling, so `hyp claim`, `hyp status` and `hyp foreman can-claim` use it as the width |
+| `[host] worktree` | string | This host's worktree path, in the form of `project.worktree` (`{slug}` is required; `{type}` is allowed). It replaces `project.worktree` here |
+| `[harness] order` | list of harnesses | As in `[harness]` |
+| `[models]` | | `route`, `large_min_remaining` and `[models.claude]`, `[models.agy]`, as in `[models]` |
+
+For a host key the precedence is the flag, then the environment, then the overlay, then
+`.hyperion.toml`, then the default. Any other key or table in the overlay is an error that
+stops the command (`hyp claim` among them) and names the file and the key; it is never
+ignored. A policy key (`merge`, `gates`, `attribution`, `review`, `claim`, `context`,
+`commands`, `deadlines`, `rebase`, `labels`, and `project`) is called out as such. Policy
+stays in the adapter on the default branch, because it decides what a lane may do or what
+reaches `main`, and a file an agent can write must not decide that (ADR 0008, 0017). Every
+place that reads the adapter from the default branch (`hyp automerge`, `hyp foreman`'s policy
+reads, the agent-context check) goes through `Parse` and never sees the overlay. `[host]` in
+`.hyperion.toml` is an unknown key.
+
+`hyp adapter check` prints, after its summary line, `overlay: <file> sets <keys>` and every
+host key with its value and the file it came from (the overlay, `.hyperion.toml`, or
+`default`); with `--json`, the adapter's `host`, `overlay` and `host_origins`. `hyp doctor`
+prints an `info  host overlay: <file> sets <keys>` line when there is an overlay, and fails
+"the adapter loads", naming the key, when the overlay is not valid.
+
 ## The file
 
 An example for a made-up project, `acme-widgets`:
@@ -101,7 +136,7 @@ A test parses this block, so the example is always a valid file.
 | `board` | string, **required** | | The GitHub Project as `owner/number`, for a user or an organization. Its Status field must offer Inbox, Ready, In progress, In review, Needs you and Done; `hyp board` checks this and names what is missing; `hyp board setup` makes it so |
 | `base` | string | `origin/main` | The ref a lane's branch starts from. No spaces |
 | `worktree` | string | `../<name>-{slug}` | A lane's worktree path, relative to the adapter's directory. `{slug}` is required, so two lanes never share a directory; `{type}` (the branch type, such as `feat`) is allowed; no other placeholder |
-| `max_lanes` | integer | `1` | Project ceiling on lanes that may run at once, 1 to 16. An operator may choose a smaller width (1 up to this ceiling) locally with `--max-lanes`, `HYPERION_MAX_LANES`, or `max_lanes=N` |
+| `max_lanes` | integer | `1` | Project ceiling on lanes that may run at once, 1 to 16. An operator may choose a smaller width (1 up to this ceiling) locally with `--max-lanes`, `HYPERION_MAX_LANES`, or `[host] lanes` in the host overlay |
 
 ### `[commands]`
 
@@ -554,7 +589,7 @@ the order its items were added. It passes over, and says why for each:
 - anything that is not a draft or issue.
 
 It refuses outright when the effective lane width is full: `--max-lanes`, else
-`$HYPERION_MAX_LANES`, else `project.max_lanes`. The floor is `1` (pausing claims is
+`$HYPERION_MAX_LANES`, else `[host] lanes` of the host overlay, else `project.max_lanes`. The floor is `1` (pausing claims is
 `hyp foreman pause` or `claim=false`), and `project.max_lanes` is the project's ceiling: a
 value above it is an error naming both numbers, never a silent cap. The override comes only
 from the operator's flag or environment, never from a file in a worktree (ADR 0005).
@@ -631,7 +666,7 @@ Everything that can refuse comes first, before anything changes on GitHub; the o
 that comes before the board's is the claim lock (step 5).
 
 1. Load the adapter; resolve the effective lane width (`--max-lanes`, else
-   `$HYPERION_MAX_LANES`, else `project.max_lanes`; 1 to `project.max_lanes`); check the board
+   `$HYPERION_MAX_LANES`, else `[host] lanes` of the host overlay, else `project.max_lanes`; 1 to `project.max_lanes`); check the board
    has a Lane field and `project.base` names a commit (it does not fetch; run `git fetch`
    first).
 2. Take a lock on the project (a flock in the state directory), so two claims on one host
@@ -1172,7 +1207,7 @@ directory of its own, removed after: the user's gh config is not read, since a s
 
 `hyp status [-C dir] [--max-lanes n] [--no-checks] [--json]` prints a leading line showing the
 number of running lanes and the width in force (`lanes: <running>/<width>`, with `(ceiling
-<project.max_lanes>)` when narrowed by `--max-lanes` or `$HYPERION_MAX_LANES`). When
+<project.max_lanes>)` when narrowed by `--max-lanes`, `$HYPERION_MAX_LANES` or `[host] lanes`). When
 `foreman.pause` is set, a line shows the pause even when no lanes are running. Then one
 tab-separated line per lane (an item whose Lane is set), by slot: item id, issue reference,
 board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, `choked`, `stale`,
