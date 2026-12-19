@@ -316,8 +316,8 @@ const (
 	KindClaimAborted    = "claim_aborted"       // a claim failed after it began, and its worktree was taken back
 	KindContextRefused  = "context_refused"     // a claim refused because agent-context files differed from the default branch, lacked provenance, or could not be verified
 	KindContextGated    = "context_gated"       // hyp push gated a pull request whose diff touched agent-context files: sha, branch, pr, url, files, label (or label_error)
-	KindVerifyFailed    = "verify_failed"       // the Stop hook ran the verify command and it failed: try, output
-	KindVerifyPassed    = "verify_passed"       // ...and it passed
+	KindVerifyFailed    = "verify_failed"       // the Stop hook ran the verify command and it did not pass: try, output, and the verdict (state fail or blocked, sha, dirty)
+	KindVerifyPassed    = "verify_passed"       // ...and it passed: try, command, and the verdict (state pass, sha, dirty)
 	KindFailure         = "failure"             // a try budget ran out: reason, output
 	KindWake            = "wake"                // the foreman woke the lane: reason
 	KindLockBroken      = "lock_broken"         // a claim deleted a stale claim lock on GitHub and took the item: ref, host, since, age_seconds
@@ -342,6 +342,43 @@ const (
 	KindResumed         = "resumed"          // the foreman resumed a parked lane after its reset: pool, reset_at
 	KindEscalate        = "escalate"         // the foreman escalated a routed lane one model class up: from_class, to_class, from_model, to_model, failure_kind, reason
 )
+
+// The verdict states of one verify run. The Stop hook writes pass, fail and blocked as the
+// state field of its verify_passed and verify_failed entries, beside the sha it ran at.
+// NotVerified is never written: it is what VerdictAt says of a commit with no run.
+const (
+	VerdictPass        = "pass"         // the command ran and exited 0
+	VerdictFail        = "fail"         // the command ran and exited non-zero
+	VerdictBlocked     = "blocked"      // the command could not run: no command, timeout, a broken environment
+	VerdictNotVerified = "not_verified" // no run at that commit, or only a run over a dirty tree
+)
+
+// VerdictAt is the verdict of the latest verify run at the commit sha: its state, or
+// VerdictNotVerified when there is no run at that commit, sha is empty, or the latest run was
+// over a dirty tree or a head that moved (it checked something other than the commit).
+func VerdictAt(entries []journal.Entry, sha string) string {
+	if sha == "" {
+		return VerdictNotVerified
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if e.Kind != KindVerifyPassed && e.Kind != KindVerifyFailed {
+			continue
+		}
+		if strField(e.Fields, "sha") != sha {
+			continue
+		}
+		if dirty, _ := e.Fields["dirty"].(bool); dirty {
+			return VerdictNotVerified
+		}
+		switch st := strField(e.Fields, "state"); st {
+		case VerdictPass, VerdictFail, VerdictBlocked:
+			return st
+		}
+		return VerdictNotVerified
+	}
+	return VerdictNotVerified
+}
 
 // MaxVerifyTries is how many times the Stop hook runs the verify command before a turn
 // ends as failed.

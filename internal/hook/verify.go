@@ -176,7 +176,8 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 	command, timeout := "", 30*time.Minute
 	var output string
 	var code int
-	var timedOut bool
+	var timedOut, ran bool
+	head, wasDirty := headState(ctx, rec.Worktree)
 	if a, err := loadAdapter(rec); err != nil {
 		output, code = "the adapter cannot be loaded, so verify cannot run:\n"+err.Error(), -1
 	} else if expanded, err := adapter.ExpandRoot(a.Commands.Verify, rec.Root); err != nil {
@@ -185,9 +186,22 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 		command = expanded
 		timeout = time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
 		output, code, timedOut = run(ctx, rec.Worktree, command, timeout)
+		ran = true
+	}
+	// The verdict rides on the entry this run writes: the commit it ran at, and whether it
+	// checked that commit alone (a tree edited or a head moved during the run did not).
+	after, nowDirty := headState(ctx, rec.Worktree)
+	verdict := map[string]any{"sha": head, "dirty": wasDirty || nowDirty || after != head}
+	switch {
+	case code == 0 && !timedOut && command != "":
+		verdict["state"] = lanerec.VerdictPass
+	case ran && command != "" && !timedOut && code > 0:
+		verdict["state"] = lanerec.VerdictFail
+	default:
+		verdict["state"] = lanerec.VerdictBlocked
 	}
 	if code == 0 && !timedOut && command != "" {
-		appendEntry(jr, rec, lanerec.KindVerifyPassed, map[string]any{"try": tries, "command": command})
+		appendEntry(jr, rec, lanerec.KindVerifyPassed, withFields(verdict, map[string]any{"try": tries, "command": command}))
 		WriteBeat(jr, rec, Beat{Event: "Stop", Session: session})
 		return Answer{}
 	}
@@ -200,9 +214,9 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 		why = "it did not finish within " + timeout.String()
 	}
 	output = strings.TrimRight(output, "\n")
-	appendEntry(jr, rec, lanerec.KindVerifyFailed, map[string]any{
+	appendEntry(jr, rec, lanerec.KindVerifyFailed, withFields(verdict, map[string]any{
 		"try": tries, "command": command, "exit": code, "timed_out": timedOut, "output": lastBytes(output, journalOutput),
-	})
+	}))
 	if tries < lanerec.MaxVerifyTries {
 		WriteBeat(jr, rec, Beat{Event: "StopBlocked", Session: session})
 		return Answer{Block: true, Reason: fmt.Sprintf(
@@ -232,6 +246,54 @@ func NoRecord(jr *journal.Journal, project, item string, cause error) Answer {
 	reason := "the lane's record cannot be read, so verify cannot run: " + cause.Error()
 	appendEntry(jr, lanerec.Info{Project: project, Item: item}, lanerec.KindFailure, map[string]any{"reason": reason})
 	return Answer{Notice: "hyperion: " + reason + "; this lane ends as failed"}
+}
+
+// withFields returns fields with the entries of extra added.
+func withFields(fields, extra map[string]any) map[string]any {
+	out := make(map[string]any, len(fields)+len(extra))
+	for k, v := range fields {
+		out[k] = v
+	}
+	for k, v := range extra {
+		out[k] = v
+	}
+	return out
+}
+
+// headState reports the commit a worktree is at and whether its tree is dirty (changed or
+// untracked files). Tests replace it; the empty sha means the head could not be read.
+var headState = gitHeadState
+
+func gitHeadState(ctx context.Context, dir string) (sha string, dirty bool) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	git := func(args ...string) (string, bool) {
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		cmd.Env = cleanGitEnv(os.Environ())
+		out, err := cmd.Output()
+		return strings.TrimSpace(string(out)), err == nil
+	}
+	sha, ok := git("rev-parse", "HEAD")
+	if !ok {
+		return "", false
+	}
+	status, ok := git("status", "--porcelain", "--untracked-files=normal")
+	return sha, !ok || status != ""
+}
+
+// cleanGitEnv is env without the variables that point git at a repository other than the
+// one in the working directory (a hook can inherit them from the harness).
+func cleanGitEnv(env []string) []string {
+	var out []string
+	for _, kv := range env {
+		switch name, _, _ := strings.Cut(kv, "="); name {
+		case "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX":
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
 }
 
 func appendEntry(jr *journal.Journal, rec lanerec.Info, kind string, fields map[string]any) {
