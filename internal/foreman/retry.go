@@ -1,8 +1,11 @@
 package foreman
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -93,7 +96,14 @@ func Decide(entries []journal.Entry, kind string) (Decision, error) {
 	if i := LastClaim(entries); i >= 0 {
 		claimed = entries[i].Time
 	}
+	// before is the signature of the failure the latest wake answered; after is the one that
+	// came back since. Both are empty when the journal holds no log to compare.
+	var before, after string
 	for _, e := range sinceHandback(entries) {
+		if sig, ok := failureSignature(e, kind); ok {
+			after = sig
+			continue
+		}
 		if e.Kind != lanerec.KindWake || str(e, "failure_kind") != kind {
 			continue
 		}
@@ -103,10 +113,14 @@ func Decide(entries []journal.Entry, kind string) (Decision, error) {
 			continue
 		}
 		d.Wakes++
+		before, after = after, ""
 	}
 	switch {
 	case !wakeable[kind]:
 		d.Action, d.Reason = NeedsYou, fmt.Sprintf("%s is not a failure a wake can fix", kind)
+	case before != "" && before == after:
+		// The wake changed nothing the log shows: a third try would fail the same way.
+		d.Action, d.Reason = NeedsYou, "same failure twice"
 	case d.Wakes >= MaxWakes:
 		d.Action, d.Reason = NeedsYou, fmt.Sprintf("%d of %d wakes for %s are used", d.Wakes, MaxWakes, kind)
 	default:
@@ -134,4 +148,76 @@ func RecordWake(jr *journal.Journal, project, item, kind, reason string) (Decisi
 	}
 	d.Wakes++
 	return d, nil
+}
+
+// signatureLines is how many of the last lines of a failure's text its signature reads: the
+// end of a log is where the cause is, and the start is the part that varies most.
+const signatureLines = 20
+
+// The parts of a log that differ between two runs of the same failure.
+var (
+	ansiPat    = regexp.MustCompile(`\x1b\[[0-9;?]*[A-Za-z]`)
+	timestamp  = regexp.MustCompile(`\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?(?:Z|[+-]\d{2}:?\d{2})?`)
+	clockTime  = regexp.MustCompile(`\b\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?\b`)
+	duration   = regexp.MustCompile(`\b\d+(?:\.\d+)?(?:ms|s)\b`)
+	tempPath   = regexp.MustCompile(`(?:/private)?/(?:tmp|var/tmp|var/folders)(?:/[^\s"'` + "`" + `:)\]]*)?|/home/runner/work/_temp(?:/[^\s"'` + "`" + `:)\]]*)?`)
+	hexWord    = regexp.MustCompile(`\b[0-9a-f]{7,64}\b`)
+	hexAddress = regexp.MustCompile(`\b0x[0-9a-f]{6,16}\b`)
+	blankRuns  = regexp.MustCompile(`[ \t]+`)
+)
+
+// normalizeLog strips what differs between two runs of one failure: colour codes, dates and
+// times, durations, commit SHAs and addresses, and the paths of temp directories. A word of
+// hex is a SHA only when it holds a digit and a letter, so "defaced", "decade" and a long
+// number stay as written. Case
+// and line numbers are kept: another test or another line is another failure.
+func normalizeLog(s string) string {
+	s = ansiPat.ReplaceAllString(s, "")
+	s = timestamp.ReplaceAllString(s, "<time>")
+	s = clockTime.ReplaceAllString(s, "<time>")
+	s = tempPath.ReplaceAllString(s, "<tmp>")
+	s = hexAddress.ReplaceAllString(s, "<addr>")
+	s = hexWord.ReplaceAllStringFunc(s, func(w string) string {
+		if strings.ContainsAny(w, "0123456789") && strings.ContainsAny(w, "abcdef") {
+			return "<sha>"
+		}
+		return w
+	})
+	s = duration.ReplaceAllString(s, "<dur>")
+	return s
+}
+
+// Signature says which failure this was: a hash of the kind and the end of the log, with
+// what changes from run to run taken out (normalizeLog). It is empty when the log is empty,
+// since two failures with nothing to read are not known to be one.
+func Signature(kind, log string) string {
+	var lines []string
+	for _, l := range strings.Split(normalizeLog(log), "\n") {
+		if l = strings.TrimSpace(blankRuns.ReplaceAllString(l, " ")); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	if len(lines) > signatureLines {
+		lines = lines[len(lines)-signatureLines:]
+	}
+	sum := sha256.Sum256([]byte(kind + "\n" + strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+// failureSignature reads a journal entry as a failure of kind and gives its signature. The
+// entries that carry what failed are the foreman's "failure" and a failed rebase (both name
+// their kind in failure_kind) and the entries whose own kind is the failure kind, the Stop
+// hook's verify_failed and hyp push's pre_pr_failed. ok is false for any other entry, and
+// the signature is empty for a failure that kept no text.
+func failureSignature(e journal.Entry, kind string) (sig string, ok bool) {
+	switch {
+	case (e.Kind == lanerec.KindFailure || e.Kind == lanerec.KindRebaseFailed) && str(e, "failure_kind") == kind:
+	case (e.Kind == lanerec.KindVerifyFailed || e.Kind == lanerec.KindPrePRFailed) && e.Kind == kind:
+	default:
+		return "", false
+	}
+	return Signature(kind, str(e, "output")+"\n"+str(e, "log")), true
 }
