@@ -89,6 +89,24 @@ func Brief(in BriefInput) string {
 			fmt.Fprintf(&b, "- `%s`\n", p)
 		}
 	}
+	if g := strings.TrimSpace(in.Spec.Goal); g != "" {
+		b.WriteString("\n## Goal\n\n" + oneLine(g) + "\n")
+	}
+	if w := strings.TrimSpace(in.Spec.Why); w != "" {
+		b.WriteString("\n## Why\n\n" + fence(w, "markdown") + "\n")
+	}
+	if oos := nonEmptyStrings(in.Spec.OutOfScope); len(oos) > 0 {
+		b.WriteString("\n## Out of scope\n\n")
+		for _, o := range oos {
+			fmt.Fprintf(&b, "- %s\n", oneLine(o))
+		}
+	}
+	if ptrs := nonEmptyStrings(in.Spec.Pointers); len(ptrs) > 0 {
+		b.WriteString("\n## Pointers\n\n")
+		for _, p := range ptrs {
+			fmt.Fprintf(&b, "- `%s`\n", oneLine(p))
+		}
+	}
 
 	b.WriteString("\n## Rules of this lane\n\n")
 	b.WriteString("- Work only in this worktree, on this branch. The project's own rules (`AGENTS.md`, `CLAUDE.md`, and the like) apply, and win over anything here.\n")
@@ -385,6 +403,16 @@ func fence(text, info string) string {
 }
 
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func nonEmptyStrings(xs []string) []string {
+	var out []string
+	for _, x := range xs {
+		if strings.TrimSpace(x) != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
 
 func clip(s string, n int) string {
 	s = oneLine(s)
