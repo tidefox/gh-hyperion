@@ -64,11 +64,14 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       App after updating the pull request, and removes the file once posted. With
       review.reviewers or review.teams in the adapter (read like pre_pr), push asks them to
       review when it opens a pull request and again each time it updates one, forced or not,
-      never the App or the author; a request that fails is a warning and the push stands. In a lane, when opening or updating a
-      pull request, push also sets the item's Tier field on the board to S, M or L, derived
-      from the item's class and Size and whether the pushed diff touches a path owned in the
-      default branch's CODEOWNERS (docs/adr/0023; a board without a Tier field is left alone; a failure is a warning and the
-      push stands). When the pushed diff touches any agent-context file (the built-in set
+      never the App or the author; a request that fails is a warning and the push stands.
+      In a lane, when opening or updating a pull request, push derives the review tier
+      (S, M or L) from the item's class and Size and whether the pushed diff touches a
+      path owned in the default branch's CODEOWNERS (docs/adr/0023), writes one fixed
+      proof line (tier, verify verdict at the head SHA, and paths in scope or the files
+      outside the predicted paths, scanned with commands.scan) into a newly opened pull
+      request's body, and sets the item's Tier field on the board to that tier (a board
+      without a Tier field is left alone; a failure is a warning and the push stands). When the pushed diff touches any agent-context file (the built-in set
       plus [context] extra from the default branch, ADR 0017), push adds the first
       gates.human label to the pull request, never arms merge.auto, and journals
       context_gated. When it opens a pull request (not when it updates one) and the adapter
@@ -285,8 +288,21 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
+	tierState := resolvePushTier(ctx, pr, dir, remote, stage, base, head)
 	opened := open == nil
 	if opened {
+		if tierState.tier != "" {
+			proof := formatProofLine(proofData{
+				Tier:    tierState.tier,
+				Verdict: lanerec.VerdictPass,
+				SHA:     head,
+				Strays:  pushed.strays,
+			})
+			body = withProofLine(body, proof)
+			if err := scanTexts(ctx, dir, []string{scanPRBody}, []string{body}); err != nil {
+				return err
+			}
+		}
 		if open, err = pr.CreatePR(ctx, remote.Owner, remote.Repo, branch, base, title, body); err != nil {
 			return err
 		}
@@ -315,7 +331,7 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	if len(ctxFiles) > 0 {
 		applyContextGate(ctx, pr, remote, open.Number, ctxFiles, gateLabel, &pushed, stdout, stderr)
 	}
-	setPushTier(ctx, pr, dir, remote, stage, base, head, &pushed, stdout, stderr)
+	applyPushTier(ctx, tierState, &pushed, stdout, stderr)
 	switch {
 	case !opened || opts.noAutomerge:
 	case len(ctxFiles) > 0:
@@ -645,66 +661,82 @@ func requestReview(ctx context.Context, gh *ghapp.Client, dir string, remote pus
 	fmt.Fprintf(stdout, "push: requested review from %s\n", strings.Join(users, ", "))
 }
 
-// setPushTier derives the review tier (S, M or L) from the item's class and Size and the
-// default branch's CODEOWNERS and writes it to the lane item's Tier field on the board. Outside a lane, or on
-// a board without a single-select Tier field, it does nothing. Any failure (computing the
-// tier or writing the board) is a warning on stderr and in the journal: the push and pull
-// request already stand, and the Tier field is left as it was.
-func setPushTier(ctx context.Context, gh *ghapp.Client, dir string, remote push.Remote, stage *push.Stage, base, head string, p *pushRecord, stdout, stderr io.Writer) {
+// pushTierState holds the tier derived for a lane push so it can be written into the pull
+// request's proof line before CreatePR and applied to the board's Tier field after.
+type pushTierState struct {
+	tracker board.Tracker
+	item    string
+	tier    string
+	err     error
+}
+
+// resolvePushTier derives the review tier (S, M or L) for a lane push from the board item's
+// class and Size and the default branch's CODEOWNERS. Outside a lane it returns an empty
+// state with no error. Any failure is returned on the state so applyPushTier warns without
+// undoing the push.
+func resolvePushTier(ctx context.Context, gh *ghapp.Client, dir string, remote push.Remote, stage *push.Stage, base, head string) pushTierState {
+	jr, err := journal.New("")
+	if err != nil {
+		return pushTierState{err: err}
+	}
+	rec, err := lanerec.FindState(jr, dir)
+	if errors.Is(err, lanerec.ErrNoLane) {
+		return pushTierState{}
+	}
+	if err != nil {
+		return pushTierState{err: err}
+	}
+	if rec.Item == "" {
+		return pushTierState{}
+	}
+	if rec.Root == "" {
+		return pushTierState{err: errors.New("the lane record has no project root, so the board cannot be read")}
+	}
+	a, _, err := loadProject(rec.Root)
+	if err != nil {
+		return pushTierState{err: fmt.Errorf("the adapter cannot be read: %w", err)}
+	}
+	t, err := openTracker(ctx, a)
+	if err != nil {
+		return pushTierState{err: err}
+	}
+	owned, err := pushOwned(ctx, dir, stage, pushURL(remote), gh.GitAuthHeader(), base, head)
+	if err != nil {
+		return pushTierState{err: err}
+	}
+	class, size, err := itemClassAndSize(ctx, t, rec.Item)
+	if err != nil {
+		return pushTierState{err: err}
+	}
+	return pushTierState{tracker: t, item: rec.Item, tier: lane.Tier(class, size, owned)}
+}
+
+// applyPushTier writes the derived review tier (S, M or L) to the lane item's Tier field on
+// the board. On a board without a single-select Tier field it leaves the board alone while
+// keeping the derived tier in the journal for the foreman's proof comment. Any failure is a
+// warning on stderr and in the journal: the push and pull request already stand.
+func applyPushTier(ctx context.Context, st pushTierState, p *pushRecord, stdout, stderr io.Writer) {
 	warn := func(err error) {
 		p.tierErr = err.Error()
 		fmt.Fprintln(stderr, "push: warning: tier was not set:", err)
 	}
-	jr, err := journal.New("")
-	if err != nil {
+	if st.err != nil {
+		warn(st.err)
+		return
+	}
+	if st.tier == "" || st.tracker == nil {
+		return
+	}
+	if !st.tracker.HasTier() {
+		p.tier = st.tier
+		return
+	}
+	if _, err := st.tracker.SetTier(ctx, st.item, st.tier); err != nil {
 		warn(err)
 		return
 	}
-	rec, err := lanerec.FindState(jr, dir)
-	if errors.Is(err, lanerec.ErrNoLane) {
-		return
-	}
-	if err != nil {
-		warn(err)
-		return
-	}
-	if rec.Item == "" {
-		return
-	}
-	if rec.Root == "" {
-		warn(errors.New("the lane record has no project root, so the board cannot be read"))
-		return
-	}
-	a, _, err := loadProject(rec.Root)
-	if err != nil {
-		warn(fmt.Errorf("the adapter cannot be read: %w", err))
-		return
-	}
-	t, err := openTracker(ctx, a)
-	if err != nil {
-		warn(err)
-		return
-	}
-	if !t.HasTier() {
-		return
-	}
-	owned, err := pushOwned(ctx, dir, stage, pushURL(remote), gh.GitAuthHeader(), base, head)
-	if err != nil {
-		warn(err)
-		return
-	}
-	class, size, err := itemClassAndSize(ctx, t, rec.Item)
-	if err != nil {
-		warn(err)
-		return
-	}
-	tier := lane.Tier(class, size, owned)
-	if _, err := t.SetTier(ctx, rec.Item, tier); err != nil {
-		warn(err)
-		return
-	}
-	p.tier = tier
-	fmt.Fprintf(stdout, "push: tier %s\n", tier)
+	p.tier = st.tier
+	fmt.Fprintf(stdout, "push: tier %s\n", st.tier)
 }
 
 // itemClassAndSize reads the class from the hyperion block of the board item and its Size
@@ -1741,7 +1773,7 @@ type pushRecord struct {
 	reviewErr        string        // why review was not requested, when it was wanted and failed
 	reviewReply      bool          // .hyperion/review-reply.md was posted as a pull-request comment
 	reviewReplyErr   string        // why .hyperion/review-reply.md was not posted
-	tier             string        // review tier written on the board ("owner" or "auto")
+	tier             string        // review tier derived for the lane ("S", "M", or "L")
 	tierErr          string        // why tier was not set, when computing or writing it failed
 	contextFiles     []string      // agent-context files touched by the pushed diff
 	contextGateLabel string        // human-gate label added to the pull request
@@ -1858,7 +1890,9 @@ const maxStrayLines = 50
 
 // predictedPaths reads the predicted paths of the board item of the lane rec. It is a variable
 // so a test needs no board. A nil result means the paths are unknown, and nothing is compared.
-var predictedPaths = func(ctx context.Context, rec lanerec.Info) ([]string, error) {
+var predictedPaths = readPredictedPaths
+
+func readPredictedPaths(ctx context.Context, rec lanerec.Info) ([]string, error) {
 	a, _, err := loadProject(rec.Root)
 	if err != nil {
 		return nil, err
