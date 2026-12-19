@@ -310,6 +310,9 @@ recent push: Hyperion may push to the branch after arming it, and without that r
 approval could carry commits nobody reviewed. `hyp doctor` checks these rules on the base
 branch; `hyp automerge` does not re-check them on each arm.
 
+"A recommended profile for a project that turns on auto-merge" (below) puts the adapter keys
+and the ruleset together.
+
 **Behaviour by merge method:**
 
 | Method | `hyp push` & `hyp automerge` | `hyp attribution check` | `hyp doctor` |
@@ -1440,6 +1443,72 @@ a `push: warning:` on standard error and the push still exits 0; the pull reques
 later with `hyp automerge <n>`. In a lane the outcome is journaled as `automerge` or
 `automerge_failed`, as `hyp automerge --item` journals it. The foreman arming a pull request
 `hyp push` has armed finds auto-merge already on, which is not an error.
+
+## A recommended profile for a project that turns on auto-merge
+
+A starting point that keeps a person in the loop. The pieces live in two places, the adapter
+on the default branch and the repository's ruleset on GitHub, and a project that sets one
+without the other has either no auto-merge or a merge nobody looked at. This is how this
+repository is set up (`.hyperion.toml`, `.github/rulesets/main.json`); replace the login and
+the check names with the project's own.
+
+**The adapter**, merged to the default branch past the project's own review (ADR 0008):
+
+```toml
+[project]
+name = "acme-widgets"
+board = "acme-owner/1"
+
+[merge]
+auto = "squash"                 # the method GitHub merges with; see "Behaviour by merge method"
+
+[review]
+reviewers = ["acme-owner"]      # asked on every push; also who may wake a lane with changes requested
+
+[gates]
+human = ["needs:human"]         # items the foreman never advances by itself
+
+[commands]
+verify = "go vet ./... && go test ./..."
+pre_pr = "make pre-pr"          # the project's own CI checks, run before a pull request opens
+```
+
+| Key | Why it is in the profile |
+|---|---|
+| `merge.auto` | Turns on `hyp automerge`, and the arming `hyp push` does for a pull request it opens. Unset, nothing is armed |
+| `review.reviewers` | Asks the person who approves, again after every push, so a pushed fix reaches them. It is the same list whose `CHANGES_REQUESTED` review wakes a lane |
+| `gates.human` | Keeps work that needs a person's decision out of the foreman's hands, whatever auto-merge does after |
+| `commands.pre_pr` | Runs the checks the ruleset requires before a pull request exists, so a lane finds a red check before a reviewer does. Keep it in step with the required checks |
+
+**The ruleset on the default branch** (Settings, Rules; `.github/rulesets/main.json` is this
+repository's copy). Everything here is the project's, and the App holds no right to change any
+of it (ADR 0003):
+
+| Setting | Value | What it does for auto-merge |
+|---|---|---|
+| Pull request required, approving reviews | 1 or more | Auto-merge waits for a person. With none, it is a merge with no one looking |
+| Code owner review | on, with a `CODEOWNERS` file naming the owner | The approval has to be the owner's |
+| Stale approvals | dismissed on push, **or** approval of the most recent push required | Hyperion may push after arming (a woken lane, `hyp rebase`); an earlier approval must not carry commits nobody reviewed. This repository dismisses on push; requiring approval of the most recent push does the same job, and `hyp doctor` accepts either |
+| Conversation resolution | required | A review thread stays open until the reviewer closes it; Hyperion never resolves one |
+| Required status checks | each of the project's CI jobs, from GitHub Actions | The merge waits for green. Name them by job and `integration_id` so another app cannot report them |
+| Up-to-date branch | not required (ADR 0015) | A green pull request merges behind its base; only a real conflict needs `hyp rebase` |
+| Allowed merge methods | the one `merge.auto` names | GitHub refuses to arm a method the ruleset does not allow |
+| Linear history, no deletion, no force-push | on | The default branch is only ever added to |
+
+**The repository's settings** (Settings, General) must agree with the method: allow
+auto-merge; allow the method `merge.auto` names and turn the others off; for `squash`, set the
+default commit message to "Pull request title and commit details" (`PR_TITLE` and
+`COMMIT_MESSAGES`) so a squash merge keeps the title and the attribution trailers
+(ADR 0018); delete head branches after merge.
+
+**Checking it.** `hyp doctor` reads the settings Hyperion relies on and fails, with a `fix:`
+line, on any it can see missing: auto-merge allowed, the method allowed (and the squash commit
+template), required status checks, at least one approving review or code owner review,
+stale-approval dismissal or last-push approval, and no rule restricting the merge methods to
+others than `merge.auto`. It does not check code owner review, conversation resolution, the
+check names, `gates.human` or `commands.pre_pr`; this repository's `scripts/repo-settings.sh`
+is an example of checking those too. A project that later weakens the ruleset weakens
+auto-merge with it, and `hyp doctor` is how that shows.
 
 ## Issue acts: `hyp issue`
 

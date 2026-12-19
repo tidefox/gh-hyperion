@@ -37,8 +37,11 @@ GitHub's act, made under the project's rules, not Hyperion's.
   Hyperion may push to the branch after arming it (a woken lane pushes again, `hyp rebase`
   pushes a rebased branch): without that rule, an earlier approval and green checks could
   merge commits nobody reviewed. Hyperion does not rely on a push disarming auto-merge; the
-  rule is the project's. `hyp` cannot check any of this, and the adapter reference says so.
-  This repository does not opt in: its owner merges.
+  rule is the project's. `hyp doctor` reads these rules on the base branch and fails when
+  one is missing, but it cannot make a project keep them.
+  This repository opts in (`[merge] auto = "squash"`), and its `main` ruleset keeps the
+  owner's approval in the loop: auto-merge waits for it, so the owner still decides every
+  merge. The adapter reference lists the profile (`docs/adapter.md`, "A recommended profile").
 
 ## Consequences
 
