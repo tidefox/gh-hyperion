@@ -3,7 +3,7 @@ name      = "gh-hyperion"
 board     = "tidefox/2"
 base      = "origin/main"
 worktree  = "../gh-hyperion-{slug}"
-max_lanes = 2
+max_lanes = 4
 
 [commands]
 verify  = "go vet ./... && go test ./..."
