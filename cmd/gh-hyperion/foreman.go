@@ -44,7 +44,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       --json prints lane objects (array). It writes nothing.
   gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-]
                    [--claims n] [--max-claims n] [--until time] <item>
-      What the foreman does next for one lane, as JSON: an action (none, push, automerge, rebase, wake,
+      What the foreman does next for one lane, as JSON: an action (none, push, reviewer, automerge, rebase, wake,
       escalate, park, resume, needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
       commands, keys and text for the pane, a session reopen, a pane close), stopping at the
       first that fails. An operator-run lane gets none of the acts that touch its session (no
@@ -635,6 +635,16 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	}
 
 	if !f.Operator { // an operator-run lane has no pane or heartbeat to read
+		// The tier M reviewer is read from the adapter on the default branch, and only for a head
+		// that is not pushed yet: a lane's own branch cannot switch it off.
+		if f.Pushed == "" || f.Head != f.Pushed {
+			if t := itemTier(item); t == board.TierM {
+				f.Tier = t
+				if ra, _, aerr := readAdapterAt(ctx, l.Worktree, cleanGit, baseRef); aerr == nil && ra != nil {
+					f.ReviewerOn = ra.Reviewer.Enabled()
+				}
+			}
+		}
 		f.HasReviewReply = hasReviewReply(l.Worktree)
 		f.Harness = l.Harness
 		if f.Harness != "" {
