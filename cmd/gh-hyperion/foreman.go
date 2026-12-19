@@ -7,9 +7,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -60,10 +62,14 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       "recheck_seconds": how long until it will have, rounded up, and the foreman looks at that
       lane once more then instead of at the next interval, so the push follows the idle prompt
       by about 30 s plus a few, not by up to a whole interval more. A lane with a Stop hook has none.
-  gh-hyperion in-review [-C dir] [--pr url] [--json] <item>
+  gh-hyperion in-review [-C dir] [--pr url] [--sha sha] [--json] <item>
       CI is green and no human gate holds the item: moves it to In review and posts one
-      line on its issue (as for needs-you), then journals "review_requested". Repeating it
-      changes nothing.
+      line on its issue (as for needs-you), then journals "review_requested". When the
+      lane has a pushed head (from --sha, else its latest push in the journal) and a pull
+      request, it also posts or updates one App comment on the pull request with the proof
+      line plus CI green at that SHA (built from the journal and board, scanned with
+      commands.scan); a new head appends a new line to that comment, and the same SHA is
+      never duplicated. Repeating it changes nothing.
   gh-hyperion foreman pause [-C dir] [--reason text] [--json]
       Pauses new claims for this project by writing foreman.pause in the project's state
       directory. Running lanes are untouched and go on; hyp status shows the pause.
@@ -690,6 +696,9 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 		}
 	}
 	step := foreman.Plan(f)
+	if step.Action == foreman.ActReview && f.PR != nil && f.PR.Head != "" {
+		step.Ops = withInReviewSHA(step.Ops, f.PR.Head)
+	}
 	if r := step.Record; r != nil {
 		if f.PR != nil && f.PR.Kind == watch.KindCIFailed && r.Kind == watch.KindCIFailed && !failureRecorded(l.Entries, *r) {
 			r.Log = e.failureLog(ctx, item, *f.PR, stderr)
@@ -749,13 +758,43 @@ func recordFailure(e *laneEnv, item string, r foreman.Failure, entries []journal
 
 // ---- in-review ----
 
+var prProofPerms = map[string]string{"issues": "write", "pull_requests": "write", "metadata": "read"}
+
+func withInReviewSHA(ops []foreman.Op, head string) []foreman.Op {
+	if head == "" {
+		return ops
+	}
+	out := make([]foreman.Op, len(ops))
+	for i, op := range ops {
+		if op.Op == "hyp" && len(op.Argv) >= 2 && op.Argv[0] == "in-review" {
+			hasSHA := false
+			for _, a := range op.Argv[1:] {
+				if a == "--sha" || strings.HasPrefix(a, "--sha=") {
+					hasSHA = true
+					break
+				}
+			}
+			if !hasSHA {
+				n := len(op.Argv)
+				argv := make([]string, 0, n+2)
+				argv = append(argv, op.Argv[:n-1]...)
+				argv = append(argv, "--sha", head, op.Argv[n-1])
+				op.Argv = argv
+			}
+		}
+		out[i] = op
+	}
+	return out
+}
+
 func inReviewCmd(args []string, stdout, stderr io.Writer) int {
-	var dir, pr string
+	var dir, pr, sha string
 	var asJSON bool
 	fs := flag.NewFlagSet("in-review", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
 	fs.StringVar(&pr, "pr", "", "the pull request's URL, for the line")
+	fs.StringVar(&sha, "sha", "", "the green head commit SHA, for the pull request proof comment (default: latest push in the journal)")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
 	rest, err := parseInterspersed(fs, args)
 	if err != nil || len(rest) != 1 {
@@ -764,15 +803,27 @@ func inReviewCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	proofRes, err := syncPRProofComment(ctx, dir, rest[0], pr, sha, stderr)
+	if err != nil {
+		fmt.Fprintln(stderr, "in-review:", err)
+		return 1
+	}
 	res, err := doHandoff(ctx, dir, rest[0], func(it board.Item) handoff {
 		target := oneLine(pr, 200)
 		if target == "" {
 			target = it.Ref()
 		}
+		fields := map[string]any{"pr": oneLine(pr, 200)}
+		if proofRes.SHA != "" {
+			fields["sha"] = proofRes.SHA
+		}
+		if proofRes.Line != "" {
+			fields["proof"] = proofRes.Line
+		}
 		return handoff{
 			status: board.InReview, entry: lanerec.KindReview,
 			line:   fmt.Sprintf("hyperion: ready for review: %s (CI is green)", strings.NewReplacer("@", "", "`", "'").Replace(target)),
-			fields: map[string]any{"pr": oneLine(pr, 200)},
+			fields: fields,
 		}
 	}, stderr)
 	if err != nil {
@@ -783,11 +834,329 @@ func inReviewCmd(args []string, stdout, stderr io.Writer) int {
 		return printJSON(stdout, stderr, "in-review", res)
 	}
 	if !res.Moved && res.Commented {
-		fmt.Fprintf(stdout, "%s is already in review\n", res.Item)
+		if proofRes.Posted || proofRes.Updated {
+			fmt.Fprintf(stdout, "%s is already in review (updated pull request proof comment)\n", res.Item)
+		} else {
+			fmt.Fprintf(stdout, "%s is already in review\n", res.Item)
+		}
 	} else {
 		fmt.Fprintf(stdout, "%s moved to In review: %s\n", res.Item, res.Line)
 	}
 	return 0
+}
+
+type proofCommentResult struct {
+	SHA     string
+	Line    string
+	Posted  bool
+	Updated bool
+}
+
+// syncPRProofComment posts or updates the pull request's one App proof comment with the
+// proof line plus CI green at the head SHA (docs/adr/0023-prove-a-lane-by-tier.md).
+// Everything in the line comes from the journal and board; it is scanned with commands.scan
+// before any GitHub token is minted. A SHA already present in that comment is left alone.
+func syncPRProofComment(ctx context.Context, dir, ref, prURL, wantSHA string, stderr io.Writer) (proofCommentResult, error) {
+	a, _, err := loadProject(dir)
+	if err != nil {
+		return proofCommentResult{}, err
+	}
+	t, err := openTracker(ctx, a)
+	if err != nil {
+		return proofCommentResult{}, err
+	}
+	items, err := t.List(ctx, "")
+	if err != nil {
+		return proofCommentResult{}, err
+	}
+	item, err := board.Find(items, ref)
+	if err != nil {
+		return proofCommentResult{}, err
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		return proofCommentResult{}, err
+	}
+	entries, err := jr.Read(a.Project.Name, item.ID)
+	if err != nil {
+		return proofCommentResult{}, err
+	}
+	run := foreman.Run(entries)
+	head, pushURL, pushPR, data := pushProofFacts(run, item, wantSHA)
+	if head == "" {
+		return proofCommentResult{}, nil
+	}
+	owner, repo, number := parsePRRef(prURL, pushURL, item.Repo, pushPR)
+	if owner == "" || repo == "" || number <= 0 {
+		return proofCommentResult{}, nil
+	}
+	line := formatProofLine(data)
+	res := proofCommentResult{SHA: head, Line: line}
+	if err := scanTexts(ctx, dir, []string{scanComment}, []string{line}); err != nil {
+		return res, err
+	}
+	gh, appSlug, err := openProofGitHub(ctx, owner, repo, stderr)
+	if err != nil {
+		return res, err
+	}
+	defer gh.Close()
+	commentID, existing, err := findProofComment(ctx, gh, appSlug, owner, repo, number, head)
+	if err != nil {
+		return res, err
+	}
+	body, changed := mergeProofComment(existing, head, line)
+	if !changed {
+		return res, nil
+	}
+	if commentID == "" {
+		if err := gh.Comment(ctx, owner, repo, number, body); err != nil {
+			return res, err
+		}
+		res.Posted = true
+		return res, nil
+	}
+	if err := scanTexts(ctx, dir, []string{scanComment}, []string{body}); err != nil {
+		return res, err
+	}
+	if err := updateIssueComment(ctx, gh.Client, commentID, body); err != nil {
+		return res, err
+	}
+	res.Updated = true
+	return res, nil
+}
+
+// pushProofFacts gathers the proof line's fields from the lane's journal run and board item.
+// No model text enters it.
+func pushProofFacts(run []journal.Entry, item board.Item, wantSHA string) (head, prURL string, prNum int, data proofData) {
+	want := strings.TrimSpace(wantSHA)
+	var latestPush, matchedPush *journal.Entry
+	for i := len(run) - 1; i >= 0; i-- {
+		if run[i].Kind != lanerec.KindPush {
+			continue
+		}
+		if latestPush == nil {
+			e := run[i]
+			latestPush = &e
+		}
+		if want != "" {
+			psha, _ := run[i].Fields["sha"].(string)
+			if psha != "" && (psha == want || strings.HasPrefix(psha, want) || strings.HasPrefix(want, psha)) {
+				e := run[i]
+				matchedPush = &e
+				break
+			}
+		}
+	}
+	if matchedPush == nil && want == "" {
+		matchedPush = latestPush
+	}
+	if matchedPush != nil {
+		head, _ = matchedPush.Fields["sha"].(string)
+	}
+	if head == "" {
+		head = want
+	}
+	if head == "" {
+		return "", "", 0, proofData{}
+	}
+	refPush := matchedPush
+	if refPush == nil {
+		refPush = latestPush
+	}
+	if refPush != nil {
+		prURL, _ = refPush.Fields["url"].(string)
+		switch v := refPush.Fields["pr"].(type) {
+		case float64:
+			prNum = int(v)
+		case int:
+			prNum = v
+		}
+	}
+	tier := ""
+	if matchedPush != nil {
+		if s, _ := matchedPush.Fields["tier"].(string); s != "" {
+			tier = validTier(s)
+		}
+	}
+	if tier == "" {
+		tier = validTier(item.Tier)
+	}
+	if tier == "" {
+		if spec, _, err := lane.ParseSpec(item.Body); err == nil {
+			tier = lane.Tier(spec.Class, item.Size, false)
+		}
+	}
+	var strays []string
+	if matchedPush != nil {
+		switch v := matchedPush.Fields["stray_files"].(type) {
+		case []string:
+			strays = append(strays, v...)
+		case []any:
+			for _, x := range v {
+				if s, ok := x.(string); ok && s != "" {
+					strays = append(strays, s)
+				}
+			}
+		}
+	}
+	return head, prURL, prNum, proofData{
+		Tier:    tier,
+		Verdict: lanerec.VerdictAt(run, head),
+		SHA:     head,
+		Strays:  strays,
+		CIGreen: true,
+	}
+}
+
+// parsePRRef extracts (owner, repo, number) from prURL, else pushURL, else itemRepo+pushPR.
+// When itemRepo is set, a URL pointing at a different repository is ignored.
+func parsePRRef(prURL, pushURL, itemRepo string, pushPR int) (owner, repo string, number int) {
+	tryURL := func(raw string) (string, string, int, bool) {
+		u, err := url.Parse(strings.TrimSpace(raw))
+		if err != nil || u.Path == "" {
+			return "", "", 0, false
+		}
+		parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+		if len(parts) < 4 || parts[2] != "pull" {
+			return "", "", 0, false
+		}
+		n, err := strconv.Atoi(parts[3])
+		if err != nil || n <= 0 {
+			return "", "", 0, false
+		}
+		if itemRepo != "" && !strings.EqualFold(parts[0]+"/"+parts[1], itemRepo) {
+			return "", "", 0, false
+		}
+		return parts[0], parts[1], n, true
+	}
+	if o, r, n, ok := tryURL(prURL); ok {
+		return o, r, n
+	}
+	if o, r, n, ok := tryURL(pushURL); ok {
+		return o, r, n
+	}
+	if o, r, ok := strings.Cut(itemRepo, "/"); ok && pushPR > 0 {
+		return o, r, pushPR
+	}
+	return "", "", 0
+}
+
+// openProofGitHub opens a GitHub client for posting or updating a pull request proof comment,
+// returning the App's slug when acting as the GitHub App so findProofComment matches only
+// the App's own comment.
+func openProofGitHub(ctx context.Context, owner, repo string, stderr io.Writer) (*gitHub, string, error) {
+	id, err := appID()
+	if err != nil {
+		return nil, "", err
+	}
+	if id != "" {
+		app, err := loadApp()
+		if err != nil {
+			return nil, "", err
+		}
+		inst, err := app.InstallationOn(ctx, owner, repo)
+		if err != nil {
+			return nil, "", fmt.Errorf("%w\n%s", err, app.Explain(ctx))
+		}
+		c, err := app.Mint(ctx, inst.ID, repo, prProofPerms)
+		if err != nil {
+			return nil, "", err
+		}
+		return &gitHub{Client: c, Source: "app", close: func() { revoke(c, "in-review", stderr) }}, inst.AppSlug, nil
+	}
+	gh, err := openGitHub(ctx, owner, repo, prProofPerms, stderr)
+	return gh, "", err
+}
+
+const prCommentsQuery = `query($owner:String!,$name:String!,$number:Int!,$after:String){
+  repository(owner:$owner,name:$name){
+    pullRequest(number:$number){
+      comments(first:100,after:$after){
+        pageInfo{ hasNextPage endCursor }
+        nodes{ id body viewerCanUpdate author{ login __typename } }
+      }
+    }
+  }
+}`
+
+const updateIssueCommentMutation = `mutation($id:ID!,$body:String!){
+  updateIssueComment(input:{id:$id,body:$body}){
+    issueComment{ id }
+  }
+}`
+
+// findProofComment looks up the pull request's existing App proof comment, ignoring comments
+// from anyone else so untrusted users cannot spoof or hijack it.
+func findProofComment(ctx context.Context, gh *gitHub, appSlug, owner, repo string, number int, head string) (id, body string, err error) {
+	bare := func(s string) string { return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(s)), "[bot]") }
+	wantSlug := bare(appSlug)
+	var after any
+	for page := 1; page <= 10; page++ {
+		var out struct {
+			Repository struct {
+				PullRequest *struct {
+					Comments struct {
+						PageInfo struct {
+							HasNextPage bool   `json:"hasNextPage"`
+							EndCursor   string `json:"endCursor"`
+						} `json:"pageInfo"`
+						Nodes []struct {
+							ID              string `json:"id"`
+							Body            string `json:"body"`
+							ViewerCanUpdate bool   `json:"viewerCanUpdate"`
+							Author          *struct {
+								Login    string `json:"login"`
+								Typename string `json:"__typename"`
+							} `json:"author"`
+						} `json:"nodes"`
+					} `json:"comments"`
+				} `json:"pullRequest"`
+			} `json:"repository"`
+		}
+		vars := map[string]any{"owner": owner, "name": repo, "number": number, "after": after}
+		if err := gh.GraphQL(ctx, prCommentsQuery, vars, &out); err != nil {
+			return "", "", err
+		}
+		pr := out.Repository.PullRequest
+		if pr == nil {
+			return "", "", fmt.Errorf("pull request #%d not found in %s/%s", number, owner, repo)
+		}
+		for _, n := range pr.Comments.Nodes {
+			if !strings.HasPrefix(strings.TrimSpace(n.Body), proofPrefix) {
+				continue
+			}
+			if gh.Source == "app" {
+				if n.Author == nil || n.Author.Typename != "Bot" {
+					continue
+				}
+				if wantSlug != "" && bare(n.Author.Login) != wantSlug {
+					continue
+				}
+			} else if !n.ViewerCanUpdate {
+				continue
+			}
+			if id == "" {
+				id, body = n.ID, n.Body
+			}
+			for _, l := range strings.Split(n.Body, "\n") {
+				if proofLineHasSHA(l, head) {
+					return n.ID, n.Body, nil
+				}
+			}
+		}
+		if !pr.Comments.PageInfo.HasNextPage {
+			return id, body, nil
+		}
+		if pr.Comments.PageInfo.EndCursor == "" {
+			return "", "", fmt.Errorf("pull request #%d in %s/%s: comment pagination cursor missing", number, owner, repo)
+		}
+		after = pr.Comments.PageInfo.EndCursor
+	}
+	return id, body, nil
+}
+
+func updateIssueComment(ctx context.Context, gh *ghapp.Client, id, body string) error {
+	return gh.GraphQL(ctx, updateIssueCommentMutation, map[string]any{"id": id, "body": body}, nil)
 }
 
 // ---- foreman pause / resume / can-claim ----
