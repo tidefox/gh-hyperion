@@ -104,7 +104,7 @@ func doBrief(ctx context.Context, dir, ref string) (text, path string, err error
 	if err != nil {
 		return "", "", fmt.Errorf("commands.verify: %w", err)
 	}
-	text = lane.Brief(lane.BriefInput{Item: item, Spec: spec, Lane: info, Verify: verifyCmd, Journal: entries})
+	text = lane.Brief(lane.BriefInput{Item: item, Spec: spec, Lane: info, Verify: verifyCmd, Journal: entries, Limits: briefLimits(a)})
 	return text, info.Brief, nil
 }
 
