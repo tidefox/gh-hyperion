@@ -449,7 +449,7 @@ local fake_rex = {
     hyp = "hyp",
     model = "claude-sonnet-5-5",
     interval = 5,
-    plan = false,
+    plan = false, logfile = false,
   },
   json = real_json,
   on = function(ev, fn)
@@ -647,7 +647,7 @@ local fake_rex = {
     hyp = "hyp",
     model = "claude-sonnet-5-5",
     interval = 5,
-    plan = false,
+    plan = false, logfile = false,
   },
   json = real_json,
   on = function(ev, fn)
@@ -821,7 +821,7 @@ local fake_rex = {
     hyp = "hyp",
     model = "claude-sonnet-5-5",
     interval = 5,
-    plan = false,
+    plan = false, logfile = false,
   },
   json = real_json,
   on = function(ev, fn)
