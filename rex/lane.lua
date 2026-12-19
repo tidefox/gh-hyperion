@@ -97,11 +97,13 @@ local function claim()
 end
 
 -- reopen reads the record of a lane that was claimed before, from the state directory
--- through `hyp lane record`; never from the worktree.
+-- through `hyp lane record`; never from the worktree. --with-token adds the owner's Claude
+-- Code token to the launch environment of a lane that runs it: the record on disk holds none
+-- (docs/adr/0021-lane-private-claude-config.md).
 local function reopen(item)
   local hyp = args.hyp or "hyp"
   local dir = project_dir()
-  local r, err = rex.exec({ hyp, "lane", "record", "-C", dir, item }, { cwd = dir })
+  local r, err = rex.exec({ hyp, "lane", "record", "-C", dir, "--with-token", item }, { cwd = dir })
   if r == nil then
     fail("cannot run " .. hyp .. ": " .. tostring(err))
   end
@@ -115,7 +117,13 @@ local function reopen(item)
   return decode(r.stdout, "the output of hyp lane record")
 end
 
-local function claude_config_dir()
+-- claude_config_dir is where the lane's Claude Code keeps its session transcripts: the lane's
+-- own directory when the claim made one, else the user's.
+local function claude_config_dir(info)
+  local own = info and info.launch and info.launch.env and info.launch.env.CLAUDE_CONFIG_DIR
+  if own and own ~= "" then
+    return (own:gsub("([^/])/+$", "%1"))
+  end
   local dir = os.getenv("CLAUDE_CONFIG_DIR")
   if dir and dir ~= "" then
     return (dir:gsub("([^/])/+$", "%1"))
@@ -146,7 +154,7 @@ end
 -- info.worktree's project directory. A harness that exited before the session began has none,
 -- so --resume would fail.
 local function has_transcript(info)
-  local base = claude_config_dir()
+  local base = claude_config_dir(info)
   if not base or not info.session or info.session == "" or not info.worktree or info.worktree == "" then
     return false
   end
@@ -265,6 +273,10 @@ local result = {
 if truthy(args.dry) then
   result.command = command(info, reopening)
   result.env = environment(info)
+  -- A dry run shows what would start, never the token it would start with.
+  if result.env.CLAUDE_CODE_OAUTH_TOKEN then
+    result.env.CLAUDE_CODE_OAUTH_TOKEN = "<set>"
+  end
   return result
 end
 
