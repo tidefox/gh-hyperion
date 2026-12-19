@@ -59,6 +59,12 @@ type Adapter struct {
 	Claim       Claim       `toml:"claim" json:"claim"`
 	Context     Context     `toml:"context" json:"context"`
 	Labels      Labels      `toml:"labels" json:"labels"`
+
+	// Host, Overlay and Origins come from the per-host overlay (overlay.go) and only Load
+	// fills them: Parse, which reads the adapter on the default branch, never sees it.
+	Host    Host              `toml:"-" json:"host"`
+	Overlay string            `toml:"-" json:"overlay,omitempty"`      // the overlay file that was read, if any
+	Origins map[string]string `toml:"-" json:"host_origins,omitempty"` // host key -> file it came from
 }
 
 // Project says where work is kept and where lanes run.
@@ -246,36 +252,50 @@ func Find(dir string) (string, error) {
 	}
 }
 
-// Load finds the adapter above dir, then reads and checks it.
+// Load finds the adapter above dir, then reads and checks it, and lets this host's overlay
+// ($XDG_CONFIG_HOME/hyperion/<project>.toml) set the host keys (ADR 0019). Only the checkout's
+// adapter goes through here; a read of the default branch uses Parse and never sees the
+// overlay.
 func Load(dir string) (*Adapter, string, error) {
-	path, err := Find(dir)
-	if err != nil {
-		return nil, "", err
+	return LoadFrom(dir, overlayDirFromEnv())
+}
+
+// overlayDirFromEnv is the directory of overlay files, or "" when no home can be found.
+func overlayDirFromEnv() string {
+	p := OverlayPath("x", os.Getenv, os.UserHomeDir)
+	if p == "" {
+		return ""
 	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, path, err
-	}
-	a, err := Parse(data, path)
-	return a, path, err
+	return filepath.Dir(p)
 }
 
 // Parse reads and checks adapter text. path names the file in errors and its directory is
 // the project root, which supplies the defaults for project.name and project.worktree.
 func Parse(data []byte, path string) (*Adapter, error) {
+	a, _, err := parse(data, path)
+	return a, err
+}
+
+// decodeError turns an error from toml.Decode into an Errors naming file.
+func decodeError(err error, file string) error {
+	var pe toml.ParseError
+	if errors.As(err, &pe) {
+		key := strings.ReplaceAll(pe.LastKey, " ", "")
+		return &Errors{File: file, List: []Error{{Key: key, Msg: fmt.Sprintf("line %d: %s", pe.Position.Line, pe.Message)}}}
+	}
+	if m := typeErr.FindStringSubmatch(err.Error()); m != nil {
+		return &Errors{File: file, List: []Error{{Key: m[2], Msg: fmt.Sprintf("line %s: %s", m[1], m[3])}}}
+	}
+	return &Errors{File: file, List: []Error{{Msg: err.Error()}}}
+}
+
+// parse is Parse that also returns the decode, to tell which keys the file set.
+func parse(data []byte, path string) (*Adapter, toml.MetaData, error) {
 	root := filepath.Dir(path)
 	a := Defaults()
 	md, err := toml.Decode(string(data), &a)
 	if err != nil {
-		var pe toml.ParseError
-		if errors.As(err, &pe) {
-			key := strings.ReplaceAll(pe.LastKey, " ", "")
-			return nil, &Errors{File: path, List: []Error{{Key: key, Msg: fmt.Sprintf("line %d: %s", pe.Position.Line, pe.Message)}}}
-		}
-		if m := typeErr.FindStringSubmatch(err.Error()); m != nil {
-			return nil, &Errors{File: path, List: []Error{{Key: m[2], Msg: fmt.Sprintf("line %s: %s", m[1], m[3])}}}
-		}
-		return nil, &Errors{File: path, List: []Error{{Msg: err.Error()}}}
+		return nil, md, decodeError(err, path)
 	}
 	errs := &Errors{File: path}
 	for _, k := range md.Undecoded() {
@@ -289,9 +309,22 @@ func Parse(data []byte, path string) (*Adapter, error) {
 	}
 	a.validate(md, errs)
 	if len(errs.List) > 0 {
-		return nil, errs
+		return nil, md, errs
 	}
-	return &a, nil
+	return &a, md, nil
+}
+
+// checkWorktree checks a lane worktree path template: it needs {slug}, so two lanes never
+// share a directory, and allows no placeholder but {slug} and {type}.
+func checkWorktree(key, w string, bad func(key, format string, args ...any)) {
+	if !strings.Contains(w, "{slug}") {
+		bad(key, "must contain {slug}, or two lanes would share a directory, got %q", w)
+	}
+	for _, m := range holderPat.FindAllStringSubmatch(w, -1) {
+		if m[1] != "slug" && m[1] != "type" {
+			bad(key, "unknown placeholder {%s}; use {slug} or {type}", m[1])
+		}
+	}
 }
 
 var (
@@ -332,14 +365,7 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	if strings.TrimSpace(p.Base) == "" || strings.ContainsAny(p.Base, " \t\r\n") {
 		bad("project.base", "must be a git ref without spaces, got %q", p.Base)
 	}
-	if !strings.Contains(p.Worktree, "{slug}") {
-		bad("project.worktree", "must contain {slug}, or two lanes would share a directory, got %q", p.Worktree)
-	}
-	for _, m := range holderPat.FindAllStringSubmatch(p.Worktree, -1) {
-		if m[1] != "slug" && m[1] != "type" {
-			bad("project.worktree", "unknown placeholder {%s}; use {slug} or {type}", m[1])
-		}
-	}
+	checkWorktree("project.worktree", p.Worktree, bad)
 	if p.MaxLanes < 1 || p.MaxLanes > MaxLanesLimit {
 		bad("project.max_lanes", "must be 1 to %d, got %d", MaxLanesLimit, p.MaxLanes)
 	}
