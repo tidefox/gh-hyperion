@@ -12,8 +12,10 @@ import (
 )
 
 var (
-	adrName   = regexp.MustCompile(`^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$`)
-	adrStatus = regexp.MustCompile(`(?m)^- Status: (proposed|accepted|superseded by (\d{4}))$`)
+	adrName = regexp.MustCompile(`^(\d{4})-[a-z0-9]+(?:-[a-z0-9]+)*\.md$`)
+	// Merging an ADR's pull request is the owner's acceptance, so a merged ADR is never
+	// "proposed": it is written as accepted in the pull request that adds it.
+	adrStatus = regexp.MustCompile(`(?m)^- Status: (accepted|superseded by (\d{4}))$`)
 )
 
 func TestADRs(t *testing.T) {
@@ -60,7 +62,7 @@ func checkADR(n int, text string, all map[int]string) []error {
 	m := adrStatus.FindStringSubmatch(text)
 	switch {
 	case m == nil:
-		errs = append(errs, fmt.Errorf(`no "- Status: proposed|accepted|superseded by NNNN" line`))
+		errs = append(errs, fmt.Errorf(`no "- Status: accepted|superseded by NNNN" line (merging the pull request accepts an ADR; there is no proposed)`))
 	case m[2] != "":
 		by, _ := strconv.Atoi(m[2])
 		if _, ok := all[by]; !ok || by == n {
@@ -84,6 +86,7 @@ func TestCheckADR(t *testing.T) {
 	for name, text := range map[string]string{
 		"wrong number":   strings.Replace(good, "# 2.", "# 3.", 1),
 		"bad status":     strings.Replace(good, "superseded by 0001", "done", 1),
+		"proposed":       strings.Replace(good, "superseded by 0001", "proposed", 1),
 		"missing target": strings.Replace(good, "0001", "0009", 1),
 		"no decision":    strings.Replace(good, "## Decision\n", "", 1),
 	} {

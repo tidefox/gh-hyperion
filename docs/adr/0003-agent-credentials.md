@@ -1,6 +1,6 @@
 # 3. Agents hold no credentials; Hyperion acts through a GitHub App
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-11
 
 ## Context

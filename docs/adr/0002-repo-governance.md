@@ -1,6 +1,6 @@
 # 2. Repository governance: one rulebook, enforced by checks
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-11
 
 ## Context
@@ -54,10 +54,12 @@ pull request description.
 
 - One page at most: title `# N. Title`, a `- Status:` line, then Context, Decision,
   Consequences. `adr_test.go` checks the form.
-- Status is `proposed`, `accepted`, or `superseded by NNNN`. An accepted ADR is not edited
-  beyond its status line; a new one supersedes it.
+- Status is `accepted` or `superseded by NNNN`. An accepted ADR is not edited beyond its
+  status line; a new one supersedes it.
 - An ADR lands in the same pull request as the change it decides.
-- An agent may write an ADR as `proposed`; only the owner sets it to `accepted`.
+- An ADR is written as `accepted` in the pull request that adds it: merging that pull request,
+  which only the owner approves, is the acceptance. An ADR the owner does not accept is not
+  merged.
 - There is no index; the directory listing is the index.
 
 **AI-assisted contributions from others.** Mark them with `Assisted-by`, as ADR 0001 sets

@@ -1,6 +1,6 @@
 # 18. Hyperion works with every merge method; this repository moves to squash
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-19
 
 ## Context

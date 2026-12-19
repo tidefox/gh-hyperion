@@ -1,6 +1,6 @@
 # 10. Optional second-opinion review runs from the foreman, read-only, before the push
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-13
 
 ## Context

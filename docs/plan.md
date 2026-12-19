@@ -103,7 +103,7 @@ Go types and the examples in step.
 
 ## The front door: one conversation, then the factory
 
-Status: proposed. The operator talks to one session, not to every lane. `/hyp-goal` is that
+Status: accepted. The operator talks to one session, not to every lane. `/hyp-goal` is that
 session, in any harness that has a shell and the skill:
 
 1. **Intake.** The operator states a goal. The session questions it until the goal has an
@@ -209,7 +209,7 @@ The foreman learns state from hooks, GitHub and the screen, never from the agent
 
 ## Pacing on a subscription
 
-Status: proposed (`docs/adr/0013-subscription-pacing.md`). Hyperion runs on the operator's
+Status: accepted (`docs/adr/0013-subscription-pacing.md`). Hyperion runs on the operator's
 subscriptions, not on a metered account, and not as a lights-out factory: lanes run while the
 operator's host is up, in their working hours, and the operator checks in as they would on
 any work. A subscription has fixed quotas that reset and that the operator's own sessions
@@ -256,7 +256,7 @@ first, so a model reviews only a diff that is already clean.
 
 ## Autonomy: proof for routine work, people for architecture
 
-Status: proposed (`docs/adr/0014-proof-and-architecture-gates.md`). The operator is asked
+Status: accepted (`docs/adr/0014-proof-and-architecture-gates.md`). The operator is asked
 where the project's direction is decided, not at every step.
 
 - **Proof is evidence in the journal, keyed to the head commit:** verify passed, the

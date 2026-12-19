@@ -1,6 +1,6 @@
 # 8. Hyperion may arm auto-merge on its own pull requests; the merge is GitHub's
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-13
 
 ## Context

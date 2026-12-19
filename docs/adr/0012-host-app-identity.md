@@ -1,6 +1,6 @@
 # 12. A host set up for Hyperion acts as the App through plain git and gh
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-14
 
 ## Context

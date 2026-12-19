@@ -1,6 +1,6 @@
 # 4. The board is read and written with a user's token, held by Hyperion
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-12
 
 ## Context

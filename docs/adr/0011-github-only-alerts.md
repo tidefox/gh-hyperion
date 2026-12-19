@@ -1,6 +1,6 @@
 # 11. GitHub-only alerts run from the foreman as board moves and bare-pointer comments
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-14
 
 ## Context
