@@ -127,6 +127,10 @@ type Step struct {
 	ClaimBlocked  string `json:"claim_blocked,omitempty"`   // why claim_next was withheld: paused, max_claims, until
 	NoClaimReason string `json:"no_claim_reason,omitempty"` // human-readable reason claim_next was withheld
 	PR            int    `json:"pr,omitempty"`
+	// RecheckSecs is when the caller should ask again for this lane, in seconds, instead of
+	// waiting a whole interval: a hookless lane's pane is idle but has not yet been still long
+	// enough to count as a turn end. Only the caller's schedule changes; nothing is decided here.
+	RecheckSecs int `json:"recheck_seconds,omitempty"`
 	// Record is a failure the caller journals before the ops run, so the brief the wake
 	// rewrites carries it.
 	Record *Failure `json:"record,omitempty"`
@@ -161,7 +165,7 @@ func WakeText(kind string) string {
 // one is never moved to In review, and never merged; the plan hands it to a human. Nothing
 // here merges a pull request.
 func Plan(f Facts) Step {
-	s := Step{Item: f.Item.ID, Ref: f.Item.Ref(), Action: ActNone}
+	s := Step{Item: f.Item.ID, Ref: f.Item.Ref(), Action: ActNone, RecheckSecs: f.Choke.RecheckSecs}
 	if f.PR != nil {
 		s.PR = f.PR.PR
 	}

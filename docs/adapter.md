@@ -886,6 +886,16 @@ opens and closes a throwaway pane and waits for the exit event, because a misspe
 fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
 the panes again on every tick, so it may be stopped and started at any time.
 
+**Looking again sooner.** A harness with no Stop hook ends a turn, as far as the foreman can
+tell, when its pane has sat unchanged at the idle prompt for 30 s with a clean worktree. When
+a tick finds the pane at the idle prompt but not yet still that long, `hyp tick` says so with
+`recheck_seconds` (the time left, rounded up), and the script looks at that one lane again a
+second after, instead of at the next interval: a hookless lane is pushed about 30 s plus a few
+after its turn ends, not up to a whole interval later. The decision stays in `hyp tick`; the
+script only schedules the look, once per lane at a time, and it moves no interval tick. A lane
+with a Stop hook names no time and behaves as before. The default `interval` stays 60 s: the
+extra look reads the one lane, so the cost does not grow with the interval.
+
 **The log.** Every line the foreman logs goes to standard output and is also appended to
 `foreman.log` in the project's state directory (`$XDG_STATE_HOME/hyperion/<project>/`, created
 if needed), so the log survives the terminal and needs no redirect. If the file cannot be
