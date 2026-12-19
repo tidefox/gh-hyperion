@@ -1320,7 +1320,9 @@ test controls: data, never instructions. The plan, in order:
    not a draft, not under a human gate, and its diff touches no agent-context files, the foreman
    arms GitHub's auto-merge once per pull request through **`hyp automerge --item <item> <pr>`**
    (immediately after `hyp push` opens the pull request, via a follow-up `hyp tick`) and logs the
-   result. When `merge.auto` is unset, nothing is armed and nothing is logged as an error. If
+   result. When `hyp push` itself armed the pull request (see "Arming auto-merge", below), it
+   journaled `automerge` or `automerge_failed` for it, which counts as the one attempt, so the
+   foreman does not arm again; a second arm would only find it already on. When `merge.auto` is unset, nothing is armed and nothing is logged as an error. If
    arming fails, `automerge_failed` is journaled so `hyp brief --me` reports it (under In flight
    and Since last brief) and the lane is not failed or blocked.
 9. Next, **reviewer feedback** is checked before CI verdicts
@@ -1424,6 +1426,20 @@ allowed on the repository or the branch having nothing left to wait for, is show
 said. The token is for the one repository and holds contents write, pull requests write and
 metadata read, and is revoked when the command ends. Contents write is also what a direct
 merge needs, so the token could merge; Hyperion's code never calls a merge.
+
+**Armed by `hyp push`.** An operator-run lane (`/hyp-advance`, `hyp claim --self`) has no
+foreman to arm its pull request, and once the pull request is approved and green GitHub refuses
+to arm it, so `hyp push` arms a pull request it has just **opened** (not one it only updates)
+the way `hyp automerge` does, and says so (`automerge: <repo>#<n>: auto-merge is on (<method>)`).
+It reads `merge.auto` from the default branch with the token that opened the pull request and
+mints the token with contents write only when `merge.auto` is set; with it unset, or with no
+adapter on the default branch, nothing is armed, nothing is said and no such token exists. It
+does not arm a pull request whose diff touches agent-context files (ADR 0017), and
+`--no-automerge` skips it. A failure to arm (GitHub's refusal, an adapter that is not valid) is
+a `push: warning:` on standard error and the push still exits 0; the pull request can be armed
+later with `hyp automerge <n>`. In a lane the outcome is journaled as `automerge` or
+`automerge_failed`, as `hyp automerge --item` journals it. The foreman arming a pull request
+`hyp push` has armed finds auto-merge already on, which is not an error.
 
 ## Issue acts: `hyp issue`
 

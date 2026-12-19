@@ -31,7 +31,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
-const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr]
+const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr] [--no-automerge]
       Pushes the checked-out branch as the GitHub App and opens its pull request
       if none is open. Needs the App ID, HYPERION_APP_ID else
       $XDG_CONFIG_HOME/hyperion/app-id; the key is HYPERION_APP_KEY, else
@@ -65,7 +65,11 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       push stands). When the pushed diff touches any agent-context file (the built-in set
       plus [context] extra from the default branch, ADR 0017), push adds the first
       gates.human label to the pull request, never arms merge.auto, and journals
-      context_gated. Before any token, every commit the push
+      context_gated. When it opens a pull request (not when it updates one) and the adapter
+      on the default branch, read through GitHub, sets merge.auto, push then arms auto-merge
+      as hyp automerge does, says so, and in a lane journals automerge; a failure to arm is a
+      warning and the push stands (journaled automerge_failed). With merge.auto unset nothing
+      is armed and nothing is said. --no-automerge skips it. Before any token, every commit the push
       adds (on HEAD, on no ref of origin) must pass the attribution check with the policy
       of that same adapter (attribution.bots, trailer, human_coauthor), or nothing is pushed.`
 
@@ -86,6 +90,7 @@ func pushCmd(args []string, stdout, stderr io.Writer) int {
 	bodyFile := fs.String("body-file", "", "file holding the pull request body")
 	noPR := fs.Bool("no-pr", false, "push only")
 	reopenPR := fs.Bool("reopen-pr", false, "push and open a new pull request even if an earlier one closed without merging")
+	noAutomerge := fs.Bool("no-automerge", false, "do not arm auto-merge on a pull request this push opens")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage:\n"+pushUsage)
 		return 2
@@ -97,6 +102,8 @@ func pushCmd(args []string, stdout, stderr io.Writer) int {
 		bodyFile: *bodyFile,
 		noPR:     *noPR,
 		reopenPR: *reopenPR,
+
+		noAutomerge: *noAutomerge,
 	}
 	// No limit here: the pre_pr check has the adapter's, and the push after it has pushTimeout.
 	if err := doPushOptions(context.Background(), opts, stdout, stderr); err != nil {
@@ -113,6 +120,8 @@ type pushOptions struct {
 	bodyFile string
 	noPR     bool
 	reopenPR bool
+
+	noAutomerge bool // leave a pull request this push opens unarmed
 }
 
 // minuteUnit is what a minute of the adapter's deadlines is; a test shortens it.
@@ -240,7 +249,8 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	if open == nil {
+	opened := open == nil
+	if opened {
 		if open, err = pr.CreatePR(ctx, remote.Owner, remote.Repo, branch, base, title, body); err != nil {
 			return err
 		}
@@ -270,7 +280,56 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 		applyContextGate(ctx, pr, remote, open.Number, ctxFiles, gateLabel, &pushed, stdout, stderr)
 	}
 	setPushTier(ctx, pr, dir, remote, stage, base, head, &pushed, stdout, stderr)
+	switch {
+	case !opened || opts.noAutomerge:
+	case len(ctxFiles) > 0:
+		fmt.Fprintf(stdout, "push: auto-merge is not armed on #%d: its diff touches agent-context files\n", open.Number)
+	default:
+		armOnOpen(ctx, app, inst, pr, dir, remote, open.Number, stdout, stderr)
+	}
 	return nil
+}
+
+// armOnOpen arms auto-merge on the pull request this push has just opened, as hyp automerge
+// would, so an operator-run lane's pull request is armed without the foreman. Whether the
+// project allows it is what doAutomerge reads from the default branch, with the token that
+// opened the pull request (contents read is enough): a project that sets no merge.auto costs
+// no token that can merge and says nothing. Only an armed token has contents write, and it is
+// revoked here. A failure is a warning, and in a lane is journaled as automerge_failed: the
+// push is done, and the pull request can be armed with hyp automerge.
+func armOnOpen(ctx context.Context, app *ghapp.App, inst ghapp.Installed, pr *ghapp.Client, dir string, remote push.Remote, n int, stdout, stderr io.Writer) {
+	a, err := mergeAdapter(ctx, pr, remote)
+	var res automergeResult
+	if err == nil {
+		var gh *ghapp.Client
+		if gh, err = app.Mint(ctx, inst.ID, remote.Repo, map[string]string{"contents": "write", "pull_requests": "write", "metadata": "read"}); err == nil {
+			defer revoke(gh, "push", stderr)
+			res, err = armPullRequest(ctx, gh, remote, inst.AppSlug, a, n, stdout)
+		}
+	}
+	if isAutomergeOff(err) {
+		return
+	}
+	if err != nil {
+		fmt.Fprintf(stderr, "push: warning: auto-merge was not armed on #%d (hyp automerge %d tries again): %v\n", n, n, err)
+	}
+	if project, item := laneRecord(dir); item != "" {
+		appendAutomerge(project, item, n, res, err, stderr)
+	}
+}
+
+// laneRecord is the project and board item of the lane dir is the worktree of, from the state
+// directory's record, or empty outside a lane.
+func laneRecord(dir string) (project, item string) {
+	jr, err := journal.New("")
+	if err != nil {
+		return "", ""
+	}
+	rec, err := lanerec.FindState(jr, dir)
+	if err != nil {
+		return "", ""
+	}
+	return rec.Project, rec.Item
 }
 
 // defaultPRTitle chooses the pull request title when --title is not given and guarantees a
