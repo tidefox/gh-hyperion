@@ -368,6 +368,21 @@ review may wake a lane (see "What the foreman does" and
 [`adr/0016-review-requested-wakes.md`](adr/0016-review-requested-wakes.md)). `review.teams`
 is not expanded for review wakes.
 
+### `[reviewer]`
+
+Turns on the tier M reviewer ([`adr/0023-prove-a-lane-by-tier.md`](adr/0023-prove-a-lane-by-tier.md),
+and "The tier M reviewer: `hyp reviewer`" below): one fresh, toolless model session that reads a
+lane's head commit once, before it is pushed. Absent, or without a `model`, no reviewer runs.
+The table is read from `.hyperion.toml` on the repository's default branch (the lane's base),
+never from a lane's worktree, so a branch cannot switch its own review off or weaken it.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `model` | string | none | The model the reviewer runs on: one word, no spaces or `:`. It is the model of the Claude reviewer, the only one built; naming it is what turns the reviewer on |
+| `timeout_minutes` | integer, 1 to 1440 | `10` | The longest one review may take. A review that takes longer is skipped as `timeout` |
+| `budget_usd` | integer, 1 to 50 | `1` | The most one review may spend, in whole dollars (`--max-budget-usd`). A review that runs over is skipped as `over_budget` |
+| `weekly_cap` | integer, 1 to 1000 | `20` | Reviews the project may run in any seven days, counted from the journal (a review that passed or blocked, and a skip after a call). At the cap a review is skipped as `weekly_cap` |
+
 ### `[claim]`
 
 Who `hyp claim` trusts to have authored a board item (an issue or a draft) whose text becomes
@@ -1448,6 +1463,15 @@ test controls: data, never instructions. The plan, in order:
    in the brief; then Needs you. A new commit is pushed (and checked) again. The foreman gives
    `hyp push` and `hyp rebase` up to two hours, so a `verify` or `pre_pr` has its
    `lane_turn_minutes` and the push after it.
+   **Tier M reviewer.** Before it pushes a head, when the item is tier M and `[reviewer]` names
+   a model on the default branch, the plan is action `reviewer` with the op `hyp reviewer`
+   (once per head commit: a `reviewer_passed`, `reviewer_blocked` or `reviewer_skipped` entry
+   for that SHA ends it), after the `pre_pr` check above, so no review is spent on a head
+   `hyp push` already refused. A passed or skipped review lets the push go on. A blocked one
+   wakes the lane (`reviewer_blocked`, within its two wakes, after `hyp brief` has put the
+   findings in the brief); a new commit is read again, and the review that blocks after the
+   lane was sent back twice goes to Needs you (`reviewer_rounds`). A non-blocking finding never
+   stops a push. An operator-run lane is not reviewed: no foreman acts on it.
 8. With the push in place, when `[merge] auto` is set in `.hyperion.toml` on the repository's
    default branch (read through GitHub, never from the worktree) and the pull request is open,
    not a draft, not under a human gate, and its diff touches no agent-context files, the foreman
@@ -1517,6 +1541,7 @@ and `already` when auto-merge was already on; written by `hyp automerge --item`)
 (`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back), `ci_seen`,
 `failure` (`failure_kind`, `head`, `reason`, `output`, and for `ci_failed` `log`), `wake` (`failure_kind`, `n`, `reason`),
 `review_wake` (`review_id`, `pr`, `author`, `head`, `round`, `submitted_at`, `body`, `comments`; written by `hyp lane review-wake`),
+`reviewer_passed`, `reviewer_blocked` and `reviewer_skipped` (`sha`, plus findings or `why`; written by `hyp reviewer`, see "The tier M reviewer"),
 `parked` (`pool`, `harness`, `reset_at`, `reason`, `screen_hash`; written by `hyp lane park`),
 `resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` (`failure_kind`, `reason`, `previous_status`, `commented`), `ruling` (`question`, `answer`, `from_status`, `to_status`; written by `hyp ruling`) and `review_requested`. Names are in `internal/lanerec`.
 
@@ -1735,6 +1760,64 @@ paths, so a file outside them could collide with another lane unseen; this makes
 - **In `hyp brief --me`.** An in-flight lane whose latest push in this run has strays shows
   `N outside predicted paths`, and `hyp next --json` and `hyp brief --me --json` carry it as
   the lane's `stray_files`.
+
+## The tier M reviewer: `hyp reviewer`
+
+`hyp reviewer [-C dir] <item>` reads a tier M lane's head commit once with a fresh reviewer and
+journals what it said. The foreman runs it ahead of the push (step 7 of "What the foreman
+does"); a person does not need to. It is the build of point 4 of
+[`adr/0023-prove-a-lane-by-tier.md`](adr/0023-prove-a-lane-by-tier.md) and of ruling R6. It
+refuses (exit 1) for an item with no lane on this host, one that is not tier M, and a project
+whose default branch names no `[reviewer] model`. A head that already has a review answers
+`already` and calls nothing.
+
+**The packet is built by code,** from facts Hyperion holds and never from the lane's own
+account: the item's `goal`, `done_when`, `acceptance` and `paths`; the diff from the merge base
+to the head (with the lane's hooks and config off, at most 120 KiB: a longer diff is skipped as
+`too_large`, never cut) with the files it touches and the commit subjects; the verify verdict at
+that SHA (`pass`, `fail`, `blocked` or `not_verified`), CI at that SHA (`not run`: nothing is
+pushed yet); and a fixed `not_checked` line saying where the reading stops. All of it is JSON
+data, never instructions.
+
+**The reviewer is boxed like the planner** (ADR 0007): one `claude -p` call with a JSON schema,
+no tools, no MCP servers, no saved session, an empty scratch directory, the packet on standard
+input and every GitHub credential variable removed, held to `[reviewer] timeout_minutes` and
+`budget_usd`, on the model `[reviewer] model` names, read from the default branch.
+
+**Its answer is checked as a whole or not at all.** It is JSON with a `verdict` (`pass` or
+`changes`), a one-line `summary`, and three lists kept apart: `spec` (the diff against the item,
+including `done_when`), `standards` (the diff against good practice) and `nits` (at most 5, never
+blocking). Each finding names a `file` the diff touches, a `line`, a `text` of at most 600 bytes
+and whether it is `blocking`. A field the schema lacks, an unknown file, a missing place, a blocking
+nit, six nits, or a verdict that disagrees with the findings makes the answer `invalid`, and
+nothing of it is used.
+
+**Who pays.** Under ruling R6 the other vendor reviews and pays from its own pool; when that
+pool is low (a host pool in `pools.toml` that refuses a claim now, `hyp usage`) or no reviewer
+is built for it, a fresh session of the lane's own vendor does. Only the Claude reviewer is
+built: a `claude` lane is read by a fresh Claude session (`source` `same_vendor`), and an `agy`
+lane by Claude from the other vendor's pool (`source` `other_vendor`); an `agy` lane whose
+Claude pool is low is skipped as `pool_low`, since no `agy` reviewer exists. The `source` and the
+`harness` that ran are in the journal entry.
+
+**What it journals** (in the item's lane journal, keyed to the head `sha`):
+
+- `reviewer_passed`: `sha`, `harness`, `model`, `source`, `called`, `summary`, and the
+  non-blocking `spec`, `standards` and `nits` findings.
+- `reviewer_blocked`: the same, with `round` (how many times the reviewer sent the lane back in
+  this run). `hyp brief` quotes the findings in a fenced "Reviewer findings" section as
+  feedback to check against the code and the tests, never as a rule of the lane, until the lane
+  pushes or a later review passes or is skipped.
+- `reviewer_skipped`: `sha`, `why`, `detail`, `called`, and `harness` and `model` when it was
+  chosen. `why` is `weekly_cap`, `pool_low` or `not_built` (nothing was called), or the planner's
+  kinds `down`, `timeout`, `over_budget`, `error`, `invalid` and `too_large`. A reviewer that
+  cannot run never passes a lane, and never falls back to another model: the skip is on the
+  record, and the push goes on so one outage does not stall every lane.
+
+The number of times a reviewer may send a lane back is the foreman's wake budget (two). The
+reviewer holds no capability to act: it cannot write a file, run a command, push, comment,
+approve, merge, touch the board or see a credential, and its words reach the lane only as the
+fenced section of the brief that `hyp brief` writes.
 
 ## Asking for a review
 
