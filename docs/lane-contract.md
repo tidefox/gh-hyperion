@@ -209,6 +209,27 @@ The foreman does not wake a lane whose item is in Needs you, and `blocked` is no
 wake can fix, so nothing wakes the lane until the operator hands it back. The brief's End of
 turn section names the command. The lane ends its turn after running it.
 
+## A note from the operator: `hyp lane say`
+
+The operator can steer a running lane without typing into its pane. From the project's main
+checkout, never a lane's worktree (a lane does not steer itself or another lane),
+`hyp lane say <item> "<msg>"` leaves the item's lane a note (decided in ADR 0024):
+
+1. Refuses, changing nothing, an item with no running lane on this host, an empty message, a
+   message over 500 bytes (it is refused, not cut), and one `commands.scan` stops.
+2. Appends a `say` entry to the journal with the message, joined to one line. It changes no
+   board Status and spends no wake budget: a note is not a failure.
+3. The next brief that `hyp brief` writes for the lane carries it under **Operator note**,
+   once. That write journals `say_shown` with how many notes it held, and later briefs leave
+   the note out, in the section and in History. The journal keeps it. A brief printed with
+   `hyp brief --stdout` does not use a note up, and a note that arrives while a brief is
+   being written waits for the next one.
+
+The foreman writes the brief before every wake, so a working lane reads the note at its next
+turn. The note is the operator's word for the lane's current step, so unlike the issue's text
+it is not data. An operator-run lane is never woken; its session reads the brief itself. The
+foreman waking an idle lane once, only to read the note, is not built yet.
+
 ## Finishing: `hyp lane done`
 
 The lane never runs this; it needs the board credential the lane does not hold. The foreman

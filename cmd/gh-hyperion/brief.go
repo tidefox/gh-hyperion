@@ -35,7 +35,7 @@ func briefCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	text, path, err := doBrief(ctx, dir, ref)
+	text, path, shown, err := doBrief(ctx, dir, ref)
 	if err != nil {
 		fmt.Fprintln(stderr, "brief:", err)
 		return 1
@@ -48,64 +48,73 @@ func briefCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "brief:", err)
 		return 1
 	}
+	// A note the operator left now has been written into the brief: later briefs leave it out.
+	if err := shown(); err != nil {
+		fmt.Fprintln(stderr, "brief:", err)
+		return 1
+	}
 	fmt.Fprintln(stdout, path)
 	return 0
 }
 
 // doBrief builds an item's brief from the board and the journal, and says where it goes.
-func doBrief(ctx context.Context, dir, ref string) (text, path string, err error) {
+func doBrief(ctx context.Context, dir, ref string) (text, path string, shown func() error, err error) {
 	a, _, err := loadProject(dir)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	jr, err := journal.New("")
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	if ref == "" {
 		rec, err := lane.FindState(jr, dir)
 		if err != nil {
-			return "", "", fmt.Errorf("%w; name an item", err)
+			return "", "", nil, fmt.Errorf("%w; name an item", err)
 		}
 		ref = rec.Item
 	}
 	t, err := openTracker(ctx, a)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	items, err := t.List(ctx, "")
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	item, err := board.Find(items, ref)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	entries, err := jr.Read(a.Project.Name, item.ID)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	_, ok := openClaim(entries)
 	if !ok {
-		return "", "", fmt.Errorf("%s has no open claim on this host; claim it first", lane.Describe(item))
+		return "", "", nil, fmt.Errorf("%s has no open claim on this host; claim it first", lane.Describe(item))
 	}
 	// The record comes from the state directory: the brief's path is written to, and the
 	// agent can edit the worktree's copy of the record.
 	info, err := lane.ReadState(jr, a.Project.Name, item.ID)
 	if err != nil {
-		return "", "", err
+		return "", "", nil, err
 	}
 	spec, _, err := lane.ParseSpec(item.Body)
 	if err != nil {
-		return "", "", fmt.Errorf("%s: %w", lane.Describe(item), err)
+		return "", "", nil, fmt.Errorf("%s: %w", lane.Describe(item), err)
 	}
 	info.Ref, info.URL = item.Ref(), item.URL
 	verifyCmd, err := adapter.ExpandRoot(a.Commands.Verify, info.Root)
 	if err != nil {
-		return "", "", fmt.Errorf("commands.verify: %w", err)
+		return "", "", nil, fmt.Errorf("commands.verify: %w", err)
 	}
 	text = lane.Brief(lane.BriefInput{Item: item, Spec: spec, Lane: info, Verify: verifyCmd, Journal: entries, Limits: briefLimits(a)})
-	return text, info.Brief, nil
+	// shown journals that the notes of `hyp lane say` were written into the brief the caller is
+	// about to save; the count is of the entries read here, so a note that arrives meanwhile
+	// waits for the next brief.
+	shown = func() error { return markSaysShown(jr, a.Project.Name, item.ID, entries) }
+	return text, info.Brief, shown, nil
 }
 
 // openClaim returns the latest claim entry that no close or abort has followed.
