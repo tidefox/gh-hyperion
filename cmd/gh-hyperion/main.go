@@ -22,7 +22,7 @@ const usage = `usage:
   gh-hyperion commits check-msg <file>
       Checks one commit message the same way, as the commit-msg hook does: exit 1 with
       the reason when it fails. Comment lines (#) and leading blank lines are ignored.
-` + checkfixUsage + "\n" + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + rulingUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + nextUsage + "\n" + planUsage + "\n" + automergeUsage + "\n" + reviewerUsage + "\n" + issueUsage + "\n" + labelsUsage + "\n" + ghUsage + "\n" + tokenUsage + "\n" + credentialUsage + "\n" + doctorUsage + "\n" + usageUsage + "\n" + ciLedgerUsage + "\n" + statsUsage
+` + checkfixUsage + "\n" + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + rulingUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + nextUsage + "\n" + planUsage + "\n" + automergeUsage + "\n" + reviewerUsage + "\n" + issueUsage + "\n" + labelsUsage + "\n" + ghUsage + "\n" + tokenUsage + "\n" + credentialUsage + "\n" + doctorUsage + "\n" + usageUsage + "\n" + paceUsage + "\n" + ciLedgerUsage + "\n" + statsUsage
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -102,6 +102,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return doctorCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "usage":
 		return usageCmd(args[1:], stdin, stdout, stderr)
+	case len(args) >= 1 && args[0] == "pace":
+		return paceCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "ci-ledger":
 		return ciLedgerCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "stats":

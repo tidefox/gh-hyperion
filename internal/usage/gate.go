@@ -208,14 +208,24 @@ func CheckPoolFor(stateRoot string, pool Pool, running int, target CostTarget, n
 }
 
 func checkPoolFor(stateRoot string, pool Pool, running int, target CostTarget, now time.Time) PoolCheck {
+	// A timed override replaces the configured mode until it lapses. One that cannot be read
+	// refuses the claim: the operator's stop must not be lost to a damaged file.
+	pool, _, _, oerr := PoolInForce(stateRoot, pool, now)
 	pool = pool.withDefaults()
 	if running < 0 {
 		running = 0
 	}
 	weeklyPerLane, shortPerLane, perr := PredictPerLane(stateRoot, pool, target)
+	detail := ""
+	if perr != nil {
+		detail = fmt.Sprintf("unreadable usage journal: %v", perr)
+	}
+	if oerr != nil {
+		perr = oerr
+		detail = fmt.Sprintf("unreadable pace override: %v", oerr)
+	}
 	if perr != nil {
 		cost := pool.PerLane * float64(running+1)
-		detail := fmt.Sprintf("unreadable usage journal: %v", perr)
 		weekly := WindowCheck{
 			Pool:    pool.Name,
 			Window:  pool.WeeklyWindow,

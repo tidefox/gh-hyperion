@@ -31,8 +31,9 @@ const usageUsage = `  gh-hyperion usage record --harness claude [--pool p]
       (default: $HYPERION_MODEL). A failing or unparseable read writes nothing and exits 1.
       The pool defaults to agy.
   gh-hyperion usage show [--pool p]
-      Prints the pool's snapshot: each window's use, reset and age. Exit 1 when there is
-      none or it is not valid (a missing reading is never read as plenty), 2 on bad usage.
+      Prints the mode in force for the pool and its source (the pools.toml mode, or a timed
+      override from 'hyp pace'), then the pool's snapshot: each window's use, reset and age.
+      Exit 1 when there is none or it is not valid (a missing reading is never read as plenty), 2 on bad usage.
       The pool defaults to claude.`
 
 // usageNow is the clock for hyp usage; tests replace it.
@@ -122,6 +123,11 @@ func usageShow(root, pool string, stdout, stderr io.Writer) int {
 	}
 	sort.Strings(names)
 	fmt.Fprintf(stdout, "pool %s: newest reading %s ago\n", pool, ago(now.Sub(newest)))
+	if cfgDir, err := configDir(); err != nil {
+		fmt.Fprintf(stdout, "  mode: unknown (%v)\n", err)
+	} else {
+		fmt.Fprintf(stdout, "  %s\n", paceModeLine(root, cfgDir, pool, now))
+	}
 	for _, n := range names {
 		w := s.Windows[n]
 		reset := "resets " + w.ResetsAt.Format(time.RFC3339)
