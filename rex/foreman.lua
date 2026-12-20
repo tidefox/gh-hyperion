@@ -455,9 +455,10 @@ local function run_ops(step, ctx)
   return true
 end
 
--- Per-run claim budget state. Pause is stored in the project's state directory and read by
--- Go (`hyp foreman can-claim` and `hyp tick`) before every claim; running lanes are never
--- killed to enforce either.
+-- Per-run claim budget state. Pause and halt are stored in the project's state directory and
+-- read by Go (`hyp foreman can-claim` and `hyp tick`) before every claim; running lanes are
+-- never killed to enforce either. A halt also holds every lane: `hyp tick` plans no act for
+-- one while it stands, so the script has nothing to carry out until `hyp foreman resume`.
 local claims = 0
 local budget_until = ""
 local want_claim = false
@@ -535,7 +536,11 @@ local function check_claim_gate()
   end
   if gate.allow then
     if announced_pause ~= nil then
-      log("pause cleared; claiming resumed")
+      if announced_pause:sub(1, 5) == "halt|" then
+        log("halt cleared; claiming resumed")
+      else
+        log("pause cleared; claiming resumed")
+      end
       announced_pause = nil
     end
     if announced_quota ~= nil then
@@ -545,7 +550,13 @@ local function check_claim_gate()
     return true, nil
   end
   local why = tostring(gate.reason or gate.stopped_by or "blocked")
-  if gate.stopped_by == "paused" then
+  if gate.stopped_by == "halted" then
+    local hkey = "halt|" .. ((gate.halted and (tostring(gate.halted.since or "") .. "|" .. tostring(gate.halted.reason or ""))) or why)
+    if announced_pause ~= hkey then
+      log("not claiming: " .. why .. " (no lane is woken; lanes untouched)")
+      announced_pause = hkey
+    end
+  elseif gate.stopped_by == "paused" then
     local pkey = (gate.paused and (tostring(gate.paused.since or "") .. "|" .. tostring(gate.paused.reason or ""))) or why
     if announced_pause ~= pkey then
       log("not claiming: " .. why .. " (running lanes go on)")
@@ -612,7 +623,7 @@ end
 local function claim_one()
   local allowed, stopped_by = check_claim_gate()
   if not allowed then
-    -- While paused, keep want_claim so the next tick claims after the pause is cleared.
+    -- While paused or halted, keep want_claim so the next tick claims after it is cleared.
     -- Past a per-run budget, this run claims nothing more.
     if stopped_by == "max_claims" or stopped_by == "until" then
       want_claim = false
@@ -816,7 +827,7 @@ local function tick_lane(row, map)
     step, good = run_tick()
   end
   if good and step then
-    if step.claim_next or step.claim_blocked == "paused" or step.claim_blocked == "quota" then
+    if step.claim_next or step.claim_blocked == "paused" or step.claim_blocked == "halted" or step.claim_blocked == "quota" then
       want_claim = true
     elseif step.claim_blocked and step.claim_blocked ~= "" then
       if announced_stop ~= step.claim_blocked then
@@ -988,7 +999,9 @@ probe = rex.every(0.5, function()
   end
   if not gate.allow then
     extra = extra .. ", " .. tostring(gate.reason or gate.stopped_by)
-    if gate.stopped_by == "paused" then
+    if gate.stopped_by == "halted" then
+      announced_pause = "halt|" .. ((gate.halted and (tostring(gate.halted.since or "") .. "|" .. tostring(gate.halted.reason or ""))) or tostring(gate.reason or "halted"))
+    elseif gate.stopped_by == "paused" then
       announced_pause = (gate.paused and (tostring(gate.paused.since or "") .. "|" .. tostring(gate.paused.reason or ""))) or tostring(gate.reason or "paused")
     elseif gate.stopped_by ~= "quota" then
       announced_stop = gate.stopped_by

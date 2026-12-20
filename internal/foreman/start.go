@@ -20,7 +20,7 @@ type StartClaimDecision struct {
 
 // CheckStartClaim decides whether a lane slot is free when the foreman starts and whether to
 // arm a first-tick claim. Negative counts or a non-positive lane width fail closed. When a
-// slot is free and a temporary gate (pause or quota) is closed, ClaimOnStart stays true so
+// slot is free and a temporary gate (pause, halt or quota) is closed, ClaimOnStart stays true so
 // the foreman holds on the gate and claims once it opens, matching a claim after a merge; a
 // run-ending budget stop (max_claims or until) leaves ClaimOnStart false.
 func CheckStartClaim(in StartClaimInput) StartClaimDecision {
@@ -33,7 +33,7 @@ func CheckStartClaim(in StartClaimInput) StartClaimDecision {
 	}
 	d.SlotFree = true
 	d.FreeSlots = in.MaxLanes - in.Running
-	if in.Gate.Allow || in.Gate.StoppedBy == StopPaused || in.Gate.StoppedBy == StopQuota {
+	if in.Gate.Allow || in.Gate.StoppedBy == StopPaused || in.Gate.StoppedBy == StopHalted || in.Gate.StoppedBy == StopQuota {
 		d.ClaimOnStart = true
 	}
 	return d

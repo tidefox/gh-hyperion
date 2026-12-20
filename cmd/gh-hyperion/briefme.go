@@ -533,6 +533,9 @@ func briefStatusLine(b operatorBrief) string {
 	if b.Foreman.Running {
 		fm = fmt.Sprintf("foreman running (pid %d)", b.Foreman.PID)
 	}
+	if h := b.Foreman.Halted; h != nil {
+		fm += "; " + foreman.FormatHalt(*h, time.Time{})
+	}
 	return fmt.Sprintf("%s; board: %d Inbox, %d Ready, %d In progress, %d In review, %d Needs you.",
 		fm, b.Board.Inbox, b.Board.Ready, b.Board.InProgress, b.Board.InReview, b.Board.NeedsYou)
 }

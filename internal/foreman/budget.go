@@ -18,11 +18,13 @@ import (
 const (
 	ForemanItem = "foreman"
 	PauseExt    = ".pause"
+	HaltExt     = ".halt" // foreman.halt: the project-wide halt (halt.go); same shape as the pause
 )
 
 // Reasons ClaimDecision.StoppedBy can hold when claiming is not allowed.
 const (
 	StopPaused    = "paused"
+	StopHalted    = "halted"
 	StopMaxClaims = "max_claims"
 	StopUntil     = "until"
 	StopQuota     = "quota"
@@ -38,6 +40,7 @@ type Pause struct {
 // ClaimGateInput is everything that decides whether the foreman may claim another lane.
 type ClaimGateInput struct {
 	Paused    *Pause    // non-nil while the project's pause file is set
+	Halted    *Pause    // non-nil while the project's halt file is set: claims stop and no lane is woken
 	Claims    int       // claims already made in this foreman run
 	MaxClaims int       // at most this many claims in this run; 0 means no claim limit
 	Until     time.Time // end time for claiming in this run; zero means no time limit
@@ -50,18 +53,19 @@ type ClaimDecision struct {
 	Reason    string    `json:"reason"`
 	StoppedBy string    `json:"stopped_by,omitempty"`
 	Paused    *Pause    `json:"paused,omitempty"`
+	Halted    *Pause    `json:"halted,omitempty"`
 	Claims    int       `json:"claims"`
 	MaxClaims int       `json:"max_claims,omitempty"`
 	Remaining int       `json:"remaining_claims,omitempty"`
 	Until     time.Time `json:"until,omitempty"`
 }
 
-func pausePathReadOnly(jr *journal.Journal, project string) (string, error) {
+func pausePathReadOnly(jr *journal.Journal, project, ext string) (string, error) {
 	// Validate project name without creating the state directory.
 	if _, err := jr.Items(project); err != nil {
 		return "", err
 	}
-	return filepath.Join(jr.Root, project, ForemanItem+PauseExt), nil
+	return filepath.Join(jr.Root, project, ForemanItem+ext), nil
 }
 
 func cleanReason(s string) string {
@@ -75,7 +79,12 @@ func cleanReason(s string) string {
 
 // SetPause writes the project's pause file atomically in its state directory (mode 0600).
 func SetPause(jr *journal.Journal, project, reason string, now time.Time) (Pause, error) {
-	p, err := jr.File(project, ForemanItem, PauseExt)
+	return setStateFile(jr, project, PauseExt, reason, now)
+}
+
+// setStateFile writes a pause-shaped file (the pause, the halt) atomically.
+func setStateFile(jr *journal.Journal, project, ext, reason string, now time.Time) (Pause, error) {
+	p, err := jr.File(project, ForemanItem, ext)
 	if err != nil {
 		return Pause{}, err
 	}
@@ -110,7 +119,11 @@ func SetPause(jr *journal.Journal, project, reason string, now time.Time) (Pause
 
 // ClearPause removes the project's pause file and reports whether one existed.
 func ClearPause(jr *journal.Journal, project string) (bool, error) {
-	p, err := pausePathReadOnly(jr, project)
+	return clearStateFile(jr, project, PauseExt)
+}
+
+func clearStateFile(jr *journal.Journal, project, ext string) (bool, error) {
+	p, err := pausePathReadOnly(jr, project, ext)
 	if err != nil {
 		return false, err
 	}
@@ -127,7 +140,11 @@ func ClearPause(jr *journal.Journal, project string) (bool, error) {
 // ReadPause reads the project's pause file without creating directories. A missing file
 // returns (nil, nil). A damaged file returns an error so callers fail closed.
 func ReadPause(jr *journal.Journal, project string) (*Pause, error) {
-	p, err := pausePathReadOnly(jr, project)
+	return readStateFile(jr, project, PauseExt)
+}
+
+func readStateFile(jr *journal.Journal, project, ext string) (*Pause, error) {
+	p, err := pausePathReadOnly(jr, project, ext)
 	if err != nil {
 		return nil, err
 	}
@@ -162,16 +179,23 @@ func FormatPause(p Pause, now time.Time) string {
 	return b.String()
 }
 
-// CheckClaim decides whether the foreman may claim another lane now. Order: project pause,
-// then per-run claim limit, then per-run end time.
+// CheckClaim decides whether the foreman may claim another lane now. Order: project halt,
+// project pause, then per-run claim limit, then per-run end time.
 func CheckClaim(in ClaimGateInput) ClaimDecision {
 	d := ClaimDecision{
 		Paused:    in.Paused,
+		Halted:    in.Halted,
 		Claims:    in.Claims,
 		MaxClaims: in.MaxClaims,
 	}
 	if !in.Until.IsZero() {
 		d.Until = in.Until.UTC()
+	}
+	if in.Halted != nil {
+		d.Allow = false
+		d.StoppedBy = StopHalted
+		d.Reason = FormatHalt(*in.Halted, in.Now)
+		return d
 	}
 	if in.Paused != nil {
 		d.Allow = false

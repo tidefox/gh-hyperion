@@ -331,6 +331,13 @@ func Plan(f Facts) Step {
 	if Held(f.Entries) {
 		return none("held by the operator: hyp lane release resumes it")
 	}
+	// A project halt (`hyp foreman halt`) holds every lane the same way, at once: nothing is
+	// woken, nudged, pushed, rebased or escalated, and no lane is killed. The merge, Needs you
+	// and closed pull request above are facts a halt does not change. `hyp foreman resume`
+	// ends it.
+	if h := f.ClaimGate.Halted; h != nil {
+		return none("%s: hyp foreman resume resumes every lane", FormatHalt(*h, f.Now))
+	}
 	// An operator-run lane, after the acts that hold for every lane (another host's lane, a
 	// merge, Needs you, a closed pull request). The operator's session works it and it has no
 	// pane and no hooks, so everything that acts on a session, or judges one from a pane or a

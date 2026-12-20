@@ -111,6 +111,8 @@ type nextForeman struct {
 	PID     int    `json:"pid,omitempty"`
 	Since   string `json:"since,omitempty"`
 	AgeSecs int    `json:"age_seconds,omitempty"`
+	// Halted is the project's halt (`hyp foreman halt`), when one is set: no claims and no wakes.
+	Halted *foreman.Pause `json:"halted,omitempty"`
 }
 
 type nextBoard struct {
@@ -233,7 +235,10 @@ func doNext(ctx context.Context, dir string, stderr io.Writer) (nextReport, erro
 
 // doNextOn is doNext for a caller that has opened the project and read the board already.
 func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Writer) (nextReport, error) {
-	var err error
+	halted, err := foreman.ReadHalt(e.jr, e.a.Project.Name)
+	if err != nil {
+		return nextReport{}, err
+	}
 	rep := nextReport{
 		Project:      e.a.Project.Name,
 		GeneratedAt:  e.now.UTC().Format(time.RFC3339),
@@ -244,6 +249,7 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 		NeedsYou:     []nextNeedsYou{},
 		Ready:        []nextReady{},
 	}
+	rep.Foreman.Halted = halted
 
 	owner, repoName := resolveRepo(ctx, e.root, items)
 	if owner != "" && repoName != "" {
@@ -1101,6 +1107,9 @@ func printNext(w io.Writer, r nextReport) {
 		fmt.Fprintf(w, "Project: %s (%s)\n", r.Project, r.Repo)
 	} else {
 		fmt.Fprintf(w, "Project: %s\n", r.Project)
+	}
+	if h := r.Foreman.Halted; h != nil {
+		fmt.Fprintf(w, "Halt: %s\n", foreman.HaltNote(*h, time.Time{}))
 	}
 	if r.Foreman.Running {
 		if r.Foreman.Since != "" {
