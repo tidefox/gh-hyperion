@@ -86,6 +86,9 @@ type Pool struct {
 	Window string `json:"window,omitempty"`
 	// Schedule, when set, closes the pool to every mode outside its working hours.
 	Schedule *Schedule `json:"schedule,omitempty"`
+	// Shadow makes the pool decide as configured, journal the decision and admit the claim
+	// anyway (ADR 0026).
+	Shadow bool `json:"shadow,omitempty"`
 }
 
 // HasCountBudget reports whether p has any count-paced window budgets configured.
@@ -177,6 +180,7 @@ type rawPool struct {
 	Target        float64                    `toml:"target"`
 	Window        string                     `toml:"window"`
 	Schedule      *rawSchedule               `toml:"schedule"`
+	Shadow        bool                       `toml:"shadow"`
 }
 
 type rawSchedule struct {
@@ -229,6 +233,7 @@ func ParseConfig(data []byte, path string) (Config, error) {
 			WeeklyWindow:  DefaultWeeklyWindow,
 			ShortWindow:   DefaultShortWindow,
 			WeeklyPeriod:  DefaultWeeklyPeriod,
+			Shadow:        rp.Shadow,
 		}
 		if p.Harness == "" {
 			problems = append(problems, fmt.Sprintf("%s.harness: required (one of %s)", prefix, strings.Join(knownHarnesses, ", ")))
