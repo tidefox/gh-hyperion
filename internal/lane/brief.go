@@ -27,6 +27,54 @@ const (
 	maxReviewTotalBytes   = 12000 // total quoted review text (body + inline comments + hunks)
 )
 
+// The journal entries of an operator's note to a lane (docs/adr/0024-operator-intercepts.md).
+const (
+	KindSay      = "say"       // `hyp lane say`: msg, one capped line for the lane's next brief
+	KindSayShown = "say_shown" // a brief carried the notes of this run up to count; later briefs leave them out
+)
+
+// runSays returns the notes of the lane's latest run, oldest first, and how many of them a
+// brief has carried.
+func runSays(entries []journal.Entry) (says []string, shown int) {
+	start := 0
+	for i, e := range entries {
+		if e.Kind == lanerec.KindClaim {
+			start = i + 1
+		}
+	}
+	for _, e := range entries[start:] {
+		switch e.Kind {
+		case KindSay:
+			if m, _ := e.Fields["msg"].(string); strings.TrimSpace(m) != "" {
+				says = append(says, oneLine(m))
+			}
+		case KindSayShown:
+			if n, ok := e.Fields["count"].(float64); ok && int(n) > shown {
+				shown = int(n)
+			}
+		}
+	}
+	return says, shown
+}
+
+// PendingSays returns the notes the operator left for this run of the lane that no written
+// brief has carried yet, oldest first. A note shows in exactly one brief: `hyp brief` journals
+// say_shown with the number of notes the brief held, and a note journaled after that brief
+// was read waits for the next one. The notes stay in the journal either way.
+func PendingSays(entries []journal.Entry) []string {
+	says, shown := runSays(entries)
+	if shown >= len(says) {
+		return nil
+	}
+	return says[shown:]
+}
+
+// SaysCount is how many notes this run of the lane has had: the count say_shown records.
+func SaysCount(entries []journal.Entry) int {
+	says, _ := runSays(entries)
+	return len(says)
+}
+
 // BriefReview is a reviewer's CHANGES_REQUESTED review shown in "Review to address".
 type BriefReview struct {
 	ReviewID    string
@@ -96,14 +144,28 @@ func Brief(in BriefInput) string {
 	b.WriteString(fence(strings.TrimSpace(it.Body), "markdown"))
 	b.WriteString("\n")
 	writeContract(&b, in.Spec)
-	if n := strings.TrimSpace(in.OperatorNote); n != "" {
-		b.WriteString("\n## Operator note\n\nThe operator wrote this for this step:\n\n" + n + "\n")
+	note := strings.TrimSpace(in.OperatorNote)
+	for _, m := range PendingSays(in.Journal) {
+		if note != "" {
+			note += "\n"
+		}
+		note += m
+	}
+	if note != "" {
+		b.WriteString("\n## Operator note\n\nThe operator wrote this for this step:\n\n" + note + "\n")
 	}
 	writeRules(&b, in)
 	writeHabits(&b, in)
 	writeLimits(&b, in)
 
-	hist := in.Journal
+	// A note shows under Operator note until a brief has carried it, and nowhere else: the
+	// history leaves the notes out, so a later brief does not repeat one.
+	var hist []journal.Entry
+	for _, e := range in.Journal {
+		if e.Kind != KindSay && e.Kind != KindSayShown {
+			hist = append(hist, e)
+		}
+	}
 	if len(hist) > 0 {
 		b.WriteString("\n## History\n\nWhat Hyperion recorded about this item, oldest first")
 		if len(hist) > maxHistory {

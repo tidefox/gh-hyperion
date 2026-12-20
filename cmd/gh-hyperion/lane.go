@@ -84,6 +84,14 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       Needs you, so nothing wakes it until the operator hands it back. Outside a lane's
       worktree it refuses and changes nothing. Exit 0 on success, 1 on a refusal or error,
       2 on bad usage.
+  gh-hyperion lane say [-C dir] [--json] <item> "<msg>"
+      Leaves the operator's note for the running lane of an item: journals "say" with the
+      message, and the lane's next brief (the one hyp brief writes before a wake) carries it
+      once under Operator note; later briefs leave it out, and the journal keeps it. The
+      message is one line, at most 500 bytes (a longer one is refused, not cut) and passes
+      commands.scan. Refuses an item with no running lane on this host, an empty message,
+      and a run from inside a lane's worktree: a lane does not steer itself or another.
+      Changes no board Status. Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane escalate [-C dir] --class small|medium|large --model m --kind k [--reason text] [--json] <item>
       Moves a routed lane up one model class: updates its state-directory record and launch
       command to the higher class and model, and appends "escalate" to its journal with the
@@ -113,6 +121,9 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "report" {
 		return laneReportCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "say" {
+		return laneSayCmd(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "done" {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
