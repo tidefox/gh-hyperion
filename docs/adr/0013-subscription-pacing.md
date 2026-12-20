@@ -1,6 +1,6 @@
 # 13. The foreman paces lanes against the host's subscription quotas, weekly first
 
-- Status: accepted
+- Status: superseded by 0026
 - Date: 2026-12-16
 
 ## Context
