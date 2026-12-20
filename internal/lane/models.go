@@ -64,7 +64,7 @@ func IsModelClass(s string) (string, bool) {
 func PickHarness(order []string, lookPath func(string) (string, error)) (string, error) {
 	var missing []string
 	for _, h := range order {
-		bin, ok := map[string]string{"claude": "claude", "agy": "agy"}[h]
+		bin, ok := harnessBinary(h)
 		if !ok {
 			return "", fmt.Errorf("unknown harness %q", h)
 		}

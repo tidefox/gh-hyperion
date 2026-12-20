@@ -1,13 +1,14 @@
 package lane
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
+
+	"github.com/tidefox/gh-hyperion/internal/driver"
 )
 
 // A Claude Code lane runs with a config directory of its own (docs/adr/0021-lane-private-claude-config.md):
@@ -20,7 +21,7 @@ const (
 	// ClaudeTokenEnv is the variable Claude Code reads the token from.
 	ClaudeTokenEnv = "CLAUDE_CODE_OAUTH_TOKEN"
 	// ClaudeConfigEnv is the variable that points Claude Code at its config directory.
-	ClaudeConfigEnv = "CLAUDE_CONFIG_DIR"
+	ClaudeConfigEnv = driver.ClaudeConfigEnv
 )
 
 // ReadClaudeToken returns the token in path. It refuses a file that is missing, is not a
@@ -74,23 +75,7 @@ func WithClaudeToken(i Info, token string) Info {
 // ClaudeConfig is the content of the lane's .claude.json: onboarding done, and trust for the
 // lane's worktree alone, with symlinks resolved as Claude Code compares its working directory.
 // It trusts no other path, and nothing is written to the user's own ~/.claude.json.
-func ClaudeConfig(worktree string) ([]byte, error) {
-	wt, err := resolvedWorktree(worktree, "claude config")
-	if err != nil {
-		return nil, err
-	}
-	cfg := map[string]any{
-		"hasCompletedOnboarding": true,
-		"projects": map[string]any{
-			wt: map[string]any{
-				"hasTrustDialogAccepted":        true,
-				"hasCompletedProjectOnboarding": true,
-			},
-		},
-	}
-	b, err := json.MarshalIndent(cfg, "", "  ")
-	return append(b, '\n'), err
-}
+func ClaudeConfig(worktree string) ([]byte, error) { return driver.Claude{}.PrivateConfig(worktree) }
 
 // SeedClaudeConfig creates the lane's private Claude Code config directory (mode 0700) and
 // writes the one file Hyperion puts there, .claude.json (ClaudeConfig). A directory that is
@@ -118,15 +103,5 @@ func SeedClaudeConfig(dir, worktree string) error {
 
 // resolvedWorktree is worktree as an absolute path with symlinks resolved.
 func resolvedWorktree(worktree, what string) (string, error) {
-	if strings.TrimSpace(worktree) == "" {
-		return "", errors.New(what + ": empty worktree path")
-	}
-	wt, err := filepath.Abs(worktree)
-	if err != nil {
-		return "", err
-	}
-	if r, err := filepath.EvalSymlinks(wt); err == nil {
-		wt = r
-	}
-	return wt, nil
+	return driver.ResolvedWorktree(worktree, what)
 }
