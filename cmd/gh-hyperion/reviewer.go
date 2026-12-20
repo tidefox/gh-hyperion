@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -27,10 +28,11 @@ const reviewerUsage = `  gh-hyperion reviewer [-C dir] <item>
       push; it is not a gate a person runs. The packet is built here from the item, the diff
       against the base, the verify verdict at the head and a not-checked line; the reviewer is
       one headless claude call with no tools, no MCP, an empty scratch directory and no GitHub
-      credential, held to the [reviewer] timeout and budget. The [reviewer] table is read from
+      credential, held to the [reviewer] timeout and budget. review.reviewer and the [reviewer] table are read from
       the adapter on the default branch, never from the lane's worktree. A head that already has
       a review is not read again. Exit 0 whatever the review said; 1 when nothing could be
-      decided (no such lane, not tier M, no reviewer named), 2 on bad usage.`
+      decided (no such lane, not tier M), 2 on bad usage. With review.reviewer = "none" (the
+      default) it calls nothing and journals reviewer_skipped with why "off".`
 
 // reviewerRunner makes the Runner a review calls; tests replace it.
 var reviewerRunner = func() planner.Runner { return planner.ClaudeRunner{} }
@@ -105,16 +107,20 @@ func doReviewer(ctx context.Context, dir, ref string, stderr io.Writer) (reviewe
 	if aerr != nil {
 		return res, fmt.Errorf("the adapter at %s: %w", baseRef, aerr)
 	}
-	if ra == nil || !ra.Reviewer.Enabled() {
-		return res, fmt.Errorf("no [reviewer] model is named in the adapter at %s", baseRef)
+	if ra == nil {
+		return res, fmt.Errorf("no %s at %s", adapter.FileName, baseRef)
 	}
 	rv := ra.Reviewer
+	_, rvModel, rvOn := ra.Review.ReviewerSetting()
 	if tier := itemTier(item); tier != board.TierM {
 		return res, fmt.Errorf("%s is tier %s: the reviewer reads tier M only", item.Ref(), orDash(tier))
 	}
 
 	journalSkip := func(why, detail string, vendor string, called bool) (reviewerResult, error) {
-		fields := map[string]any{"sha": head, "why": why, "detail": oneLine(detail, 300), "called": called, "model": rv.Model}
+		fields := map[string]any{"sha": head, "why": why, "detail": oneLine(detail, 300), "called": called}
+		if rvModel != "" {
+			fields["model"] = rvModel
+		}
 		if vendor != "" {
 			fields["harness"] = vendor
 		}
@@ -124,6 +130,10 @@ func doReviewer(ctx context.Context, dir, ref string, stderr io.Writer) (reviewe
 		res.Outcome, res.Why = "skipped", why
 		fmt.Fprintf(stderr, "reviewer: skipped (%s): %s\n", why, oneLine(detail, 200))
 		return res, nil
+	}
+
+	if !rvOn {
+		return journalSkip(planner.SkipOff, `review.reviewer is "none"`, "", false)
 	}
 
 	runs, err := reviewerRunsSince(e.jr, e.a.Project.Name, e.now.Add(-7*24*time.Hour))
@@ -141,7 +151,7 @@ func doReviewer(ctx context.Context, dir, ref string, stderr io.Writer) (reviewe
 		return res, perr
 	}
 	review, fail := planner.RunReview(ctx, packet, planner.ReviewOptions{
-		Runner: reviewerRunner(), Model: rv.Model, BudgetUSD: float64(rv.BudgetUSD), Timeout: time.Duration(rv.TimeoutMinutes) * time.Minute,
+		Runner: reviewerRunner(), Model: rvModel, BudgetUSD: float64(rv.BudgetUSD), Timeout: time.Duration(rv.TimeoutMinutes) * time.Minute,
 	})
 	if fail != nil {
 		if errors.Is(ctx.Err(), context.Canceled) {
@@ -151,7 +161,7 @@ func doReviewer(ctx context.Context, dir, ref string, stderr io.Writer) (reviewe
 	}
 
 	fields := map[string]any{
-		"sha": head, "harness": choice.Vendor, "model": rv.Model, "source": choice.Source, "called": true,
+		"sha": head, "harness": choice.Vendor, "model": rvModel, "source": choice.Source, "called": true,
 		"summary": review.Summary, "spec": review.Spec, "standards": review.Standards, "nits": review.Nits,
 	}
 	kind := lanerec.KindReviewerPassed

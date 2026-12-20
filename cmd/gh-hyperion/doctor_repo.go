@@ -70,6 +70,7 @@ func doctorRepo(ctx context.Context, dir string, acc doctorAccess, line doctorLi
 	boardSettings(ctx, a, line)
 	claudeToken(a.Harness.Order, line)
 	hostOverlay(a, stdout)
+	fmt.Fprintf(stdout, "info  tier M reviewer: %s\n", reviewerSetting(a))
 	agentContext(a.Harness.Order, stdout)
 }
 

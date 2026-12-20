@@ -42,7 +42,7 @@ func TestAdapterCheckOK(t *testing.T) {
 	if code := run([]string{"adapter", "check", "-C", sub}, &out, &errb); code != 0 {
 		t.Fatalf("code %d, out %q, err %q", code, out.String(), errb.String())
 	}
-	want := "adapter: " + filepath.Join(root, ".hyperion.toml") + " ok (project acme-widgets, board acme/3, 2 lanes)\n"
+	want := "adapter: " + filepath.Join(root, ".hyperion.toml") + " ok (project acme-widgets, board acme/3, 2 lanes)\nreviewer: none (default)\n"
 	if out.String() != want {
 		t.Fatalf("got %q, want %q", out.String(), want)
 	}

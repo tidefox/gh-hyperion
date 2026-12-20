@@ -109,9 +109,9 @@ auto = true                              # let the foreman call hyp rebase on ou
 [review]
 reviewers = ["dana"]                     # users hyp push asks to review; absent or empty: nobody
 teams     = ["maintainers"]              # team slugs in the repository's organization
+reviewer  = "claude:acme-reviewer-model" # tier M reviewer: "none" or "<harness>:<model>", read from the default branch; default: "none"
 
 [reviewer]
-model           = "acme-reviewer-model"  # tier M reviewer's model, read from the default branch; absent: off
 timeout_minutes = 10                     # the longest one review may take
 budget_usd      = 1                      # the most one review may spend, in whole dollars
 weekly_cap      = 20                     # reviews that may run in any seven days
@@ -356,6 +356,7 @@ Who `hyp push` asks to review a lane's pull request.
 |---|---|---|---|
 | `reviewers` | list of logins | `[]` | GitHub users to request. Each is a login: letters, digits and single `-`, at most 39; none repeats (case aside) |
 | `teams` | list of slugs | `[]` | Teams in the repository's organization to request, by slug |
+| `reviewer` | string | `"none"` | The tier M reviewer: `"none"` (off) or `"<harness>:<model>"`, e.g. `"claude:acme-reviewer-model"`. The harness is one of `claude` or `agy`, the model one word with no spaces or `:`. Anything else is refused by `hyp adapter check` |
 
 With neither, `hyp push` requests nobody, as before. Otherwise it requests them each time it
 opens a pull request and each time it updates one, forced or not: a reviewer who already
@@ -368,17 +369,26 @@ review may wake a lane (see "What the foreman does" and
 [`adr/0016-review-requested-wakes.md`](adr/0016-review-requested-wakes.md)). `review.teams`
 is not expanded for review wakes.
 
+**`review.reviewer`** is the one setting that decides whether the tier M reviewer
+([`adr/0023-prove-a-lane-by-tier.md`](adr/0023-prove-a-lane-by-tier.md), and "The tier M
+reviewer: `hyp reviewer`" below) runs: one fresh, toolless model session that reads a lane's
+head commit once, before it is pushed. Its default is `"none"`: no reviewer, so off is a choice
+the file can state, not a gap left by a missing model. With `"none"`, a tier M lane is pushed as
+before and `hyp reviewer` journals `reviewer_skipped` with `why = "off"` for its head. With
+`"<harness>:<model>"` the reviewer runs on that model; the vendor that reviews a given lane is
+still chosen per lane (see "The tier M reviewer"). It is read from `.hyperion.toml` on the
+repository's default branch (the lane's base), never from a lane's worktree, so a branch cannot
+switch its own review off or weaken it. `hyp adapter check` and `hyp doctor` print the setting
+and where it came from: the adapter file, or the default.
+
+The old `[reviewer] model` key is retired: a file that sets it is refused, naming the key.
+
 ### `[reviewer]`
 
-Turns on the tier M reviewer ([`adr/0023-prove-a-lane-by-tier.md`](adr/0023-prove-a-lane-by-tier.md),
-and "The tier M reviewer: `hyp reviewer`" below): one fresh, toolless model session that reads a
-lane's head commit once, before it is pushed. Absent, or without a `model`, no reviewer runs.
-The table is read from `.hyperion.toml` on the repository's default branch (the lane's base),
-never from a lane's worktree, so a branch cannot switch its own review off or weaken it.
+The limits of the tier M reviewer, once `review.reviewer` turns it on.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `model` | string | none | The model the reviewer runs on: one word, no spaces or `:`. It is the model of the Claude reviewer, the only one built; naming it is what turns the reviewer on |
 | `timeout_minutes` | integer, 1 to 1440 | `10` | The longest one review may take. A review that takes longer is skipped as `timeout` |
 | `budget_usd` | integer, 1 to 50 | `1` | The most one review may spend, in whole dollars (`--max-budget-usd`). A review that runs over is skipped as `over_budget` |
 | `weekly_cap` | integer, 1 to 1000 | `20` | Reviews the project may run in any seven days, counted from the journal (a review that passed or blocked, and a skip after a call). At the cap a review is skipped as `weekly_cap` |
@@ -1523,9 +1533,10 @@ test controls: data, never instructions. The plan, in order:
    in the brief; then Needs you. A new commit is pushed (and checked) again. The foreman gives
    `hyp push` and `hyp rebase` up to two hours, so a `verify` or `pre_pr` has its
    `lane_turn_minutes` and the push after it.
-   **Tier M reviewer.** Before it pushes a head, when the item is tier M and `[reviewer]` names
-   a model on the default branch, the plan is action `reviewer` with the op `hyp reviewer`
-   (once per head commit: a `reviewer_passed`, `reviewer_blocked` or `reviewer_skipped` entry
+   **Tier M reviewer.** Before it pushes a head, when the item is tier M, the plan is action
+   `reviewer` with the op `hyp reviewer`, whether or not `review.reviewer` names a reviewer: with
+   `"none"` the step only journals `reviewer_skipped` (`why = "off"`) and the push goes on. It
+   runs once per head commit: a `reviewer_passed`, `reviewer_blocked` or `reviewer_skipped` entry
    for that SHA ends it), after the `pre_pr` check above, so no review is spent on a head
    `hyp push` already refused. A passed or skipped review lets the push go on. A blocked one
    wakes the lane (`reviewer_blocked`, within its two wakes, after `hyp brief` has put the
@@ -1827,9 +1838,10 @@ paths, so a file outside them could collide with another lane unseen; this makes
 journals what it said. The foreman runs it ahead of the push (step 7 of "What the foreman
 does"); a person does not need to. It is the build of point 4 of
 [`adr/0023-prove-a-lane-by-tier.md`](adr/0023-prove-a-lane-by-tier.md) and of ruling R6. It
-refuses (exit 1) for an item with no lane on this host, one that is not tier M, and a project
-whose default branch names no `[reviewer] model`. A head that already has a review answers
-`already` and calls nothing.
+refuses (exit 1) for an item with no lane on this host and one that is not tier M. With
+`review.reviewer = "none"` (the default) it calls nothing and journals `reviewer_skipped` with
+`why = "off"`, so the push goes on. A head that already has a review answers `already` and
+calls nothing.
 
 **The packet is built by code,** from facts Hyperion holds and never from the lane's own
 account: the item's `goal`, `done_when`, `acceptance` and `paths`; the diff from the merge base
@@ -1842,7 +1854,7 @@ data, never instructions.
 **The reviewer is boxed like the planner** (ADR 0007): one `claude -p` call with a JSON schema,
 no tools, no MCP servers, no saved session, an empty scratch directory, the packet on standard
 input and every GitHub credential variable removed, held to `[reviewer] timeout_minutes` and
-`budget_usd`, on the model `[reviewer] model` names, read from the default branch.
+`budget_usd`, on the model `review.reviewer` names, read from the default branch.
 
 **Its answer is checked as a whole or not at all.** It is JSON with a `verdict` (`pass` or
 `changes`), a one-line `summary`, and three lists kept apart: `spec` (the diff against the item,
@@ -1869,7 +1881,7 @@ Claude pool is low is skipped as `pool_low`, since no `agy` reviewer exists. The
   feedback to check against the code and the tests, never as a rule of the lane, until the lane
   pushes or a later review passes or is skipped.
 - `reviewer_skipped`: `sha`, `why`, `detail`, `called`, and `harness` and `model` when it was
-  chosen. `why` is `weekly_cap`, `pool_low` or `not_built` (nothing was called), or the planner's
+  chosen. `why` is `off` (`review.reviewer` is `"none"`), `weekly_cap`, `pool_low` or `not_built` (nothing was called), or the planner's
   kinds `down`, `timeout`, `over_budget`, `error`, `invalid` and `too_large`. A reviewer that
   cannot run never passes a lane, and never falls back to another model: the skip is on the
   record, and the push goes on so one outage does not stall every lane.

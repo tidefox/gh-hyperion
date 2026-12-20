@@ -17,7 +17,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/planner"
 )
 
-const reviewerAdapter = claimAdapter + "\n[reviewer]\nmodel = \"acme-reviewer-model\"\nweekly_cap = 3\n"
+const reviewerAdapter = claimAdapter + "\n[review]\nreviewer = \"claude:acme-reviewer-model\"\n\n[reviewer]\nweekly_cap = 3\n"
 
 type scriptedReviewer struct {
 	out   string
@@ -240,18 +240,16 @@ func TestReviewerPoolLowIsSkippedAndJournaled(t *testing.T) {
 }
 
 func TestReviewerIsReadFromTheDefaultBranchNotTheWorktree(t *testing.T) {
-	// Without [reviewer] on the default branch, a lane that adds it to its own adapter gets no
-	// reviewer: the foreman never schedules one and the command refuses.
+	// With the reviewer off on the default branch, a lane that switches it on in its own
+	// adapter gets no reviewer: the command skips the head as off.
 	e, _ := reviewedLane(t, claimAdapter)
 	if err := os.WriteFile(filepath.Join(e.info.Worktree, ".hyperion.toml"), []byte(reviewerAdapter), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActPush {
-		t.Errorf("tick = %s: a lane switched a reviewer on", s.Action)
-	}
-	useReviewer(t, &scriptedReviewer{out: blockingAnswer()})
-	if _, errb, code := e.reviewer(t); code != 1 || !strings.Contains(errb, "no [reviewer] model") {
-		t.Errorf("code %d, stderr %q", code, errb)
+	rv := &scriptedReviewer{out: blockingAnswer()}
+	useReviewer(t, rv)
+	if res, _, code := e.reviewer(t); code != 0 || res.Outcome != "skipped" || res.Why != planner.SkipOff || len(rv.calls) != 0 {
+		t.Errorf("a lane switched a reviewer on: %+v, code %d, calls %d", res, code, len(rv.calls))
 	}
 
 	// And the other way: a lane that removes it from its own adapter is still reviewed.

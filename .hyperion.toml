@@ -32,3 +32,4 @@ auto = "squash"                          # main allows squash only; GitHub waits
 
 [review]
 reviewers = ["tidefox"]
+reviewer  = "none"                       # tier M reviewer off: a choice, not a gap

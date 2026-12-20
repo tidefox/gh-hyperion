@@ -330,6 +330,7 @@ func RunReview(ctx context.Context, p ReviewPacket, o ReviewOptions) (Review, *F
 
 // Why a review did not run or gave nothing usable, beyond the planner's Failure kinds.
 const (
+	SkipOff       = "off"        // review.reviewer is "none"
 	SkipNotBuilt  = "not_built"  // no reviewer for the vendor that would be used
 	SkipPoolLow   = "pool_low"   // the reviewer's pool, and the fallback, are low
 	SkipWeeklyCap = "weekly_cap" // the reviews in the last seven days reached the cap
