@@ -119,3 +119,43 @@ func TestCheckStartClaim(t *testing.T) {
 		})
 	}
 }
+
+func TestTryClaim(t *testing.T) {
+	now := time.Date(2026, 12, 20, 14, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name string
+		in   TryClaimInput
+		try  bool
+	}{
+		{"no free slot", TryClaimInput{FreeSlots: 0, Armed: true, Now: now}, false},
+		{"armed by a start or a close", TryClaimInput{FreeSlots: 1, Armed: true, IdleSince: now.Add(-time.Minute), IdleReady: "a", Ready: "a", Now: now}, true},
+		{"free slot, not idle", TryClaimInput{FreeSlots: 2, Now: now}, true},
+		{"idle, Ready unchanged, inside the backoff", TryClaimInput{FreeSlots: 1, IdleSince: now.Add(-time.Minute), IdleReady: "a", Ready: "a", Now: now}, false},
+		{"idle, Ready unknown, inside the backoff", TryClaimInput{FreeSlots: 1, IdleSince: now.Add(-time.Minute), IdleReady: "a", Now: now}, false},
+		{"idle, Ready changed", TryClaimInput{FreeSlots: 1, IdleSince: now.Add(-time.Minute), IdleReady: "a", Ready: "b", Now: now}, true},
+		{"idle, backoff over", TryClaimInput{FreeSlots: 1, IdleSince: now.Add(-ClaimIdleBackoff), IdleReady: "a", Ready: "a", Now: now}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			d := TryClaim(c.in)
+			if d.Try != c.try || d.Reason == "" {
+				t.Fatalf("TryClaim(%+v) = %+v, want try=%v with a reason", c.in, d, c.try)
+			}
+		})
+	}
+}
+
+func TestReadyKey(t *testing.T) {
+	s := Snapshot{Items: []SnapshotItem{{ID: "B", Status: "Ready"}, {ID: "A", Status: "Ready"}, {ID: "C", Status: "Inbox"}}}
+	same := Snapshot{Items: []SnapshotItem{{ID: "A", Status: "Ready"}, {ID: "B", Status: "Ready"}}}
+	other := Snapshot{Items: []SnapshotItem{{ID: "A", Status: "Ready"}}}
+	if ReadyKey(s) == "" || ReadyKey(s) != ReadyKey(same) {
+		t.Fatalf("ReadyKey must ignore order and other statuses: %q vs %q", ReadyKey(s), ReadyKey(same))
+	}
+	if ReadyKey(s) == ReadyKey(other) {
+		t.Fatal("ReadyKey must change when Ready changes")
+	}
+	if ReadyKey(Snapshot{}) != ReadyKey(Snapshot{Items: []SnapshotItem{{ID: "C", Status: "Inbox"}}}) {
+		t.Fatal("an empty Ready list has one key")
+	}
+}

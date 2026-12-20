@@ -469,6 +469,11 @@ end
 local claims = 0
 local budget_until = ""
 local want_claim = false
+-- The claim loop's idle state (`hyp foreman can-claim`, try_claim): when a claim last answered
+-- that nothing was claimable, and the Ready key then. Go decides when to try again.
+local idle_since = ""
+local idle_ready = ""
+local closed_now = 0
 local announced_stop = nil
 local announced_pause = nil
 local announced_quota = nil
@@ -632,7 +637,9 @@ local function fetch_base()
 end
 
 -- claim_one checks pause and budget, fetches and fast-forwards the base, then runs lane.lua
--- (`hyp claim` and pane open). Never kills a running lane.
+-- (`hyp claim` and pane open). Never kills a running lane. It returns "claimed", "none" (nothing
+-- was claimable, or the claim failed), "wait" (a gate, the claim lock or the main checkout
+-- holds it; try again next tick) or "stop" (the run's budget is spent).
 local function claim_one()
   local allowed, stopped_by = check_claim_gate()
   if not allowed then
@@ -640,12 +647,13 @@ local function claim_one()
     -- Past a per-run budget, this run claims nothing more.
     if stopped_by == "max_claims" or stopped_by == "until" then
       want_claim = false
+      return "stop"
     end
-    return
+    return "wait"
   end
   if not fetch_base() then
     -- Keep want_claim so the next tick tries again once a person fixes the main checkout.
-    return
+    return "wait"
   end
   local argv = { "rex", "do", lane_script, "project=" .. project, "hyp=" .. hyp, "--json" }
   if model ~= "" then
@@ -663,18 +671,20 @@ local function claim_one()
   if dry then
     log("  would claim the next item: " .. table.concat(argv, " "))
     want_claim = false
-    return
+    return "none"
   end
   local r, err = run(argv, { timeout = 300 })
   if r == nil then
     want_claim = false
     announced_claim_quota = nil
     log("claim failed: " .. tostring(err))
+    return "none"
   elseif not r.ok then
     local msg = trim(r.stderr .. " " .. r.stdout):gsub("\n", " ")
     if msg:find("another claim or plan is running", 1, true) then
       -- Keep want_claim so the next tick tries again once the lock clears.
       log("not claiming yet: " .. msg)
+      return "wait"
     elseif msg:find("(weekly pace)", 1, true) or msg:find("(window reserve)", 1, true) or msg:find("(parked)", 1, true) or msg:find("(large quota threshold)", 1, true) then
       -- Keep want_claim so the next tick tries again once the quota gate opens.
       local qkey = msg:match("pool%s+%S+:%s+%S+%s+%([^)]+%)") or msg
@@ -682,11 +692,13 @@ local function claim_one()
         log("not claiming: " .. msg)
         announced_claim_quota = qkey
       end
+      return "wait"
     else
       want_claim = false
       announced_claim_quota = nil
       -- Nothing Ready, or every Ready item passed over, is a normal answer.
       log("nothing claimed: " .. msg)
+      return "none"
     end
   else
     want_claim = false
@@ -700,6 +712,57 @@ local function claim_one()
     if max_claims and claims >= max_claims and announced_stop ~= "max_claims" then
       log("claim budget reached (" .. claims .. " of " .. max_claims .. " claims used); claiming nothing more in this run (running lanes go on)")
       announced_stop = "max_claims"
+    end
+    return "claimed"
+  end
+end
+
+-- claim_free_slots fills free lane slots, one claim at a time. Before each claim it asks Go
+-- (`hyp foreman can-claim --running`) whether to try: a slot must be free, and after a claim
+-- that found nothing claimable, only a start or a close (want_claim), a change of Ready, or the
+-- idle backoff opens it again. The gates are still checked inside claim_one.
+local CLAIM_LOOP_MAX = 32
+local function claim_free_slots(running)
+  if announced_stop == "max_claims" or announced_stop == "until" then
+    return
+  end
+  for _ = 1, CLAIM_LOOP_MAX do
+    local hargs = can_claim_args(false, running)
+    if want_claim then
+      hargs[#hargs + 1] = "--armed"
+    end
+    if idle_since ~= "" then
+      hargs[#hargs + 1] = "--idle-since"
+      hargs[#hargs + 1] = idle_since
+      hargs[#hargs + 1] = "--idle-ready"
+      hargs[#hargs + 1] = idle_ready
+    end
+    local d, err = hyp_json(hargs, { timeout = 30 })
+    if d == nil then
+      log("not claiming: cannot check the lane slots: " .. tostring(err))
+      return
+    end
+    local try = d.try_claim
+    if try == nil then
+      -- An older hyp has no try_claim: claim only when a start or a close asked, as before.
+      try = want_claim
+    end
+    if not try then
+      if d.try_claim ~= nil and (tonumber(d.free_slots) or 0) <= 0 then
+        want_claim = false
+      end
+      return
+    end
+    local res = claim_one()
+    if res == "claimed" then
+      idle_since, idle_ready = "", ""
+      running = running + 1
+    elseif res == "none" then
+      idle_since = os.date("!%Y-%m-%dT%H:%M:%SZ")
+      idle_ready = tostring(d.ready_key or "")
+      return
+    else
+      return
     end
   end
 end
@@ -843,6 +906,9 @@ local function tick_lane(row, map)
     step, good = run_tick()
   end
   if good and step then
+    if step.action == "close" then
+      closed_now = closed_now + 1
+    end
     if step.claim_next or step.claim_blocked == "paused" or step.claim_blocked == "halted" or step.claim_blocked == "quota" then
       want_claim = true
     elseif step.claim_blocked and step.claim_blocked ~= "" then
@@ -895,6 +961,7 @@ local function tick()
     return
   end
   busy = true
+  closed_now = 0
   local ok, err = pcall(function()
     local rows, serr = hyp_json(status_args())
     if rows == nil then
@@ -916,16 +983,17 @@ local function tick()
       plan_running = poll_plan()
     end
     if claim_next then
-      if want_claim then
-        if plan_running then
-          if not plan_wait_claim_logged then
-            log("not claiming yet: waiting for running plan to finish")
-            plan_wait_claim_logged = true
-          end
-        else
-          claim_one()
+      local armed = want_claim
+      if plan_running then
+        if armed and not plan_wait_claim_logged then
+          log("not claiming yet: waiting for running plan to finish")
+          plan_wait_claim_logged = true
         end
-      elseif budget_until ~= "" and announced_stop == nil then
+      else
+        -- The lanes this tick closed have left their slots already.
+        claim_free_slots(#rows - closed_now)
+      end
+      if not armed and budget_until ~= "" and announced_stop == nil then
         check_claim_gate()
       end
     end

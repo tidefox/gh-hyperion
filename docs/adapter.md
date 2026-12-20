@@ -1073,6 +1073,17 @@ script only schedules the look, once per lane at a time, and it moves no interva
 with a Stop hook names no time and behaves as before. The default `interval` stays 60 s: the
 extra look reads the one lane, so the cost does not grow with the interval.
 
+**Filling the slots.** After watching the lanes, each tick claims into every free lane slot, one
+claim at a time. Before each claim the script asks `hyp foreman can-claim --running N`, where N is
+the board's lanes less the ones this tick closed, and claims only when it answers `try_claim`. Go
+says yes while a slot is free; after a claim that found nothing claimable, only when a start or a
+closed lane arms a claim (`--armed`), when the Ready items in the board snapshot changed
+(`ready_key`, compared with `--idle-ready`), or ten minutes after that answer (`--idle-since`). So a
+run started with two free slots fills both, two lanes that close together are both replaced, and an
+idle foreman does not run `hyp claim` on every tick. The pause, halt, budget and quota gates are
+checked before each claim as before. With an older `hyp` that prints no `try_claim`, the script
+claims only when a start or a close armed it, once.
+
 **The log.** Every line the foreman logs goes to standard output and is also appended to
 `foreman.log` in the project's state directory (`$XDG_STATE_HOME/hyperion/<project>/`, created
 if needed), so the log survives the terminal and needs no redirect. If the file cannot be
