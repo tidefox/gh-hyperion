@@ -183,6 +183,7 @@ func Format(w io.Writer, r Report) error {
 		r.Wakes.Total, wakeDetail, r.Wakes.VerifyFailed, r.Wakes.PrePRFailed, r.Wakes.NeedsYou, r.Wakes.Parked, r.Wakes.Overrides)
 
 	writeHabits(w, r.Habits)
+	writeShadow(w, r.Shadow)
 	return nil
 }
 

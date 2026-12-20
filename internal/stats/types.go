@@ -63,6 +63,7 @@ type Report struct {
 	Rework      ReworkStats    `json:"rework"`
 	Wakes       WakeStats      `json:"wakes"`
 	Habits      HabitStats     `json:"habits"`
+	Shadow      ShadowStats    `json:"shadow"`
 }
 
 // MergedStats reports merged pull requests in the period, split by factory vs operator,

@@ -6,6 +6,8 @@ import (
 	"io/fs"
 	"strings"
 	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/journal"
 )
 
 // gateEps avoids IEEE-754 representation artifacts at exact gate boundaries (for example,
@@ -57,6 +59,15 @@ type PoolCheck struct {
 	Windows []WindowCheck `json:"windows"`
 	Reason  string        `json:"reason,omitempty"`
 	Err     error         `json:"-"`
+
+	// Shadow is set for a pool in shadow mode (ADR 0026). Allowed is then always true: the
+	// gates ran, and Verdict and ShadowReason say what they decided. Windows still carry
+	// each gate's own verdict, and Reason the refusal that was not enforced.
+	Shadow       bool   `json:"shadow,omitempty"`
+	Verdict      string `json:"verdict,omitempty"`
+	ShadowReason string `json:"shadow_reason,omitempty"`
+	// ShadowErr is why the decision could not be journaled. It never refuses the claim.
+	ShadowErr error `json:"-"`
 }
 
 // RefusalError is returned when a quota gate refuses a claim. Its message names the pool,
@@ -99,13 +110,26 @@ func (c PoolCheck) Refusal() *RefusalError {
 // When no pool is configured for harness, it returns nil, nil (unpaced). When any pool
 // refuses, it returns every checked pool and a *RefusalError for the first failing gate.
 func CheckHarness(stateRoot string, cfg Config, harness string, running int, now time.Time) ([]PoolCheck, error) {
-	return CheckHarnessFor(stateRoot, cfg, harness, running, CostTarget{}, now)
+	return checkHarness(stateRoot, cfg, harness, running, CostTarget{}, now)
 }
 
 // CheckHarnessFor is like CheckHarness, using the journal's median per-lane cost for each
 // pool window matching target's Size and model class (at least MinCostSamples finished lanes),
 // falling back to the pool's host per_lane setting and then DefaultPerLane (0.07).
+//
+// A pool in shadow mode is checked like any other but admits the claim, and the decision is
+// journaled (see RecordShadow). CheckHarness, which only asks, journals nothing.
 func CheckHarnessFor(stateRoot string, cfg Config, harness string, running int, target CostTarget, now time.Time) ([]PoolCheck, error) {
+	checks, err := checkHarness(stateRoot, cfg, harness, running, target, now)
+	for i := range checks {
+		if checks[i].Shadow {
+			checks[i].ShadowErr = RecordShadow(stateRoot, checks[i], target, now)
+		}
+	}
+	return checks, err
+}
+
+func checkHarness(stateRoot string, cfg Config, harness string, running int, target CostTarget, now time.Time) ([]PoolCheck, error) {
 	pools := cfg.PoolsForHarness(harness)
 	if len(pools) == 0 {
 		return nil, nil
@@ -180,6 +204,10 @@ func CheckPool(stateRoot string, pool Pool, running int, now time.Time) PoolChec
 // lane journals under stateRoot for target's Size and model class (at least MinCostSamples
 // lanes), else pool.PerLane (host setting), else DefaultPerLane (0.07).
 func CheckPoolFor(stateRoot string, pool Pool, running int, target CostTarget, now time.Time) PoolCheck {
+	return applyShadow(checkPoolFor(stateRoot, pool, running, target, now))
+}
+
+func checkPoolFor(stateRoot string, pool Pool, running int, target CostTarget, now time.Time) PoolCheck {
 	pool = pool.withDefaults()
 	if running < 0 {
 		running = 0
@@ -273,7 +301,7 @@ func CheckPoolFor(stateRoot string, pool Pool, running int, target CostTarget, n
 // read snapshot at now. Weekly pace is evaluated first.
 func CheckSnapshot(snap Snapshot, pool Pool, running int, now time.Time) PoolCheck {
 	pool = pool.withDefaults()
-	return checkSnapshotWithPerLane(snap, pool, running, pool.PerLane, pool.PerLane, now)
+	return applyShadow(checkSnapshotWithPerLane(snap, pool, running, pool.PerLane, pool.PerLane, now))
 }
 
 func checkSnapshotWithPerLane(snap Snapshot, pool Pool, running int, weeklyPerLane, shortPerLane float64, now time.Time) PoolCheck {
@@ -333,6 +361,81 @@ func checkSnapshotWithPerLane(snap Snapshot, pool Pool, running int, weeklyPerLa
 		}
 	}
 	return res
+}
+
+// Shadow verdicts and the journal entry that records one (ADR 0026).
+const (
+	VerdictWouldAllow  = "would_allow"
+	VerdictWouldRefuse = "would_refuse"
+	// KindPace is the journal kind of a pacing decision.
+	KindPace = "pace"
+	// ShadowHostProject and ShadowHostItem name the host journal that takes a shadow decision
+	// when the claim names no item of its own.
+	ShadowHostProject = "host"
+	ShadowHostItem    = "pace"
+)
+
+// applyShadow turns the decision of a pool in shadow mode into an admission: the gates have
+// run and c keeps what they found, but the claim is allowed. A pool not in shadow mode comes
+// back unchanged.
+func applyShadow(c PoolCheck) PoolCheck {
+	if !c.Pool.Shadow {
+		return c
+	}
+	c.Shadow = true
+	if c.Allowed {
+		c.Verdict = VerdictWouldAllow
+		parts := make([]string, 0, len(c.Windows))
+		for _, w := range c.Windows {
+			parts = append(parts, fmt.Sprintf("%s (%s): %s used + %s cost within %s", w.Window, w.Gate, pct(w.Used), pct(w.Cost), pct(w.Limit)))
+		}
+		c.ShadowReason = fmt.Sprintf("pool %s: %s", c.Pool.Name, strings.Join(parts, "; "))
+		return c
+	}
+	c.Verdict = VerdictWouldRefuse
+	c.ShadowReason = c.Reason
+	c.Allowed = true
+	return c
+}
+
+// RecordShadow appends c, the decision of a pool in shadow mode, to the journal of the item
+// in target (the host journal when target names none) as a pace entry: pool, mode, verdict,
+// reason and the figures of each window. It records nothing for a pool not in shadow mode.
+func RecordShadow(stateRoot string, c PoolCheck, target CostTarget, now time.Time) error {
+	if !c.Shadow {
+		return nil
+	}
+	project, item := target.Project, target.Item
+	if project == "" || item == "" {
+		project, item = ShadowHostProject, ShadowHostItem
+	}
+	windows := make([]map[string]any, 0, len(c.Windows))
+	for _, w := range c.Windows {
+		windows = append(windows, map[string]any{
+			"window":  w.Window,
+			"gate":    string(w.Gate),
+			"allowed": w.Allowed,
+			"used":    w.Used,
+			"cost":    w.Cost,
+			"limit":   w.Limit,
+			"missing": w.Missing,
+			"stale":   w.Stale,
+		})
+	}
+	jr := &journal.Journal{Root: stateRoot, Now: func() time.Time { return now }}
+	_, err := jr.Append(project, item, KindPace, map[string]any{
+		"pool":    c.Pool.Name,
+		"harness": c.Pool.Harness,
+		"mode":    c.Pool.Mode,
+		"window":  c.Pool.Window,
+		"shadow":  true,
+		"verdict": c.Verdict,
+		"reason":  c.ShadowReason,
+		"running": c.Running,
+		"cost":    c.Cost,
+		"windows": windows,
+	})
+	return err
 }
 
 // shortPeriod is the length of the short window: its configured count budget's period when

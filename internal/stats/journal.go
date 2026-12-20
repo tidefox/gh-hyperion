@@ -62,6 +62,9 @@ type LaneRun struct {
 type JournalData struct {
 	ProjectRuns []LaneRun
 	HostRuns    []LaneRun
+	// Shadow is every shadow-mode pacing decision on the host: pools are host-wide, so the
+	// decisions are not split by project.
+	Shadow []ShadowDecision
 }
 
 // ReadJournals reads every journal under stateRoot (across all projects for host-wide pool
@@ -94,6 +97,7 @@ func ReadJournals(stateRoot, project string, until time.Time) (JournalData, erro
 			if err != nil {
 				return JournalData{}, err
 			}
+			out.Shadow = append(out.Shadow, extractShadow(entries, until)...)
 			runs := extractRuns(proj, item, entries, until)
 			out.HostRuns = append(out.HostRuns, runs...)
 			if proj == project {

@@ -252,6 +252,9 @@ func Build(opts Options, prs []PR, journals JournalData, quotaStats QuotaStats, 
 	// 6. The same, split by whether the lane's brief carried the habit block.
 	habits := computeHabits(journals.ProjectRuns, prByNum, sinceUTC, untilUTC)
 
+	// 7. Pacing decisions of pools in shadow mode, which admitted the claim anyway.
+	shadow := computeShadow(journals.Shadow, sinceUTC, untilUTC)
+
 	return Report{
 		Project:     opts.Project,
 		Repo:        opts.Repo,
@@ -270,6 +273,7 @@ func Build(opts Options, prs []PR, journals JournalData, quotaStats QuotaStats, 
 		Rework:    rework,
 		Wakes:     wakes,
 		Habits:    habits,
+		Shadow:    shadow,
 	}
 }
 

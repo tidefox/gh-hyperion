@@ -57,6 +57,10 @@ type CostTarget struct {
 	Size       string
 	Model      string
 	ModelClass string
+	// Project and Item name the journal that records a shadow pool's decision for this
+	// claim. Both empty, it goes to the host journal (ShadowHostProject, ShadowHostItem).
+	Project string
+	Item    string
 }
 
 func (t CostTarget) class() string {
