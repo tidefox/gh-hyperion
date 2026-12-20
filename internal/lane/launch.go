@@ -22,6 +22,19 @@ var credentialVars = []string{
 	"GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
 }
 
+// ProviderKeyVars are removed from every lane's environment too: a model provider's API key
+// in the host environment would switch a harness from the owner's subscription to metered
+// billing without a word. This is the one list; hyp doctor reads it.
+var ProviderKeyVars = []string{
+	"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY",
+}
+
+// LaunchDrop is every variable removed from a lane's launch environment: the GitHub
+// credentials and the provider API keys.
+func LaunchDrop() []string {
+	return append(append([]string(nil), credentialVars...), ProviderKeyVars...)
+}
+
 // attributionName is the harness as the trailer names it: "Assisted-by: claude-code:<model>".
 var attributionName = map[string]string{"claude": "claude-code", "agy": "agy"}
 
@@ -130,7 +143,7 @@ func Harness(order []string, model string, i Info, hyp string, lookPath func(str
 		i.Harness, i.Model = h, model
 		i.Launch = Launch{
 			Env:  map[string]string{"HYPERION_HARNESS": attributionName[h], "HYPERION_MODEL": model},
-			Drop: append([]string(nil), credentialVars...),
+			Drop: LaunchDrop(),
 		}
 		switch h {
 		case "claude":
