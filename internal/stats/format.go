@@ -179,8 +179,8 @@ func Format(w io.Writer, r Report) error {
 		}
 		wakeDetail = " (" + strings.Join(kp, ", ") + ")"
 	}
-	fmt.Fprintf(w, "  Wakes & friction: %d wakes%s, %d verify_failed, %d pre_pr_failed, %d needs_you, %d parked\n",
-		r.Wakes.Total, wakeDetail, r.Wakes.VerifyFailed, r.Wakes.PrePRFailed, r.Wakes.NeedsYou, r.Wakes.Parked)
+	fmt.Fprintf(w, "  Wakes & friction: %d wakes%s, %d verify_failed, %d pre_pr_failed, %d needs_you, %d parked, %d overrides\n",
+		r.Wakes.Total, wakeDetail, r.Wakes.VerifyFailed, r.Wakes.PrePRFailed, r.Wakes.NeedsYou, r.Wakes.Parked, r.Wakes.Overrides)
 
 	writeHabits(w, r.Habits)
 	return nil

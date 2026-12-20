@@ -464,6 +464,8 @@ func computeWakes(runs []LaneRun, sinceUTC, untilUTC time.Time) WakeStats {
 				ws.NeedsYou++
 			case lanerec.KindParked:
 				ws.Parked++
+			case lanerec.KindOverride:
+				ws.Overrides++
 			}
 		}
 	}

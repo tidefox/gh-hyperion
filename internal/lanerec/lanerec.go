@@ -336,6 +336,7 @@ const (
 	KindCISeen          = "ci_seen"          // the foreman first saw a head commit it has no push for: sha
 	KindNeedsYou        = "needs_you"        // the item went to Needs you: failure kind, reason, previous_status, whether the issue got its line
 	KindReport          = "report"           // the lane called `hyp lane report` because it is blocked: reason (one line, capped); Needs you follows
+	KindOverride        = "override"         // the operator lifted a Needs you with `hyp lane override` (ADR 0024): reason, gate, head (SHA of the lane's branch), from, to; a say follows
 	KindRuling          = "ruling"           // the operator answered a ruling: question, answer, from_status, to_status
 	KindReview          = "review_requested" // CI is green and the item went to In review: pr
 	KindReviewWake      = "review_wake"      // the foreman woke the lane for a reviewer's CHANGES_REQUESTED review: review_id, pr, author, head, round, body, comments
