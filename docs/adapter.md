@@ -1154,11 +1154,13 @@ to one size-capped line.
 | `hyp lane hold <item>` | `hold` | unchanged | Takes no act on the lane: no wake, reopen, nudge, escalation, deadline failure or move to In review. The slot stays taken; `hyp status` shows it held; a merged pull request still closes it. Idempotent |
 | `hyp lane release <item>` | `release` | unchanged | Resumes normal ticks; deadlines and the wake budget count from the release. Idempotent; does not clear a halt |
 | `hyp lane stop <item> [--to Ready\|Inbox]` | `stop` | Ready (default) or Inbox, Lane cleared | Closes the pane and frees the slot; keeps the branch, worktree and any open pull request. A later claim refuses to overwrite the kept branch and names it |
-| `hyp lane override <item> --reason <text>` | `override` (reason, gate, head SHA) | back to the status it left, lane intact | Wakes the lane once with the reason as an operator note; the wake budget for that kind starts over. Refuses without a reason or for an unlisted gate, changing nothing |
+| `hyp lane override <item> --reason <text>` (built) | `override` (reason, gate, head SHA), then a `say` carrying the reason | the status it left (In progress), lane intact | The reason reaches the lane as an operator note in its next brief; the wake budget for that kind starts over, as at any Needs you. Refuses without a reason (exit 2), an item not in Needs you, or an unlisted gate, changing nothing. `hyp stats` counts overrides |
 | `hyp foreman halt [--reason text]` (built; see Halt above) | `foreman_halt`, `foreman_resume` | unchanged | Claims nothing and acts on no lane, as if all were held, until `hyp foreman resume` (which clears a pause too). No session is killed; `hyp status` and `hyp brief` show it |
 
 `override` lifts only the same-failure Needs you (the same failure kind and signature twice in a
-row) and the one `hyp lane report` made. It never lifts the owner's approval, a human gate
+row, a kind a wake can fix, whose reason says "same failure twice") and the one `hyp lane report`
+made (failure kind `blocked`). The gate is read from the item's latest `needs_you` entry, not
+named by the operator; an item in any other Needs you is refused with the kind named. It never lifts the owner's approval, a human gate
 (`gates.human`, the tier L gate), CI, or the verdict at the head; the list is closed.
 
 ### Looking at CI: `hyp watch <pr>`
