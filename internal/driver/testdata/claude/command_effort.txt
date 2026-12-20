@@ -1,0 +1,10 @@
+claude
+--session-id
+11111111-2222-3333-4444-555555555555
+--model
+claude-opus-5-5
+--settings
+/state/settings.json
+--effort
+low
+do the work

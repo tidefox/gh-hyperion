@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"slices"
 	"sort"
 	"strings"
 
+	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
@@ -61,7 +61,7 @@ func CheckModel(model string) error {
 }
 
 // Efforts are the effort levels Claude Code takes with --effort, lowest first.
-var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+var Efforts = driver.Claude{}.Efforts()
 
 // CheckEffort refuses an effort level that is not one of Efforts. "" means none and is fine.
 func CheckEffort(effort string) error {
@@ -132,7 +132,7 @@ func Harness(order []string, model string, i Info, hyp string, lookPath func(str
 	}
 	var missing []string
 	for _, h := range order {
-		bin, ok := map[string]string{"claude": "claude", "agy": "agy"}[h]
+		bin, ok := harnessBinary(h)
 		if !ok {
 			return i, fmt.Errorf("unknown harness %q", h)
 		}
@@ -147,13 +147,17 @@ func Harness(order []string, model string, i Info, hyp string, lookPath func(str
 		}
 		switch h {
 		case "claude":
-			// A lane's Claude Code runs with its own config directory when the claim made one
-			// (docs/adr/0021-lane-private-claude-config.md). The token is not set here: this
-			// record is written to disk, and the token belongs to the launch only (WithClaudeToken).
-			if i.ConfigDir != "" {
-				i.Launch.Env[ClaudeConfigEnv] = i.ConfigDir
+			// The driver builds the launch line and the lane-private config variable; the
+			// token is not set here (WithClaudeToken).
+			d, err := driver.Get(h)
+			if err != nil {
+				return i, err
 			}
-			i.Launch.Argv = []string{"claude", "--session-id", i.Session, "--model", model, "--settings", i.Settings, Prompt}
+			l := driver.Launch{Model: model, Session: i.Session, Settings: i.Settings, ConfigDir: i.ConfigDir, Prompt: Prompt}
+			for k, v := range d.Env(l) {
+				i.Launch.Env[k] = v
+			}
+			i.Launch.Argv = d.Command(l)
 		case "agy":
 			// Per-session settings trust only this lane's worktree so agy starts without its
 			// folder-trust prompt and never writes to the user's own settings.json. No hook
@@ -165,6 +169,17 @@ func Harness(order []string, model string, i Info, hyp string, lookPath func(str
 		return i, nil
 	}
 	return i, fmt.Errorf("no harness from harness.order is installed (looked for %s)", strings.Join(missing, ", "))
+}
+
+// harnessBinary is the executable of harness h: a registered driver's, else agy's own.
+func harnessBinary(h string) (string, bool) {
+	if d, err := driver.Get(h); err == nil {
+		return d.Binary(), true
+	}
+	if h == "agy" {
+		return "agy", true
+	}
+	return "", false
 }
 
 // WantsSettings reports whether any harness in order takes a per-lane settings file. Both
@@ -208,37 +223,10 @@ func AgySettings(worktree string) ([]byte, error) {
 // denyMore are rules added to the deny list: for a lane with a private config directory, that
 // directory's .credentials.json (ClaudeConfigDeny).
 func ClaudeSettings(hyp string, stopSeconds int, project, item string, denyMore ...string) ([]byte, error) {
-	cmd := func(sub string) map[string]any {
-		return map[string]any{"type": "command", "command": shq(hyp) + " hook " + sub + " --project " + shq(project) + " --item " + shq(item)}
-	}
-	stop := cmd("verify")
-	stop["timeout"] = stopSeconds
-	hook := func(matcher string, h ...map[string]any) []any {
-		g := map[string]any{"hooks": h}
-		if matcher != "" {
-			g["matcher"] = matcher
-		}
-		return []any{g}
-	}
-	settings := map[string]any{
-		"attribution": map[string]any{"commit": "", "pr": "", "sessionUrl": false},
-		// The status line is where Claude Code reports the account's quota: every lane records
-		// it for the pacing of claims (docs/adr/0013-subscription-pacing.md).
-		"statusLine":  map[string]any{"type": "command", "command": shq(hyp) + " usage record --harness claude"},
-		"permissions": map[string]any{"deny": append(ClaudeDeny(), denyMore...)},
-		"hooks": map[string]any{
-			"PreToolUse":   hook("*", cmd("no-wait")),
-			"PostToolUse":  hook("*", cmd("heartbeat")),
-			"Notification": hook("", cmd("heartbeat")),
-			"Stop":         hook("", stop),
-			// A compaction drops the brief from the lane's context. This hook runs when the
-			// session restarts after one and prints the brief, which Claude Code adds back to
-			// the context. It reads the file each time, so it gives the brief as it is now.
-			"SessionStart": hook("compact", map[string]any{"type": "command", "command": compactHook}),
-		},
-	}
-	b, err := json.MarshalIndent(settings, "", "  ")
-	return append(b, '\n'), err
+	return driver.Claude{}.Settings(driver.SettingsSpec{
+		Hyp: hyp, StopSeconds: stopSeconds, Project: project, Item: item,
+		BriefPath: Dir + "/" + FileBrief, DenyMore: denyMore,
+	})
 }
 
 // compactHook is the command of the SessionStart hook with matcher compact: it prints the
@@ -246,35 +234,12 @@ func ClaudeSettings(hyp string, stopSeconds int, project, item string, denyMore 
 // worktree, so the hook still finds the brief after the session has changed directory.
 const compactHook = `cat "${CLAUDE_PROJECT_DIR:-.}/` + Dir + `/` + FileBrief + `"`
 
-// claudeDeny is the lane's permissions.deny list in its Claude Code settings: the acts that
-// belong to Hyperion, not to a lane (pushing, opening or merging a pull request, the App's
-// write commands), and the files that hold a credential. Claude Code joins it to any deny
-// list in the user's settings, and a deny wins over an allow.
-//
-// It catches mistakes, not attacks: a Bash rule matches a command's prefix, so `sh -c`, an
-// alias or a binary called by its full path gets past it, and a Read rule does not stop
-// `cat` in Bash. The barriers that hold are the credential variables removed from the
-// lane's environment (credentialVars) and the pushes Hyperion makes for it.
-var claudeDeny = []string{
-	"Bash(git push:*)",
-	"Bash(gh pr create:*)", "Bash(gh pr merge:*)", "Bash(gh pr review:*)", "Bash(gh auth:*)",
-	"Bash(hyp push:*)", "Bash(hyp automerge:*)", "Bash(hyp credential:*)",
-	"Bash(gh hyperion push:*)", "Bash(gh hyperion automerge:*)", "Bash(gh hyperion credential:*)",
-	"Bash(gh-hyperion push:*)", "Bash(gh-hyperion automerge:*)", "Bash(gh-hyperion credential:*)",
-	"Read(~/.config/hyperion/**)", "Read(~/.config/gh/**)",
-	"Read(~/.claude/.credentials.json)", "Read(~/.git-credentials)", "Read(~/.ssh/**)",
-}
-
 // ClaudeDeny returns a copy of the deny rules a Claude Code lane's settings carry.
-func ClaudeDeny() []string { return append([]string(nil), claudeDeny...) }
+func ClaudeDeny() []string { return driver.ClaudeDeny() }
 
 // ClaudeConfigDeny is the deny rule that keeps a lane off the .credentials.json in its own
-// private config directory (docs/adr/0021-lane-private-claude-config.md). Claude Code does not
-// put a login there while CLAUDE_CODE_OAUTH_TOKEN is set, so this catches a mistake, as the
-// rest of the list does. The path is absolute, which a Read rule spells with two slashes.
-func ClaudeConfigDeny(configDir string) string {
-	return "Read(/" + filepath.ToSlash(filepath.Join(configDir, ".credentials.json")) + ")"
-}
+// private config directory (docs/adr/0021-lane-private-claude-config.md).
+func ClaudeConfigDeny(configDir string) string { return driver.Claude{}.ConfigDeny(configDir) }
 
 // CredentialVars lists the environment variables that hold a GitHub credential, which
 // nothing that runs a model may inherit.

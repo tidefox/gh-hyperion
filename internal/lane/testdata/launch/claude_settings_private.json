@@ -1,0 +1,91 @@
+{
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
+  "hooks": {
+    "Notification": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/hyp' hook heartbeat --project 'acme-widgets' --item 'PVTI_x'",
+            "type": "command"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/hyp' hook heartbeat --project 'acme-widgets' --item 'PVTI_x'",
+            "type": "command"
+          }
+        ],
+        "matcher": "*"
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/hyp' hook no-wait --project 'acme-widgets' --item 'PVTI_x'",
+            "type": "command"
+          }
+        ],
+        "matcher": "*"
+      }
+    ],
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "command": "cat \"${CLAUDE_PROJECT_DIR:-.}/.hyperion/brief.md\"",
+            "type": "command"
+          }
+        ],
+        "matcher": "compact"
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "command": "'/opt/hyp' hook verify --project 'acme-widgets' --item 'PVTI_x'",
+            "timeout": 900,
+            "type": "command"
+          }
+        ]
+      }
+    ]
+  },
+  "permissions": {
+    "deny": [
+      "Bash(git push:*)",
+      "Bash(gh pr create:*)",
+      "Bash(gh pr merge:*)",
+      "Bash(gh pr review:*)",
+      "Bash(gh auth:*)",
+      "Bash(hyp push:*)",
+      "Bash(hyp automerge:*)",
+      "Bash(hyp credential:*)",
+      "Bash(gh hyperion push:*)",
+      "Bash(gh hyperion automerge:*)",
+      "Bash(gh hyperion credential:*)",
+      "Bash(gh-hyperion push:*)",
+      "Bash(gh-hyperion automerge:*)",
+      "Bash(gh-hyperion credential:*)",
+      "Read(~/.config/hyperion/**)",
+      "Read(~/.config/gh/**)",
+      "Read(~/.claude/.credentials.json)",
+      "Read(~/.git-credentials)",
+      "Read(~/.ssh/**)",
+      "Read(//state/claude/.credentials.json)"
+    ]
+  },
+  "statusLine": {
+    "command": "'/opt/hyp' usage record --harness claude",
+    "type": "command"
+  }
+}

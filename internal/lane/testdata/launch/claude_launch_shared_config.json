@@ -1,0 +1,30 @@
+{
+  "argv": [
+    "claude",
+    "--session-id",
+    "11111111-2222-3333-4444-555555555555",
+    "--model",
+    "claude-opus-5-5",
+    "--settings",
+    "/state/acme-widgets/lane/settings.json",
+    "Read .hyperion/brief.md and carry out the work it describes. Follow the rules it lists."
+  ],
+  "env": {
+    "HYPERION_HARNESS": "claude-code",
+    "HYPERION_MODEL": "claude-opus-5-5"
+  },
+  "unset": [
+    "HYPERION_BOARD_TOKEN",
+    "HYPERION_APP_ID",
+    "HYPERION_APP_KEY",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "GH_ENTERPRISE_TOKEN",
+    "GITHUB_ENTERPRISE_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY"
+  ]
+}

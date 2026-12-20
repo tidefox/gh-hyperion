@@ -186,8 +186,11 @@ func TestClaudeConfigDenyNamesTheLanesCredentialsFile(t *testing.T) {
 	if !found || len(s.Permissions.Deny) != len(ClaudeDeny())+1 {
 		t.Errorf("deny %v", s.Permissions.Deny)
 	}
-	if len(ClaudeDeny()) != len(claudeDeny) {
-		t.Error("the shared deny list grew")
+	if d := ClaudeDeny(); len(d) > 0 {
+		d[0] = "changed"
+		if ClaudeDeny()[0] == "changed" {
+			t.Error("ClaudeDeny returns the shared list, not a copy")
+		}
 	}
 }
 
