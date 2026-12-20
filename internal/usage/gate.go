@@ -19,6 +19,14 @@ const (
 	GateWeeklyPace    GateKind = "weekly pace"
 	GateWindowReserve GateKind = "window reserve"
 	GateLargeQuota    GateKind = "large quota threshold"
+	// GateWindowPace is the pace line on the short window, when a pool's gradual mode governs
+	// it (ADR 0026).
+	GateWindowPace GateKind = "window pace"
+	// GateRace, GateOff and GateSchedule are the ADR 0026 refusals of race mode (target
+	// reached), off mode, and a pool outside its working hours.
+	GateRace     GateKind = "race target"
+	GateOff      GateKind = "off"
+	GateSchedule GateKind = "schedule"
 )
 
 // WindowCheck is the evaluation of one quota window of a pool against its gate.
@@ -277,47 +285,164 @@ func checkSnapshotWithPerLane(snap Snapshot, pool Pool, running int, weeklyPerLa
 	shortCost := shortPerLane * float64(running+1)
 	weekly := checkWeekly(snap, pool, weeklyPerLane, weeklyCost, now)
 	short := checkWindowReserve(snap, pool, shortPerLane, shortCost, now)
+
+	// The pool's mode governs one period; the other keeps its ADR 0013 gate.
+	gov := &weekly
+	if pool.Window == WindowShort {
+		gov = &short
+	}
+	switch pool.Mode {
+	case ModeGradual:
+		if pool.Window == WindowShort {
+			short = checkPace(snap, pool, paceSpec{
+				window: pool.ShortWindow, gate: GateWindowPace, period: shortPeriod(pool), share: pool.Target, mode: ModeGradual,
+			}, shortPerLane, shortCost, now)
+		}
+	case ModeRace:
+		*gov = raceCheck(*gov, pool)
+	case ModeOff:
+		*gov = offCheck(*gov, pool)
+	default:
+		*gov = modeRefusal(*gov, pool, GateOff, fmt.Sprintf("unknown mode %q (claims refused)", pool.Mode))
+	}
+	scheduleClosed := false
+	if open, err := pool.Schedule.Open(now); err != nil || !open {
+		scheduleClosed = true
+		detail := fmt.Sprintf("outside schedule %s (now %s)", pool.Schedule, now.Format("Mon 15:04 MST"))
+		if err != nil {
+			detail = fmt.Sprintf("invalid schedule: %v (claims refused)", err)
+		}
+		*gov = modeRefusal(*gov, pool, GateSchedule, detail)
+	}
+	windows := []WindowCheck{weekly, short}
+	if scheduleClosed && pool.Window == WindowShort {
+		// The refusal that names the schedule comes first.
+		windows = []WindowCheck{short, weekly}
+	}
 	res := PoolCheck{
 		Pool:    pool,
 		Running: running,
 		Cost:    weeklyCost,
-		Allowed: weekly.Allowed && short.Allowed,
-		Windows: []WindowCheck{weekly, short},
+		Allowed: windows[0].Allowed && windows[1].Allowed,
+		Windows: windows,
 	}
-	if !weekly.Allowed {
-		res.Reason = weekly.Reason
-	} else if !short.Allowed {
-		res.Reason = short.Reason
+	for _, w := range windows {
+		if !w.Allowed {
+			res.Reason = w.Reason
+			break
+		}
 	}
 	return res
 }
 
+// shortPeriod is the length of the short window: its configured count budget's period when
+// there is one, else the default.
+func shortPeriod(pool Pool) time.Duration {
+	if wb, ok := pool.Windows[pool.ShortWindow]; ok && wb.Period > 0 {
+		return wb.Period
+	}
+	return DefaultShortPeriod
+}
+
+func pct(v float64) string { return fmt.Sprintf("%.1f%%", v*100) }
+
+// modeRefusal turns base into a refusal under gate. It keeps base's numbers (used, cost, the
+// reset) and drops its missing and stale flags: the mode, not the reading, is the reason.
+func modeRefusal(base WindowCheck, pool Pool, gate GateKind, detail string) WindowCheck {
+	c := base
+	c.Gate = gate
+	c.Allowed = false
+	c.Missing = false
+	c.Stale = false
+	c.Limit = pool.Target
+	used := "no reading"
+	if !base.Missing {
+		used = pct(base.Used) + " used"
+	}
+	c.Reason = fmt.Sprintf("pool %s: %s (%s): mode %s: %s; %s, %s target",
+		pool.Name, base.Window, gate, pool.Mode, detail, used, pct(pool.Target))
+	return c
+}
+
+// offCheck refuses every claim, whatever the reading says.
+func offCheck(base WindowCheck, pool Pool) WindowCheck {
+	return modeRefusal(base, pool, GateOff, "no claims from this pool")
+}
+
+// raceCheck admits a claim while used plus the in-flight estimate (cost: the running lanes
+// and this item) stays within the pool's target, and refuses after. A missing or stale
+// reading stays the refusal base already gave.
+func raceCheck(base WindowCheck, pool Pool) WindowCheck {
+	if base.Missing || base.Stale {
+		return base
+	}
+	c := base
+	c.Gate = GateRace
+	c.Limit = pool.Target
+	if c.Used+c.Cost <= pool.Target+gateEps {
+		c.Allowed = true
+		c.Reason = ""
+		return c
+	}
+	c.Allowed = false
+	resetText := "resets " + c.ResetsAt.Format(time.RFC3339)
+	if c.ResetPassed {
+		resetText = "reset passed"
+	}
+	c.Reason = fmt.Sprintf("pool %s: %s (%s): mode race: %s used + %s cost (%s) exceeds %s target (%s)",
+		pool.Name, c.Window, GateRace, pct(c.Used), pct(c.Cost), pct(c.Used+c.Cost), pct(pool.Target), resetText)
+	return c
+}
+
+// paceSpec names the window a pace line is drawn on.
+type paceSpec struct {
+	window string
+	gate   GateKind
+	period time.Duration
+	share  float64
+	// mode, when set, is named in the refusal; the non-governed period passes "".
+	mode string
+}
+
 func checkWeekly(snap Snapshot, pool Pool, perLane, cost float64, now time.Time) WindowCheck {
+	spec := paceSpec{window: pool.WeeklyWindow, gate: GateWeeklyPace, period: pool.WeeklyPeriod, share: pool.WeeklyShare}
+	if pool.Window == WindowWeekly {
+		spec.share = pool.Target
+		if pool.Mode == ModeGradual {
+			spec.mode = ModeGradual
+		}
+	}
+	return checkPace(snap, pool, spec, perLane, cost, now)
+}
+
+// checkPace is the ADR 0013 pace line: used plus cost must stay within share of the quota
+// times how far through the period now is. In ADR 0026 it is gradual mode's gate.
+func checkPace(snap Snapshot, pool Pool, spec paceSpec, perLane, cost float64, now time.Time) WindowCheck {
 	c := WindowCheck{
 		Pool:    pool.Name,
-		Window:  pool.WeeklyWindow,
-		Gate:    GateWeeklyPace,
+		Window:  spec.window,
+		Gate:    spec.gate,
 		PerLane: perLane,
 		Cost:    cost,
 	}
-	w, ok := snap.Windows[pool.WeeklyWindow]
+	w, ok := snap.Windows[spec.window]
 	if !ok {
 		c.Missing = true
-		c.Reason = fmt.Sprintf("pool %s: %s (%s): missing reading", pool.Name, pool.WeeklyWindow, GateWeeklyPace)
+		c.Reason = fmt.Sprintf("pool %s: %s (%s): missing reading", pool.Name, spec.window, spec.gate)
 		return c
 	}
 	age := w.Age(now)
 	c.Age = age
-	elapsed, nextReset, resetPassed := weeklyElapsed(w.ResetsAt, now, pool.WeeklyPeriod)
+	elapsed, nextReset, resetPassed := weeklyElapsed(w.ResetsAt, now, spec.period)
 	c.Elapsed = elapsed
 	c.ResetsAt = nextReset
 	c.ResetPassed = resetPassed
-	c.Limit = pool.WeeklyShare * elapsed
+	c.Limit = spec.share * elapsed
 	if !resetPassed && age > pool.MaxAge {
 		c.Stale = true
 		c.Used = w.Used
 		c.Reason = fmt.Sprintf("pool %s: %s (%s): stale reading (%s old, max_age %s; resets %s)",
-			pool.Name, pool.WeeklyWindow, GateWeeklyPace, shortDuration(age), shortDuration(pool.MaxAge), nextReset.Format(time.RFC3339))
+			pool.Name, spec.window, spec.gate, shortDuration(age), shortDuration(pool.MaxAge), nextReset.Format(time.RFC3339))
 		return c
 	}
 	used := w.Used
@@ -329,8 +454,12 @@ func checkWeekly(snap Snapshot, pool Pool, perLane, cost float64, now time.Time)
 		c.Allowed = true
 		return c
 	}
-	c.Reason = fmt.Sprintf("pool %s: %s (%s): %.1f%% used + %.1f%% cost (%.1f%%) exceeds %.1f%% pace (resets %s)",
-		pool.Name, pool.WeeklyWindow, GateWeeklyPace, used*100, cost*100, (used+cost)*100, c.Limit*100, nextReset.Format(time.RFC3339))
+	modeText := ""
+	if spec.mode != "" {
+		modeText = "mode " + spec.mode + ": "
+	}
+	c.Reason = fmt.Sprintf("pool %s: %s (%s): %s%.1f%% used + %.1f%% cost (%.1f%%) exceeds %.1f%% pace (resets %s)",
+		pool.Name, spec.window, spec.gate, modeText, used*100, cost*100, (used+cost)*100, c.Limit*100, nextReset.Format(time.RFC3339))
 	return c
 }
 
