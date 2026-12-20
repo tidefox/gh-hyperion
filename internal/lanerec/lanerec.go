@@ -62,6 +62,7 @@ type Info struct {
 	Harness    string `json:"harness"`              // claude or agy
 	Model      string `json:"model"`
 	ModelClass string `json:"model_class,omitempty"` // small, medium, large, or pinned
+	Effort     string `json:"effort,omitempty"`      // the --effort level a Claude Code lane runs at; "" when none was asked for
 	Routed     bool   `json:"routed,omitempty"`      // true when claimed via opt-in model-class routing (model=auto or [models] route = true)
 	Mode       string `json:"mode,omitempty"`        // "operator" for a lane the operator's own session works (hyp claim --self); "" for one the foreman launches
 	Habits     string `json:"habits,omitempty"`      // "on" or "off": whether the brief carries the habit block, fixed at the claim; "" for a lane claimed before it existed

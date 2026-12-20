@@ -1,6 +1,6 @@
 -- lane.lua: open one lane in Rex. Lua 5.1, run with `rex do`.
 --
---   rex do rex/lane.lua [project=DIR] [model=MODEL] [item=REF] [attended=true] [max_lanes=N] [hyp=hyp]
+--   rex do rex/lane.lua [project=DIR] [model=MODEL] [effort=LEVEL] [item=REF] [attended=true] [max_lanes=N] [hyp=hyp]
 --   rex do rex/lane.lua reopen=ITEM_ID [project=DIR] [hyp=hyp] [prompt=TEXT] [dry=true]
 --
 -- The first form claims an item with `hyp claim` (docs/adapter.md has what that does) and
@@ -71,6 +71,11 @@ local function claim()
   if model ~= "" then
     argv[#argv + 1] = "--model"
     argv[#argv + 1] = model
+  end
+  local effort = trim(args.effort or os.getenv("HYPERION_EFFORT"))
+  if effort ~= "" then
+    argv[#argv + 1] = "--effort"
+    argv[#argv + 1] = effort
   end
   if truthy(args.attended) then
     argv[#argv + 1] = "--attended"
@@ -211,6 +216,10 @@ local function command(info, reopening)
     return argv
   end
   local out = { "claude", "--resume", info.session, "--model", info.model }
+  if info.effort and info.effort ~= "" then
+    out[#out + 1] = "--effort"
+    out[#out + 1] = info.effort
+  end
   if info.settings and info.settings ~= "" then
     out[#out + 1] = "--settings"
     out[#out + 1] = info.settings
