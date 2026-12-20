@@ -583,7 +583,8 @@ func (g *GitHub) Add(ctx context.Context, title, body string) (Item, error) {
 	}
 	it, err := g.setStatus(ctx, id, Inbox)
 	if err != nil {
-		return Item{}, fmt.Errorf("draft %s was added but is not in %s: %w", id, Inbox, err)
+		// The ID comes back with the error, so a caller can go on with the draft it made.
+		return Item{ID: id}, fmt.Errorf("draft %s was added but is not in %s: %w", id, Inbox, err)
 	}
 	g.created.put(it)
 	return it, nil
@@ -908,9 +909,9 @@ func (g *GitHub) Convert(ctx context.Context, item, repo string) (Item, error) {
 	return got, nil
 }
 
-// do sends one GraphQL operation and decodes its data. Errors carry GitHub's own messages,
-// never the token.
-func (g *GitHub) do(ctx context.Context, op, query string, vars map[string]any, out any) error {
+// send sends one GraphQL operation once and decodes its data. Errors carry GitHub's own
+// messages, never the token. do (retry.go) calls it again on a transient failure.
+func (g *GitHub) send(ctx context.Context, op, query string, vars map[string]any, out any) error {
 	body, err := json.Marshal(map[string]any{"operationName": op, "query": query, "variables": vars})
 	if err != nil {
 		return err
@@ -936,7 +937,7 @@ func (g *GitHub) do(ctx context.Context, op, query string, vars map[string]any, 
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxResponse))
 	if err != nil {
-		return err
+		return fmt.Errorf("%s: reading the response: %w", op, err)
 	}
 	var env struct {
 		Data   json.RawMessage `json:"data"`
@@ -951,7 +952,7 @@ func (g *GitHub) do(ctx context.Context, op, query string, vars map[string]any, 
 	case resp.StatusCode == http.StatusUnauthorized:
 		return fmt.Errorf("%s: %s: the token was refused (%s)", op, resp.Status, TokenEnv)
 	case resp.StatusCode/100 != 2:
-		return fmt.Errorf("%s: %s%s", op, resp.Status, suffix(env.Message))
+		return &statusError{op: op, code: resp.StatusCode, text: resp.Status + suffix(env.Message)}
 	case jsonErr != nil:
 		return fmt.Errorf("%s: unreadable response: %w", op, jsonErr)
 	case len(env.Errors) > 0:
