@@ -26,7 +26,7 @@ import (
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
-const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model m] [--harness h] [--max-lanes n] [--repo owner/name] [<item>]
+const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model m] [--effort level] [--harness h] [--max-lanes n] [--repo owner/name] [<item>]
       Claims the next item for a lane and prints the lane as JSON, for rex/lane.lua.
       Picks from the Ready column by priority, then board order (hyp plan sets it); claims
       only items authored by the repository owner, the App (when configured), or a login in
@@ -60,7 +60,10 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       $HYPERION_MODEL always wins (as "pinned"); without one, an item labelled
       model:<class or name> (on the issue or in its hyperion block) pins that item, mapping
       small, medium or large through [models.<harness>] with nearest-mapped fallback. The
-      attribution trailer names the model that ran. Does not fetch: run git fetch first.
+      attribution trailer names the model that ran. --effort (else $HYPERION_EFFORT) is one of
+      low, medium, high, xhigh or max: a Claude Code lane launches with --effort LEVEL, records
+      it, and resumes with it; an unknown level, or any lane that is not Claude Code, is refused
+      before the claim changes anything on GitHub. Does not fetch: run git fetch first.
       --self: the session running this command works the lane itself (an operator-run lane).
       Everything above is done, but nothing is launched, no harness hooks are written, and the
       foreman leaves the lane alone: it never wakes, nudges, pushes or rebases it, though it
@@ -91,11 +94,11 @@ const stopMargin = 120
 const claimWait = 5 * time.Minute
 
 type claimOpts struct {
-	dir, model, harness, repo, item string
-	attended, self                  bool
-	maxLanes                        int
-	maxLanesSet                     bool
-	lost                            map[string]string // items another host holds, by ID, with why
+	dir, model, effort, harness, repo, item string
+	attended, self                          bool
+	maxLanes                                int
+	maxLanesSet                             bool
+	lost                                    map[string]string // items another host holds, by ID, with why
 }
 
 func claimCmd(args []string, stdout, stderr io.Writer) int {
@@ -106,6 +109,7 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.attended, "attended", false, "a human is here: claim human-gated items too")
 	fs.BoolVar(&o.self, "self", false, "the session running this command works the lane itself: nothing is launched and the foreman leaves the lane alone")
 	fs.StringVar(&o.model, "model", "", "the model the lane will run (default $HYPERION_MODEL)")
+	fs.StringVar(&o.effort, "effort", "", "the effort level a Claude Code lane runs at: low, medium, high, xhigh or max (default $HYPERION_EFFORT)")
 	fs.StringVar(&o.harness, "harness", "", "with --self, the harness this session runs, as the trailer spells it: claude-code or agy (default $HYPERION_HARNESS)")
 	fs.IntVar(&o.maxLanes, "max-lanes", 0, "at most this many lanes running at once (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
 	fs.StringVar(&o.repo, "repo", "", "the repository a draft becomes an issue in, owner/name (default: the remote of project.base)")
@@ -127,6 +131,13 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if o.harness == "" {
 		o.harness = strings.TrimSpace(os.Getenv("HYPERION_HARNESS"))
+	}
+	if o.effort == "" {
+		o.effort = strings.TrimSpace(os.Getenv("HYPERION_EFFORT"))
+	}
+	if err := lane.CheckEffort(o.effort); err != nil {
+		fmt.Fprintln(stderr, "claim:", err)
+		return 1
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), claimWait)
 	defer cancel()
@@ -397,6 +408,9 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		if err != nil {
 			return lane.Info{}, err
 		}
+		if o.effort != "" {
+			return lane.Info{}, errors.New("--effort does not apply to --self: the session that claimed the lane already runs at its own effort")
+		}
 		info.ModelClass = choice.Class
 		if info, err = lane.SelfHarness(choice.Model, o.harness, info); err != nil {
 			return lane.Info{}, err
@@ -460,6 +474,9 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		if info, err = lane.Harness([]string{chosenHarness}, choice.Model, info, hyp, lookPath); err != nil {
 			return lane.Info{}, err
 		}
+		if info, err = lane.WithEffort(info, o.effort); err != nil {
+			return lane.Info{}, err
+		}
 	}
 	if err := checkClaimQuotaWithPoll(ctx, jr, a.Project.Name, info.Harness, info.Model, item.Size, items, local, clock(), !quotaPolled, stderr); err != nil {
 		return lane.Info{}, err
@@ -519,6 +536,9 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		if choice.RouteReason != "" {
 			claim["route_reason"] = choice.RouteReason
 		}
+	}
+	if info.Effort != "" {
+		claim["effort"] = info.Effort
 	}
 	if info.Size != "" {
 		claim["size"] = info.Size

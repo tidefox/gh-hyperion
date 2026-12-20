@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -44,6 +45,41 @@ func CheckModel(model string) error {
 		return fmt.Errorf("model %q must be one word with no colon (it goes in the trailer as harness:model)", model)
 	}
 	return nil
+}
+
+// Efforts are the effort levels Claude Code takes with --effort, lowest first.
+var Efforts = []string{"low", "medium", "high", "xhigh", "max"}
+
+// CheckEffort refuses an effort level that is not one of Efforts. "" means none and is fine.
+func CheckEffort(effort string) error {
+	if effort == "" || slices.Contains(Efforts, effort) {
+		return nil
+	}
+	return fmt.Errorf("unknown effort %q (use %s)", effort, strings.Join(Efforts, ", "))
+}
+
+// WithEffort records effort on the lane and adds --effort LEVEL to a Claude Code lane's launch,
+// ahead of the prompt. An agy lane has no such flag, so it refuses an effort level rather than
+// ignore it. i must already hold the launch Harness made.
+func WithEffort(i Info, effort string) (Info, error) {
+	if effort == "" {
+		return i, nil
+	}
+	if err := CheckEffort(effort); err != nil {
+		return i, err
+	}
+	if i.Harness != "claude" {
+		return i, fmt.Errorf("effort %q: only a claude lane takes an effort level, and this one runs %s", effort, i.Harness)
+	}
+	n := len(i.Launch.Argv)
+	if n == 0 {
+		return i, errors.New("effort: the lane has no launch command to add it to")
+	}
+	argv := append([]string(nil), i.Launch.Argv[:n-1]...)
+	argv = append(argv, "--effort", effort, i.Launch.Argv[n-1])
+	i.Launch.Argv = argv
+	i.Effort = effort
+	return i, nil
 }
 
 // SelfHarness is Harness for a lane the operator's own session works (hyp claim --self): it

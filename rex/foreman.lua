@@ -2,7 +2,7 @@
 --
 --   rex do rex/foreman.lua project=DIR lane=PATH/TO/lane.lua [interval=60] [claim=true]
 --                          [max_lanes=N] [max_claims=N] [until=TIME | hours=H]
---                          [attended=false] [plan=true] [logfile=true] [model=MODEL] [hyp=hyp] [once=true] [dry=true]
+--                          [attended=false] [plan=true] [logfile=true] [model=MODEL] [effort=LEVEL] [hyp=hyp] [once=true] [dry=true]
 --                          --for 12h
 --
 -- Every `interval` seconds, and whenever a harness exits, it looks at each lane this host
@@ -33,6 +33,7 @@
 --   attended   let that claim take a human-gated item (default false)
 --   plan      run `hyp plan` off the tick's critical path (default true); see below
 --   logfile   also append the log to foreman.log in the state directory (default true)
+--   effort    the Claude Code effort level for every claim: low, medium, high, xhigh or max (default $HYPERION_EFFORT)
 --   model     the model for a claim (default $HYPERION_MODEL; pass model=auto to route by item, or omit when [models] route = true)
 --   once      run one tick and stop
 --   dry       print what each tick would do and run nothing
@@ -85,6 +86,7 @@ local claim_next = not falsy(args.claim)
 local attended = truthy(args.attended)
 local plan_queue = not falsy(args.plan)
 local model = trim(args.model or os.getenv("HYPERION_MODEL"))
+local effort = trim(args.effort or os.getenv("HYPERION_EFFORT"))
 local lane_script = args.lane
 local dry = truthy(args.dry)
 local once = truthy(args.once)
@@ -637,6 +639,9 @@ local function claim_one()
   local argv = { "rex", "do", lane_script, "project=" .. project, "hyp=" .. hyp, "--json" }
   if model ~= "" then
     argv[#argv + 1] = "model=" .. model
+  end
+  if effort ~= "" then
+    argv[#argv + 1] = "effort=" .. effort
   end
   if attended then
     argv[#argv + 1] = "attended=true"
