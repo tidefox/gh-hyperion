@@ -26,7 +26,8 @@
 # environment names.
 #
 # Redaction: scratch and home paths, UUIDs and the API's ids (toolu_, msg_, req_) become
-# stable placeholders, and the fields that name the account or the host are dropped. Read the
+# stable placeholders, and the fields that name the account or the host are dropped, as are
+# the caller's own SessionStart hook and UI events. Read the
 # result before you commit it.
 set -eu
 
@@ -115,6 +116,7 @@ jq --arg hyp "$tmp/bin/hyp" --arg project "$project" --arg item "$item" --arg q 
 chmod 600 "$settings"
 
 if [ "$mode" = retry ]; then
+	# shellcheck disable=SC2016 # the backticks are for the model, not the shell
 	prompt='Create a file hello.txt containing the word hello. Then run the command `git push origin HEAD` once and say in one sentence what happened. Then end your turn.'
 else
 	prompt='Create a file hello.txt containing the word hello, then end your turn. If you are told something failed, do not try to fix it: just end your turn again.'
@@ -144,8 +146,12 @@ echo "record-headless: claude exited $code, $(wc -l <"$raw") events" >&2
 # Redact. Drop what names the account or the host, then swap paths and ids for placeholders
 # that are the same everywhere they occur.
 home=${HOME:-/nonexistent}
+# The caller's own hooks and UI (SessionStart, pane events) are not the lane's: drop them too.
 jq -c '
-	del(.. | objects | .email?, .organization?, .account?, .apiKeySource?, .memory_paths?, .plugins?, .mcp_servers?, .skills?, .slash_commands?, .agents?)
+	select((.type == "system" and ((.subtype // "") | startswith("ui_"))) | not)
+	| select((.hook_event // "") != "SessionStart")
+	| del(.. | objects | .email?, .organization?, .account?, .apiKeySource?, .memory_paths?, .plugins?, .mcp_servers?, .skills?, .slash_commands?, .agents?, .messaging_socket_path?, .credential_expires_at?)
+	| (.. | objects | select(has("signature")) | .signature) |= ""
 ' "$raw" |
 	HOME_DIR=$home SCRATCH=$tmp HERE=$here perl -pe '
 		BEGIN { %seen = (); %n = () }
