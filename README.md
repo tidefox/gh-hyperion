@@ -80,7 +80,9 @@ A lane's harness runs three hooks, `gh-hyperion hook heartbeat|no-wait|verify` (
   (`~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills.json`). A second skill,
   `hyp-advance` (`/hyp-advance`), takes one board item through your own session to a pull request;
   a third, `hyp-brief` (`/hyp-brief`), briefs you on the project first; a fourth, `hyp-plan`
-  (`/hyp-plan`), shapes the board with you: split, reprioritise, add and block, on one yes.
+  (`/hyp-plan`), shapes the board with you: split, reprioritise, add and block, on one yes;
+  a fifth, `hyp` (`/hyp`), is the one front door: it routes a plain request to the skill or
+  command that fits, and with `[lab] conversation` on it also offers lane intercepts.
 - A live Claude Code sidebar of the foreman, lanes, pull requests, board and journal:
   [`plugins/hyperion`](plugins/hyperion/README.md). This repository is its marketplace:
   `/plugin marketplace add tidefox/gh-hyperion`, then `/plugin install hyperion@gh-hyperion`.
