@@ -1,0 +1,122 @@
+package tui
+
+import (
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/lipgloss"
+)
+
+func TestThemeUsesAnsiColoursAndOneAccent(t *testing.T) {
+	th := NewTheme(NerdGlyphs())
+	v := reflect.ValueOf(th)
+	seen := map[lipgloss.Color]bool{}
+	for i := 0; i < v.NumField(); i++ {
+		st, ok := v.Field(i).Interface().(lipgloss.Style)
+		if !ok {
+			continue
+		}
+		for _, c := range []lipgloss.TerminalColor{st.GetForeground(), st.GetBackground()} {
+			col, ok := c.(lipgloss.Color)
+			if !ok {
+				continue // lipgloss.NoColor
+			}
+			seen[col] = true
+		}
+	}
+	nonANSI := 0
+	for c := range seen {
+		n, err := strconv.Atoi(string(c))
+		if err == nil && n >= 0 && n <= 15 {
+			continue
+		}
+		nonANSI++
+		if c != th.Accent {
+			t.Errorf("colour %q is neither one of the 16 ANSI colours nor the accent", c)
+		}
+	}
+	if nonANSI != 1 {
+		t.Errorf("the theme has %d colours outside ANSI, want exactly the accent", nonANSI)
+	}
+}
+
+func TestPlainGlyphsAreASCIIAndNerdAreNot(t *testing.T) {
+	ascii := func(g Glyphs) bool {
+		all := []string{g.Expanded, g.Collapsed, g.Cursor, g.Alarm, g.Stale, g.Rule, g.Ellipsis, g.Move, g.Other}
+		for _, s := range g.Group {
+			all = append(all, s)
+		}
+		for _, s := range all {
+			for _, r := range s {
+				if r > 0x7e {
+					return false
+				}
+			}
+			if s == "" {
+				return false
+			}
+		}
+		return true
+	}
+	if !ascii(PlainGlyphs()) {
+		t.Error("the plain set has a non-ASCII or empty glyph")
+	}
+	n := NerdGlyphs()
+	for name, s := range n.Group {
+		if !strings.ContainsFunc(s, func(r rune) bool { return r >= 0xe000 }) {
+			t.Errorf("nerd glyph for %s is %q, not a Nerd Font code point", name, s)
+		}
+	}
+	for _, name := range []string{"Needs you", "Working", "In review", "Ready", "Inbox"} {
+		if _, ok := n.Group[name]; !ok {
+			t.Errorf("no nerd glyph for %s", name)
+		}
+		if _, ok := PlainGlyphs().Group[name]; !ok {
+			t.Errorf("no plain glyph for %s", name)
+		}
+	}
+}
+
+func TestGlyphsFor(t *testing.T) {
+	env := func(kv ...string) func(string) string {
+		return func(k string) string {
+			for i := 0; i+1 < len(kv); i += 2 {
+				if kv[i] == k {
+					return kv[i+1]
+				}
+			}
+			return ""
+		}
+	}
+	for _, c := range []struct {
+		name  string
+		plain bool
+		env   func(string) string
+		want  string
+	}{
+		{"xterm", false, env("TERM", "xterm-256color"), "nerd"},
+		{"flag", true, env("TERM", "xterm-256color"), "plain"},
+		{"env plain", false, env("TERM", "xterm", "HYP_UI_GLYPHS", "plain"), "plain"},
+		{"env nerd on a console", false, env("TERM", "linux", "HYP_UI_GLYPHS", "nerd"), "nerd"},
+		{"flag beats env nerd", true, env("TERM", "xterm", "HYP_UI_GLYPHS", "nerd"), "plain"},
+		{"linux console", false, env("TERM", "linux"), "plain"},
+		{"dumb", false, env("TERM", "dumb"), "plain"},
+		{"no TERM", false, env(), "plain"},
+	} {
+		if got := GlyphsFor(c.plain, c.env).Name; got != c.want {
+			t.Errorf("%s: %s, want %s", c.name, got, c.want)
+		}
+	}
+}
+
+func TestNerdGlyphsDrawInTheList(t *testing.T) {
+	m := New(Options{Theme: NewTheme(NerdGlyphs())})
+	defer m.Close()
+	m = send(m, viewMsg{v: testView(), changed: true})
+	out := plain(m)
+	if !strings.Contains(out, NerdGlyphs().Group["Working"]) || !strings.Contains(out, NerdGlyphs().Expanded) {
+		t.Errorf("the nerd set is not drawn:\n%s", out)
+	}
+}
