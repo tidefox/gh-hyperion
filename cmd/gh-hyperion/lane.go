@@ -92,6 +92,26 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       commands.scan. Refuses an item with no running lane on this host, an empty message,
       and a run from inside a lane's worktree: a lane does not steer itself or another.
       Changes no board Status. Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
+  gh-hyperion lane hold [-C dir] [--json] <item>
+      Pauses a running lane without killing it: journals "hold", and the foreman neither wakes,
+      nudges, reopens, escalates, parks, pushes nor sends to Needs you a held lane, whatever its
+      pane or CI says (a merged pull request still closes it). hyp status shows it as "held".
+      Its pane keeps running; the harness is not touched. Refuses an item with no running lane
+      on this host, an operator-run lane (nothing judges it, so there is nothing to hold), and
+      a run from inside a lane's worktree. Holding a held lane changes nothing. Exit 0 on
+      success, 1 on a refusal or error, 2 on bad usage.
+  gh-hyperion lane release [-C dir] [--json] <item>
+      Ends a hold: journals "release", and the foreman acts on the lane again on its next tick,
+      judging it by what its pane and heartbeats did meanwhile (a hold does not pause the
+      harness). Releasing a lane that is not held changes nothing. Same refusals as hold.
+  gh-hyperion lane stop [-C dir] [--to Ready|Inbox] [--json] <item>
+      Ends a running lane and returns its item to the board: closes the lane's Rex pane, moves
+      the item to --to (default Ready), frees the slot, journals "stop" and "close", removes the
+      lane's record from the state directory and releases the claim lock. The branch and the
+      worktree stay, with everything in them. If the pane cannot be looked up or closed,
+      nothing is changed. A step that fails after that is named, and running it again finishes
+      the stop. Same refusals as hold, except that an operator-run lane can be stopped (it has
+      no pane to close). Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane escalate [-C dir] --class small|medium|large --model m --kind k [--reason text] [--json] <item>
       Moves a routed lane up one model class: updates its state-directory record and launch
       command to the higher class and model, and appends "escalate" to its journal with the
@@ -124,6 +144,15 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "say" {
 		return laneSayCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "hold" {
+		return laneHoldCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "release" {
+		return laneReleaseCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "stop" {
+		return laneStopCmd(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "done" {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
