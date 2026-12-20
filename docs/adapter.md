@@ -1126,6 +1126,20 @@ lane's session is ever killed to enforce either):
   command line and writes nothing; `rex/foreman.lua` calls it before every claim (prior to
   fetching or launching `lane.lua`) and fails closed on a damaged pause file.
 
+**Halt.** `hyp foreman halt [-C dir] [--reason text]` is the one stop for the whole project: it
+writes `foreman.halt` beside `foreman.pause` (same directory, mode 0600, same shape) and journals
+`foreman_halt` with the reason on the project's `foreman` journal item. While it stands,
+`hyp foreman can-claim` stops with `halted` (checked before the pause), `hyp tick` plans no act for any
+lane (action `none`, no ops, no failure record: no wake, nudge, reopen, push, rebase, escalation, park
+or Needs you), and `rex/foreman.lua`, which carries out only what `hyp tick` plans, claims nothing and
+logs why; it keeps the claim it owes, so it claims again once the halt ends. No lane is killed: panes,
+worktrees and journals stay as they were. A merged pull request still closes its lane (a board fact),
+with `claim_blocked: "halted"`. `hyp status` prints a leading halt line (`--json` stays the lane
+array); `hyp next` and `hyp brief --me` show it too (`foreman.halted` in their `--json`). `hyp foreman
+resume` clears the halt and the pause together and journals `foreman_resume` when a halt was cleared;
+`hyp lane release` does not clear a halt. A damaged halt file fails closed, like a damaged pause file,
+until `resume` removes it. `hyp plan` still shapes the board during a halt: it claims nothing.
+
 ### Operator intercepts
 
 Decided in `docs/adr/0024-operator-intercepts.md`; **not yet built** (each is its own slice, and
@@ -1141,7 +1155,7 @@ to one size-capped line.
 | `hyp lane release <item>` | `release` | unchanged | Resumes normal ticks; deadlines and the wake budget count from the release. Idempotent; does not clear a halt |
 | `hyp lane stop <item> [--to Ready\|Inbox]` | `stop` | Ready (default) or Inbox, Lane cleared | Closes the pane and frees the slot; keeps the branch, worktree and any open pull request. A later claim refuses to overwrite the kept branch and names it |
 | `hyp lane override <item> --reason <text>` | `override` (reason, gate, head SHA) | back to the status it left, lane intact | Wakes the lane once with the reason as an operator note; the wake budget for that kind starts over. Refuses without a reason or for an unlisted gate, changing nothing |
-| `hyp foreman halt [--reason text]` | `foreman_halt`, `foreman_resume` | unchanged | Claims nothing and acts on no lane, as if all were held, until `hyp foreman resume` (which clears a pause too). No session is killed; `hyp status` and `hyp brief` show it |
+| `hyp foreman halt [--reason text]` (built; see Halt above) | `foreman_halt`, `foreman_resume` | unchanged | Claims nothing and acts on no lane, as if all were held, until `hyp foreman resume` (which clears a pause too). No session is killed; `hyp status` and `hyp brief` show it |
 
 `override` lifts only the same-failure Needs you (the same failure kind and signature twice in a
 row) and the one `hyp lane report` made. It never lifts the owner's approval, a human gate

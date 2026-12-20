@@ -32,7 +32,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       The lanes: every board item whose Lane is set. A leading line shows the running count
       and the lane width in force (--max-lanes, else $HYPERION_MAX_LANES, else host.lanes of
       the host overlay, else project.max_lanes; when narrowed below project.max_lanes, the ceiling is shown too).
-      When the foreman is paused, a line shows the pause. When host quota pools are
+      When the foreman is paused or halted, a line shows it. When host quota pools are
       configured ($XDG_CONFIG_HOME/hyperion/pools.toml), lines show each pool's windows
       (use, pace or limit, reset) and the gates in force. Then one tab-separated line per
       lane, by slot: item id, issue reference, board status, lane, activity (working,
@@ -73,13 +73,19 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
   gh-hyperion foreman pause [-C dir] [--reason text] [--json]
       Pauses new claims for this project by writing foreman.pause in the project's state
       directory. Running lanes are untouched and go on; hyp status shows the pause.
+  gh-hyperion foreman halt [-C dir] [--reason text] [--json]
+      The one stop for the whole project: writes foreman.halt in the project's state directory.
+      No new claims, and no lane is woken, nudged, pushed, rebased or escalated, until
+      resume; no lane is killed, and its pane, worktree and journal stay as they are. A merged
+      pull request still closes its lane (a board fact, with no claim after it). The running
+      foreman honours it on its next tick. hyp status and hyp brief show the halt.
   gh-hyperion foreman resume [-C dir] [--json]
-      Clears the project's pause so the foreman may claim again. Repeatable.
+      Clears the project's pause and its halt so the foreman may claim and act again. Repeatable.
   gh-hyperion foreman can-claim [-C dir] [--claims n] [--max-claims n]
                                 [--until time | --for dur]
                                 [--running n] [--max-lanes n] [--json]
       Whether the foreman may claim another item now ("allow" or "stop: <reason>"): checks
-      the project's pause file, then --claims against --max-claims (0 means no limit), then
+      the project's halt and pause files, then --claims against --max-claims (0 means no limit), then
       now against --until (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM) or --for (a positive Go
       duration resolved from now), then any host quota pools configured for the project's
       harness ($XDG_CONFIG_HOME/hyperion/pools.toml, ADR 0013). When --running is given, also
@@ -355,6 +361,9 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 		return printJSON(stdout, stderr, "status", rep.rows)
 	}
 	fmt.Fprintln(stdout, formatLanesHeader(len(rep.rows), rep.maxLanes))
+	if rep.halted != nil {
+		fmt.Fprintf(stdout, "foreman: %s\n", foreman.HaltNote(*rep.halted, rep.now))
+	}
 	if rep.paused != nil {
 		fmt.Fprintf(stdout, "foreman: %s (no new claims; running lanes go on)\n", foreman.FormatPause(*rep.paused, rep.now))
 	}
@@ -382,6 +391,7 @@ type statusReport struct {
 	rows     []statusRow
 	maxLanes lane.EffectiveMaxLanes
 	paused   *foreman.Pause
+	halted   *foreman.Pause
 	quotas   []quota.PoolCheck
 	now      time.Time
 }
@@ -400,6 +410,10 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 		return statusReport{}, err
 	}
 	paused, err := foreman.ReadPause(e.jr, e.a.Project.Name)
+	if err != nil {
+		return statusReport{}, err
+	}
+	halted, err := foreman.ReadHalt(e.jr, e.a.Project.Name)
 	if err != nil {
 		return statusReport{}, err
 	}
@@ -481,7 +495,7 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 			fmt.Fprintln(stderr, "status: claim locks:", oneLine(lerr.Error(), 200))
 		}
 	}
-	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, quotas: quotas, now: e.now}, nil
+	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, halted: halted, quotas: quotas, now: e.now}, nil
 }
 
 func laneRank(s string) int {
@@ -584,6 +598,9 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 		return foreman.Step{}, err
 	}
 	budget.Paused = paused
+	if budget.Halted, err = foreman.ReadHalt(e.jr, e.a.Project.Name); err != nil {
+		return foreman.Step{}, err
+	}
 	budget.Now = e.now
 	items, err := e.t.List(ctx, "")
 	if err != nil {
@@ -1179,6 +1196,8 @@ func foremanCmd(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "pause":
 		return foremanPauseCmd(args[1:], stdout, stderr)
+	case "halt":
+		return foremanHaltCmd(args[1:], stdout, stderr)
 	case "resume":
 		return foremanResumeCmd(args[1:], stdout, stderr)
 	case "can-claim":
@@ -1224,6 +1243,46 @@ func foremanPauseCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
+func foremanHaltCmd(args []string, stdout, stderr io.Writer) int {
+	var dir, reason string
+	var asJSON bool
+	fs := flag.NewFlagSet("foreman halt", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	fs.StringVar(&reason, "reason", "", "why the project is halted")
+	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
+		return 2
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman halt:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman halt:", err)
+		return 1
+	}
+	now := clock()
+	h, err := foreman.SetHalt(jr, a.Project.Name, reason, now)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman halt:", err)
+		return 1
+	}
+	jr.Now = func() time.Time { return now }
+	if _, err := jr.Append(a.Project.Name, foreman.ForemanItem, foreman.KindHalt, map[string]any{"reason": h.Reason}); err != nil {
+		fmt.Fprintln(stderr, "foreman halt: the halt is set, but its journal line was not written:", err)
+		return 1
+	}
+	if asJSON {
+		return printJSON(stdout, stderr, "foreman halt", h)
+	}
+	fmt.Fprintf(stdout, "foreman: %s\n", foreman.HaltNote(h, time.Time{}))
+	return 0
+}
+
 func foremanResumeCmd(args []string, stdout, stderr io.Writer) int {
 	var dir string
 	var asJSON bool
@@ -1250,11 +1309,25 @@ func foremanResumeCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "foreman resume:", err)
 		return 1
 	}
+	unhalted, err := foreman.ClearHalt(jr, a.Project.Name)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman resume:", err)
+		return 1
+	}
+	if unhalted {
+		jr.Now = clock
+		if _, err := jr.Append(a.Project.Name, foreman.ForemanItem, foreman.KindResume, map[string]any{}); err != nil {
+			fmt.Fprintln(stderr, "foreman resume: the halt is cleared, but its journal line was not written:", err)
+			return 1
+		}
+	}
+	cleared = cleared || unhalted
 	if asJSON {
 		return printJSON(stdout, stderr, "foreman resume", struct {
 			Resumed bool `json:"resumed"`
 			Paused  bool `json:"paused"`
-		}{Resumed: cleared, Paused: false})
+			Halted  bool `json:"halted"`
+		}{Resumed: cleared, Paused: false, Halted: false})
 	}
 	if cleared {
 		fmt.Fprintln(stdout, "foreman: resumed")
@@ -1330,9 +1403,14 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "foreman can-claim:", err)
 		return 1
 	}
+	halted, err := foreman.ReadHalt(jr, a.Project.Name)
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman can-claim:", err)
+		return 1
+	}
 	d := claimGateDecision{
 		ClaimDecision: foreman.CheckClaim(foreman.ClaimGateInput{
-			Paused: paused, Claims: claims, MaxClaims: maxClaims, Until: until, Now: now,
+			Paused: paused, Halted: halted, Claims: claims, MaxClaims: maxClaims, Until: until, Now: now,
 		}),
 	}
 	if d.Allow {
