@@ -128,6 +128,28 @@ paths, a done-when check the lane can run, a Size and a class (`routine` or
 and `hyp claim` refuses to claim one. A lane that runs without the operator starts from a
 contract, not a guess.
 
+### Operator intercepts
+
+Status: accepted (`docs/adr/0024-operator-intercepts.md`). The front door is for goals; the
+intercepts are for a lane already running. Six acts, all the operator's, none adding a board
+status, each a `hyp` command with one meaning:
+
+- `hyp lane say <item> "<msg>"` puts a note in the lane's next brief and wakes an idle lane once.
+- `hyp lane hold <item>` and `hyp lane release <item>` stop and restart the foreman's acts on one
+  lane; the session is left alone.
+- `hyp lane stop <item> [--to Ready|Inbox]` closes the pane and frees the slot, keeping the branch
+  and worktree.
+- `hyp lane override <item> --reason <text>` lifts a Needs you from the same failure twice or from
+  the lane's own report, and nothing else: never the owner's approval, a human gate, CI or the
+  verdict at the head.
+- `hyp foreman halt` holds every lane and every claim at once; `hyp foreman resume` clears it.
+
+Each writes a journal entry. A lane's own way to hand itself back is `hyp lane report`.
+
+The conversation that offers these is a lab feature: `[lab] conversation` in the adapter, default
+off. With it off, `/hyp` only routes a request to the existing skill or command that fits; with it
+on, it also offers the six acts. The commands work either way. Mention mode is a later step.
+
 ## Workflow of one item
 
 ```

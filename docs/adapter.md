@@ -422,6 +422,18 @@ carry the same block. `hyp stats` splits first-push green, wakes, `pre_pr` failu
 outside the predicted paths by it. A lane claimed before this key existed has no variant and
 is in neither group.
 
+### `[lab]`
+
+Decided in `docs/adr/0024-operator-intercepts.md`; **not yet built**, so the adapter check still
+rejects the table as an unknown key until the slice that adds it lands.
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `conversation` | boolean | `false` | Whether the `/hyp` skill offers the operator intercepts (below). Off, `/hyp` is only a router: it names the one existing skill or `hyp` command that fits a request and offers no intercept. The `hyp lane` and `hyp foreman` commands work whatever it says; it decides only what the skill offers |
+
+Like the other policy-free keys it is read from the adapter at the project's main checkout, never
+a lane's worktree, and it is not a host overlay key.
+
 ### `[labels]`
 
 Where `hyp labels sync` reads the repository's reviewed label taxonomy when no file argument is
@@ -1114,6 +1126,27 @@ lane's session is ever killed to enforce either):
   command line and writes nothing; `rex/foreman.lua` calls it before every claim (prior to
   fetching or launching `lane.lua`) and fails closed on a damaged pause file.
 
+### Operator intercepts
+
+Decided in `docs/adr/0024-operator-intercepts.md`; **not yet built** (each is its own slice, and
+changes this section in its pull request). Only the operator runs them, from a session on a host
+that holds the project's state and outside any lane's worktree; a lane runs only `hyp lane
+report`. None adds a board Status, and a note or reason is scanned with `commands.scan` and kept
+to one size-capped line.
+
+| Command | Journal | Status after | The foreman next |
+|---|---|---|---|
+| `hyp lane say <item> "<msg>"` | `say` | unchanged | Wakes an idle lane once, with fixed text, to read the note under Operator note in its brief; a working lane reads it next turn; shown once. No wake budget spent. An operator-run lane is not woken. Refuses an item with no lane |
+| `hyp lane hold <item>` | `hold` | unchanged | Takes no act on the lane: no wake, reopen, nudge, escalation, deadline failure or move to In review. The slot stays taken; `hyp status` shows it held; a merged pull request still closes it. Idempotent |
+| `hyp lane release <item>` | `release` | unchanged | Resumes normal ticks; deadlines and the wake budget count from the release. Idempotent; does not clear a halt |
+| `hyp lane stop <item> [--to Ready\|Inbox]` | `stop` | Ready (default) or Inbox, Lane cleared | Closes the pane and frees the slot; keeps the branch, worktree and any open pull request. A later claim refuses to overwrite the kept branch and names it |
+| `hyp lane override <item> --reason <text>` | `override` (reason, gate, head SHA) | back to the status it left, lane intact | Wakes the lane once with the reason as an operator note; the wake budget for that kind starts over. Refuses without a reason or for an unlisted gate, changing nothing |
+| `hyp foreman halt [--reason text]` | `foreman_halt`, `foreman_resume` | unchanged | Claims nothing and acts on no lane, as if all were held, until `hyp foreman resume` (which clears a pause too). No session is killed; `hyp status` and `hyp brief` show it |
+
+`override` lifts only the same-failure Needs you (the same failure kind and signature twice in a
+row) and the one `hyp lane report` made. It never lifts the owner's approval, a human gate
+(`gates.human`, the tier L gate), CI, or the verdict at the head; the list is closed.
+
 ### Looking at CI: `hyp watch <pr>`
 
 One pass, never a wait. `<pr>` is `12`, `#12`, `owner/name#12` or the pull request's URL. It
@@ -1543,7 +1576,7 @@ and `already` when auto-merge was already on; written by `hyp automerge --item`)
 `review_wake` (`review_id`, `pr`, `author`, `head`, `round`, `submitted_at`, `body`, `comments`; written by `hyp lane review-wake`),
 `reviewer_passed`, `reviewer_blocked` and `reviewer_skipped` (`sha`, plus findings or `why`; written by `hyp reviewer`, see "The tier M reviewer"),
 `parked` (`pool`, `harness`, `reset_at`, `reason`, `screen_hash`; written by `hyp lane park`),
-`resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` (`failure_kind`, `reason`, `previous_status`, `commented`), `report` (`reason`; written by `hyp lane report`, followed by `needs_you` with kind `blocked`), `ruling` (`question`, `answer`, `from_status`, `to_status`; written by `hyp ruling`) and `review_requested`. Names are in `internal/lanerec`.
+`resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` (`failure_kind`, `reason`, `previous_status`, `commented`), `report` (`reason`; written by `hyp lane report`, followed by `needs_you` with kind `blocked`), `ruling` (`question`, `answer`, `from_status`, `to_status`; written by `hyp ruling`) and `review_requested`. Names are in `internal/lanerec`. Decided and not yet built (ADR 0024): `say`, `hold`, `release`, `stop`, `override`, `foreman_halt` and `foreman_resume`.
 
 The claim lock adds three, written by `hyp claim` and `hyp lane done`: `lock_broken` (`ref`, `host`,
 `since`, `age_seconds`: a claim deleted a stale lock), `lock_release_failed` (`ref`, `error`) and
