@@ -1,0 +1,1 @@
+{"project":"acme-widgets","item":"PVTI_v2","title":"feat: widget export","ref":"acme/widgets#11","lane":"2","harness":"claude","model":"claude-sonnet-5-5","worktree":"/work/acme-widgets-export","mode":"operator","launch":{"argv":[],"env":null,"unset":null}}

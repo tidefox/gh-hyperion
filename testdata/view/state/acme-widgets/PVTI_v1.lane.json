@@ -1,0 +1,1 @@
+{"project":"acme-widgets","item":"PVTI_v1","title":"fix: widget cache never expires","ref":"acme/widgets#10","lane":"1","harness":"claude","model":"claude-sonnet-5-5","worktree":"/work/acme-widgets-cache","mode":"","launch":{"argv":[],"env":null,"unset":null}}

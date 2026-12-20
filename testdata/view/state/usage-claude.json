@@ -1,0 +1,7 @@
+{
+  "pool": "claude",
+  "windows": {
+    "five_hour": {"used": 0.25, "resets_at": "2026-12-20T15:00:00Z", "seen_at": "2026-12-20T11:58:00Z", "source": "claude-statusline"},
+    "seven_day": {"used": 0.40, "resets_at": "2026-12-24T00:00:00Z", "seen_at": "2026-12-20T11:58:00Z", "source": "claude-statusline"}
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "project": "acme-widgets",
+  "taken": "2026-12-20T11:59:00Z",
+  "items": [
+    {"id": "PVTI_v1", "ref": "acme/widgets#10", "kind": "issue", "title": "fix: widget cache never expires", "status": "Needs you", "lane": "1", "tier": "S", "created": "2026-12-18T00:00:00Z", "age_seconds": 216000},
+    {"id": "PVTI_v2", "ref": "acme/widgets#11", "kind": "issue", "title": "feat: widget export", "status": "In progress", "lane": "2", "tier": "M", "created": "2026-12-19T00:00:00Z", "age_seconds": 129600},
+    {"id": "PVTI_v3", "ref": "acme/widgets#12", "kind": "issue", "title": "docs: widget guide", "status": "In progress", "lane": "3", "tier": "S", "created": "2026-12-19T06:00:00Z", "age_seconds": 108000},
+    {"id": "PVTI_v4", "ref": "acme/widgets#13", "kind": "issue", "title": "feat: widget colours", "status": "In review", "lane": "4", "tier": "S", "created": "2026-12-17T00:00:00Z", "age_seconds": 302400},
+    {"id": "PVTI_v5", "ref": "acme/widgets#14", "kind": "issue", "title": "feat: widget sizes", "status": "Ready", "lane": "", "created": "2026-12-16T00:00:00Z", "age_seconds": 388800},
+    {"id": "PVTI_v6", "ref": "acme/widgets#15", "kind": "issue", "title": "chore: widget lint", "status": "Ready", "lane": "", "created": "2026-12-16T12:00:00Z", "age_seconds": 345600},
+    {"id": "PVTI_v7", "kind": "draft", "title": "idea: widget themes", "status": "Inbox", "lane": "", "created": "2026-12-20T09:00:00Z", "age_seconds": 10800},
+    {"id": "PVTI_v8", "ref": "acme/widgets#9", "kind": "issue", "title": "fix: widget crash", "status": "Done", "lane": "", "created": "2026-12-10T00:00:00Z", "age_seconds": 950400}
+  ],
+  "pull_requests": [
+    {"item": "PVTI_v4", "pr": 41, "url": "https://example.test/acme/widgets/pull/41", "repo": "acme/widgets", "head": "feat/widget-colours", "state": "open", "verdict": "green", "checks": {"counted": 3, "passed": 3}, "seen": "2026-12-20T11:58:30Z"}
+  ]
+}
