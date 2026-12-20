@@ -362,7 +362,7 @@ func TestTickContextGateNoAutoWakeOnAgentsMDAndNormalLaneWakes(t *testing.T) {
 
 		// Turn ends with unpushed commit: still plans push so human can review the PR.
 		e.beat(t, hook.Beat{Event: "Stop"})
-		if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActPush {
+		if s := tickPast(t, e, "alive", "done\n"); s.Action != foreman.ActPush {
 			t.Fatalf("unpushed AGENTS.md edit: got %+v, want push", s)
 		}
 

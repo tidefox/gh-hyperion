@@ -67,6 +67,9 @@ type Adapter struct {
 	Host    Host              `toml:"-" json:"host"`
 	Overlay string            `toml:"-" json:"overlay,omitempty"`      // the overlay file that was read, if any
 	Origins map[string]string `toml:"-" json:"host_origins,omitempty"` // host key -> file it came from
+	// ReviewerFrom says where review.reviewer came from: the adapter file's path when it sets
+	// the key, else "default". Set by Load; empty on an Adapter that was only parsed.
+	ReviewerFrom string `toml:"-" json:"-"`
 }
 
 // Project says where work is kept and where lanes run.
@@ -164,16 +167,31 @@ type Rebase struct {
 type Review struct {
 	Reviewers []string `toml:"reviewers" json:"reviewers"` // GitHub user logins
 	Teams     []string `toml:"teams" json:"teams"`         // team slugs in the repository's organization
+	Reviewer  string   `toml:"reviewer" json:"reviewer"`   // the tier M reviewer: "none" (default) or "<harness>:<model>"
+}
+
+// ReviewerNone is the value of review.reviewer that turns the tier M reviewer off. It is the
+// default: off is a choice, not a gap.
+const ReviewerNone = "none"
+
+// ReviewerSetting splits review.reviewer into the reviewer's harness and model. on is false
+// for "none" (or an empty value, which only a hand-built Adapter has).
+func (r Review) ReviewerSetting() (harness, model string, on bool) {
+	if r.Reviewer == "" || r.Reviewer == ReviewerNone {
+		return "", "", false
+	}
+	harness, model, _ = strings.Cut(r.Reviewer, ":")
+	return harness, model, true
 }
 
 // Reviewer turns on the tier M reviewer (docs/adr/0023-prove-a-lane-by-tier.md): one fresh,
 // toolless model session that reads a lane's head commit once before the push. It is read
-// from the default branch, so a lane cannot weaken its own review. An empty Model is off.
+// from the default branch, so a lane cannot weaken its own review. Whether it runs, and on
+// which model, is review.reviewer; this table holds its limits only.
 type Reviewer struct {
-	Model          string `toml:"model" json:"model"`                     // the reviewer's model; empty: no reviewer
-	TimeoutMinutes int    `toml:"timeout_minutes" json:"timeout_minutes"` // the longest one review may take
-	BudgetUSD      int    `toml:"budget_usd" json:"budget_usd"`           // the most one review may spend, in whole dollars
-	WeeklyCap      int    `toml:"weekly_cap" json:"weekly_cap"`           // reviews that may run in any seven days
+	TimeoutMinutes int `toml:"timeout_minutes" json:"timeout_minutes"` // the longest one review may take
+	BudgetUSD      int `toml:"budget_usd" json:"budget_usd"`           // the most one review may spend, in whole dollars
+	WeeklyCap      int `toml:"weekly_cap" json:"weekly_cap"`           // reviews that may run in any seven days
 }
 
 // Reviewer limits and defaults.
@@ -181,9 +199,6 @@ const (
 	MaxReviewerWeeklyCap = 1000
 	MaxReviewerBudgetUSD = 50
 )
-
-// Enabled says whether a reviewer is named.
-func (r Reviewer) Enabled() bool { return r.Model != "" }
 
 // Claim names extra GitHub logins whose board items hyp claim may claim, in addition to the
 // repository owner and the App.
@@ -218,7 +233,7 @@ func Defaults() Adapter {
 		Models:      Models{LargeMinRemaining: DefaultLargeMinRemaining},
 		Deadlines:   Deadlines{CIMinutes: 45, CIStartMinutes: 10, LaneTurnMinutes: 30},
 		Attribution: Attribution{Enabled: true, Trailer: "Assisted-by", Bots: []string{}},
-		Review:      Review{Reviewers: []string{}, Teams: []string{}},
+		Review:      Review{Reviewers: []string{}, Teams: []string{}, Reviewer: ReviewerNone},
 		Reviewer:    Reviewer{TimeoutMinutes: 10, BudgetUSD: 1, WeeklyCap: 20},
 		Claim:       Claim{TrustedAuthors: []string{}},
 		Context:     Context{Extra: []string{}},
@@ -327,7 +342,11 @@ func parse(data []byte, path string) (*Adapter, toml.MetaData, error) {
 	}
 	errs := &Errors{File: path}
 	for _, k := range md.Undecoded() {
-		errs.List = append(errs.List, Error{Key: k.String(), Msg: "unknown key"})
+		msg := "unknown key"
+		if k.String() == "reviewer.model" {
+			msg = `unknown key; it is retired: name the reviewer in [review] with reviewer = "<harness>:<model>", or "none" to turn it off`
+		}
+		errs.List = append(errs.List, Error{Key: k.String(), Msg: msg})
 	}
 	if a.Project.Name == "" {
 		a.Project.Name = filepath.Base(root)
@@ -552,11 +571,11 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	}
 
 	rv := a.Reviewer
-	if rv.Model != "" && !modelPat.MatchString(rv.Model) {
-		bad("reviewer.model", "must be one word with no spaces or ':', got %q", rv.Model)
-	}
-	if set("reviewer.model") && rv.Model == "" {
-		bad("reviewer.model", "is set but empty; leave the key out to turn the reviewer off")
+	if v := a.Review.Reviewer; v != ReviewerNone {
+		h, m, _ := strings.Cut(v, ":")
+		if !slices.Contains(Harnesses, h) || !modelPat.MatchString(m) {
+			bad("review.reviewer", `must be "none" or "<harness>:<model>" (a harness of %s, a colon, and a model: one word, no spaces), got %q`, strings.Join(Harnesses, ", "), v)
+		}
 	}
 	if rv.TimeoutMinutes < 1 || rv.TimeoutMinutes > MaxMinutes {
 		bad("reviewer.timeout_minutes", "must be 1 to %d minutes, got %d", MaxMinutes, rv.TimeoutMinutes)

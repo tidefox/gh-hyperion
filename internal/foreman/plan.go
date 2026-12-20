@@ -109,11 +109,12 @@ type Facts struct {
 	// resume): a red run or a choke goes straight to Needs you, naming the files.
 	ContextFiles []string
 
-	// Tier is the lane's derived review tier (board.TierS, TierM or TierL). ReviewerOn says the
-	// adapter on the default branch names a reviewer. Only tier M with a reviewer is read before
-	// the push.
-	Tier       string
-	ReviewerOn bool
+	// Tier is the lane's derived review tier (board.TierS, TierM or TierL). ReviewerStep says
+	// the adapter on the default branch was read, so `hyp reviewer` decides for a tier M head
+	// before the push: it reads the head with the reviewer review.reviewer names, or, with
+	// "none", journals reviewer_skipped with why "off" and lets the push go on.
+	Tier         string
+	ReviewerStep bool
 
 	// Model routing and escalation state. When Routed is false (all pinned lanes), the lane
 	// never escalates and goes to Needs you as before.
@@ -480,11 +481,12 @@ func Plan(f Facts) Step {
 				return wake(KindPrePRFailed, why)
 			}
 		}
-		// Tier M: a fresh reviewer reads this head once, before it is pushed. Its answer is
+		// Tier M: a fresh reviewer reads this head once, before it is pushed (with the reviewer
+		// off, the step only journals that it did not). Its answer is
 		// keyed to the head, so a new commit is read again, and a passed or skipped review lets
 		// the push go on. Blocking findings wake the lane, up to the cap. It comes after the
 		// pre_pr check above, so no review is spent on a head hyp push already refused.
-		if f.ReviewerOn && f.Tier == board.TierM && (f.Pushed == "" || f.Head != f.Pushed) {
+		if f.ReviewerStep && f.Tier == board.TierM && (f.Pushed == "" || f.Head != f.Pushed) {
 			e, ok := ReviewerAt(f.Entries, f.Head)
 			switch {
 			case !ok:

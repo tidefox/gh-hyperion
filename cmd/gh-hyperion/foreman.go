@@ -679,13 +679,14 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	}
 
 	if !f.Operator { // an operator-run lane has no pane or heartbeat to read
-		// The tier M reviewer is read from the adapter on the default branch, and only for a head
-		// that is not pushed yet: a lane's own branch cannot switch it off.
+		// The tier M reviewer step is planned from the adapter on the default branch, and only
+		// for a head that is not pushed yet: a lane's own branch cannot switch the reviewer off.
+		// With review.reviewer = "none" the step journals reviewer_skipped (why "off").
 		if f.Pushed == "" || f.Head != f.Pushed {
 			if t := itemTier(item); t == board.TierM {
 				f.Tier = t
 				if ra, _, aerr := readAdapterAt(ctx, l.Worktree, cleanGit, baseRef); aerr == nil && ra != nil {
-					f.ReviewerOn = ra.Reviewer.Enabled()
+					f.ReviewerStep = true
 				}
 			}
 		}

@@ -139,7 +139,7 @@ func TestTickFollowsALaneThroughItsTurns(t *testing.T) {
 	}
 	// With a commit, Hyperion pushes: the lane has no credential.
 	head := e.commit(t)
-	s := e.tick(t, "alive", "done\n")
+	s := tickPast(t, e, "alive", "done\n")
 	if s.Action != "push" || len(s.Ops) != 1 || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree {
 		t.Fatalf("push: %+v", s)
 	}
@@ -346,7 +346,7 @@ func TestTickIgnoresAnEarlierRunsPullRequest(t *testing.T) {
 	e.gh.pr = "pr_merged.json" // pull request 3 is merged: the old run's
 	e.beat(t, hook.Beat{Event: "Stop"})
 	queries := e.gh.queries
-	s := e.tick(t, "alive", "done\n")
+	s := tickPast(t, e, "alive", "done\n")
 	if s.Action != "push" || s.PR != 0 || e.gh.queries != queries {
 		t.Fatalf("a new run read the old run's pull request: %+v (queries %d to %d)", s, queries, e.gh.queries)
 	}
@@ -716,7 +716,7 @@ func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 		// Lane adds a fast-forward commit on top of pushed head: plain hyp push (no --force).
 		e.commit(t)
 		e.beat(t, hook.Beat{Event: "Stop"})
-		s = e.tick(t, "alive", "done\n")
+		s = tickPast(t, e, "alive", "done\n")
 		if s.Action != foreman.ActPush || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree {
 			t.Fatalf("fast-forward commit: %+v", s)
 		}
@@ -731,7 +731,7 @@ func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.beat(t, hook.Beat{Event: "Stop"})
-		s = e.tick(t, "alive", "done\n")
+		s = tickPast(t, e, "alive", "done\n")
 		if s.Action != foreman.ActPush || len(s.Ops) != 1 || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree+" --force" {
 			t.Fatalf("rebased lane push: %+v", s)
 		}

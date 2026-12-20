@@ -22,7 +22,9 @@ const adapterUsage = `  gh-hyperion adapter check [-C dir] [--json]
       overlay ($XDG_CONFIG_HOME/hyperion/<project>.toml) is read after the adapter and may set
       host keys only (host.name, host.lanes, host.worktree, harness.order, models); a policy or
       unknown key in it is an error naming the key. With an overlay, the summary is followed
-      by the keys it set and each host key's value and source file. When a board
+      by the keys it set and each host key's value and source file. A "reviewer:" line follows
+      the summary: the tier M reviewer's setting (review.reviewer: "none", the default, or
+      "<harness>:<model>") and where it came from, the adapter file or the default. When a board
       token is at hand ($HYPERION_BOARD_TOKEN or the board-token file; gh is not asked) it
       also opens the board and warns on standard error if it has no Lane field, so lanes
       cannot run; a board it cannot read is a note. Neither changes the exit code.`
@@ -58,6 +60,7 @@ func adapterCheck(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintf(stdout, "adapter: %s ok (project %s, board %s, %d lane%s)\n",
 			path, a.Project.Name, a.Project.Board, a.Project.MaxLanes, plural(a.Project.MaxLanes))
+		fmt.Fprintf(stdout, "reviewer: %s\n", reviewerSetting(a))
 		printOverlay(stdout, a)
 	}
 	checkBoardLane(stderr, a)
@@ -92,6 +95,24 @@ func plural(n int) string {
 		return ""
 	}
 	return "s"
+}
+
+// reviewerSetting says how the tier M reviewer is set and where the setting came from:
+// "none (default)" or "claude:acme-reviewer-model (/repo/.hyperion.toml)". "none" is the
+// default, so a project that never names the key has the reviewer off.
+func reviewerSetting(a *adapter.Adapter) string {
+	from := a.ReviewerFrom
+	if from == "" {
+		from = "default"
+	}
+	v := a.Review.Reviewer
+	if v == "" {
+		v = adapter.ReviewerNone
+	}
+	if from == "default" {
+		return v + " (default)"
+	}
+	return v + " (" + from + ")"
 }
 
 // printOverlay says, after the summary line, which overlay file this host read and the host

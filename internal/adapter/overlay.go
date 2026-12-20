@@ -102,6 +102,10 @@ func (a *Adapter) applyOverlay(path, adapterPath string, md toml.MetaData) error
 		}
 	}
 	a.Origins = origins
+	a.ReviewerFrom = "default"
+	if md.IsDefined("review", "reviewer") {
+		a.ReviewerFrom = adapterPath
+	}
 	if path == "" {
 		return nil
 	}

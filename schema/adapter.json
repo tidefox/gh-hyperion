@@ -239,6 +239,12 @@
           "uniqueItems": true,
           "items": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$" },
           "default": []
+        },
+        "reviewer": {
+          "description": "The tier M reviewer (docs/adr/0023-prove-a-lane-by-tier.md): \"none\" turns it off, \"<harness>:<model>\" turns it on. Read from the default branch.",
+          "type": "string",
+          "pattern": "^(none|(claude|agy):[^\\s:]+)$",
+          "default": "none"
         }
       }
     },
@@ -271,14 +277,10 @@
       }
     },
     "reviewer": {
-      "description": "The tier M reviewer (docs/adr/0023-prove-a-lane-by-tier.md): one fresh, toolless model session reads a lane's head commit once before the push. Read from the default branch. Off unless a model is named.",
+      "description": "The tier M reviewer (docs/adr/0023-prove-a-lane-by-tier.md): one fresh, toolless model session reads a lane's head commit once before the push. Read from the default branch. Whether it runs, and on which model, is review.reviewer; this table holds its limits.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "model": {
-          "description": "The reviewer's model, one word. Absent: no reviewer runs.",
-          "type": "string"
-        },
         "timeout_minutes": {
           "description": "The longest one review may take.",
           "type": "integer",

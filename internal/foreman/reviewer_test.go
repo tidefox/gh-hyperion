@@ -12,7 +12,7 @@ import (
 // with a reviewer named in the adapter.
 func reviewable(mods ...func(*Facts)) Facts {
 	return facts(append([]func(*Facts){func(f *Facts) {
-		f.Head, f.Pushed, f.Tier, f.ReviewerOn = "def", "", board.TierM, true
+		f.Head, f.Pushed, f.Tier, f.ReviewerStep = "def", "", board.TierM, true
 	}}, mods...)...)
 }
 
@@ -48,12 +48,12 @@ func TestReviewerRunsAheadOfThePushOncePerHead(t *testing.T) {
 	}
 }
 
-func TestReviewerOnlyForTierMWithAReviewerNamed(t *testing.T) {
+func TestReviewerStepOnlyForTierMWithTheAdapterRead(t *testing.T) {
 	for name, mod := range map[string]func(*Facts){
-		"tier S":            func(f *Facts) { f.Tier = board.TierS },
-		"tier L":            func(f *Facts) { f.Tier = board.TierL },
-		"no tier":           func(f *Facts) { f.Tier = "" },
-		"no reviewer named": func(f *Facts) { f.ReviewerOn = false },
+		"tier S":           func(f *Facts) { f.Tier = board.TierS },
+		"tier L":           func(f *Facts) { f.Tier = board.TierL },
+		"no tier":          func(f *Facts) { f.Tier = "" },
+		"adapter not read": func(f *Facts) { f.ReviewerStep = false },
 		"a review reply with the head already pushed": func(f *Facts) { f.Pushed, f.HasReviewReply = "def", true },
 	} {
 		s := Plan(reviewable(mod))

@@ -134,7 +134,7 @@ func TestChokeAgyIdlePrompt(t *testing.T) {
 	if got := choke(idleScreen); got != "turn-ended" {
 		t.Fatalf("still idle prompt with clean worktree: got %s, want turn-ended", got)
 	}
-	if s := e.tick(t, "alive", idleScreen); s.Action != "push" {
+	if s := tickPast(t, e, "alive", idleScreen); s.Action != "push" {
 		t.Fatalf("tick on clean idle agy lane: %+v, want push", s)
 	}
 
