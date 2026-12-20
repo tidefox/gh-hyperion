@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
@@ -101,12 +102,31 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 	line(lerr == nil && isGhWrapper(gh), "the first gh on PATH is the Hyperion wrapper",
 		"ln -s <this repository>/scripts/gh-wrapper ~/.local/bin/gh   # and put ~/.local/bin first on PATH")
 
+	providerKeys(stdout)
+
 	doctorRepo(ctx, *dir, doctorAccess{app, err, remote, oerr, inst, ierr}, line, stdout, stderr)
 
 	if failed {
 		return 1
 	}
 	return 0
+}
+
+// providerKeys prints one info line naming the provider API keys set on the host, never their
+// values. A lane's launch removes them (lane.ProviderKeyVars); this tells the owner that the
+// host has them, which would put any other tool run from it on metered billing. It never fails.
+func providerKeys(stdout io.Writer) {
+	var set []string
+	for _, k := range lane.ProviderKeyVars {
+		if os.Getenv(k) != "" {
+			set = append(set, k)
+		}
+	}
+	if len(set) == 0 {
+		fmt.Fprintln(stdout, "info  no provider API key is set on the host")
+		return
+	}
+	fmt.Fprintf(stdout, "info  provider API keys set on the host: %s (a lane's launch removes them)\n", strings.Join(set, ", "))
 }
 
 // gitConfig reads the value git would use for key on github.com in dir's configuration
