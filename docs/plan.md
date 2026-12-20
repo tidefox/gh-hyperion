@@ -25,7 +25,7 @@ file in the project and calls the project's own commands.
 | State | GitHub (board, issues, PRs) and git, plus a local journal | Humans and every harness can read it; nothing hidden |
 | Coordinator | None. Deterministic code | An LLM coordinator spends budget on bookkeeping that code does for free |
 | LLM role | Planner only: proposes in checked JSON | It can't act, so it can't advance a gate |
-| UI | Board (web, mobile), Rex panes, `hyp status` | A custom TUI becomes the thing to maintain |
+| UI | Board (web, mobile), Rex panes, `hyp status`, and a minimal terminal UI (`hyp ui`) | The TUI keeps no state, reads only the state directory and the foreman's snapshot, and acts only through `hyp` commands (ADR 0027) |
 | Language | Go (CLI), Lua 5.1 (Rex scripts) | One static binary; Rex scripts are Lua |
 
 Other shapes considered: event-driven in CI (agent runs in Actions; good later for small items),
