@@ -1,0 +1,5 @@
+Applying patch to internal/widget/render.go...
+
+You have exhausted your capacity on this model. Your quota will reset after 2h15m30s.
+
+? for shortcuts

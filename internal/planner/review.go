@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/tidefox/gh-hyperion/internal/driver"
 )
 
 // The tier M reviewer (docs/adr/0023-prove-a-lane-by-tier.md). It is the planner's box with a
@@ -339,8 +341,16 @@ const (
 	SourceSameVendor  = "same_vendor"  // a fresh session of the lane's own vendor
 )
 
-// ReviewerVendors are the vendors a reviewer is built for. Only Claude is in M2.
-var ReviewerVendors = []string{"claude"}
+// ReviewerVendors are the vendors a reviewer is built for: the registered drivers that say so.
+func ReviewerVendors() []string {
+	var out []string
+	for _, n := range driver.Names() {
+		if d, _ := driver.Get(n); d.Caps().Reviewer {
+			out = append(out, n)
+		}
+	}
+	return out
+}
 
 // ReviewerChoice is who reviews a lane, or why nobody does.
 type ReviewerChoice struct {
@@ -360,21 +370,23 @@ func PickReviewer(laneHarness string, low map[string]bool, runs, cap int) Review
 	if cap > 0 && runs >= cap {
 		return ReviewerChoice{Skip: SkipWeeklyCap, Detail: fmt.Sprintf("%d reviews in the last seven days, cap %d", runs, cap)}
 	}
-	other := "claude"
-	switch laneHarness {
-	case "claude":
-		other = "agy"
-	case "agy":
-		other = "claude"
+	// The other vendor is the lane's driver's peer; a lane of an unknown harness has the
+	// first reviewer vendor as its other vendor.
+	other := ""
+	if d, err := driver.Get(laneHarness); err == nil {
+		other = d.Caps().Peer
+	} else if rv := ReviewerVendors(); len(rv) > 0 {
+		other = rv[0]
 	}
 	cands := []struct{ vendor, source string }{{other, SourceOtherVendor}}
 	if laneHarness != "" && laneHarness != other {
 		cands = append(cands, struct{ vendor, source string }{laneHarness, SourceSameVendor})
 	}
+	reviewers := ReviewerVendors()
 	var lowOne, unbuilt []string
 	for _, c := range cands {
 		switch {
-		case !slices.Contains(ReviewerVendors, c.vendor):
+		case !slices.Contains(reviewers, c.vendor):
 			unbuilt = append(unbuilt, c.vendor)
 		case low[c.vendor]:
 			lowOne = append(lowOne, c.vendor)

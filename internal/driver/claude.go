@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
 // ClaudeConfigEnv is the variable that points Claude Code at its config directory.
@@ -18,6 +19,24 @@ type Claude struct{}
 func (Claude) Name() string        { return "claude" }
 func (Claude) Binary() string      { return "claude" }
 func (Claude) Attribution() string { return "claude-code" }
+
+// Caps: Claude Code has a Stop hook, a settings file and the owner's token.
+func (Claude) Caps() Caps {
+	return Caps{StopHook: true, Settings: true, Token: true, Reviewer: true, Peer: "agy"}
+}
+
+func (Claude) IdleMarker() string { return "" }
+
+// UsagePoll is nil: Claude Code pushes its quota through the status line.
+func (Claude) UsagePoll() []string { return nil }
+
+func (Claude) DetectLimit(lines []string, now time.Time) (LimitHit, bool) {
+	return matchClaudeLimit(lines, now)
+}
+
+// AgentContext: a lane runs from a config directory of its own, so nothing of the user's
+// reaches it (docs/adr/0021-lane-private-claude-config.md).
+func (Claude) AgentContext(string) AgentContext { return AgentContext{Isolated: true} }
 
 // Efforts are the effort levels Claude Code takes with --effort, lowest first.
 func (Claude) Efforts() []string { return []string{"low", "medium", "high", "xhigh", "max"} }

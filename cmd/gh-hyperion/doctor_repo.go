@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/tidefox/gh-hyperion/internal/driver"
 	"io"
 	"io/fs"
 	"net/http"
@@ -76,7 +77,10 @@ func doctorRepo(ctx context.Context, dir string, acc doctorAccess, line doctorLi
 // it and never with the user's own login (docs/adr/0021-lane-private-claude-config.md). It
 // reads the file to check it is usable and never prints it, and never runs claude.
 func claudeToken(order []string, line doctorLine) {
-	if !slices.Contains(order, "claude") {
+	if !slices.ContainsFunc(order, func(h string) bool {
+		d, err := driver.Get(h)
+		return err == nil && d.Caps().Token
+	}) {
 		return
 	}
 	p, err := claudeTokenPath()
@@ -445,26 +449,22 @@ func orNone(list []string) string {
 func agentContext(order []string, stdout io.Writer) {
 	home, _ := os.UserHomeDir()
 	for _, h := range order {
-		var limit string
-		var files, dirs []string
-		switch h {
-		case "claude":
+		d, err := driver.Get(h)
+		if err != nil {
+			continue
+		}
+		ctxInfo := d.AgentContext(home)
+		if ctxInfo.Isolated {
 			// A lane's own directory, so nothing in the user's config reaches it (ADR 0021).
 			root, err := journal.DefaultRoot()
 			if err != nil {
 				root = "<state>/hyperion"
 			}
-			fmt.Fprintf(stdout, "info  claude: lanes run with a private config directory, %s, which holds nothing from the user: no CLAUDE.md, settings, skills, plugins or MCP servers\n",
-				filepath.Join(root, "<project>", "<item>.claude"))
-			continue
-		case "agy":
-			limit = "known limit: lanes inherit the user's ~/.gemini config and cannot be isolated (no config-dir variable; --settings only adds keys)"
-			files = []string{filepath.Join(home, ".gemini", "GEMINI.md"), filepath.Join(home, ".gemini", "settings.json"),
-				filepath.Join(home, ".gemini", "config", "skills.json")}
-			dirs = []string{filepath.Join(home, ".agents", "skills")}
-		default:
+			fmt.Fprintf(stdout, "info  %s: lanes run with a private config directory, %s, which holds nothing from the user: no CLAUDE.md, settings, skills, plugins or MCP servers\n",
+				h, filepath.Join(root, "<project>", "<item>.claude"))
 			continue
 		}
+		limit, files, dirs := ctxInfo.Limit, ctxInfo.Files, ctxInfo.Dirs
 		if limit != "" {
 			fmt.Fprintf(stdout, "info  %s: %s\n", h, limit)
 		}

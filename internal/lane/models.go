@@ -3,6 +3,7 @@ package lane
 import (
 	"errors"
 	"fmt"
+	"github.com/tidefox/gh-hyperion/internal/driver"
 	"slices"
 	"strings"
 
@@ -64,10 +65,11 @@ func IsModelClass(s string) (string, bool) {
 func PickHarness(order []string, lookPath func(string) (string, error)) (string, error) {
 	var missing []string
 	for _, h := range order {
-		bin, ok := harnessBinary(h)
-		if !ok {
-			return "", fmt.Errorf("unknown harness %q", h)
+		d, err := driver.Get(h)
+		if err != nil {
+			return "", err
 		}
+		bin := d.Binary()
 		if _, err := lookPath(bin); err != nil {
 			missing = append(missing, bin)
 			continue

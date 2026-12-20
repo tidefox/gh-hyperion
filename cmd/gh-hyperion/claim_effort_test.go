@@ -71,7 +71,7 @@ func TestClaimRefusesBadEffortBeforeWriting(t *testing.T) {
 		extra                       []string
 	}{
 		{"unknown level", claimAdapter, "turbo", `unknown effort "turbo"`, nil},
-		{"agy lane", agyAdapter, "high", "only a claude lane takes an effort level", nil},
+		{"agy lane", agyAdapter, "high", "only a lane whose harness takes an effort level", nil},
 		{"operator lane", claimAdapter, "high", "does not apply to --self", []string{"--self", "--harness", "claude-code"}},
 	}
 	for _, tc := range cases {

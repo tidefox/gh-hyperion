@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/tidefox/gh-hyperion/internal/driver"
 	"io"
 	"io/fs"
 	"os"
@@ -178,7 +179,7 @@ func readClaudeToken() (string, error) {
 // Code. An operator-run lane, which nothing launches, and any other harness are returned as
 // they are.
 func launchWithToken(info lane.Info) (lane.Info, error) {
-	if info.Harness != "claude" || info.Operator() || info.ConfigDir == "" {
+	if !harnessTakesToken(info.Harness) || info.Operator() || info.ConfigDir == "" {
 		return info, nil
 	}
 	tok, err := readClaudeToken()
@@ -459,7 +460,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 				return lane.Info{}, err
 			}
 		}
-		if chosenHarness == "claude" {
+		if harnessTakesToken(chosenHarness) {
 			// A Claude Code lane signs in with the owner's token and runs from a config
 			// directory of its own (ADR 0021). With no usable token the claim refuses here, before
 			// it makes a worktree, and never falls back to the user's own login. A lane that falls
@@ -853,18 +854,20 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal
 			b   []byte
 			err error
 		)
-		switch info.Harness {
-		case "claude":
-			var deny []string
-			if info.ConfigDir != "" {
-				deny = append(deny, lane.ClaudeConfigDeny(info.ConfigDir))
-			}
-			b, err = lane.ClaudeSettings(hyp, a.Deadlines.LaneTurnMinutes*60+stopMargin, info.Project, info.Item, deny...)
-		case "agy":
-			b, err = lane.AgySettings(info.Worktree)
-		default:
+		d, derr := driver.Get(info.Harness)
+		if derr != nil {
 			return fmt.Errorf("no settings writer for harness %q", info.Harness)
 		}
+		var deny []string
+		if info.ConfigDir != "" {
+			if r := d.ConfigDeny(info.ConfigDir); r != "" {
+				deny = append(deny, r)
+			}
+		}
+		b, err = d.Settings(driver.SettingsSpec{
+			Hyp: hyp, StopSeconds: a.Deadlines.LaneTurnMinutes*60 + stopMargin, Project: info.Project, Item: info.Item,
+			Worktree: info.Worktree, BriefPath: lane.Dir + "/" + lane.FileBrief, DenyMore: deny,
+		})
 		if err != nil {
 			return err
 		}
@@ -1116,4 +1119,11 @@ func countRunningForHarness(jr *journal.Journal, project string, items []board.I
 		}
 	}
 	return count, nil
+}
+
+// harnessTakesToken reports whether a lane of harness signs in with the owner's token and a
+// private config directory, as its driver says.
+func harnessTakesToken(harness string) bool {
+	d, err := driver.Get(harness)
+	return err == nil && d.Caps().Token
 }

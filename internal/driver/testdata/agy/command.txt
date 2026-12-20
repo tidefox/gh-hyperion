@@ -1,0 +1,9 @@
+agy
+--model
+claude-opus-5-5
+--mode
+auto
+--settings
+/state/settings.json
+--prompt-interactive
+do the work

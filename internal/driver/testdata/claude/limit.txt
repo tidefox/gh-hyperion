@@ -1,0 +1,4 @@
+Running go test ./internal/widget/...
+  ok  github.com/acme/acme-widgets/internal/widget  0.042s
+
+  You've hit your limit · resets 5pm (UTC)
