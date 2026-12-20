@@ -28,12 +28,32 @@ const (
 
 func init() {
 	RegisterPoller("agy", PollAgy)
+	RegisterGroupPoller("agy", PollAgyGroups)
 }
 
 // PollAgy runs `agy usage --json` and parses the quota windows for the model group that holds
 // model, seen at now. A failing command or unparseable response returns an error and writes
 // nothing.
 func PollAgy(ctx context.Context, model string, now time.Time) (map[string]Window, error) {
+	out, err := runAgyUsage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAgy(out, model, now)
+}
+
+// PollAgyGroups runs `agy usage --json` once and parses the quota windows of every model
+// group it reports, by GroupKey of the group's name, seen at now. A failing command or an
+// unparseable response returns an error and writes nothing.
+func PollAgyGroups(ctx context.Context, now time.Time) (map[string]map[string]Window, error) {
+	out, err := runAgyUsage(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return ParseAgyGroups(out, now)
+}
+
+func runAgyUsage(ctx context.Context) (*bytes.Buffer, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -55,7 +75,7 @@ func PollAgy(ctx context.Context, model string, now time.Time) (map[string]Windo
 		}
 		return nil, fmt.Errorf("agy usage --json: %w", err)
 	}
-	return ParseAgy(&stdout, model, now)
+	return &stdout, nil
 }
 
 type agyBucket struct {
@@ -95,6 +115,50 @@ type agyUsageOutput struct {
 // window period after now so the gate records a fresh zero-use window. Any active bucket
 // (remaining_fraction < 1) without a valid RFC 3339 reset_time is an error.
 func ParseAgy(r io.Reader, model string, now time.Time) (map[string]Window, error) {
+	groups, err := readAgyGroups(r)
+	if err != nil {
+		return nil, err
+	}
+	group, err := selectAgyGroup(groups, model)
+	if err != nil {
+		return nil, err
+	}
+	return group.windows(now)
+}
+
+// ParseAgyGroups reads the JSON emitted by `agy usage --json` and returns the normalized
+// quota windows of every model group it reports, keyed by GroupKey of the group's name, so
+// each group can be filed to the pool that names it. Windows are normalized as in ParseAgy.
+// A group that cannot be read, or two groups with the same key, make the whole reading an
+// error: a partial reading is not filed.
+func ParseAgyGroups(r io.Reader, now time.Time) (map[string]map[string]Window, error) {
+	groups, err := readAgyGroups(r)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]map[string]Window, len(groups))
+	for _, g := range groups {
+		key := GroupKey(g.Name)
+		if key == "" {
+			return nil, errors.New("agy usage: a model group has no name")
+		}
+		if _, dup := out[key]; dup {
+			return nil, fmt.Errorf("agy usage: two model groups are named %q", key)
+		}
+		ws, err := g.windows(now)
+		if err != nil {
+			return nil, err
+		}
+		out[key] = ws
+	}
+	return out, nil
+}
+
+// GroupKey is the form of a model group's name that a pool's group is compared by: lowercase
+// words joined by "-", so "Gemini Models" and "gemini-models" name the same group.
+func GroupKey(name string) string { return strings.Join(normTokens(name), "-") }
+
+func readAgyGroups(r io.Reader) ([]agyGroup, error) {
 	var in agyUsageOutput
 	if err := json.NewDecoder(io.LimitReader(r, maxAgyOutput)).Decode(&in); err != nil {
 		return nil, fmt.Errorf("agy usage JSON: %w", err)
@@ -119,15 +183,13 @@ func ParseAgy(r io.Reader, model string, now time.Time) (map[string]Window, erro
 	if len(groups) == 0 {
 		return nil, errors.New("agy usage JSON: no model groups")
 	}
+	return groups, nil
+}
 
-	group, err := selectAgyGroup(groups, model)
-	if err != nil {
-		return nil, err
-	}
+func (group agyGroup) windows(now time.Time) (map[string]Window, error) {
 	if len(group.Buckets) == 0 {
 		return nil, fmt.Errorf("agy usage: group %q has no buckets", group.Name)
 	}
-
 	out := make(map[string]Window, len(group.Buckets))
 	for i, b := range group.Buckets {
 		winName, err := agyWindowName(b.Window)

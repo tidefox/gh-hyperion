@@ -255,6 +255,29 @@ func PollerFor(harness string) Poller {
 	return pollers[harness]
 }
 
+// GroupPoller fetches a fresh set of quota windows for every model group of a harness in one
+// reading, by GroupKey of the group's name. A harness with one has a quota per group, and each
+// group is filed to the pool that names it.
+type GroupPoller func(ctx context.Context, now time.Time) (map[string]map[string]Window, error)
+
+var groupPollers = map[string]GroupPoller{}
+
+// RegisterGroupPoller registers a per-group poll source for harness (for example, "agy").
+func RegisterGroupPoller(harness string, p GroupPoller) {
+	groupPollers[harness] = p
+}
+
+// FileReading writes windows to the pool whose harness, account and group match (Config.PoolFor)
+// and returns that pool. With no such pool it writes nothing and returns an error, so a reading
+// of one account's quota is never filed to another's.
+func FileReading(root string, cfg Config, harness, account, group string, windows map[string]Window) (Pool, error) {
+	p, ok := cfg.PoolFor(harness, account, group)
+	if !ok {
+		return Pool{}, fmt.Errorf("usage: no pool for harness %q, account %q, group %q", harness, account, group)
+	}
+	return p, Write(root, p.Name, windows)
+}
+
 // NeedsPoll reports whether pool's snapshot under stateRoot is missing, unreadable, lacks a
 // required window, or has a required window older than pool.MaxAge at now.
 func NeedsPoll(stateRoot string, pool Pool, now time.Time) bool {
@@ -285,30 +308,51 @@ func PollHarness(ctx context.Context, stateRoot string, cfg Config, harness, mod
 // whose required windows have not been seen strictly after since (for example, at lane done
 // so a polled harness records a post-lane reading even for a lane shorter than max_age).
 func PollHarnessSince(ctx context.Context, stateRoot string, cfg Config, harness, model string, since, now time.Time) error {
-	p := pollers[harness]
-	if p == nil {
+	p, gp := pollers[harness], groupPollers[harness]
+	if p == nil && gp == nil {
 		return nil
 	}
-	var need []Pool
+	// A pool that names a group takes that group's reading; the others take the reading of
+	// the group that holds model. A poll reads the account the harness is signed in as, so
+	// it does not look at a pool's account.
+	var plain, grouped []Pool
 	for _, pool := range cfg.PoolsForHarness(harness) {
-		if needsPollSince(stateRoot, pool, since, now) {
-			need = append(need, pool)
+		if !needsPollSince(stateRoot, pool, since, now) {
+			continue
+		}
+		if pool.Group != "" && gp != nil {
+			grouped = append(grouped, pool)
+		} else if p != nil {
+			plain = append(plain, pool)
 		}
 	}
-	if len(need) == 0 {
-		return nil
-	}
-	windows, err := p(ctx, model, now)
-	if err != nil {
-		return err
-	}
-	if len(windows) == 0 {
-		return nil
-	}
 	var firstErr error
-	for _, pool := range need {
-		if err := Write(stateRoot, pool.Name, windows); err != nil && firstErr == nil {
+	keep := func(err error) {
+		if err != nil && firstErr == nil {
 			firstErr = err
+		}
+	}
+	if len(plain) > 0 {
+		windows, err := p(ctx, model, now)
+		keep(err)
+		if err == nil && len(windows) > 0 {
+			for _, pool := range plain {
+				keep(Write(stateRoot, pool.Name, windows))
+			}
+		}
+	}
+	if len(grouped) > 0 {
+		byGroup, err := gp(ctx, now)
+		keep(err)
+		if err == nil {
+			for _, pool := range grouped {
+				windows, ok := byGroup[GroupKey(pool.Group)]
+				if !ok {
+					keep(fmt.Errorf("usage: pool %s: %s did not report model group %q", pool.Name, harness, pool.Group))
+					continue
+				}
+				keep(Write(stateRoot, pool.Name, windows))
+			}
 		}
 	}
 	return firstErr
