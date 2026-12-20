@@ -38,7 +38,15 @@ func boardChange(ctx context.Context, name string, o *boardOpts, arg string, std
 		fmt.Fprintln(stderr, "board "+name+":", err)
 		return 1
 	}
-	set, err := o.changeSet(name, arg)
+	var resume *resumeFile
+	if name == "apply" && o.resume != "" {
+		var err error
+		if resume, err = readResume(o.resume); err != nil {
+			return fail(err)
+		}
+		arg = ""
+	}
+	set, err := o.changeSet(name, arg, resume)
 	if err != nil {
 		return fail(err)
 	}
@@ -58,8 +66,12 @@ func boardChange(ctx context.Context, name string, o *boardOpts, arg string, std
 	if err != nil {
 		return fail(err)
 	}
-	plan, err := changes.Build(changes.Env{Items: items, Gates: a.Gates.Human, HasPriority: t.HasPriority(),
-		Priorities: t.Priorities(), Sizes: t.Sizes()}, set)
+	env := changes.Env{Items: items, Gates: a.Gates.Human, HasPriority: t.HasPriority(),
+		Priorities: t.Priorities(), Sizes: t.Sizes()}
+	if resume != nil {
+		env.Resume = &changes.Resume{IDs: resume.IDs}
+	}
+	plan, err := changes.Build(env, set)
 	if err != nil {
 		return fail(err)
 	}
@@ -80,10 +92,21 @@ func boardChange(ctx context.Context, name string, o *boardOpts, arg string, std
 	for _, a := range acts {
 		failed = failed || a.Error != ""
 	}
+	// A write that stopped leaves a resume file, so the rest can be written later without
+	// repeating what landed.
+	var resumePath string
+	var resumeErr error
+	if write && failed {
+		resumePath, resumeErr = saveResume(o, arg, resume, set, acts)
+	}
 	if o.json {
 		enc := json.NewEncoder(stdout)
 		enc.SetIndent("", "  ")
-		if err := enc.Encode(map[string]any{"diff": plan.Diff(), "warnings": nonNil(plan.Warnings), "applied": write && !failed, "acts": acts}); err != nil {
+		res := map[string]any{"diff": plan.Diff(), "warnings": nonNil(plan.Warnings), "applied": write && !failed, "acts": acts}
+		if resumePath != "" {
+			res["resume"] = resumePath
+		}
+		if err := enc.Encode(res); err != nil {
 			fmt.Fprintln(stderr, "board "+name+":", err)
 			return 1
 		}
@@ -106,9 +129,26 @@ func boardChange(ctx context.Context, name string, o *boardOpts, arg string, std
 		}
 	}
 	if failed {
+		reportStopped(stderr, name, o, acts, resumePath, resumeErr)
 		return 1
 	}
 	return 0
+}
+
+// reportStopped says which writes of a stopped apply landed, and how to finish the rest.
+func reportStopped(stderr io.Writer, name string, o *boardOpts, acts []changes.Act, path string, saveErr error) {
+	fmt.Fprintf(stderr, "board %s: stopped after %d writes:\n", name, doneCount(acts))
+	for _, a := range acts {
+		if a.Done {
+			fmt.Fprintln(stderr, strings.TrimSpace(fmt.Sprintf("  written: %s %s %s", a.Op, a.Item, a.Detail)))
+		}
+	}
+	switch {
+	case saveErr != nil:
+		fmt.Fprintf(stderr, "board %s: the resume file was not written: %v\n", name, saveErr)
+	case path != "":
+		fmt.Fprintf(stderr, "board %s: resume file %s; to write the rest: gh-hyperion board apply -C %s --resume %s --yes\n", name, path, o.dir, path)
+	}
 }
 
 func doneCount(acts []changes.Act) int {
@@ -129,10 +169,13 @@ func nonNil(s []string) []string {
 }
 
 // changeSet is the set of changes a subcommand asks for.
-func (o *boardOpts) changeSet(name, arg string) (changes.Set, error) {
+func (o *boardOpts) changeSet(name, arg string, resume *resumeFile) (changes.Set, error) {
 	one := func(c changes.Change) (changes.Set, error) { return changes.Set{Changes: []changes.Change{c}}, nil }
 	switch name {
 	case "apply":
+		if resume != nil {
+			return changes.Decode(resume.Set)
+		}
 		var r io.Reader = os.Stdin
 		if arg != "-" {
 			f, err := os.Open(arg)

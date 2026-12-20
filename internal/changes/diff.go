@@ -15,6 +15,9 @@ import (
 func (p *Plan) preview(ref string) (string, string, bool) {
 	for _, t := range p.Targets {
 		if t.New && t.Name == ref {
+			if t.ID != "" {
+				return t.ID, t.Title, true
+			}
 			return "new:" + ref, t.Title, true
 		}
 	}
@@ -35,6 +38,15 @@ func (p *Plan) label(ref string) string {
 func (p *Plan) Diff() []string {
 	var out []string
 	for _, t := range p.Targets {
+		if t.ID != "" {
+			// An item an earlier apply made: only what is still left to change is shown.
+			lines := p.leftLines(t)
+			if len(lines) > 0 {
+				out = append(out, fmt.Sprintf("~ finish %s", p.label(t.Name)))
+				out = append(out, lines...)
+			}
+			continue
+		}
 		if t.New {
 			head := fmt.Sprintf("+ add %s %q in %s", "new:"+t.Name, t.Title, board.Inbox)
 			out = append(out, head)
@@ -45,23 +57,10 @@ func (p *Plan) Diff() []string {
 			}
 		} else {
 			out = append(out, fmt.Sprintf("~ edit %s", p.label(t.Name)))
-			b := t.Before
-			if t.Title != b.Title {
-				out = append(out, fmt.Sprintf("    title: %q -> %q", clip(b.Title), clip(t.Title)))
-			}
-			for _, f := range []struct{ name, from, to string }{{"priority", b.Priority, t.Priority}, {"size", b.Size, t.Size}} {
-				if f.from != f.to {
-					out = append(out, fmt.Sprintf("    %s: %s -> %s", f.name, dash(f.from), dash(f.to)))
-				}
-			}
+			out = append(out, p.fieldLines(t)...)
 		}
 		out = append(out, p.bodyLines(t)...)
-		switch {
-		case t.Closed:
-			out = append(out, "    status: "+t.Before.Status+" -> "+board.Done+" (closed by its split)")
-		case t.Said != "":
-			out = append(out, fmt.Sprintf("    status: %s -> %s (the operator said: %q)", t.Before.Status, board.Ready, t.Said))
-		}
+		out = append(out, statusLines(t)...)
 	}
 	for _, w := range p.Warnings {
 		out = append(out, "! "+w)
@@ -69,12 +68,50 @@ func (p *Plan) Diff() []string {
 	return out
 }
 
+// fieldLines says what changes in the title, Priority and Size of an item that is on the board.
+func (p *Plan) fieldLines(t *Target) []string {
+	var out []string
+	b := t.Before
+	if t.Title != b.Title {
+		out = append(out, fmt.Sprintf("    title: %q -> %q", clip(b.Title), clip(t.Title)))
+	}
+	for _, f := range []struct{ name, from, to string }{{"priority", b.Priority, t.Priority}, {"size", b.Size, t.Size}} {
+		if f.from != f.to {
+			out = append(out, fmt.Sprintf("    %s: %s -> %s", f.name, dash(f.from), dash(f.to)))
+		}
+	}
+	return out
+}
+
+// statusLines says the move out of Inbox, or into Done, that the set makes.
+func statusLines(t *Target) []string {
+	switch {
+	case t.Closed && t.Before.Status != board.Done:
+		return []string{"    status: " + t.Before.Status + " -> " + board.Done + " (closed by its split)"}
+	case t.Said != "" && t.Before.Status != board.Ready:
+		return []string{fmt.Sprintf("    status: %s -> %s (the operator said: %q)", t.Before.Status, board.Ready, t.Said)}
+	}
+	return nil
+}
+
+// leftLines is what is left to write on a new item that an earlier apply made.
+func (p *Plan) leftLines(t *Target) []string {
+	lines := p.fieldLines(t)
+	if body, err := t.render(p.preview, false); err == nil && body != t.Before.Body {
+		lines = append(lines, fmt.Sprintf("    body: rewritten (%d -> %d bytes)", len(t.Before.Body), len(body)))
+	}
+	if t.Before.Status != board.Inbox && t.Said == "" {
+		lines = append(lines, "    status: "+dash(t.Before.Status)+" -> "+board.Inbox)
+	}
+	return append(lines, statusLines(t)...)
+}
+
 // bodyLines says what changes in the item's body: the blocks it gains and loses, a split
 // link, and a text that was rewritten.
 func (p *Plan) bodyLines(t *Target) []string {
 	var out []string
 	var before []string
-	if !t.New {
+	if t.exists() {
 		if spec, _, err := lane.ParseSpec(t.Before.Body); err == nil {
 			before = spec.DependsOn
 		}
@@ -117,10 +154,10 @@ func dash(s string) string {
 // filter (commands.scan) reads each before anything is written.
 func (p *Plan) Texts() (titles, bodies []string) {
 	for _, t := range p.Targets {
-		if t.New || t.Title != t.Before.Title {
+		if !t.exists() || t.Title != t.Before.Title {
 			titles = append(titles, t.Title)
 		}
-		if body, err := t.render(p.preview, false); err == nil && (t.New || body != t.Before.Body) {
+		if body, err := t.render(p.preview, false); err == nil && (!t.exists() || body != t.Before.Body) {
 			bodies = append(bodies, body)
 		}
 	}
@@ -188,11 +225,20 @@ func (b *builder) duplicates(targets []*Target) []string {
 			out = append(out, fmt.Sprintf("possible duplicate: %q looks like %q (%s)", clip(t.Title), clip(title), name))
 		}
 	}
+	made := map[string]bool{}
 	for _, t := range targets {
-		if !t.New && t.Title == t.Before.Title {
+		if t.ID != "" {
+			made[t.ID] = true
+		}
+	}
+	for _, t := range targets {
+		if t.exists() && t.Title == t.Before.Title {
 			continue
 		}
 		for _, it := range b.env.Items {
+			if made[it.ID] { // an item an earlier apply made is the new item, not its twin
+				continue
+			}
 			title, status := it.Title, it.Status
 			if u, ok := b.st[it.ID]; ok {
 				title, status = u.Title, u.Status

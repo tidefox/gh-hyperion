@@ -25,6 +25,7 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
   gh-hyperion board block [-C dir] --by <item> [--dry-run] [--json] <item>
   gh-hyperion board unblock [-C dir] --by <item> [--dry-run] [--json] <item>
   gh-hyperion board apply [-C dir] [--yes] [--json] <changes.json|->
+  gh-hyperion board apply [-C dir] [--yes] [--json] --resume <resume-file>
   gh-hyperion board setup [-C dir]
   gh-hyperion board migrate [-C dir] --to owner/N [--dry-run] [--remove] [--json]
       The project's board (adapter project.board, a GitHub Project of a user or an
@@ -53,7 +54,12 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
       unblock stops it. Each runs at once, as a person typed it, after the checks below, and
       --dry-run only shows what it would do. apply reads a change set (schema/board-changes.json:
       add, edit, split, block, unblock and promote acts, new items named by a key so a later act
-      can refer to them), prints the diff, and writes only with --yes. A change set is refused
+      can refer to them), prints the diff, and writes only with --yes. A write that fails on a
+      timeout, a dropped connection or a 5xx is tried again, after a wait that doubles, before the
+      apply stops. When it stops anyway it says which writes landed and writes a resume file
+      (beside the change set, or in the temporary directory for "-"); apply --resume FILE reads
+      the board again and writes only what is not yet in effect: a block that exists, a status
+      that is already Ready, a new item the board already made. A change set is refused
       whole, with every reason, for: an item that is not an Inbox or Ready draft or issue, or is
       in a lane; a cycle of blocks; a blocker that is Done or not on the board; a promotion to
       Ready without the operator's words (said) or of a human-gated item; a Priority or Size the
@@ -132,11 +138,17 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&o.into, "into", "", "file listing the new drafts of a split")
 		fs.StringVar(&o.by, "by", "", "the item it waits on")
 		fs.BoolVar(&o.closeOrig, "close", false, "move the original of a split to Done")
+		if name == "apply" {
+			fs.StringVar(&o.resume, "resume", "", "resume file of an apply that stopped: write only what is not yet done")
+		}
 	default:
 		fmt.Fprintln(stderr, "usage:\n"+boardUsage)
 		return 2
 	}
 	rest, err := parseInterspersed(fs, args[1:])
+	if name == "apply" && o.resume != "" {
+		pos = 0 // the change set is in the resume file
+	}
 	if err != nil || len(rest) != pos {
 		fmt.Fprintln(stderr, "usage:\n"+boardUsage)
 		return 2
@@ -145,7 +157,8 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	timeout := 2 * time.Minute
-	if name == "migrate" {
+	if name == "migrate" || name == "apply" {
+		// Each write reads the board again, and a retry waits: a long change set needs the time.
 		timeout = 10 * time.Minute
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -153,7 +166,11 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 	if isChangeCmd(name) {
 		o.given = map[string]bool{}
 		fs.Visit(func(f *flag.Flag) { o.given[f.Name] = true })
-		return boardChange(ctx, name, o, rest[0], stdout, stderr)
+		arg := ""
+		if len(rest) > 0 {
+			arg = rest[0]
+		}
+		return boardChange(ctx, name, o, arg, stdout, stderr)
 	}
 	if name == "setup" {
 		return boardSetup(ctx, o.dir, stdout, stderr)
@@ -200,6 +217,7 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 type boardOpts struct {
 	dir, status, title, bodyFile, repo string
 	priority, size, into, by, to       string
+	resume                             string // a resume file, for apply
 	body                               string // the text of bodyFile, read by readBody
 	json, yes, dry, closeOrig, remove  bool
 	given                              map[string]bool // the flags the command line named

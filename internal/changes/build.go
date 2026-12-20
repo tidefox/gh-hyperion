@@ -21,6 +21,17 @@ type Env struct {
 	Priorities  []string
 	// Sizes lists the values of the Size field; nil when the board has none.
 	Sizes []string
+	// Resume, when set, builds the plan for a set that an earlier apply only partly wrote.
+	Resume *Resume
+}
+
+// Resume is what an apply that stopped had already done. An act that is in effect on the
+// board counts as done (a block that exists, a status that is already Ready), not as a
+// refusal, and an item the set adds that the board already made is not made again.
+type Resume struct {
+	// IDs is the ID the board gave each new item of the set, by its name (its key, or "~1",
+	// "~2" for one without), as far as the earlier apply got.
+	IDs map[string]string
 }
 
 // Link is a line a change adds to an item's body, to say how it is tied to others.
@@ -45,7 +56,10 @@ type Target struct {
 	// Said is the operator's word for a promotion to Ready.
 	Said string
 	// Closed says the item is closed by a split, which moves it to Done.
-	Closed  bool
+	Closed bool
+	// ID is the ID of a new item that an earlier apply already made; the item is then on the
+	// board and Before holds it.
+	ID      string
 	touched bool // an act of the set changes the item (as against one it only names)
 }
 
@@ -65,7 +79,12 @@ type builder struct {
 	problem []string
 	at      string
 	fresh   int
+	// allowDone lets editable take a Done item: the original of a split that closes it, on
+	// a resume that finds it closed already.
+	allowDone bool
 }
+
+func (b *builder) resuming() bool { return b.env.Resume != nil }
 
 // Build checks a change set against the board and returns what it would change. Any one
 // problem refuses the whole set: the error is a *Problems naming every one.
@@ -163,7 +182,7 @@ func (b *builder) editable(ref, what string) *Target {
 		b.fail("%s: %s is a %s; only a draft or an issue is shaped here", what, t.Name, t.Before.Kind)
 	case t.Before.Lane != "":
 		b.fail("%s: %s is in lane %s; a running item is not changed from the board", what, t.Name, t.Before.Lane)
-	case t.Status != board.Inbox && t.Status != board.Ready:
+	case t.Status != board.Inbox && t.Status != board.Ready && !(b.allowDone && t.Status == board.Done):
 		b.fail("%s: %s is %s; only an Inbox or Ready item is changed", what, t.Name, t.Status)
 	default:
 		t.touched = true
@@ -198,10 +217,30 @@ func (b *builder) newTarget(p Part, parent *Target) *Target {
 	if p.Size != "" && !b.size(t, p.Size) {
 		return nil
 	}
+	if id, ok := b.env.Resume.id(name); ok {
+		it, onBoard := b.byID[id]
+		if !onBoard {
+			b.fail("%s: the resume file says the board made %s for %q, but the board does not list it (yet); try again in a moment", name, id, p.Title)
+			return nil
+		}
+		t.ID, t.Before = id, it
+	}
 	b.st[name] = t
 	b.order = append(b.order, name)
 	return t
 }
+
+func (r *Resume) id(name string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	id, ok := r.IDs[name]
+	return id, ok && id != ""
+}
+
+// exists says the item is on the board, as one that was there before or as a new one that an
+// earlier apply made.
+func (t *Target) exists() bool { return !t.New || t.ID != "" }
 
 func (b *builder) title(t *Target, s string) bool {
 	s = strings.TrimSpace(s)
@@ -331,7 +370,9 @@ func (b *builder) edit(c Change) {
 }
 
 func (b *builder) split(c Change) {
+	b.allowDone = b.resuming() && c.Close
 	t := b.editable(c.Item, "item")
+	b.allowDone = false
 	if t == nil {
 		return
 	}
@@ -369,7 +410,9 @@ func (b *builder) block(c Change) {
 	case by.Status == board.Done:
 		b.fail("%s is already Done; it cannot block anything", by.Name)
 	case slices.Contains(t.Spec.DependsOn, by.Name):
-		b.fail("%s already waits on %s", t.Name, by.Name)
+		if !b.resuming() { // on a resume the block is already in effect
+			b.fail("%s already waits on %s", t.Name, by.Name)
+		}
 	default:
 		t.Spec.DependsOn = append(append([]string(nil), t.Spec.DependsOn...), by.Name)
 	}
@@ -392,7 +435,9 @@ func (b *builder) unblock(c Change) {
 	} // else the text itself: a blocker that has left the board is still listed in the block
 	i := slices.Index(t.Spec.DependsOn, by)
 	if i < 0 {
-		b.fail("%s does not wait on %q", t.Name, c.By)
+		if !b.resuming() { // on a resume the block is already gone
+			b.fail("%s does not wait on %q", t.Name, c.By)
+		}
 		return
 	}
 	t.Spec.DependsOn = slices.Delete(slices.Clone(t.Spec.DependsOn), i, i+1)
@@ -409,6 +454,8 @@ func (b *builder) promote(c Change) {
 		b.fail("%s: a promotion to Ready needs `said`, the operator's own words", t.Name)
 	case len(said) > MaxSaid:
 		b.fail("%s: `said` is at most %d bytes", t.Name, MaxSaid)
+	case t.Status == board.Ready && b.resuming():
+		// Already Ready: the promotion is in effect.
 	case t.Status != board.Inbox:
 		b.fail("%s is %s; only an Inbox item is promoted", t.Name, t.Status)
 	default:
@@ -475,7 +522,7 @@ func (b *builder) finish(p *Plan) {
 		}
 		return 0
 	})
-	if len(p.Targets) == 0 && len(b.problem) == 0 {
+	if len(p.Targets) == 0 && len(b.problem) == 0 && !b.resuming() {
 		b.fail("the change set changes nothing")
 	}
 	for _, t := range p.Targets {
@@ -553,7 +600,8 @@ func (t *Target) has(d string) bool {
 	return err == nil && slices.Contains(spec.DependsOn, d)
 }
 
-// changed says the set changes the item.
+// changed says the set changes the item. A new item is always listed, even one an earlier
+// apply made, so the items that name it can find its ID.
 func (t *Target) changed() bool {
 	if t.New {
 		return true
@@ -580,7 +628,9 @@ func (t *Target) render(name func(string) (id, title string, ok bool), partial b
 		id, _, ok := name(d)
 		switch {
 		case ok:
-			deps = append(deps, id)
+			if !slices.Contains(deps, id) { // a resume names a blocker by its key and by its ID
+				deps = append(deps, id)
+			}
 		case !partial:
 			return "", fmt.Errorf("blocker %q is not known", d)
 		}
@@ -602,8 +652,10 @@ func (t *Target) render(name func(string) (id, title string, ok bool), partial b
 				refs = append(refs, strings.TrimSpace(id+" "+quote(title)))
 			}
 		}
-		if len(refs) > 0 {
-			body = strings.TrimRight(body, "\n") + "\n\n" + l.Label + ": " + strings.Join(refs, ", ") + "\n"
+		line := l.Label + ": " + strings.Join(refs, ", ")
+		// The line may be there already, from an apply that stopped after it wrote the body.
+		if len(refs) > 0 && !strings.Contains(body, "\n"+line+"\n") && !strings.HasPrefix(body, line+"\n") {
+			body = strings.TrimRight(body, "\n") + "\n\n" + line + "\n"
 		}
 	}
 	if len(body) > board.MaxBody {

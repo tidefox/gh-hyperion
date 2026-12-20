@@ -27,6 +27,7 @@ gh-hyperion board list --status ready          # the project's board (HYPERION_B
 gh-hyperion board add --title "Write the docs" --body-file notes.md
 gh-hyperion board move <item> "In progress"
 gh-hyperion board apply changes.json            # a change set from a planner conversation: the diff; add --yes to write it
+gh-hyperion board apply --resume FILE --yes    # finish an apply that stopped; it prints the FILE it left
 gh-hyperion board block <item> --by <item>      # item waits on another (also edit, split, unblock)
 gh-hyperion board convert <item> --repo acme/widgets
 gh-hyperion board setup                        # the board's Status options and fields
