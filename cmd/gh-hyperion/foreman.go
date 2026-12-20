@@ -28,7 +28,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
-const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks] [--json]
+const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks] [--snapshot] [--json]
       The lanes: every board item whose Lane is set. A leading line shows the running count
       and the lane width in force (--max-lanes, else $HYPERION_MAX_LANES, else host.lanes of
       the host overlay, else project.max_lanes; when narrowed below project.max_lanes, the ceiling is shown too).
@@ -41,7 +41,14 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       claim), age of the last sign of life (heartbeat, or screen last seen / claim), pull request, verdict (pending, green, red,
       no-start, deadline, merged, closed), branch, title; "-" stands for nothing.
       --no-checks leaves the pull request and verdict out, so nothing but the board is read.
-      --json prints lane objects (array). It writes nothing.
+      --json prints lane objects (array). It writes nothing, except with --snapshot.
+      --snapshot (the foreman's tick passes it) also writes <state>/<project>/snapshot.json
+      atomically from the board it has just read, so a reader such as the TUI needs no GitHub
+      call: every board item with its status, lane, tier and age in seconds, the open pull
+      requests of the lanes with their checks (as each lane's last tick saw them, with the
+      time it did), and "taken", the time of the board read. A reader treats a snapshot whose
+      "taken" is older than a few foreman intervals as stale. It makes no call beyond the board
+      read status makes anyway; a snapshot that cannot be written is a warning, not a failure.
   gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-]
                    [--claims n] [--max-claims n] [--until time] <item>
       What the foreman does next for one lane, as JSON: an action (none, push, reviewer, automerge, rebase, wake,
@@ -249,6 +256,13 @@ func (e *laneEnv) pullRequestWithReviews(ctx context.Context, item board.Item, l
 		since, ok = watch.Since{Time: e.now, Source: "seen"}, true
 	}
 	v := watch.Evaluate(snap, limitsOf(e.a), since, e.now) // no clock on record: the later of the pull request's creation and its head commit's date
+	if act {
+		// What this tick saw, for the board snapshot: no call of its own, and a failure to leave it
+		// never fails the tick.
+		if err := foreman.WritePRSeen(e.jr, e.a.Project.Name, foreman.SnapshotPRFrom(item.ID, v, e.now)); err != nil {
+			fmt.Fprintf(stderr, "tick: warning: cannot leave the pull request for the snapshot: %v\n", err)
+		}
+	}
 	var reviews []watch.Review
 	var reviewers []string
 	var defAdapter *adapter.Adapter
@@ -332,7 +346,7 @@ type statusRow struct {
 
 func statusCmd(args []string, stdout, stderr io.Writer) int {
 	var dir string
-	var noChecks, asJSON bool
+	var noChecks, asJSON, snapshot bool
 	var maxLanes int
 	var maxLanesSet bool
 	fs := flag.NewFlagSet("status", flag.ContinueOnError)
@@ -341,6 +355,7 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	fs.IntVar(&maxLanes, "max-lanes", 0, "effective lane width to show (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
 	fs.BoolVar(&noChecks, "no-checks", false, "do not look at pull requests")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
+	fs.BoolVar(&snapshot, "snapshot", false, "write the board snapshot to the state directory")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
 		return 2
@@ -352,7 +367,7 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), foremanWait)
 	defer cancel()
-	rep, err := doStatus(ctx, dir, maxLanes, maxLanesSet, noChecks, stderr)
+	rep, err := doStatus(ctx, dir, maxLanes, maxLanesSet, noChecks, snapshot, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "status:", err)
 		return 1
@@ -396,7 +411,7 @@ type statusReport struct {
 	now      time.Time
 }
 
-func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChecks bool, stderr io.Writer) (statusReport, error) {
+func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChecks, snapshot bool, stderr io.Writer) (statusReport, error) {
 	a, p, err := loadProject(dir)
 	if err != nil {
 		return statusReport{}, err
@@ -420,6 +435,12 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 	items, err := e.t.List(ctx, "")
 	if err != nil {
 		return statusReport{}, err
+	}
+	if snapshot {
+		snap := foreman.BuildSnapshot(e.a.Project.Name, e.now, items, itemTier, foreman.ReadPRSeen(e.jr, e.a.Project.Name, items))
+		if err := foreman.WriteSnapshot(e.jr, snap); err != nil {
+			fmt.Fprintln(stderr, "status: warning: cannot write the snapshot:", oneLine(err.Error(), 200))
+		}
 	}
 	quotas, err := statusQuotas(e.jr, e.a.Project.Name, items, e.now)
 	if err != nil {

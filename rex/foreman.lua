@@ -16,6 +16,11 @@
 -- still long enough to count as a turn end), it looks at that one lane again then, instead of
 -- at the next interval. It only schedules the look; `hyp tick` still decides.
 --
+-- Each tick it also leaves a board snapshot, <state>/<project>/snapshot.json, for readers such as
+-- the TUI: `hyp status --snapshot` writes it atomically from the board read the tick makes
+-- anyway, with the open pull requests and checks that each lane's `hyp tick` last saw. It costs
+-- no GitHub call, and its "taken" time tells a reader how stale it is.
+--
 -- It holds no state. Which lanes exist comes from the board (a lane is an item whose Lane is
 -- set), which of them this host runs from the journal, how each is doing from the heartbeat
 -- and the pane, and what the pull request says from GitHub, all read again on every tick, so
@@ -471,7 +476,13 @@ local announced_claim_quota = nil
 local announced_ff = nil
 
 local function status_args()
+  -- --snapshot: the board that status reads anyway is also written to snapshot.json in the state
+  -- directory (with each lane's pull request as its last `hyp tick` saw it), so a reader such as
+  -- the TUI needs no GitHub call. The tick makes no call for it. A dry run writes nothing.
   local hargs = { "status", "-C", project, "--no-checks", "--json" }
+  if not dry then
+    hargs[#hargs + 1] = "--snapshot"
+  end
   if max_lanes then
     hargs[#hargs + 1] = "--max-lanes"
     hargs[#hargs + 1] = tostring(max_lanes)
