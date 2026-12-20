@@ -26,6 +26,23 @@ const (
 	DefaultShortPeriod  = 5 * time.Hour
 )
 
+// Pacing modes and governed windows for a pool (ADR 0026).
+const (
+	ModeGradual = "gradual"
+	ModeRace    = "race"
+	ModeOff     = "off"
+
+	// WindowWeekly and WindowShort name which quota period a pool's mode governs. The other
+	// period keeps its ADR 0013 gate.
+	WindowWeekly = "weekly"
+	WindowShort  = "short"
+)
+
+var (
+	knownModes   = []string{ModeGradual, ModeRace, ModeOff}
+	knownPeriods = []string{WindowWeekly, WindowShort}
+)
+
 // DefaultWindowReset is the default repeating window boundary when a count-paced window omits
 // reset: Monday 00:00:00 UTC.
 var DefaultWindowReset = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
@@ -59,6 +76,16 @@ type Pool struct {
 	ShortWindow   string                  `json:"short_window"`
 	WeeklyPeriod  time.Duration           `json:"weekly_period"`
 	Windows       map[string]WindowBudget `json:"windows,omitempty"`
+
+	// Mode is how the pool paces claims: gradual (the default), race or off (ADR 0026).
+	Mode string `json:"mode,omitempty"`
+	// Target is the fraction of the governed period's quota the factory may use. Zero means
+	// the default: WeeklyShare for the weekly period, 1 - WindowReserve for the short one.
+	Target float64 `json:"target,omitempty"`
+	// Window is the period Mode governs: WindowWeekly (the default) or WindowShort.
+	Window string `json:"window,omitempty"`
+	// Schedule, when set, closes the pool to every mode outside its working hours.
+	Schedule *Schedule `json:"schedule,omitempty"`
 }
 
 // HasCountBudget reports whether p has any count-paced window budgets configured.
@@ -146,6 +173,16 @@ type rawPool struct {
 	ShortWindow   string                     `toml:"short_window"`
 	WeeklyPeriod  string                     `toml:"weekly_period"`
 	Windows       map[string]rawWindowBudget `toml:"windows"`
+	Mode          string                     `toml:"mode"`
+	Target        float64                    `toml:"target"`
+	Window        string                     `toml:"window"`
+	Schedule      *rawSchedule               `toml:"schedule"`
+}
+
+type rawSchedule struct {
+	Days  []string `toml:"days"`
+	Start string   `toml:"start"`
+	End   string   `toml:"end"`
 }
 
 type rawWindowBudget struct {
@@ -198,8 +235,44 @@ func ParseConfig(data []byte, path string) (Config, error) {
 		} else if !slices.Contains(knownHarnesses, p.Harness) {
 			problems = append(problems, fmt.Sprintf("%s.harness: unknown harness %q (must be one of %s)", prefix, p.Harness, strings.Join(knownHarnesses, ", ")))
 		}
+		if md.IsDefined("pools", name, "mode") {
+			if !slices.Contains(knownModes, rp.Mode) {
+				problems = append(problems, fmt.Sprintf("%s.mode: unknown mode %q (must be one of %s)", prefix, rp.Mode, strings.Join(knownModes, ", ")))
+			} else {
+				p.Mode = rp.Mode
+			}
+		}
+		if md.IsDefined("pools", name, "window") {
+			if !slices.Contains(knownPeriods, rp.Window) {
+				problems = append(problems, fmt.Sprintf("%s.window: unknown window %q (must be one of %s)", prefix, rp.Window, strings.Join(knownPeriods, ", ")))
+			} else {
+				p.Window = rp.Window
+			}
+		}
+		targetDef := md.IsDefined("pools", name, "target")
+		if targetDef {
+			if !inUnitRange(rp.Target) || rp.Target == 0 {
+				problems = append(problems, fmt.Sprintf("%s.target: %v must be greater than 0 and at most 1", prefix, rp.Target))
+			} else {
+				p.Target = rp.Target
+			}
+		}
+		if md.IsDefined("pools", name, "schedule") {
+			if rp.Schedule == nil {
+				problems = append(problems, fmt.Sprintf("%s.schedule: must be a table with days, start and end", prefix))
+			} else if sc, err := parseSchedule(*rp.Schedule); err != nil {
+				problems = append(problems, fmt.Sprintf("%s.schedule: %v", prefix, err))
+			} else {
+				p.Schedule = &sc
+			}
+		}
+		weeklyGoverned := p.Window == "" || p.Window == WindowWeekly
 		if !md.IsDefined("pools", name, "weekly_share") {
-			problems = append(problems, fmt.Sprintf("%s.weekly_share: required (between 0 and 1)", prefix))
+			if targetDef && weeklyGoverned && p.Target > 0 {
+				p.WeeklyShare = p.Target
+			} else {
+				problems = append(problems, fmt.Sprintf("%s.weekly_share: required (between 0 and 1)", prefix))
+			}
 		} else if !inUnitRange(p.WeeklyShare) {
 			problems = append(problems, fmt.Sprintf("%s.weekly_share: %v must be between 0 and 1", prefix, p.WeeklyShare))
 		}
@@ -348,6 +421,19 @@ func (p Pool) withDefaults() Pool {
 	if p.WeeklyPeriod == 0 {
 		p.WeeklyPeriod = DefaultWeeklyPeriod
 	}
+	if p.Mode == "" {
+		p.Mode = ModeGradual
+	}
+	if p.Window == "" {
+		p.Window = WindowWeekly
+	}
+	if p.Target == 0 {
+		if p.Window == WindowShort {
+			p.Target = 1 - p.WindowReserve
+		} else {
+			p.Target = p.WeeklyShare
+		}
+	}
 	if len(p.Windows) > 0 {
 		ws := make(map[string]WindowBudget, len(p.Windows))
 		for name, wb := range p.Windows {
@@ -367,4 +453,95 @@ func (p Pool) withDefaults() Pool {
 		p.Windows = ws
 	}
 	return p
+}
+
+// Schedule is a pool's working hours in the host's time zone (ADR 0026): days of the week
+// (every day when empty) and a start and end as "HH:MM". An end before the start runs past
+// midnight into the next day. Outside the hours the pool admits nothing, whatever its mode.
+type Schedule struct {
+	Days  []string `json:"days,omitempty"`
+	Start string   `json:"start"`
+	End   string   `json:"end"`
+}
+
+var scheduleDays = []string{"sun", "mon", "tue", "wed", "thu", "fri", "sat"}
+
+// parseClock reads "HH:MM" as minutes since midnight.
+func parseClock(s string) (int, error) {
+	t, err := time.Parse("15:04", strings.TrimSpace(s))
+	if err != nil {
+		return 0, fmt.Errorf("%q must be a time of day as HH:MM", s)
+	}
+	return t.Hour()*60 + t.Minute(), nil
+}
+
+func parseSchedule(r rawSchedule) (Schedule, error) {
+	sc := Schedule{Start: strings.TrimSpace(r.Start), End: strings.TrimSpace(r.End)}
+	if sc.Start == "" || sc.End == "" {
+		return Schedule{}, errors.New("start and end are required (HH:MM)")
+	}
+	for _, d := range r.Days {
+		sc.Days = append(sc.Days, strings.ToLower(strings.TrimSpace(d)))
+	}
+	if err := sc.validate(); err != nil {
+		return Schedule{}, err
+	}
+	return sc, nil
+}
+
+// validate reports why s is not a usable schedule.
+func (s Schedule) validate() error {
+	start, err := parseClock(s.Start)
+	if err != nil {
+		return fmt.Errorf("start: %w", err)
+	}
+	end, err := parseClock(s.End)
+	if err != nil {
+		return fmt.Errorf("end: %w", err)
+	}
+	if start == end {
+		return fmt.Errorf("start and end are both %q; the pool would never open or never close", s.Start)
+	}
+	for _, d := range s.Days {
+		if !slices.Contains(scheduleDays, d) {
+			return fmt.Errorf("days: unknown day %q (use %s)", d, strings.Join(scheduleDays, ", "))
+		}
+	}
+	return nil
+}
+
+// Open reports whether now (in its own time zone, which callers take from the host clock)
+// falls inside the schedule. A nil schedule is always open. An invalid one is an error and
+// callers treat it as closed.
+func (s *Schedule) Open(now time.Time) (bool, error) {
+	if s == nil {
+		return true, nil
+	}
+	if err := s.validate(); err != nil {
+		return false, err
+	}
+	start, _ := parseClock(s.Start)
+	end, _ := parseClock(s.End)
+	onDay := func(d time.Weekday) bool {
+		return len(s.Days) == 0 || slices.Contains(s.Days, scheduleDays[d])
+	}
+	mins := now.Hour()*60 + now.Minute()
+	today := now.Weekday()
+	if start < end {
+		return onDay(today) && mins >= start && mins < end, nil
+	}
+	// Past midnight: the evening part belongs to today, the morning part to yesterday.
+	if mins >= start && onDay(today) {
+		return true, nil
+	}
+	return mins < end && onDay((today+6)%7), nil
+}
+
+// String is the schedule as it appears in a refusal.
+func (s Schedule) String() string {
+	days := "every day"
+	if len(s.Days) > 0 {
+		days = strings.Join(s.Days, ",")
+	}
+	return fmt.Sprintf("%s %s-%s", days, s.Start, s.End)
 }
