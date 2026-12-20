@@ -1,0 +1,2 @@
+{"time":"2026-12-20T10:00:00Z","kind":"claim","fields":{"harness":"claude","model":"claude-sonnet-5-5","mode":"operator"}}
+{"time":"2026-12-20T11:00:00Z","kind":"wake","fields":{"reason":"idle"}}

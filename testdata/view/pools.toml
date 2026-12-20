@@ -1,0 +1,5 @@
+# One pool for the view fixtures.
+[pools.claude]
+harness = "claude"
+weekly_share = 0.70
+window_reserve = 0.20

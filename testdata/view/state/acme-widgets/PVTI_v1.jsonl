@@ -1,0 +1,3 @@
+{"time":"2026-12-20T06:00:00Z","kind":"claim","fields":{"harness":"claude","model":"claude-sonnet-5-5"}}
+{"time":"2026-12-20T07:30:00Z","kind":"failure","fields":{"reason":"verify failed 3 times"}}
+{"time":"2026-12-20T07:30:05Z","kind":"needs_you","fields":{"kind":"verify","reason":"verify failed 3 times","previous_status":"In progress"}}
