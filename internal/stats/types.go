@@ -194,6 +194,7 @@ type WakeStats struct {
 	PrePRFailed  int            `json:"pre_pr_failed"`
 	NeedsYou     int            `json:"needs_you"`
 	Parked       int            `json:"parked"`
+	Overrides    int            `json:"overrides"` // Needs you lifted by `hyp lane override`
 }
 
 // Options supplies project metadata and local directories to Collect and Build.

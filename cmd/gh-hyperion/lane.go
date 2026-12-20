@@ -112,6 +112,17 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       nothing is changed. A step that fails after that is named, and running it again finishes
       the stop. Same refusals as hold, except that an operator-run lane can be stopped (it has
       no pane to close). Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
+  gh-hyperion lane override [-C dir] --reason "<text>" [--json] <item>
+      Lifts one gate ADR 0024 allows and gives the lane its item back: the same-failure Needs
+      you (the same failure twice in a row) and the Needs you a lane's own hyp lane report
+      made. It moves the item to the status it left (In progress), journals "override" with
+      the reason, the gate and the head SHA of the lane's branch, and leaves the reason as an
+      operator note in the lane's next brief. hyp stats counts overrides. It never lifts the
+      owner's approval, a human gate, CI or the verdict at the head. Refuses, changing nothing,
+      without --reason (exit 2), an item not in Needs you, any other gate, an item with no
+      running lane on this host, a reason over the size cap or one commands.scan stops, and a
+      run from inside a lane's worktree. Exit 0 on success, 1 on a refusal or error, 2 on bad
+      usage.
   gh-hyperion lane escalate [-C dir] --class small|medium|large --model m --kind k [--reason text] [--json] <item>
       Moves a routed lane up one model class: updates its state-directory record and launch
       command to the higher class and model, and appends "escalate" to its journal with the
@@ -153,6 +164,9 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "stop" {
 		return laneStopCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "override" {
+		return laneOverrideCmd(args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "done" {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)

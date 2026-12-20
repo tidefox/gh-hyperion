@@ -255,6 +255,23 @@ lane on this host.
   again finishes it. A lock that could not be released is retried by `hyp lane done <item>`,
   which then touches no worktree.
 
+## Lifting a Needs you: `hyp lane override`
+
+`hyp lane override <item> --reason "<text>"` runs from the project's main checkout, never a
+lane's worktree, for an item in Needs you with a running lane on this host. It lifts only the
+two gates ADR 0024 lists: the same-failure stop and the Needs you a lane's own `hyp lane
+report` made. It reads which one from the item's latest `needs_you` entry. Any other Needs you
+(a human gate, the tier L gate, three review rounds, a ruling, red CI, a closed pull request)
+is refused, naming its kind, and so is a run with no `--reason`; a refusal changes nothing.
+
+On success it moves the item back to the status it left (In progress when the entry names
+none), journals `override` with the reason, the gate and the head SHA of the lane's branch, and
+journals a `say` carrying the reason, so the lane's next brief shows it under Operator note.
+The Lane field is not touched. The wake budget counts from the Needs you, so it starts over.
+The foreman waking an idle lane once for the note is not built yet, as with `say`. An override
+does not merge, approve or arm auto-merge, and `hyp push` still needs a `pass` verdict at the
+pushed head. `hyp stats` counts overrides.
+
 ## Finishing: `hyp lane done`
 
 The lane never runs this; it needs the board credential the lane does not hold. The foreman
