@@ -11,8 +11,11 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/tidefox/gh-hyperion/internal/driver"
 )
 
 // Defaults and file name for host pool configuration ($XDG_CONFIG_HOME/hyperion/pools.toml).
@@ -60,14 +63,22 @@ type WindowBudget struct {
 	UsedAt    time.Time     `json:"used_at,omitempty"`
 }
 
-// knownHarnesses are the harness names a pool may pace.
-var knownHarnesses = []string{"claude", "agy"}
+// knownHarnesses are the harness names a pool may pace: every driver in the registry.
+func knownHarnesses() []string { return driver.Names() }
 
 // Pool is one subscription quota pool configured on the host (ADR 0013). A project cannot
 // set these numbers; every project on the host draws on the same pools.
 type Pool struct {
-	Name          string                  `json:"name"`
-	Harness       string                  `json:"harness"`
+	Name    string `json:"name"`
+	Harness string `json:"harness"`
+	// Account names the account whose quota the pool is. A quota belongs to an account, not
+	// to a CLI, so two harnesses of one account may share a pool. Empty means the host's
+	// default account.
+	Account string `json:"account,omitempty"`
+	// Group names the model group of the account that the pool is, for a harness that has
+	// a quota per group (agy). Empty means the harness has one quota, or the group of the
+	// lane's model. It is compared by GroupKey.
+	Group         string                  `json:"group,omitempty"`
 	WeeklyShare   float64                 `json:"weekly_share"`
 	WindowReserve float64                 `json:"window_reserve"`
 	PerLane       float64                 `json:"per_lane"`
@@ -121,6 +132,20 @@ func (c Config) PoolsForHarness(harness string) []Pool {
 	return out
 }
 
+// PoolFor returns the pool whose harness, account and group match, and whether there is one.
+// An empty account or group matches only a pool that names none, so a pool.toml written
+// before accounts and groups behaves as before. Account is compared as written and group by
+// GroupKey.
+func (c Config) PoolFor(harness, account, group string) (Pool, bool) {
+	for _, name := range c.Names() {
+		p := c.Pools[name]
+		if p.Harness == harness && p.Account == account && GroupKey(p.Group) == GroupKey(group) {
+			return p, true
+		}
+	}
+	return Pool{}, false
+}
+
 // DefaultConfigDir is $XDG_CONFIG_HOME/hyperion (when absolute), else ~/.config/hyperion.
 func DefaultConfigDir() (string, error) {
 	if d := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(d) {
@@ -168,6 +193,8 @@ type rawConfig struct {
 
 type rawPool struct {
 	Harness       string                     `toml:"harness"`
+	Account       string                     `toml:"account"`
+	Group         string                     `toml:"group"`
 	WeeklyShare   float64                    `toml:"weekly_share"`
 	WindowReserve float64                    `toml:"window_reserve"`
 	PerLane       float64                    `toml:"per_lane"`
@@ -236,9 +263,23 @@ func ParseConfig(data []byte, path string) (Config, error) {
 			Shadow:        rp.Shadow,
 		}
 		if p.Harness == "" {
-			problems = append(problems, fmt.Sprintf("%s.harness: required (one of %s)", prefix, strings.Join(knownHarnesses, ", ")))
-		} else if !slices.Contains(knownHarnesses, p.Harness) {
-			problems = append(problems, fmt.Sprintf("%s.harness: unknown harness %q (must be one of %s)", prefix, p.Harness, strings.Join(knownHarnesses, ", ")))
+			problems = append(problems, fmt.Sprintf("%s.harness: required (one of %s)", prefix, strings.Join(knownHarnesses(), ", ")))
+		} else if !slices.Contains(knownHarnesses(), p.Harness) {
+			problems = append(problems, fmt.Sprintf("%s.harness: unknown harness %q (must be one of %s)", prefix, p.Harness, strings.Join(knownHarnesses(), ", ")))
+		}
+		if md.IsDefined("pools", name, "account") {
+			if a := strings.TrimSpace(rp.Account); a == "" || strings.ContainsFunc(a, unicode.IsControl) {
+				problems = append(problems, fmt.Sprintf("%s.account: %q must be a non-empty name without control characters", prefix, rp.Account))
+			} else {
+				p.Account = a
+			}
+		}
+		if md.IsDefined("pools", name, "group") {
+			if GroupKey(rp.Group) == "" {
+				problems = append(problems, fmt.Sprintf("%s.group: %q must name a model group (letters or digits)", prefix, rp.Group))
+			} else {
+				p.Group = strings.TrimSpace(rp.Group)
+			}
 		}
 		if md.IsDefined("pools", name, "mode") {
 			if !slices.Contains(knownModes, rp.Mode) {
