@@ -90,14 +90,20 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       Clears the project's pause and its halt so the foreman may claim and act again. Repeatable.
   gh-hyperion foreman can-claim [-C dir] [--claims n] [--max-claims n]
                                 [--until time | --for dur]
-                                [--running n] [--max-lanes n] [--json]
+                                [--running n] [--max-lanes n]
+                                [--armed] [--idle-since time --idle-ready key] [--json]
       Whether the foreman may claim another item now ("allow" or "stop: <reason>"): checks
       the project's halt and pause files, then --claims against --max-claims (0 means no limit), then
       now against --until (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM) or --for (a positive Go
       duration resolved from now), then any host quota pools configured for the project's
       harness ($XDG_CONFIG_HOME/hyperion/pools.toml, ADR 0013). When --running is given, also
       checks whether a lane slot is free against the effective lane width (--max-lanes, else
-      $HYPERION_MAX_LANES, else project.max_lanes) and reports slot_free and claim_on_start.
+      $HYPERION_MAX_LANES, else project.max_lanes) and reports slot_free, claim_on_start and
+      free_slots, and whether the foreman's claim loop should try a claim now (try_claim,
+      try_reason): yes while a slot is free, until a claim answered that nothing was claimable
+      (--idle-since, RFC 3339, with --idle-ready, the ready_key it printed then); after that,
+      only when --armed (a start or a closed lane), when ready_key (the Ready items in the
+      board snapshot) changed, or 10 minutes later.
       --json prints the decision and the resolved RFC 3339 end time. Writes nothing.`
 
 // foremanWait bounds one tick's reads.
@@ -1361,7 +1367,8 @@ func foremanResumeCmd(args []string, stdout, stderr io.Writer) int {
 func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 	var dir, untilStr, forStr string
 	var claims, maxClaims, running, maxLanes int
-	var runningSet, maxLanesSet, asJSON bool
+	var runningSet, maxLanesSet, asJSON, armed bool
+	var idleSinceStr, idleReady string
 	fs := flag.NewFlagSet("foreman can-claim", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
@@ -1371,6 +1378,9 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&forStr, "for", "", "claiming window duration from now (for example 4h); mutually exclusive with --until")
 	fs.IntVar(&running, "running", 0, "lanes currently running on the board (when set, checks whether a slot is free)")
 	fs.IntVar(&maxLanes, "max-lanes", 0, "effective lane width (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
+	fs.BoolVar(&armed, "armed", false, "a start or a closed lane asked for a claim (with --running)")
+	fs.StringVar(&idleSinceStr, "idle-since", "", "when a claim last answered that nothing was claimable (RFC 3339, with --running)")
+	fs.StringVar(&idleReady, "idle-ready", "", "the ready_key printed when nothing was claimable")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || claims < 0 || maxClaims < 0 || (untilStr != "" && forStr != "") {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
@@ -1387,6 +1397,15 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 	if runningSet && running < 0 {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
 		return 2
+	}
+	var idleSince time.Time
+	if idleSinceStr != "" {
+		t, err := time.Parse(time.RFC3339, idleSinceStr)
+		if err != nil {
+			fmt.Fprintln(stderr, "foreman can-claim: --idle-since:", err)
+			return 2
+		}
+		idleSince = t
 	}
 	now := clock()
 	var until time.Time
@@ -1459,6 +1478,19 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 		d.Running = &slot.Running
 		d.MaxLanes = slot.MaxLanes
 		d.FreeSlots = &slot.FreeSlots
+		// The Ready key comes from the board snapshot the tick has just written; without one,
+		// a change of Ready is not seen and only a close or the backoff ends an idle wait.
+		readyKey := ""
+		if snap, err := foreman.ReadSnapshot(jr, a.Project.Name); err == nil {
+			readyKey = foreman.ReadyKey(snap)
+		}
+		try := foreman.TryClaim(foreman.TryClaimInput{
+			FreeSlots: slot.FreeSlots, Armed: armed, IdleSince: idleSince, IdleReady: idleReady,
+			Ready: readyKey, Now: now,
+		})
+		d.TryClaim = &try.Try
+		d.TryReason = try.Reason
+		d.ReadyKey = readyKey
 	}
 	if asJSON {
 		return printJSON(stdout, stderr, "foreman can-claim", d)
@@ -1534,6 +1566,9 @@ type claimGateDecision struct {
 	Running      *int               `json:"running,omitempty"`
 	MaxLanes     int                `json:"max_lanes,omitempty"`
 	FreeSlots    *int               `json:"free_slots,omitempty"`
+	TryClaim     *bool              `json:"try_claim,omitempty"`
+	TryReason    string             `json:"try_reason,omitempty"`
+	ReadyKey     string             `json:"ready_key,omitempty"`
 }
 
 // claimHarness picks the harness that hyp claim would run for order: the first installed

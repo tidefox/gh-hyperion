@@ -37,10 +37,10 @@ func TestForemanPlansOffCriticalPathStatic(t *testing.T) {
 	}
 	tickBody := src[tickIdx:]
 	pollIdx := strings.Index(tickBody, "poll_plan()")
-	claimIdx := strings.Index(tickBody, "claim_one()")
+	claimIdx := strings.Index(tickBody, "claim_free_slots(")
 	startIdx := strings.Index(tickBody, "start_plan()")
 	if pollIdx < 0 || claimIdx < 0 || startIdx < 0 {
-		t.Fatalf("tick() must call poll_plan(), claim_one(), and start_plan() (got %d, %d, %d)", pollIdx, claimIdx, startIdx)
+		t.Fatalf("tick() must call poll_plan(), claim_free_slots(), and start_plan() (got %d, %d, %d)", pollIdx, claimIdx, startIdx)
 	}
 	if !(pollIdx < claimIdx && claimIdx < startIdx) {
 		t.Fatalf("tick() must poll existing plan, then claim only if idle, then start the next plan (got poll=%d claim=%d start=%d)", pollIdx, claimIdx, startIdx)
