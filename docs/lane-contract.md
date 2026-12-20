@@ -230,6 +230,31 @@ turn. The note is the operator's word for the lane's current step, so unlike the
 it is not data. An operator-run lane is never woken; its session reads the brief itself. The
 foreman waking an idle lane once, only to read the note, is not built yet.
 
+## Pausing and ending a lane: `hyp lane hold`, `release`, `stop`
+
+The operator can pause one lane, hand it back, or end it and return its item to the board.
+All three run from the project's main checkout, never a lane's worktree (a lane does not
+pause or end itself or another lane), and refuse, changing nothing, an item with no running
+lane on this host.
+
+- `hyp lane hold <item>` journals `hold`. A held lane is planned as "nothing to do": the
+  foreman does not wake, nudge, reopen, escalate, park, push or send it to Needs you, whatever
+  its pane or CI says. A merged pull request still closes it, and an item already in Needs
+  you or whose pull request was closed is not moved by a hold. `hyp status` shows the lane as
+  `held`. The harness is not paused, only the foreman's acts on it. An operator-run lane is
+  refused: nothing judges it. Holding a held lane changes nothing.
+- `hyp lane release <item>` journals `release`, and the next tick judges the lane again by
+  what its pane and heartbeats did meanwhile. Releasing a lane that is not held changes
+  nothing. A hold also ends with its run, at `lane done` or `lane stop`.
+- `hyp lane stop <item> [--to Ready|Inbox]` closes the lane's Rex pane, moves the item to
+  `--to` (default Ready), frees the slot, journals `stop` and then `close` (the close line has
+  `stopped: true`), removes the lane's record from the state directory and releases the claim
+  lock. The branch and worktree stay, with everything in them, and the item's pull request is
+  not touched. If Rex cannot list or close the pane, nothing is changed, so a session that
+  still runs never loses its slot. A step that fails after that is named, and running `stop`
+  again finishes it. A lock that could not be released is retried by `hyp lane done <item>`,
+  which then touches no worktree.
+
 ## Finishing: `hyp lane done`
 
 The lane never runs this; it needs the board credential the lane does not hold. The foreman

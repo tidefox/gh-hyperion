@@ -24,6 +24,7 @@ const (
 	StateChoked           = "choked"            // heartbeat silent and screen frozen for the whole window
 	StatePermissionPrompt = "permission-prompt" // the harness waits for a human's yes
 	StateParked           = "parked"            // the lane hit a harness usage limit and waits for the reset
+	StateHeld             = "held"              // the operator paused the lane (hyp lane hold): nothing here wakes or judges it
 	StateOperator         = "operator"          // an operator-run lane: the operator's own session works it, with no pane or hooks to judge
 	StateStale            = "stale"             // pane is gone, or no sign of life (heartbeat or screen sample) within the frozen window
 )
@@ -154,13 +155,16 @@ type Choke struct {
 // reads as turn-ended. Once a push is recorded after the latest claim, wake, resume or
 // escalation (with no newer non-Stop heartbeat), a missing/exited pane or a frozen/stale
 // screen reads as turn-ended rather than choked or stale while the lane waits on CI or review.
-// Order: operator, parked, permission prompt, Stop beat, silent verify past its limit,
+// Order: operator, held, parked, permission prompt, Stop beat, silent verify past its limit,
 // hookless idle prompt, already-pushed turn that would otherwise read as stale/choked,
 // missing/exited pane (stale), both signs frozen on a fresh screen sample (choked), no sign
 // of life (beat or screen sample) within the frozen window (stale), else working.
 func Detect(in ChokeInput) Choke {
 	if Operator(in.Entries) {
 		return Choke{State: StateOperator, Reason: "an operator-run lane: the operator's session works it, and nothing here judges it"}
+	}
+	if Held(in.Entries) {
+		return Choke{State: StateHeld, Reason: "held by the operator: hyp lane release resumes it"}
 	}
 	if p, ok := ActivePark(in.Entries); ok {
 		return Choke{

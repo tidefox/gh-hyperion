@@ -35,41 +35,9 @@ func detectRexPanesWith(ctx context.Context, items []string, run rexRunner) map[
 	if len(items) == 0 {
 		return nil
 	}
-	raw, err := run(ctx, "session", "ls", "--json")
+	blocks, err := laneBlocks(ctx, run)
 	if err != nil {
 		return nil
-	}
-	var sv struct {
-		Sessions []struct {
-			SessionID string `json:"session_id"`
-		} `json:"sessions"`
-	}
-	if err := json.Unmarshal(raw, &sv); err != nil {
-		return nil
-	}
-	blocks := make(map[string]string)
-	for _, s := range sv.Sessions {
-		if s.SessionID == "" {
-			continue
-		}
-		braw, err := run(ctx, "block", "ls", "-s", s.SessionID, "--json")
-		if err != nil {
-			return nil
-		}
-		var bv struct {
-			Blocks []struct {
-				BlockID string `json:"block_id"`
-				Label   string `json:"label"`
-			} `json:"blocks"`
-		}
-		if err := json.Unmarshal(braw, &bv); err != nil {
-			return nil
-		}
-		for _, b := range bv.Blocks {
-			if item, ok := strings.CutPrefix(b.Label, "hyp:"); ok && item != "" && b.BlockID != "" {
-				blocks[item] = b.BlockID
-			}
-		}
 	}
 	out := make(map[string]string, len(items))
 	for _, item := range items {
@@ -98,4 +66,46 @@ func detectRexPanesWith(ctx context.Context, items []string, run rexRunner) map[
 		}
 	}
 	return out
+}
+
+// laneBlocks lists the Rex blocks that carry a lane's label ("hyp:<item>"), as item -> block
+// id, over every session. A failed listing is an error, never an empty answer.
+func laneBlocks(ctx context.Context, run rexRunner) (map[string]string, error) {
+	raw, err := run(ctx, "session", "ls", "--json")
+	if err != nil {
+		return nil, err
+	}
+	var sv struct {
+		Sessions []struct {
+			SessionID string `json:"session_id"`
+		} `json:"sessions"`
+	}
+	if err := json.Unmarshal(raw, &sv); err != nil {
+		return nil, err
+	}
+	blocks := make(map[string]string)
+	for _, s := range sv.Sessions {
+		if s.SessionID == "" {
+			continue
+		}
+		braw, err := run(ctx, "block", "ls", "-s", s.SessionID, "--json")
+		if err != nil {
+			return nil, err
+		}
+		var bv struct {
+			Blocks []struct {
+				BlockID string `json:"block_id"`
+				Label   string `json:"label"`
+			} `json:"blocks"`
+		}
+		if err := json.Unmarshal(braw, &bv); err != nil {
+			return nil, err
+		}
+		for _, b := range bv.Blocks {
+			if item, ok := strings.CutPrefix(b.Label, "hyp:"); ok && item != "" && b.BlockID != "" {
+				blocks[item] = b.BlockID
+			}
+		}
+	}
+	return blocks, nil
 }
