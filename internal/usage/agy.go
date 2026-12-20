@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/tidefox/gh-hyperion/internal/driver"
 )
 
 // AgySource is the Source of a reading taken from `agy usage --json`.
@@ -38,7 +40,8 @@ func PollAgy(ctx context.Context, model string, now time.Time) (map[string]Windo
 	ctx, cancel := context.WithTimeout(ctx, agyPollTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "agy", "usage", "--json")
+	argv := driver.Agy{}.UsagePoll()
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr

@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // fixture compares got with testdata/<driver>/<name>; HYPERION_UPDATE_GOLDEN=1 rewrites it.
@@ -23,6 +24,21 @@ func fixture(t *testing.T, d Driver, name string, got []byte) {
 	if string(want) != string(got) {
 		t.Errorf("%s %s differs from its fixture:\n--- got ---\n%s\n--- want ---\n%s", d.Name(), name, got, want)
 	}
+}
+
+func paneLines(t *testing.T, d Driver, name string) []string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("testdata", d.Name(), name))
+	if err != nil {
+		t.Fatalf("%s has no recorded output %s: %v", d.Name(), name, err)
+	}
+	var lines []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSpace(l); l != "" {
+			lines = append(lines, l)
+		}
+	}
+	return lines
 }
 
 // TestConformance runs every registered driver against its recorded fixtures: a driver with
@@ -59,7 +75,7 @@ func TestConformance(t *testing.T) {
 			if len(d.Env(Launch{})) != 0 {
 				t.Error("Env with no config directory must be empty")
 			}
-			s, err := d.Settings(SettingsSpec{Hyp: "/opt/it's here/hyp", StopSeconds: 1800, Project: "acme-widgets", Item: "PVTI_x", BriefPath: ".hyperion/brief.md", DenyMore: []string{d.ConfigDeny("/state/claude")}})
+			s, err := d.Settings(SettingsSpec{Hyp: "/opt/it's here/hyp", StopSeconds: 1800, Project: "acme-widgets", Item: "PVTI_x", Worktree: "/nonexistent/work/tree", BriefPath: ".hyperion/brief.md", DenyMore: []string{d.ConfigDeny("/state/claude")}})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -68,9 +84,27 @@ func TestConformance(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fixture(t, d, "config.json", c)
-			if _, err := d.PrivateConfig(" "); err == nil {
-				t.Error("an empty worktree was accepted")
+			if c != nil {
+				fixture(t, d, "config.json", c)
+				if _, err := d.PrivateConfig(" "); err == nil {
+					t.Error("an empty worktree was accepted")
+				}
+			}
+			if _, err := d.Settings(SettingsSpec{Worktree: " "}); err == nil && d.Name() == "agy" {
+				t.Error("an empty worktree was accepted for settings")
+			}
+			fixture(t, d, "usage_poll.txt", []byte(strings.Join(d.UsagePoll(), "\n")+"\n"))
+			if d.Caps().StopHook == (d.IdleMarker() != "") {
+				t.Error("a harness has either a Stop hook or an idle marker")
+			}
+			now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+			hit, ok := d.DetectLimit(paneLines(t, d, "limit.txt"), now)
+			if !ok {
+				t.Fatal("limit detection missed the recorded limit output")
+			}
+			fixture(t, d, "limit_hit.txt", []byte(hit.ResetAt.Format(time.RFC3339)+"\n"+hit.Reason+"\n"))
+			if _, ok := d.DetectLimit(paneLines(t, d, "quiet.txt"), now); ok {
+				t.Error("limit detection fired on ordinary output")
 			}
 		})
 	}

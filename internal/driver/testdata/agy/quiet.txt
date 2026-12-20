@@ -1,0 +1,6 @@
+=== RUN   TestDetectLimit
+    park_test.go:42: checked fixture "You've hit your limit · resets 5pm (UTC)"
+--- PASS: TestDetectLimit (0.00s)
+PASS
+ok  github.com/acme/acme-widgets/internal/foreman  0.011s
+Working on next test case...

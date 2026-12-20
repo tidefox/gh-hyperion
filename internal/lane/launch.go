@@ -1,7 +1,6 @@
 package lane
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -36,18 +35,21 @@ func LaunchDrop() []string {
 }
 
 // attributionName is the harness as the trailer names it: "Assisted-by: claude-code:<model>".
-var attributionName = map[string]string{"claude": "claude-code", "agy": "agy"}
-
-// idleMarker is the bottom-line footer a harness with no Stop hook prints when a turn has
-// ended and it is waiting at its input prompt. Harnesses with a Stop hook (claude) have none:
-// their hook tells the foreman when a turn ends.
-var idleMarker = map[string]string{
-	"agy": "? for shortcuts",
+func attributionName(harness string) string {
+	if d, err := driver.Get(harness); err == nil {
+		return d.Attribution()
+	}
+	return ""
 }
 
 // IdleMarker returns the bottom-line idle prompt marker for harness when it runs without a
 // Stop hook, or "" for a harness with a Stop hook or an unknown harness.
-func IdleMarker(harness string) string { return idleMarker[harness] }
+func IdleMarker(harness string) string {
+	if d, err := driver.Get(harness); err == nil {
+		return d.IdleMarker()
+	}
+	return ""
+}
 
 // CheckModel refuses a model the attribution trailer cannot name.
 func CheckModel(model string) error {
@@ -81,8 +83,8 @@ func WithEffort(i Info, effort string) (Info, error) {
 	if err := CheckEffort(effort); err != nil {
 		return i, err
 	}
-	if i.Harness != "claude" {
-		return i, fmt.Errorf("effort %q: only a claude lane takes an effort level, and this one runs %s", effort, i.Harness)
+	if d, err := driver.Get(i.Harness); err != nil || !slices.Contains(d.Efforts(), effort) {
+		return i, fmt.Errorf("effort %q: only a lane whose harness takes an effort level can have one, and this one runs %s", effort, i.Harness)
 	}
 	n := len(i.Launch.Argv)
 	if n == 0 {
@@ -107,7 +109,9 @@ func SelfHarness(model, harness string, i Info) (Info, error) {
 		return i, err
 	}
 	var names []string
-	for name, attr := range attributionName {
+	for _, name := range driver.Names() {
+		d, _ := driver.Get(name)
+		attr := d.Attribution()
 		names = append(names, attr)
 		if attr == strings.TrimSpace(harness) {
 			i.Harness, i.Model, i.Mode = name, model, lanerec.ModeOperator
@@ -132,61 +136,36 @@ func Harness(order []string, model string, i Info, hyp string, lookPath func(str
 	}
 	var missing []string
 	for _, h := range order {
-		bin, ok := harnessBinary(h)
-		if !ok {
-			return i, fmt.Errorf("unknown harness %q", h)
+		d, err := driver.Get(h)
+		if err != nil {
+			return i, err
 		}
+		bin := d.Binary()
 		if _, err := lookPath(bin); err != nil {
 			missing = append(missing, bin)
 			continue
 		}
 		i.Harness, i.Model = h, model
 		i.Launch = Launch{
-			Env:  map[string]string{"HYPERION_HARNESS": attributionName[h], "HYPERION_MODEL": model},
+			Env:  map[string]string{"HYPERION_HARNESS": d.Attribution(), "HYPERION_MODEL": model},
 			Drop: LaunchDrop(),
 		}
-		switch h {
-		case "claude":
-			// The driver builds the launch line and the lane-private config variable; the
-			// token is not set here (WithClaudeToken).
-			d, err := driver.Get(h)
-			if err != nil {
-				return i, err
-			}
-			l := driver.Launch{Model: model, Session: i.Session, Settings: i.Settings, ConfigDir: i.ConfigDir, Prompt: Prompt}
-			for k, v := range d.Env(l) {
-				i.Launch.Env[k] = v
-			}
-			i.Launch.Argv = d.Command(l)
-		case "agy":
-			// Per-session settings trust only this lane's worktree so agy starts without its
-			// folder-trust prompt and never writes to the user's own settings.json. No hook
-			// settings: agy's hook contract is not known here, so its heartbeat falls back to
-			// the screen (docs/plan.md, "Harnesses"). Auto mode: a lane has nobody to answer a
-			// tool-permission prompt, which would otherwise stop it at every tool.
-			i.Launch.Argv = []string{"agy", "--model", model, "--mode", "auto", "--settings", i.Settings, "--prompt-interactive", Prompt}
+		// The driver builds the launch line and the harness's own variables (a lane-private
+		// config directory); the token is not set here (WithClaudeToken).
+		l := driver.Launch{Model: model, Session: i.Session, Settings: i.Settings, ConfigDir: i.ConfigDir, Prompt: Prompt}
+		for k, v := range d.Env(l) {
+			i.Launch.Env[k] = v
 		}
+		i.Launch.Argv = d.Command(l)
 		return i, nil
 	}
 	return i, fmt.Errorf("no harness from harness.order is installed (looked for %s)", strings.Join(missing, ", "))
 }
 
-// harnessBinary is the executable of harness h: a registered driver's, else agy's own.
-func harnessBinary(h string) (string, bool) {
-	if d, err := driver.Get(h); err == nil {
-		return d.Binary(), true
-	}
-	if h == "agy" {
-		return "agy", true
-	}
-	return "", false
-}
-
-// WantsSettings reports whether any harness in order takes a per-lane settings file. Both
-// claude (hooks and attribution) and agy (per-session trustedWorkspaces) use one.
+// WantsSettings reports whether any harness in order takes a per-lane settings file.
 func WantsSettings(order []string) bool {
 	for _, h := range order {
-		if h == "claude" || h == "agy" {
+		if d, err := driver.Get(h); err == nil && d.Caps().Settings {
 			return true
 		}
 	}
@@ -198,15 +177,7 @@ func WantsSettings(order []string) bool {
 // working directory against), so agy starts without its folder-trust prompt and never adds the
 // worktree to the user's own settings.json.
 func AgySettings(worktree string) ([]byte, error) {
-	wt, err := resolvedWorktree(worktree, "agy settings")
-	if err != nil {
-		return nil, err
-	}
-	settings := map[string]any{
-		"trustedWorkspaces": []string{wt},
-	}
-	b, err := json.MarshalIndent(settings, "", "  ")
-	return append(b, '\n'), err
+	return driver.Agy{}.Settings(driver.SettingsSpec{Worktree: worktree})
 }
 
 // ClaudeSettings is the settings file the lane's Claude Code session loads with --settings:

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"time"
 )
 
 // Launch is what a driver needs to build a harness's start line.
@@ -25,8 +26,33 @@ type SettingsSpec struct {
 	StopSeconds int      // how long the harness lets the Stop hook run
 	Project     string   // picks the lane's record, with Item
 	Item        string   // the item the lane works
+	Worktree    string   // the lane's worktree
 	BriefPath   string   // the brief, relative to the worktree, for the compaction hook
 	DenyMore    []string // rules added to the deny list
+}
+
+// Caps is what a harness can do, as data the caller reads, never inferred from its name.
+type Caps struct {
+	// StopHook: a Stop hook tells the foreman a turn has ended. Without one the foreman reads
+	// the screen for IdleMarker.
+	StopHook bool
+	// Settings: the harness loads a per-lane settings file the claim writes.
+	Settings bool
+	// Token: the lane signs in with the owner's token and a private config directory
+	// (docs/adr/0021-lane-private-claude-config.md).
+	Token bool
+	// Reviewer: a reviewer session can be built for this harness.
+	Reviewer bool
+	// Peer is the harness whose pool pays for a review of this harness's lanes.
+	Peer string
+}
+
+// AgentContext is what a lane of the harness loads from outside the repository.
+type AgentContext struct {
+	Isolated bool     // the lane's config directory holds nothing from the user
+	Limit    string   // a known limit on isolating the user's config, or ""
+	Files    []string // user-level files a lane loads
+	Dirs     []string // user-level directories of skills a lane loads
 }
 
 // Driver is everything that differs between harnesses.
@@ -39,6 +65,18 @@ type Driver interface {
 	Attribution() string
 	// Efforts lists the effort levels the harness takes, lowest first; nil means it takes none.
 	Efforts() []string
+	// Caps is what the harness can do.
+	Caps() Caps
+	// IdleMarker is the bottom-line footer of a harness with no Stop hook that waits at its
+	// prompt, or "" when it has a hook.
+	IdleMarker() string
+	// UsagePoll is the command that prints the harness's quota as JSON, or nil when the
+	// harness reports its quota another way.
+	UsagePoll() []string
+	// DetectLimit looks for a usage-limit message in the last lines of a pane, read as of now.
+	DetectLimit(lines []string, now time.Time) (LimitHit, bool)
+	// AgentContext lists what a lane loads from outside the repository; home is the user's home.
+	AgentContext(home string) AgentContext
 	// Command builds the argument list that starts a turn.
 	Command(Launch) []string
 	// Env is the harness-specific environment of the launch, not the common variables.
