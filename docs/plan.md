@@ -231,7 +231,8 @@ The foreman learns state from hooks, GitHub and the screen, never from the agent
 
 ## Pacing on a subscription
 
-Status: accepted (`docs/adr/0013-subscription-pacing.md`). Hyperion runs on the operator's
+Status: accepted (`docs/adr/0026-pacing-modes.md`, which supersedes
+`docs/adr/0013-subscription-pacing.md`). Hyperion runs on the operator's
 subscriptions, not on a metered account, and not as a lights-out factory: lanes run while the
 operator's host is up, in their working hours, and the operator checks in as they would on
 any work. A subscription has fixed quotas that reset and that the operator's own sessions
@@ -241,9 +242,12 @@ share, so the foreman paces against them.
   (`$XDG_CONFIG_HOME/hyperion/`), shared by every project on the host. A project's adapter
   may at most ask for a share. The usage ledger lives in the state directory, beside the
   journals.
-- **The weekly quota governs.** The factory spends its share of the week evenly: a claim waits
-  while the week's use is ahead of a pace line that rises with the share of the week gone.
-  A quiet day leaves room for the next; a heavy one makes the next wait.
+- **Each pool has a mode** (ADR 0026): `gradual` (allowed burn = (target - used) / time left,
+  recomputed at each claim, so a quiet day leaves room and a heavy one makes the next wait),
+  `race` (all slots until a target share of the period is used, then wait for the reset) or
+  `off` (no claims). A working-hours schedule applies to every mode, a timed override (at most
+  24 hours) changes a pool's mode for a night, and `shadow` decides and journals without
+  refusing, to tune a setting before it bites.
 - **The short window keeps a reserve.** Within the provider's rolling window, `hyp claim`
   leaves a reserve for the operator's own sessions. Every number is a host setting; none is
   written into code.
@@ -447,8 +451,8 @@ Proposed next, in this order:
 
 7. **Ready contract:** `apply` and `claim` refuse an item without it.
 8. **Front door:** the `/hyp-goal` skill, intake to a promoted batch in one yes.
-9. **Pacing:** host pools, the weekly allowance, the window reserve, the claim's fit check and
-   the `parked` state (ADR 0013).
+9. **Pacing:** host pools with a mode each, the window reserve, the claim's fit check and
+   the `parked` state (ADRs 0013, 0026).
 10. **Proof and architecture gates:** hygiene, the done-when check and the second opinion as
     stages; proof lines in the pull request; the architecture class and its spec gate (ADR 0014).
 11. **The factory measures itself:** `hyp stats` (merged changes per week of quota, the
