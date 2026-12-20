@@ -122,6 +122,33 @@ Tries are counted from the journal and start again at a claim or a `wake`, so a 
 gets a fresh two. The lane should run the same command itself first, as the brief says; the
 hook is the check, not the first run.
 
+## Headless turns (`claude -p`)
+
+Recorded 2026-12-20 with Claude Code 2.1.353 by `scripts/record-headless.sh`: one short turn
+with the lane's own settings in a scratch worktree whose verify fails on purpose. The streams
+are `internal/driver/testdata/claude-headless-{retry,fail}.jsonl`, and
+`headless_fixture_test.go` holds the findings below. A turn cost about 8 cents.
+
+- **The Stop hook gates under `-p`.** A failed verify answers `{"decision":"block",...}`; the
+  harness feeds the reason to the model as a user message ("Stop hook feedback: ...") and the
+  turn goes on. A passing verify is silent and the stream ends.
+- **The result event cannot tell a failed lane from a done one.** After the second failed
+  verify the hook lets the turn end with a `systemMessage`, and the `result` still reads
+  `subtype: success`, `is_error: false`. A headless runner reads the journal's `failure`
+  entry, never the result.
+- **Usage is on the result event:** `total_cost_usd`, `usage` (input, cache and output
+  tokens), `modelUsage` per model, `num_turns` and `permission_denials`. Hook events
+  (`hook_started`, `hook_response`) appear only with `--include-hook-events`.
+- **The deny rules hold**: a `git push` is refused (a `permission_denied` event, and an entry
+  in `permission_denials`). So is every Bash command no rule allows, because nothing can
+  approve a prompt under `-p`: the recorded turn could not `git add` or `git commit` under
+  `acceptEdits`.
+
+What blocks a headless lane, none of it the Stop hook: it needs allow rules for the commands
+it must run (commit, the project's tests), which the driver's settings do not carry today,
+and a login in the lane's private `CLAUDE_CONFIG_DIR`, where the first attempt failed with
+"Not logged in".
+
 ## Pushing
 
 A lane ends at "committed". When its turn ends with commits that are not pushed, **Hyperion**
