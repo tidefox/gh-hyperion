@@ -84,6 +84,9 @@ local fake_rex = {
       pane_states[item] = flag(argv, "--pane")
       return { ok = true, code = 0, stdout = '{"item":"' .. item .. '","action":"none","reason":"working","ops":[]}', stderr = "" }
     end
+    if argv[1] == "hyp" and argv[2] == "adapter" and argv[3] == "check" then
+      return { ok = true, code = 0, stdout = "adapter: ok\n", stderr = "" }
+    end
     if argv[1] == "hyp" and argv[2] == "fetch" then
       return { ok = true, code = 0, stdout = "", stderr = "" }
     end

@@ -9,6 +9,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -98,9 +99,35 @@ func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			stdout.Write(hook.DenyJSON(why))
 		}
 	case "verify":
+		if msg := adapterSkew(rec); msg != "" {
+			// Not the lane's fault, and not a verify try: nothing is journaled as a failure.
+			hook.WriteBeat(jr, rec, hook.Beat{Event: "Stop", Session: in.SessionID})
+			stdout.Write(hook.Answer{Notice: msg}.JSON())
+			return 0
+		}
 		ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
 		defer cancel()
 		stdout.Write(hook.Verify(ctx, jr, rec, in.SessionID, verifyRunner).JSON())
 	}
 	return 0
+}
+
+// skewMessage is what the foreman and the lane hooks say when main's adapter does not load:
+// the usual cause is an adapter merged for a newer hyp than the one running.
+const skewMessage = "the adapter on main is newer than this hyp, rebuild it"
+
+// adapterSkew loads the adapter from the lane's project root, as verify does, and returns the
+// notice for an adapter this hyp cannot read (an unknown key or a value it rejects): verify did
+// not run, and the lane's tries are untouched. It returns "" when the adapter loads, and when
+// it cannot be found at all, which verify reports as it always has.
+func adapterSkew(rec lanerec.Info) string {
+	if rec.Root == "" {
+		return ""
+	}
+	_, _, err := adapter.Load(rec.Root)
+	var bad *adapter.Errors
+	if !errors.As(err, &bad) {
+		return ""
+	}
+	return "hyperion: verify did not run: " + skewMessage + " (this does not count against the lane's tries; end your turn and the operator will rebuild hyp):\n" + bad.Error()
 }

@@ -507,6 +507,9 @@ local fake_rex = {
       end
       return { ok = true, code = 0, stdout = '{"item":"' .. item .. '","action":"none","reason":"working","ops":[]}', stderr = "" }
     end
+    if argv[1] == "hyp" and argv[2] == "adapter" and argv[3] == "check" then
+      return { ok = true, code = 0, stdout = "adapter: ok\n", stderr = "" }
+    end
     if argv[1] == "hyp" and argv[2] == "fetch" then
       return { ok = true, code = 0, stdout = "", stderr = "" }
     end
@@ -698,6 +701,9 @@ local fake_rex = {
     end
     if argv[1] == "hyp" and argv[2] == "foreman" and argv[3] == "can-claim" then
       return { ok = true, code = 0, stdout = '{"allow":true,"reason":"ok"}', stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "adapter" and argv[3] == "check" then
+      return { ok = true, code = 0, stdout = "adapter: ok\n", stderr = "" }
     end
     if argv[1] == "hyp" and argv[2] == "fetch" then
       return { ok = true, code = 0, stdout = "", stderr = "" }
@@ -905,6 +911,9 @@ local fake_rex = {
     if argv[1] == "hyp" and argv[2] == "lane" and argv[3] == "resume" then
       resumed_calls = resumed_calls + 1
       return { ok = true, code = 0, stdout = "PVTI_1 resumed\n", stderr = "" }
+    end
+    if argv[1] == "hyp" and argv[2] == "adapter" and argv[3] == "check" then
+      return { ok = true, code = 0, stdout = "adapter: ok\n", stderr = "" }
     end
     if argv[1] == "hyp" and argv[2] == "fetch" then
       return { ok = true, code = 0, stdout = "", stderr = "" }

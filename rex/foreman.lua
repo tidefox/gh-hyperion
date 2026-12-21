@@ -59,6 +59,8 @@
 -- transient fetch failure is logged and the claim goes ahead from what the checkout has. When
 -- `--ff` refuses the checkout (exit 3: dirty, on another branch, detached HEAD or diverged), it
 -- never resets or stashes: the foreman logs why and claims nothing until a person fixes it.
+-- After a good fetch it runs `hyp adapter check`: an adapter on main that this hyp cannot read
+-- (merged for a newer hyp) halts claims, logged once, until hyp is rebuilt; lanes go on.
 --
 -- What it never does: merge (no op can), advance an item under a gates.human label, or wait
 -- on anything: every command it starts has a timeout, and a tick that is still running makes
@@ -479,6 +481,7 @@ local announced_pause = nil
 local announced_quota = nil
 local announced_claim_quota = nil
 local announced_ff = nil
+local announced_skew = nil
 
 local function status_args()
   -- --snapshot: the board that status reads anyway is also written to snapshot.json in the state
@@ -595,6 +598,34 @@ local function check_claim_gate()
   return false, gate.stopped_by
 end
 
+-- adapter_loads runs `hyp adapter check` on the main checkout, which `hyp fetch --ff` has just
+-- brought up to date. An adapter merged for a newer hyp than this one (an unknown key) fails
+-- every `hyp` call the foreman and the lanes make, so nothing is claimed until hyp is rebuilt:
+-- it logs the reason once and returns false; running lanes go on. The check answers exit 1, with
+-- the reasons on standard output, for an adapter it cannot read; any other failure (no adapter
+-- found, no answer) is not skew, and the claim goes ahead as before. The next claim attempt after a rebuild resumes by itself.
+local function adapter_loads()
+  local r, err = run({ hyp, "adapter", "check", "-C", project }, { timeout = 90 })
+  if r == nil then
+    log("adapter check did not answer, claiming anyway: " .. tostring(err))
+    return true
+  end
+  local why = trim(r.stdout)
+  if r.ok or tonumber(r.code) ~= 1 or why == "" then
+    if announced_skew ~= nil then
+      log("adapter loads again; claiming resumed")
+      announced_skew = nil
+    end
+    return true
+  end
+  why = why:gsub("%s*\n%s*", "; ")
+  if announced_skew ~= why then
+    log("not claiming: the adapter on main is newer than this hyp, rebuild it (" .. why .. "); running lanes go on")
+    announced_skew = why
+  end
+  return false
+end
+
 -- fetch_base runs `hyp fetch --ff` so `project.base` and the main checkout's default branch
 -- are current before a claim (the main checkout holds the adapter that governs every lane).
 -- A transient fetch failure is logged and the claim goes ahead from what the checkout has.
@@ -618,7 +649,7 @@ local function fetch_base()
       log("main checkout ready; claiming resumed")
       announced_ff = nil
     end
-    return true
+    return adapter_loads()
   end
   local msg = trim(r.stderr)
   if msg == "" then
@@ -652,7 +683,8 @@ local function claim_one()
     return "wait"
   end
   if not fetch_base() then
-    -- Keep want_claim so the next tick tries again once a person fixes the main checkout.
+    -- Keep want_claim so the next tick tries again once a person fixes the main checkout, or
+    -- rebuilds hyp when main's adapter is newer than it.
     return "wait"
   end
   local argv = { "rex", "do", lane_script, "project=" .. project, "hyp=" .. hyp, "--json" }

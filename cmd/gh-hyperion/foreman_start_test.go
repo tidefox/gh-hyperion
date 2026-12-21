@@ -310,6 +310,9 @@ local fake_rex = {
       end
       return { ok = true, code = 0, stdout = scenario.can_claim(tick_num, argv), stderr = "" }
     end
+    if argv[1] == "hyp" and argv[2] == "adapter" and argv[3] == "check" then
+      return { ok = true, code = 0, stdout = "adapter: ok\n", stderr = "" }
+    end
     if argv[1] == "hyp" and argv[2] == "fetch" then
       fetch_calls = fetch_calls + 1
       return { ok = true, code = 0, stdout = "", stderr = "" }
