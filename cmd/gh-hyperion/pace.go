@@ -21,12 +21,16 @@ const paceUsage = `  gh-hyperion pace POOL MODE [--to PCT] [--window weekly|shor
       --window names the period it governs. --for D is how long it lasts, a duration of at
       most 24h (default 1h): there is no open-ended override. Setting and clearing are each
       journaled in the host journal. 'hyp usage show --pool p' prints the mode in force and
-      whether it comes from the override or from pools.toml. Exit 1 on a failure, 2 on bad usage.`
+      whether it comes from the override or from pools.toml. Exit 1 on a failure, 2 on bad usage.
+` + paceSimulateUsage
 
 // paceNow is the clock for hyp pace; tests replace it.
 var paceNow = time.Now
 
 func paceCmd(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "simulate" {
+		return paceSimulateCmd(args[1:], stdout, stderr)
+	}
 	flags := flag.NewFlagSet("pace", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	to := flags.Float64("to", 0, "target for the override, as a percent of the period's quota")
