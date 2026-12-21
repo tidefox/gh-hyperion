@@ -60,6 +60,7 @@ type Model struct {
 	cursor    int
 	top       int  // the first row drawn
 	detail    bool // on a folded layout: the sidebar in place of the list
+	sideOff   bool // on a wide layout: the sidebar hidden by the operator (sidebar.go)
 
 	board bool       // the board of columns in place of the grouped list (board.go)
 	bd    boardState // where the board's cursor and scrolling are
@@ -147,8 +148,12 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	if msg.String() == "b" {
+	switch msg.String() {
+	case "b":
 		m.toggleBoard()
+		return m, nil
+	case "s":
+		m.toggleSidebar()
 		return m, nil
 	}
 	if m.board {
@@ -344,10 +349,6 @@ func (m Model) listHeight() int { return max(1, m.h-2) }
 // folded says whether the layout has folded the sidebar away.
 func (m Model) folded() bool { return m.w < foldBelow }
 
-// SidebarVisible says whether the context sidebar is on screen: beside the list on a wide
-// terminal, in place of it on a narrow one after Tab.
-func (m Model) SidebarVisible() bool { return !m.folded() || m.detail }
-
 // Collapsed says whether the named group is folded.
 func (m Model) Collapsed(group string) bool { return m.collapsed[group] }
 
@@ -388,7 +389,7 @@ func (m Model) View() string {
 	switch {
 	case m.folded() && m.detail:
 		body = fit(m.sidebar(m.w-1), m.w, m.listHeight())
-	case m.folded():
+	case !m.sidebarOn():
 		body = fit(m.main(m.w), m.w, m.listHeight())
 	default:
 		sw := m.sidebarWidth()
@@ -448,7 +449,9 @@ func (m Model) footer() string {
 		hints = []hint{{t.Glyphs.Move, "select"}, {"enter", "open"}, {"b", "list"}}
 	}
 	if m.folded() {
-		hints = append(hints, hint{"tab", "details"})
+		hints = append(hints, hint{"tab", "details"}) // s does the same; the line has room for one
+	} else {
+		hints = append(hints, hint{"s", "sidebar"})
 	}
 	hints = append(hints, hint{"q", "quit"})
 	var b []string
@@ -537,66 +540,6 @@ func itemMeta(it view.Item) string {
 		p = append(p, formatAge(time.Duration(*it.AgeSeconds)*time.Second))
 	}
 	return strings.Join(p, " ")
-}
-
-// sidebar draws the context of the selection: no controls, only facts.
-func (m Model) sidebar(w int) []string {
-	t := m.theme
-	var out []string
-	field := func(k, v string) {
-		if v != "" {
-			out = append(out, t.Muted.Render(k+" ")+v)
-		}
-	}
-	out = append(out, "")
-	if it, ok := m.Selected(); ok {
-		out = append(out, t.Group.Render(orElse(it.Ref, it.ID)), it.Title, "")
-		field("status", it.Status)
-		field("kind", it.Kind)
-		field("lane", it.Lane)
-		field("tier", it.Tier)
-		if it.AgeSeconds != nil {
-			field("age", formatAge(time.Duration(*it.AgeSeconds)*time.Second))
-		}
-		for _, l := range m.v.Lanes {
-			if l.Item != it.ID {
-				continue
-			}
-			out = append(out, "", t.Group.Render("lane "+l.Slot))
-			field("state", l.State)
-			field("harness", l.Harness)
-			field("model", l.Model)
-			if l.Heartbeat != nil {
-				field("beat", formatAge(m.now().Sub(l.Heartbeat.Time))+" ago")
-			}
-			if l.Parked != nil {
-				field("parked", "usage limit")
-			}
-		}
-		if p := it.PR; p != nil {
-			out = append(out, "", t.Group.Render(fmt.Sprintf("pull request #%d", p.PR)))
-			field("verdict", p.Verdict)
-			field("checks", fmt.Sprintf("%d of %d passed", p.Checks.Passed, p.Checks.Counted))
-			if len(p.Checks.Failing) > 0 {
-				out = append(out, t.Alarm.Render("failing "+strings.Join(p.Checks.Failing, ", ")))
-			}
-			if !p.Seen.IsZero() {
-				field("seen", formatAge(m.now().Sub(p.Seen))+" ago")
-			}
-		}
-	} else if g, ok := m.SelectedGroup(); ok {
-		out = append(out, t.Group.Render(g.Name), fmt.Sprintf("%d item(s)", len(g.Items)), "")
-		if q := m.v.Quota; len(q.Pools) > 0 {
-			out = append(out, t.Group.Render("quota"))
-			for _, p := range q.Pools {
-				out = append(out, p.Line)
-			}
-		}
-	}
-	for i := range out {
-		out[i] = " " + ansi.Truncate(out[i], w-1, t.Glyphs.Ellipsis)
-	}
-	return out
 }
 
 func orElse(s, d string) string {

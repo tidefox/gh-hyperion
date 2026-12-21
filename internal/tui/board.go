@@ -36,9 +36,9 @@ func cardID(col, i, line int) string { return fmt.Sprintf("card-%d-%d-%d", col, 
 func (m Model) sidebarWidth() int { return max(26, min(40, m.w/3)) }
 
 // mainWidth is the width of the main view (the list or the board): the whole screen when the
-// layout is folded, else what the sidebar leaves.
+// sidebar is folded or hidden, else what the sidebar leaves.
 func (m Model) mainWidth() int {
-	if m.folded() {
+	if !m.sidebarOn() {
 		return m.w
 	}
 	return m.w - m.sidebarWidth() - 1
