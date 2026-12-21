@@ -60,6 +60,9 @@ type Model struct {
 	cursor    int
 	top       int  // the first row drawn
 	detail    bool // on a folded layout: the sidebar in place of the list
+
+	board bool       // the board of columns in place of the grouped list (board.go)
+	bd    boardState // where the board's cursor and scrolling are
 }
 
 // row is one line of the activity list: a group header (item < 0) or one of its items.
@@ -144,6 +147,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if msg.String() == "b" {
+		m.toggleBoard()
+		return m, nil
+	}
+	if m.board {
+		return m.boardKey(msg)
+	}
 	switch msg.String() {
 	case "q", "ctrl+c":
 		return m, tea.Quit
@@ -174,6 +184,10 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) mouse(msg tea.MouseMsg) {
+	if m.board {
+		m.boardMouse(msg)
+		return
+	}
 	switch {
 	case msg.Button == tea.MouseButtonWheelUp && msg.Action == tea.MouseActionPress:
 		m.move(-1)
@@ -203,8 +217,9 @@ func rowID(i int) string { return fmt.Sprintf("row-%d", i) }
 // setView takes a new View, keeping the cursor on the same group or item when it is still
 // there.
 func (m *Model) setView(v view.View) {
-	key := m.cursorKey()
+	key, bid := m.cursorKey(), m.boardCursorID()
 	m.v, m.haveV = v, true
+	m.boardSettle(bid)
 	m.buildRows()
 	m.cursor = 0
 	for i := range m.rows {
@@ -309,6 +324,10 @@ func (m *Model) setCollapsed(g view.Group, f bool) {
 
 // reveal scrolls the list so the cursor is on screen.
 func (m *Model) reveal() {
+	if m.board {
+		m.revealBoard()
+		return
+	}
 	h := m.listHeight()
 	if m.cursor < m.top {
 		m.top = m.cursor
@@ -335,6 +354,9 @@ func (m Model) Collapsed(group string) bool { return m.collapsed[group] }
 // Selected is the item under the cursor, and false when the cursor is on a group header (or
 // there is nothing).
 func (m Model) Selected() (view.Item, bool) {
+	if m.board {
+		return m.boardSelected()
+	}
 	if m.cursor >= len(m.rows) || m.rows[m.cursor].item < 0 {
 		return view.Item{}, false
 	}
@@ -344,6 +366,9 @@ func (m Model) Selected() (view.Item, bool) {
 
 // SelectedGroup is the group the cursor is in.
 func (m Model) SelectedGroup() (view.Group, bool) {
+	if m.board {
+		return m.boardGroup()
+	}
 	if m.cursor >= len(m.rows) {
 		return view.Group{}, false
 	}
@@ -364,13 +389,13 @@ func (m Model) View() string {
 	case m.folded() && m.detail:
 		body = fit(m.sidebar(m.w-1), m.w, m.listHeight())
 	case m.folded():
-		body = fit(m.list(m.w), m.w, m.listHeight())
+		body = fit(m.main(m.w), m.w, m.listHeight())
 	default:
-		sw := max(26, min(40, m.w/3))
+		sw := m.sidebarWidth()
 		lw := m.w - sw - 1
 		rule := m.theme.Rule.Render(strings.TrimSuffix(strings.Repeat(m.theme.Glyphs.Rule+"\n", m.listHeight()), "\n"))
 		body = lipgloss.JoinHorizontal(lipgloss.Top,
-			fit(m.list(lw), lw, m.listHeight()), rule, fit(m.sidebar(sw-1), sw, m.listHeight()))
+			fit(m.main(lw), lw, m.listHeight()), rule, fit(m.sidebar(sw-1), sw, m.listHeight()))
 	}
 	return m.zone.Scan(m.frame(m.header(), body, m.footer()))
 }
@@ -418,7 +443,10 @@ func (m Model) snapshotNote() string {
 func (m Model) footer() string {
 	t := m.theme
 	type hint struct{ key, what string }
-	hints := []hint{{t.Glyphs.Move, "select"}, {"enter", "fold"}}
+	hints := []hint{{t.Glyphs.Move, "select"}, {"enter", "fold"}, {"b", "board"}}
+	if m.board {
+		hints = []hint{{t.Glyphs.Move, "select"}, {"enter", "open"}, {"b", "list"}}
+	}
 	if m.folded() {
 		hints = append(hints, hint{"tab", "details"})
 	}
