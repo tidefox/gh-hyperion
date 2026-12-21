@@ -232,7 +232,7 @@ func TestForemanBacksOffAfterNothingClaimed(t *testing.T) {
 	fakeHyp := slotsFakeHyp(t, tmp, events, count)
 	laneScript := `
 local ef = assert(io.open('` + events + `', 'a')); ef:write('attempt\n'); ef:close()
-error('hyp claim: nothing in Ready can be claimed', 0)
+error('hyp claim: nothing to claim: no item is Ready', 0)
 `
 	out := runSlotsForeman(t, tmp, fakeHyp, laneScript)
 	ev := readEvents(t, events)
@@ -242,5 +242,48 @@ error('hyp claim: nothing in Ready can be claimed', 0)
 	}
 	if !strings.Contains(ev, "idle=yes try=false") {
 		t.Fatal("a tick after 'nothing claimed' must ask can-claim with --idle-since")
+	}
+}
+
+// TestForemanRetriesAfterAClaimError: a claim that fails for any reason but "nothing to claim"
+// (an adapter or board error, say) is not an idle answer: the foreman does not back off, and
+// claims on the next tick.
+func TestForemanRetriesAfterAClaimError(t *testing.T) {
+	tmp := t.TempDir()
+	events := filepath.Join(tmp, "events.log")
+	count := filepath.Join(tmp, "count")
+	failed := filepath.Join(tmp, "failed")
+	fakeHyp := slotsFakeHyp(t, tmp, events, count)
+	laneScript := `
+local count_path, events_path, failed_path = '` + count + `', '` + events + `', '` + failed + `'
+local ff = io.open(failed_path, 'r')
+if not ff then
+  ff = assert(io.open(failed_path, 'w')); ff:write('x'); ff:close()
+  local ef = assert(io.open(events_path, 'a')); ef:write('error\n'); ef:close()
+  error('hyp claim: load adapter: .hyperion.toml: unexpected end of file', 0)
+end
+ff:close()
+local f = io.open(count_path, 'r')
+local n = 0
+if f then n = tonumber(f:read('*a')) or 0; f:close() end
+n = n + 1
+f = assert(io.open(count_path, 'w')); f:write(tostring(n)); f:close()
+local ef = assert(io.open(events_path, 'a')); ef:write('claim ' .. n .. '\n'); ef:close()
+return { item = 'PVTI_' .. n, ref = 'acme/widgets#' .. n }
+`
+	out := runSlotsForeman(t, tmp, fakeHyp, laneScript)
+	ev := readEvents(t, events)
+	t.Logf("events:\n%s\nforeman output:\n%s", ev, out)
+	if countLines(ev, "error") != 1 {
+		t.Fatalf("want 1 failed claim, got events:\n%s", ev)
+	}
+	if countLines(ev, "claim ") == 0 {
+		t.Fatal("no claim on the tick after an error: the foreman backed off")
+	}
+	if strings.Contains(ev, "idle=yes") {
+		t.Fatal("an error is not an idle answer: can-claim must not be asked with --idle-since")
+	}
+	if !strings.Contains(out, "claim failed") {
+		t.Fatal("the error must be logged as a failure, not as 'nothing claimed'")
 	}
 }

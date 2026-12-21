@@ -668,9 +668,11 @@ local function fetch_base()
 end
 
 -- claim_one checks pause and budget, fetches and fast-forwards the base, then runs lane.lua
--- (`hyp claim` and pane open). Never kills a running lane. It returns "claimed", "none" (nothing
--- was claimable, or the claim failed), "wait" (a gate, the claim lock or the main checkout
--- holds it; try again next tick) or "stop" (the run's budget is spent).
+-- (`hyp claim` and pane open). Never kills a running lane. It returns "claimed", "none" (the
+-- answer was "nothing to claim": no item Ready, or every one passed over), "error" (the claim
+-- failed for any other reason: an adapter or board error; it is logged and the next tick tries
+-- again, with no idle backoff), "wait" (a gate, the claim lock or the main checkout holds it;
+-- try again next tick) or "stop" (the run's budget is spent).
 local function claim_one()
   local allowed, stopped_by = check_claim_gate()
   if not allowed then
@@ -707,10 +709,11 @@ local function claim_one()
   end
   local r, err = run(argv, { timeout = 300 })
   if r == nil then
-    want_claim = false
+    -- Keep the claim armed: a failure to run it says nothing about the board.
+    want_claim = true
     announced_claim_quota = nil
     log("claim failed: " .. tostring(err))
-    return "none"
+    return "error"
   elseif not r.ok then
     local msg = trim(r.stderr .. " " .. r.stdout):gsub("\n", " ")
     if msg:find("another claim or plan is running", 1, true) then
@@ -725,12 +728,19 @@ local function claim_one()
         announced_claim_quota = qkey
       end
       return "wait"
-    else
+    elseif msg:find("nothing to claim", 1, true) then
       want_claim = false
       announced_claim_quota = nil
       -- Nothing Ready, or every Ready item passed over, is a normal answer.
       log("nothing claimed: " .. msg)
       return "none"
+    else
+      -- Any other failure (an adapter or board error, a bad flag) is not an answer about the
+      -- board: keep the claim armed so the next tick tries again, and log it as a failure.
+      want_claim = true
+      announced_claim_quota = nil
+      log("claim failed: " .. msg)
+      return "error"
     end
   else
     want_claim = false
