@@ -1,0 +1,117 @@
+# The design of `hyp ui`
+
+Locked on 2026-12-22 (`docs/adr/0031-ui-design-and-conductor-inside.md`). The rules on what the
+UI may read and do are in `docs/adr/0027-terminal-ui.md`.
+
+**The idea:** each lane is a conversation. Pick one on the left, read its work in the middle,
+see its numbers on the right. What needs the operator is always in sight.
+
+## The window
+
+- **Top line, always:** project, the views (Lanes, Board, Telemetry), 5-hour and weekly quota
+  with a mark at even pace, lanes in use, main's CI, and how many items need you.
+- **Bottom line, always:** the keys that work here, most useful first.
+
+| Width in columns | Shows |
+|---|---|
+| 160 and up | Lane list (40), conversation, telemetry (38) |
+| 120 to 159 | Lane list and conversation; `t` swaps telemetry in |
+| Under 120 | One at a time; `esc` goes back to the list |
+
+A key means the same at every width.
+
+## Lanes (home)
+
+- **List.** Conductor first, then Needs you, Working, Up next. Two lines a lane: state, title
+  and age, then the latest line, lines changed. Opens on the first item that needs you. A lane
+  that finished since you last looked says `new`.
+- **Conversation.** The path on one line (Claimed, Building, Verify, Push, CI, Approval,
+  Merged), then blocks:
+
+  | Block | Drawn as |
+  |---|---|
+  | Text | Plain text, no frame |
+  | Reading, searching, thinking | One folded line with counts and time |
+  | Edit | File name, lines changed, the diff |
+  | Command or test | One line: result, summary, time. Opens to its output |
+  | Running now | Live line with elapsed time, and a bar only where the total is known |
+  | Question for you | A card with lettered answers |
+
+  `v` sets the detail: Summary, Normal or Verbose.
+- **Telemetry.** This lane's cost, time, tokens, context, activity, done-when list, files,
+  model, effort, refused commands and wakes.
+
+## Conductor: where the plan is discussed
+
+One conversation per goal, listed under the Conductor row; an old one can be reopened.
+
+1. **Discuss.** Say what you want. It reads the board and the code, asks, and argues trade-offs.
+   This can take as many turns as it needs, and no card appears until it has a proposal.
+2. **Propose.** A card shows each slice: files, done-when, size, order. Edit it, or keep talking
+   and get a new card.
+3. **Yes.** The UI runs the command on the card. The slices go to the board and lanes take them.
+4. **Follow.** The conversation links to its lanes. A lane's question is answered in the lane.
+
+`o` opens the same conversation in the full harness, for long design work, images, or anything
+the UI does not draw.
+
+## Board and Telemetry
+
+- **Board.** Columns Inbox, Ready, Working, In review and Done today; items in Needs you sit in
+  the column they came from, marked. A card has its number, priority, size, title, live step or
+  what it waits on, cost and age. Long columns end in "5 more".
+- **Telemetry.** Weekly quota against even pace, lanes over time, today's numbers with a
+  seven-day trend, cost by lane, and recent events. A number that was not measured is left out,
+  never guessed; an old one shows its age.
+
+## Colour
+
+A colour has one meaning, and always comes with a mark or a word, so nothing depends on colour
+alone.
+
+| Meaning | From the terminal | Mark | Tidefox Blue |
+|---|---|---|---|
+| Hyperion: selection, conductor, charts, working | blue | `◈` `●` | `#73a2ff` |
+| Needs you, and nothing else | orange: half red, half yellow in OKLab | `◆` | `#f2a56d` |
+| Passed, added | green | `✓` | `#a5e366` |
+| Failed, removed | red | `✕` | `#ed6b6b` |
+
+- **Default:** ask the terminal for its background, foreground and ANSI colours, and mix panels
+  and tints from them. Text is adjusted until it reaches 4.5:1 on the surface it sits on.
+- **No answer from the terminal:** the 16 ANSI colours, with yellow for
+  needs you, and no filled panels.
+- **`NO_COLOR`:** marks and bold only.
+- **Tidefox Blue surfaces:** background `#141414`, panel `#1b1b1b`, raised `#232323`, selected
+  `#252d3c`, needs you `#3a2d25`, added `#2d3725`, removed `#3a2524`, border `#3b3b3b`; text
+  `#f2f2f2`, secondary `#d9d9d9`, dim `#979797`.
+
+## Keys
+
+Everything a click does has a key.
+
+| Key | Does | Key | Does |
+|---|---|---|---|
+| `↑` `↓` | Move | `n` | Next item that needs you |
+| `enter` | Open | `c` | Conductor |
+| `space` | Peek without leaving | `b` | Board, and back |
+| `esc` | Back | `t` | Telemetry |
+| `v` | Detail | `ctrl+p` | All commands |
+| `d` | Diff | `o` | Open in the full harness (conductor) |
+| `?` | All keys here | | |
+
+A letter answers a question only while its card has the focus. Every act shows its `hyp`
+command first and runs on a yes. Approving and merging stay on GitHub; the UI links there.
+
+## Build order
+
+Each step is its own pull request with a picture of the screen, and leaves the UI usable.
+
+1. Colours: read the terminal's palette, derive the shades, Tidefox Blue, the fallbacks. Check
+   first that the palette answer arrives inside Rex and over ssh.
+2. The window: top line, bottom line, three widths.
+3. The lane list.
+4. The conversation blocks and the path line.
+5. The telemetry sidebar.
+6. The board.
+7. The Telemetry view.
+8. The conductor, behind `[lab] conversation`, with `o`.
