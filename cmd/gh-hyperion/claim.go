@@ -39,7 +39,9 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       width is full (--max-lanes, else $HYPERION_MAX_LANES, else host.lanes of the host
       overlay, else project.max_lanes; 1 up to
       project.max_lanes, which is the project's ceiling), passes over an item whose
-      predicted paths overlap a running lane's, and refuses when a host quota pool configured
+      predicted paths overlap a running lane's, passes over an L or XL item (M is the largest
+      the foreman claims, ADR 0029; a named one refuses; split it with hyp board split, or
+      claim it with --self), and refuses when a host quota pool configured
       for the chosen harness ($XDG_CONFIG_HOME/hyperion/pools.toml) would cross its weekly
       pace or window reserve or lacks a fresh reading (ADR 0013).
       With <item> (an ID, or owner/name#12) it claims that Ready item instead of picking one.
@@ -66,7 +68,7 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       it, and resumes with it; an unknown level, or any lane that is not Claude Code, is refused
       before the claim changes anything on GitHub. Does not fetch: run git fetch first.
       --self: the session running this command works the lane itself (an operator-run lane).
-      Everything above is done, but nothing is launched, no harness hooks are written, and the
+      It takes any Size. Everything else above is done, but nothing is launched, no harness hooks are written, and the
       foreman leaves the lane alone: it never wakes, nudges, pushes or rebases it, though it
       still closes it once its pull request merges. The lane holds its slot. The JSON's launch
       has the HYPERION_HARNESS and HYPERION_MODEL its commits need, and no command. --harness
@@ -360,6 +362,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		MaxLanes:             width.Value,
 		Gates:                a.Gates.Human,
 		Attended:             o.attended,
+		AnySize:              o.self,
 		Only:                 o.item,
 		AllowAuthor:          authorTrust(rem.Owner, appSlug, a.Claim.TrustedAuthors),
 		RequireReadyContract: true,

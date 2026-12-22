@@ -107,19 +107,14 @@ func TestClaimModelAutoRoutesByRule(t *testing.T) {
 			wantClass: "medium", wantModel: "claude-sonnet-5-5", wantRouted: true,
 		},
 		{
-			name: "model=auto L feat -> large", adapter: claimModelsAdapter, flagModel: "auto",
-			size: "L", typ: "feat", itemClass: "routine", paths: []string{"internal/export"},
-			wantClass: "large", wantModel: "claude-opus-5-5", wantRouted: true,
-		},
-		{
 			name: "model=auto M docs steps down to small", adapter: claimModelsAdapter, flagModel: "auto",
 			size: "M", typ: "docs", itemClass: "routine", paths: []string{"docs/guide.md"},
 			wantClass: "small", wantModel: "claude-haiku-4-5", wantRouted: true,
 		},
 		{
-			name: "model=auto L chore steps down to medium", adapter: claimModelsAdapter, flagModel: "auto",
-			size: "L", typ: "chore", itemClass: "routine", paths: []string{"scripts/clean.sh"},
-			wantClass: "medium", wantModel: "claude-sonnet-5-5", wantRouted: true,
+			name: "model=auto M chore steps down to small", adapter: claimModelsAdapter, flagModel: "auto",
+			size: "M", typ: "chore", itemClass: "routine", paths: []string{"scripts/clean.sh"},
+			wantClass: "small", wantModel: "claude-haiku-4-5", wantRouted: true,
 		},
 		{
 			name: "model=auto ADR path is at least large even for XS docs", adapter: claimModelsAdapter, flagModel: "auto",
@@ -144,7 +139,7 @@ func TestClaimModelAutoRoutesByRule(t *testing.T) {
 		},
 		{
 			name: "named --model stays pinned even when [models] route = true", adapter: claimRouteAdapter, flagModel: "claude-haiku-4-5",
-			size: "L", typ: "feat", itemClass: "architecture", paths: []string{"docs/adr/0018-routing.md"},
+			size: "M", typ: "feat", itemClass: "architecture", paths: []string{"docs/adr/0018-routing.md"},
 			wantClass: "pinned", wantModel: "claude-haiku-4-5", wantRouted: false,
 		},
 	}
@@ -218,7 +213,7 @@ func TestClaimBelowQuotaThresholdRefusesLargeLetsSmallThrough(t *testing.T) {
 
 	t.Run("routed run passes over P0 large item and claims P1 small item", func(t *testing.T) {
 		setClaimClock(t, now)
-		largeNode := routeIssueNode("PVTI_lg01", "feat: Big architecture change", "P0", "L", 81, routeBody("feat", "routine", []string{"internal/big"}))
+		largeNode := routeIssueNode("PVTI_lg01", "feat: Big architecture change", "P0", "M", 81, routeBody("feat", "architecture", []string{"internal/big"}))
 		smallNode := routeIssueNode("PVTI_sm01", "fix: Small tweak", "P1", "S", 82, routeBody("fix", "routine", []string{"internal/small"}))
 		doc := claimItemsDoc(largeNode, smallNode)
 		e := newClaimEnv(t, claimRouteAdapter, "claim-items.json", func(s *boardtest.Server) {
@@ -246,7 +241,7 @@ func TestClaimBelowQuotaThresholdRefusesLargeLetsSmallThrough(t *testing.T) {
 
 	t.Run("routed run with only large Ready item refuses before any GitHub write", func(t *testing.T) {
 		setClaimClock(t, now)
-		largeNode := routeIssueNode("PVTI_lg02", "feat: Only large item", "P0", "L", 83, routeBody("feat", "routine", []string{"internal/big"}))
+		largeNode := routeIssueNode("PVTI_lg02", "feat: Only large item", "P0", "M", 83, routeBody("feat", "architecture", []string{"internal/big"}))
 		doc := claimItemsDoc(largeNode)
 		e := newClaimEnv(t, claimRouteAdapter, "claim-items.json", func(s *boardtest.Server) {
 			writeOps(s)
@@ -271,7 +266,7 @@ func TestClaimBelowQuotaThresholdRefusesLargeLetsSmallThrough(t *testing.T) {
 
 	t.Run("pinned run is not blocked by routed large quota threshold", func(t *testing.T) {
 		setClaimClock(t, now)
-		largeNode := routeIssueNode("PVTI_lg03", "feat: Pinned large item", "P0", "L", 84, routeBody("feat", "routine", []string{"internal/big"}))
+		largeNode := routeIssueNode("PVTI_lg03", "feat: Pinned large item", "P0", "M", 84, routeBody("feat", "architecture", []string{"internal/big"}))
 		doc := claimItemsDoc(largeNode)
 		e := newClaimEnv(t, claimRouteAdapter, "claim-items.json", func(s *boardtest.Server) {
 			writeOps(s)
