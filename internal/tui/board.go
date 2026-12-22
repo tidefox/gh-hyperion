@@ -4,25 +4,30 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
-// The board view draws the columns of docs/ui-design.md side by side, one card per item. A card
-// is selected and opened, never dragged: an item moves only by a `hyp` act, which the palette
-// shows first (promote is `hyp board apply`). `b` switches to it from the lanes and back.
+// The board view (docs/ui-design.md, "Board and Telemetry"): the columns side by side, one card
+// (boardcard.go) per item. A card is selected and opened, never dragged: an item moves only by a
+// `hyp` act, whose diff is shown first (promote and edit are `hyp board apply`). `b` switches to
+// it from the lanes and back.
 
 // minColWidth is the narrowest a column is drawn; a terminal that cannot fit more columns than
 // that shows fewer of them and scrolls across the rest.
 const minColWidth = 23
 
-// cardLines is the most lines a card takes: its number line, two of title and its live step.
-const cardLines = 4
+// roomyFrom is the body height from which cards and panels have empty lines around them.
+const roomyFrom = 30
+
+// The most cards an Inbox and a Done column show while the cursor is elsewhere: neither is work
+// under way, so they give their latest and a count. With the cursor in one, it fills its height.
+const (
+	inboxFew = 2
+	doneFew  = 4
+)
 
 // The board's statuses, as the snapshot spells them (this package does not import the board
 // client).
@@ -40,6 +45,11 @@ type boardState struct {
 	col, row int   // the selected column and the card in it
 	first    int   // the first column drawn
 	top      []int // per column: the first card drawn
+
+	side   bool   // the telemetry beside the board, on a wide terminal
+	left   string // the list's item when the board was last left
+	filter string // only the cards that hold each of its words are drawn
+	typing bool   // the keys go to the filter
 }
 
 // boardColumn is one column as drawn.
@@ -50,15 +60,46 @@ type boardColumn struct {
 
 func cardID(col, i, line int) string { return fmt.Sprintf("card-%d-%d-%d", col, i, line) }
 
+// toggleBoard switches between the lanes and the board. The selection goes along where the other
+// view has the item; coming back to the board with the list as it was finds the same card.
 func (m *Model) toggleBoard() {
+	it, ok := m.Selected()
 	m.board = !m.board
+	m.bd.typing = false
+	switch {
+	case m.board && ok && it.ID != m.bd.left:
+		m.boardSelect(it.ID)
+	case !m.board:
+		if i := slices.IndexFunc(m.rows, func(r row) bool { return m.keyOf(r) == "i:"+it.ID }); ok && i >= 0 {
+			m.cursor = i
+		}
+		it, _ = m.Selected()
+		m.bd.left = it.ID
+	}
 	m.reveal()
 }
 
 // boardColumns is the board's columns from the View's. Done holds only what was closed today,
 // and an item in Needs you heads the column it came from. Without a record of that, one with a
-// pull request is In review, one in a lane Working, and any other Inbox.
+// pull request is In review, one in a lane Working, and any other Inbox. The filter leaves out
+// the cards it does not match.
 func (m Model) boardColumns() []boardColumn {
+	cols := m.allColumns()
+	words := strings.Fields(strings.ToLower(m.bd.filter))
+	if len(words) == 0 {
+		return cols
+	}
+	for c := range cols {
+		cols[c].items = slices.DeleteFunc(cols[c].items, func(it view.Item) bool {
+			text := strings.ToLower(cardNumber(it) + " " + it.Priority + " " + it.Title)
+			return slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(text, w) })
+		})
+	}
+	return cols
+}
+
+// allColumns is boardColumns without the filter.
+func (m Model) allColumns() []boardColumn {
 	if len(m.v.Columns) == 0 {
 		return nil
 	}
@@ -109,26 +150,48 @@ func (m Model) boardColumns() []boardColumn {
 	return cols
 }
 
-// boardLayout is how the board is laid out in w cells: the first column drawn, how many, and
-// each one's width.
+// boardLayout is how the board is laid out in w cells, each column with an empty cell before it:
+// the first column drawn, how many, and each one's width.
 func (m Model) boardLayout(w int) (first, n, cw int) {
 	total := len(m.boardColumns())
-	n = max(1, min(total, (w+1)/(minColWidth+1)))
-	cw = max(1, (w-(n-1))/n)
+	n = max(1, min(total, w/(minColWidth+1)))
+	cw = max(1, w/n-1)
 	first = max(0, min(m.bd.first, total-n))
 	return first, n, cw
 }
 
-// boardFit is how many of a column's cards, w cells wide, are drawn from the card top on. When
-// any card is hidden, the column's last line is kept for the count of them.
-func (m Model) boardFit(items []view.Item, top, w int) int {
-	room := m.listHeight() - 1 // under the header
+func (m Model) roomy() bool { return m.listHeight() >= roomyFrom }
+
+// boardHead is the lines above the cards: the columns' names and, when it is on, the filter.
+func (m Model) boardHead() int {
+	switch {
+	case m.roomy():
+		return 3
+	case m.filterShown():
+		return 2
+	}
+	return 1
+}
+
+// boardFit is how many of column c's cards are drawn from the card top on. When any card is
+// hidden, there is room under them for the count of those.
+func (m Model) boardFit(c int, items []view.Item, top int) int {
+	room := m.listHeight() - m.boardHead()
+	few := len(items)
+	if c != m.bd.col {
+		switch m.boardStatus(c) {
+		case statusInbox:
+			few = inboxFew
+		case statusDone:
+			few = doneFew
+		}
+	}
 	count := func(room int) (n int) {
 		used := 0
-		for i := top; i < len(items); i++ {
-			h := len(m.card(items[i], w, false))
+		for i := top; i < len(items) && n < few; i++ {
+			h := m.cardHeight(items[i])
 			if n > 0 {
-				h++ // the blank line between two cards
+				h++ // the empty line between two cards
 			}
 			if used+h > room {
 				break
@@ -141,13 +204,25 @@ func (m Model) boardFit(items []view.Item, top, w int) int {
 	if n := count(room); top == 0 && n == len(items) {
 		return n
 	}
-	return max(min(1, len(items)-top), count(room-1))
+	return max(min(1, len(items)-top), count(room-m.countHeight()))
+}
+
+// countHeight is the lines the count of hidden cards takes.
+func (m Model) countHeight() int {
+	if m.roomy() {
+		return 2
+	}
+	return 1
+}
+
+func (m Model) boardStatus(c int) string {
+	return []string{statusInbox, statusReady, statusWorking, statusInReview, statusDone}[c]
 }
 
 // boardLastTop is the furthest a column scrolls: the first card from which all the rest fit.
-func (m Model) boardLastTop(items []view.Item, w int) int {
+func (m Model) boardLastTop(c int, items []view.Item) int {
 	for top := range items {
-		if top+m.boardFit(items, top, w) >= len(items) {
+		if top+m.boardFit(c, items, top) >= len(items) {
 			return top
 		}
 	}
@@ -155,11 +230,11 @@ func (m Model) boardLastTop(items []view.Item, w int) int {
 }
 
 // boardTop is the first card drawn of column c.
-func (m Model) boardTop(c int, items []view.Item, w int) int {
+func (m Model) boardTop(c int, items []view.Item) int {
 	if c >= len(m.bd.top) || m.bd.top[c] <= 0 {
 		return 0
 	}
-	return min(m.bd.top[c], m.boardLastTop(items, w))
+	return min(m.bd.top[c], m.boardLastTop(c, items))
 }
 
 // cardsShown is how many cards of the selected column are on screen.
@@ -168,9 +243,8 @@ func (m Model) cardsShown() int {
 	if m.bd.col < 0 || m.bd.col >= len(cols) {
 		return 1
 	}
-	_, _, cw := m.boardLayout(m.mainWidth())
 	items := cols[m.bd.col].items
-	return max(1, m.boardFit(items, m.boardTop(m.bd.col, items, cw), cw))
+	return max(1, m.boardFit(m.bd.col, items, m.boardTop(m.bd.col, items)))
 }
 
 // boardSelected is the card under the cursor.
@@ -244,7 +318,7 @@ func (m *Model) revealBoard() {
 		return
 	}
 	m.clampBoard()
-	_, n, cw := m.boardLayout(m.mainWidth())
+	_, n, _ := m.boardLayout(m.mainWidth())
 	if m.bd.col < m.bd.first {
 		m.bd.first = m.bd.col
 	}
@@ -254,11 +328,11 @@ func (m *Model) revealBoard() {
 	m.bd.first = max(0, min(m.bd.first, len(cols)-n))
 	top := make([]int, len(cols))
 	for c := range top {
-		top[c] = m.boardTop(c, cols[c].items, cw)
+		top[c] = m.boardTop(c, cols[c].items)
 	}
 	items, t := cols[m.bd.col].items, &top[m.bd.col]
 	*t = min(*t, m.bd.row)
-	for *t < m.bd.row && m.bd.row >= *t+m.boardFit(items, *t, cw) {
+	for *t < m.bd.row && m.bd.row >= *t+m.boardFit(m.bd.col, items, *t) {
 		*t++
 	}
 	m.bd.top = top
@@ -270,10 +344,16 @@ type kanbanView struct{}
 func (kanbanView) lines(m Model, w int) []string { return m.boardLines(w) }
 
 func (kanbanView) own(Model) []binding {
-	return []binding{{actSide, []string{"left", "right", "h", "l"}, "left/right"}}
+	return []binding{
+		{actSide, []string{"left", "right", "h", "l"}, "left/right"},
+		{actPromote, []string{"p"}, "p"},
+		{actEdit, []string{"e"}, "e"},
+		{actFilter, []string{"/"}, "/"},
+	}
 }
 
 func (kanbanView) does(m Model, a action) string {
+	it, ok := m.Selected()
 	switch a {
 	case actMove:
 		return "select"
@@ -285,12 +365,42 @@ func (kanbanView) does(m Model, a action) string {
 		return "first"
 	case actBottom:
 		return "last"
+	case actPromote: // with no card it says so: p is not the pacing panel's here
+		return "promote"
+	case actEdit:
+		return "edit"
+	case actFilter:
+		return "filter"
+	case actBack:
+		switch {
+		case m.swapped():
+		case m.bd.filter != "":
+			return "clear the filter"
+		case m.teleBeside():
+			return "close the telemetry"
+		}
 	case actOpen:
-		if it, ok := m.Selected(); ok {
+		if ok {
 			return orElse(m.opens(it), "open")
 		}
 	}
 	return ""
+}
+
+// hinted names the keys of a card only while one is selected.
+func (kanbanView) hinted(m Model) []named {
+	if m.bd.typing {
+		return []named{{act: actFilter, key: "enter", what: "keep"}, {act: actFilter, key: "esc", what: "clear"}}
+	}
+	out := []named{{act: actMove, key: m.theme.Glyphs.MoveAll, what: "move"}}
+	if _, ok := m.Selected(); ok {
+		out = append(out, named{act: actOpen, what: "open"}, named{act: actPromote}, named{act: actEdit})
+	}
+	out = append(out, named{act: actFilter})
+	if m.bd.filter != "" {
+		out = append(out, named{act: actBack, what: "clear it"})
+	}
+	return append(out, named{act: actBoard, what: "back to lanes"}, named{act: actCommands})
 }
 
 func (kanbanView) run(m *Model, a action, key string) tea.Cmd {
@@ -310,63 +420,154 @@ func (kanbanView) run(m *Model, a action, key string) tea.Cmd {
 		m.bd.row = 0
 	case actBottom:
 		m.bd.row = m.columnLen(m.bd.col) - 1
+	case actPromote:
+		m.cardAct("promote", "")
+	case actEdit:
+		it, _ := m.Selected()
+		m.cardAct("edit", clean(it.Priority+" "+it.Size))
+	case actFilter:
+		m.bd.typing = true
+	case actBack:
+		if m.bd.filter != "" {
+			m.setFilter("")
+		} else {
+			m.bd.side = false
+		}
 	case actOpen:
-		if m.openChoice() {
-			return nil
-		}
-		if cmd, ok := m.openStream(); ok {
-			return cmd
-		}
-		m.showTelemetry()
+		return m.openCard()
 	}
 	m.reveal()
 	return nil
 }
 
+// openCard opens the selected card: what it asks, else its lane's conversation, else its
+// telemetry.
+func (m *Model) openCard() tea.Cmd {
+	if m.openChoice() {
+		return nil
+	}
+	if cmd, ok := m.openStream(); ok {
+		return cmd
+	}
+	m.showTelemetry()
+	m.reveal()
+	return nil
+}
+
+// cardAct opens the palette at the question of an act on the selected card, with the answer
+// begun as text. What the card may do is for the command to say.
+func (m *Model) cardAct(name, text string) {
+	if _, ok := m.Selected(); !ok {
+		m.conductor.note = name + " acts on a card: select one first"
+		return
+	}
+	m.openPalette()
+	m.palette.act, m.palette.text, m.palette.step = actNamed(name), text, paletteAsk
+}
+
+// setFilter narrows the cards, keeping the cursor on its card, else on the first one left.
+func (m *Model) setFilter(s string) {
+	id := m.boardCursorID()
+	m.bd.filter = s
+	m.boardSettle(id)
+	if _, ok := m.boardSelected(); !ok {
+		if c := slices.IndexFunc(m.boardColumns(), func(c boardColumn) bool { return len(c.items) > 0 }); c >= 0 {
+			m.bd.col, m.bd.row = c, 0
+		}
+	}
+	m.reveal()
+}
+
+func (m Model) filterShown() bool { return m.bd.typing || m.bd.filter != "" }
+
+// filtering says whether the keys go to the board's filter.
+func (m Model) filtering() bool { return m.bd.typing && m.board && m.focused() == pane(kanbanView{}) }
+
+// filterKey takes a key while the filter is typed. An arrow goes back to the cards.
+func (m Model) filterKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	switch msg.String() {
+	case "ctrl+c", "up", "down", "left", "right":
+		m.bd.typing = false
+		return m.key(msg)
+	case "enter":
+		m.bd.typing = false
+		m.reveal()
+	case "esc":
+		m.bd.typing = false
+		m.setFilter("")
+	default:
+		if s := typed(m.bd.filter, msg); s != m.bd.filter {
+			m.setFilter(s)
+		}
+	}
+	return m, nil
+}
+
+// filterLine is the filter as typed and how many cards it leaves.
+func (m Model) filterLine(w int) string {
+	t := m.theme
+	if !m.filterShown() {
+		return t.fill(w, t.Colours.Background)
+	}
+	count := func(cols []boardColumn) (n int) {
+		for _, c := range cols {
+			n += len(c.items)
+		}
+		return n
+	}
+	line := []seg{t.dim("  / "), t.bold(m.bd.filter)}
+	if m.bd.typing {
+		line = append(line, t.blue(t.Glyphs.Cursor))
+	}
+	line = append(line, t.dim(fmt.Sprintf("   %d of %d cards", count(m.boardColumns()), count(m.allColumns()))))
+	return t.line(w, t.Colours.Background, line, nil)
+}
+
 // mouse scrolls the column under the pointer with the wheel; a click on a card selects and
 // opens it.
 func (kanbanView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	m.boardMouse(msg)
-	if msg.Mouse().Button == tea.MouseLeft && m.onBoardCursor(msg) {
-		m.openChoice()
+	switch mouse := msg.Mouse(); mouse.Button {
+	case tea.MouseWheelUp:
+		m.scrollColumn(mouse.X, -1)
+	case tea.MouseWheelDown:
+		m.scrollColumn(mouse.X, 1)
+	case tea.MouseLeft:
+		if c, i, ok := m.cardAt(msg); ok {
+			m.bd.col, m.bd.row, m.bd.typing = c, i, false
+			m.reveal()
+			return m.openCard()
+		}
 	}
 	return nil
 }
 
-// boardSelect puts the board's cursor on the item's card, when it has one.
+// boardSelect puts the board's cursor on the item's card, when it has one. A filter that hides
+// the card is dropped.
 func (m *Model) boardSelect(id string) bool {
 	m.boardSettle(id)
-	return m.boardCursorID() == id
+	if m.bd.filter != "" && m.boardCursorID() != id {
+		m.bd.filter = ""
+		m.boardSettle(id)
+	}
+	return id != "" && m.boardCursorID() == id
 }
 
-func (m *Model) boardMouse(msg tea.MouseMsg) {
-	switch mouse := msg.Mouse(); mouse.Button {
-	case tea.MouseWheelUp, tea.MouseWheelDown:
-		d := 1
-		if mouse.Button == tea.MouseWheelUp {
-			d = -1
-		}
-		m.scrollColumn(mouse.X, d)
-	case tea.MouseLeft:
-		cols := m.boardColumns()
-		first, n, cw := m.boardLayout(m.mainWidth())
-		for c := first; c < first+n && c < len(cols); c++ {
-			items := cols[c].items
-			top := m.boardTop(c, items, cw)
-			for i := top; i < top+m.boardFit(items, top, cw); i++ {
-				for line := range m.card(items[i], cw, false) {
-					z := m.zone.Get(cardID(c, i, line))
-					if z == nil || !z.InBounds(msg) {
-						continue
-					}
-					m.bd.col, m.bd.row = c, i
-					m.showTelemetry()
-					m.reveal()
-					return
+// cardAt is the card under the pointer: its column and its place there.
+func (m Model) cardAt(msg tea.MouseMsg) (c, i int, ok bool) {
+	cols := m.boardColumns()
+	first, n, _ := m.boardLayout(m.mainWidth())
+	for c := first; c < first+n && c < len(cols); c++ {
+		items := cols[c].items
+		top := m.boardTop(c, items)
+		for i := top; i < top+m.boardFit(c, items, top); i++ {
+			for line := range m.cardHeight(items[i]) {
+				if m.over(msg, cardID(c, i, line)) {
+					return c, i, true
 				}
 			}
 		}
 	}
+	return 0, 0, false
 }
 
 // scrollColumn scrolls the column drawn under x by d cards, leaving the cursor where it is.
@@ -379,56 +580,68 @@ func (m *Model) scrollColumn(x, d int) {
 	}
 	top := make([]int, len(cols))
 	copy(top, m.bd.top)
-	top[c] = max(0, min(m.boardTop(c, cols[c].items, cw)+d, m.boardLastTop(cols[c].items, cw)))
+	top[c] = max(0, min(m.boardTop(c, cols[c].items)+d, m.boardLastTop(c, cols[c].items)))
 	m.bd.top = top
 }
 
-// boardLines draws the board in w cells: a header and the cards of each visible column.
+// boardLines draws the board in w cells: the filter, then a header and the cards of each
+// visible column.
 func (m Model) boardLines(w int) []string {
-	t := m.theme
-	h := m.listHeight()
+	t, on := m.theme, m.theme.Colours.Background
 	all := m.boardColumns()
+	if len(all) == 0 {
+		return []string{t.line(w, on, []seg{t.dim("  no board yet: no snapshot has been read")}, nil)}
+	}
 	first, n, cw := m.boardLayout(w)
 	var cols [][]string
 	for c := first; c < first+n && c < len(all); c++ {
 		cols = append(cols, m.column(c, all[c], cw, c > 0 && c == first, c < len(all)-1 && c == first+n-1))
 	}
-	sep := t.Rule.Render(t.Glyphs.Rule)
-	lines := make([]string, 0, h)
-	for r := 0; r < h; r++ {
-		cells := make([]string, len(cols))
-		for i, col := range cols {
-			cells[i] = strings.Repeat(" ", cw)
+	var lines []string
+	if m.roomy() || m.filterShown() {
+		lines = append(lines, m.filterLine(w))
+	}
+	for r := 0; len(lines) < m.listHeight(); r++ {
+		s := ""
+		for _, col := range cols {
+			s += t.fill(1, on)
 			if r < len(col) {
-				cells[i] = col[r]
+				s += col[r]
+			} else {
+				s += t.fill(cw, on)
 			}
 		}
-		lines = append(lines, strings.Join(cells, sep))
+		lines = append(lines, t.pad(s, w, on))
 	}
 	return lines
 }
 
-// column draws one column in lines of cw cells: its header, the cards from its scroll position
+// column draws one column in lines of cw cells: its name, the cards from its scroll position
 // and, when some are hidden, how many. moreL and moreR say there are columns off screen on that
 // side.
 func (m Model) column(c int, col boardColumn, cw int, moreL, moreR bool) []string {
-	t := m.theme
-	head := col.title + "  " + fmt.Sprint(len(col.items))
+	t, on := m.theme, m.theme.Colours.Background
+	empty := func(out []string) []string {
+		if m.roomy() {
+			out = append(out, t.fill(cw, on))
+		}
+		return out
+	}
+	lead, right := " ", []seg(nil)
 	if moreL {
-		head = "<" + head
+		lead = "<"
 	}
 	if moreR {
-		head = padTo(head, cw-1, t.Glyphs.Ellipsis) + ">"
+		right = []seg{t.dim(">")}
 	}
-	out := []string{t.Group.Render(padTo(head, cw, t.Glyphs.Ellipsis))}
-	top := m.boardTop(c, col.items, cw)
-	end := top + m.boardFit(col.items, top, cw)
+	out := empty([]string{t.line(cw, on, []seg{t.dim(lead), t.bold(col.title), t.dim(" " + fmt.Sprint(len(col.items)))}, right)})
+	top := m.boardTop(c, col.items)
+	end := top + m.boardFit(c, col.items, top)
 	for i := top; i < end; i++ {
 		if i > top {
-			out = append(out, strings.Repeat(" ", cw))
+			out = append(out, t.fill(cw, on))
 		}
-		sel := c == m.bd.col && i == m.bd.row
-		for line, s := range m.card(col.items[i], cw, sel) {
+		for line, s := range m.card(col.items[i], cw, c == m.bd.col && i == m.bd.row) {
 			out = append(out, m.zone.Mark(cardID(c, i, line), s))
 		}
 	}
@@ -440,105 +653,9 @@ func (m Model) column(c int, col boardColumn, cw int, moreL, moreR bool) []strin
 		hidden = append(hidden, fmt.Sprintf("%d more", below))
 	}
 	if len(hidden) > 0 {
-		out = append(out, t.Muted.Render(padTo(" "+strings.Join(hidden, ", "), cw, t.Glyphs.Ellipsis)))
+		out = append(empty(out), t.line(cw, on, []seg{t.dim("  " + strings.Join(hidden, ", "))}, nil))
 	}
 	return out
-}
-
-// card is one item as lines of w cells: its number, priority and size with its cost and age,
-// its title on up to two lines, and its live step or what it waits on. What is not known is
-// left out, except that a card with no issue number says draft. The selected card is drawn in
-// the selection's style.
-func (m Model) card(it view.Item, w int, sel bool) []string {
-	t := m.theme
-	cur := " "
-	if sel {
-		cur = t.Glyphs.Cursor
-	}
-	var id, facts []string
-	add := func(to *[]string, s string) {
-		if s = clean(s); s != "" {
-			*to = append(*to, s)
-		}
-	}
-	if i := strings.LastIndex(it.Ref, "#"); i >= 0 {
-		add(&id, it.Ref[i:])
-	} else {
-		add(&id, "draft") // no issue number yet
-	}
-	add(&id, it.Priority)
-	add(&id, it.Size)
-	if it.Telemetry != nil && it.Telemetry.CostUSD > 0 {
-		add(&facts, fmt.Sprintf("$%.2f", it.Telemetry.CostUSD))
-	}
-	if it.AgeSeconds != nil {
-		add(&facts, formatAge(time.Duration(*it.AgeSeconds)*time.Second))
-	}
-	var lines []string
-	left, right := cur+strings.Join(id, " "), strings.Join(facts, " ")
-	gap := max(1, w-ansi.StringWidth(left)-ansi.StringWidth(right))
-	lines = append(lines, left+strings.Repeat(" ", gap)+right)
-	cur = " "
-	room := max(1, w-1)
-	title := strings.Split(ansi.Wrap(clean(it.Title), room, ""), "\n")
-	if len(title) > 2 {
-		title = []string{title[0], ansi.Truncate(strings.Join(title[1:], " "), room, t.Glyphs.Ellipsis)}
-	}
-	for _, l := range title {
-		lines = append(lines, cur+strings.TrimRight(l, " "))
-		cur = " "
-	}
-	for i := range lines {
-		lines[i] = padTo(lines[i], w, t.Glyphs.Ellipsis)
-	}
-	if mark, step, style := m.liveStep(it); mark != "" {
-		step = padTo(" "+mark+" "+clean(step), w, t.Glyphs.Ellipsis)
-		if !sel {
-			step = style.Render(step)
-		}
-		lines = append(lines, step)
-	}
-	if sel {
-		for i := range lines {
-			lines[i] = t.Selected.Render(lines[i])
-		}
-	}
-	return lines
-}
-
-// liveStep is what an item is doing or waits on, with the mark and style that say which; no
-// mark when nothing is known.
-func (m Model) liveStep(it view.Item) (mark, step string, style lipgloss.Style) {
-	t, g := m.theme, m.theme.Glyphs
-	switch it.Status {
-	case view.GroupNeedsYou:
-		return g.NeedsYou, orElse(it.Waits, "needs you"), t.NeedsYou
-	case statusDone:
-		return "", "", style
-	}
-	var l view.Lane
-	if i := slices.IndexFunc(m.v.Lanes, func(l view.Lane) bool { return l.Item == it.ID }); i >= 0 {
-		l = m.v.Lanes[i]
-	}
-	ago := func(at time.Time) string { return " " + formatAge(m.now().Sub(at)) + " ago" }
-	switch p := it.PR; {
-	case l.Parked != nil:
-		return g.Stale, "parked: usage limit", t.Warn
-	case p != nil && (it.Status == statusInReview || l.Heartbeat == nil):
-		step = orElse(p.Reason, orElse(p.Verdict, fmt.Sprintf("pull request #%d", p.PR)))
-		switch {
-		case len(p.Checks.Failing) > 0:
-			return g.Fail, step, t.Alarm
-		case p.Checks.Counted > 0 && p.Checks.Passed >= p.Checks.Counted:
-			return g.Pass, step, t.Good
-		}
-		return g.Pending, step, t.Muted
-	case l.Heartbeat != nil:
-		return g.Pending, orElse(l.Heartbeat.Tool, l.Heartbeat.Event) + ago(l.Heartbeat.Time), t.Title
-	case l.Last != nil:
-		return g.Pending, l.Last.Kind + ago(l.Last.Time), t.Title
-	}
-	return "", "", style
 }
 
 // shortRef is an item's number without its repository, as `#12`; an item with no reference is

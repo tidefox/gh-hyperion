@@ -19,8 +19,8 @@ see its numbers on the right. What needs the operator is always in sight.
 | Under 120 | One at a time; `esc` goes back to the list |
 
 A key means the same at every width. At 160 and up, where the telemetry is already on screen,
-`t` hides and shows it. The board takes the list's and the conversation's room, with the
-telemetry beside it at 160 and up.
+`t` hides and shows it. The board and the Telemetry view take the whole width; on the board `t`
+puts the selected card's telemetry beside it at 160 and up.
 
 The top line names only the views that are built. What is not known is left out; an old quota or
 CI reading, or an old snapshot, shows its age. As the terminal narrows the quota bars shorten,
@@ -101,15 +101,40 @@ only on a conversation that has started.
 
 ## Board and Telemetry
 
-- **Board.** Columns Inbox, Ready, Working, In review and Done today; items in Needs you sit in
-  the column they came from, marked. A card has its number, priority, size, title, live step or
-  what it waits on, cost and age. Long columns end in "5 more". A card moves only by an act:
-  `ctrl+p`, promote, shows the `hyp board apply` diff and applies it on a yes.
-- **Telemetry.** Weekly quota against even pace, lanes over time, today's numbers with a
-  seven-day trend, cost by lane, and recent events. A number that was not measured is left out,
-  never guessed; an old one shows its age. `T` opens it (`t` is the sidebar). Days are UTC.
-  Merges are those lanes made, as the journals tell: one made outside any lane is not counted.
-  In a chart a gap is blank and a measured zero is a baseline.
+- **Board.** Columns Inbox, Ready, Working, In review and Done today; an item in Needs you sits in
+  the column it came from. A card is filled by its state: Inbox and Done on a panel, the others
+  raised, needs you and the selected one on their own surfaces. Its lines are the number (or
+  `draft`) with priority and size, the title, the state, and the facts that are known and fit:
+  lane or pull request with its checks, lines changed, cost, time.
+
+  | Column | State |
+  |---|---|
+  | Inbox | `idea` without a contract, else what the contract lacks, or `ready to promote` |
+  | Ready | `waits on #41`, `next free lane`, or `waits for the foreman` while that is held |
+  | Working | Reading, Editing, Testing and so on, from the lane's running call; a full verify has a bar of its time against the last one's |
+  | In review | Checks running, passed or failed |
+  | Done | Cost and time |
+
+  A long column ends in "5 more". Inbox and Done show two and four cards until the cursor or the
+  wheel goes there. The board opens on the lane list's selection. A card changes only by an act:
+  `p` promotes it and `e` changes its priority or size, each a `hyp board apply` whose diff is
+  shown first and applied on a yes. `/` narrows the cards to those whose number, priority or title
+  has every word typed: `enter` keeps the filter, `esc` clears it. `p` is not the pacing panel
+  here; `ctrl+p` has it.
+- **Telemetry.** Panels, side by side as the width allows (150: two over three; 110: two; else
+  one), which scroll where they do not fit:
+  - *Weekly quota*, one chart per pool: the share used, under the dots of an even pace to the
+    pool's target. A reading stands until it is stale, then the chart has a gap; a stale last
+    reading shows its age and is not compared with the pace.
+  - *Lanes, last hour*: a cell a minute, by state, with the item's number under its bar.
+  - *Today* (UTC, as `hyp stats`): each number beside its trend. A gap was not measured, a zero is
+    a baseline. Merges are those lanes made: one made outside any lane is not counted.
+  - *Cost by lane*, the dearest first, and *What just happened*, newest first.
+
+  `T` opens it (`t` is the sidebar). `1` to `7` set how many days the trends and the costs cover;
+  a lane that ran in them keeps its whole cost. `↑` `↓` choose an event and scroll to it, `enter`
+  or a click opens its lane, or its card on the board. `p` opens the pacing panel, a panel for
+  each pool with the controls on the selected one's.
 
 ## Colour
 
@@ -145,7 +170,9 @@ Everything a click does has a key.
 | `v` | Detail | `ctrl+p` | All commands |
 | `d` | Diff | `o` | Open in the full harness (conductor) |
 | `?` | All keys here | `q` | Quit |
-| `p` | Pacing | `T` | The Telemetry view, and back |
+| `p` | Pacing; on the board, promote | `T` | The Telemetry view, and back |
+| `e` | Edit a card (board) | `/` | Filter the cards (board) |
+| `1` to `7` | Days (Telemetry view) | | |
 | `m` | Write the lane a note (conversation) | | |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp`

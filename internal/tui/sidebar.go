@@ -29,9 +29,12 @@ func (m Model) SidebarVisible() bool { return m.teleBeside() || m.swapped() }
 
 // toggleSidebar is `t`: it hides or shows the column, or swaps the telemetry in and out.
 func (m *Model) toggleSidebar() {
-	if m.w >= threeFrom {
+	switch {
+	case m.w >= threeFrom && m.board && !m.reading():
+		m.bd.side = !m.bd.side
+	case m.w >= threeFrom:
 		m.sideOff = !m.sideOff
-	} else {
+	default:
 		m.detail = !m.detail
 	}
 	m.reveal()
@@ -39,9 +42,12 @@ func (m *Model) toggleSidebar() {
 
 // showTelemetry puts the telemetry on screen.
 func (m *Model) showTelemetry() {
-	if m.w >= threeFrom {
+	switch {
+	case m.w >= threeFrom && m.board && !m.reading():
+		m.bd.side = true
+	case m.w >= threeFrom:
 		m.sideOff = false
-	} else {
+	default:
 		m.detail = true
 	}
 }
@@ -142,7 +148,7 @@ func (m Model) sidebar(w int) []string {
 	}
 	out = append(out, "")
 	if it, ok := m.Selected(); ok {
-		out = append(out, t.Group.Render(orElse(it.Ref, it.ID)), it.Title)
+		out = append(out, t.Group.Render(orElse(it.Ref, it.ID)), clean(it.Title))
 		var ln *view.Lane
 		for i := range m.v.Lanes {
 			if m.v.Lanes[i].Item == it.ID {

@@ -37,6 +37,14 @@ func overviewView() view.View {
 			Start: testNow.Add(-time.Duration(s[0]) * time.Hour), End: testNow.Add(-time.Duration(s[1]) * time.Hour),
 		})
 	}
+	bar := func(from, to int, state string, n string) view.LaneBar {
+		return view.LaneBar{Span: view.Span{Start: testNow.Add(-time.Duration(from) * time.Minute), End: testNow.Add(-time.Duration(to) * time.Minute)},
+			Item: "PVTI_" + n, Ref: "acme/widgets#" + n, State: state}
+	}
+	v.Trends.Lanes = []view.LaneTrack{
+		{Slot: "1", Bars: []view.LaneBar{bar(50, 30, view.BarMerged, "11"), bar(40, 36, view.BarFailed, "11"), bar(20, 0, view.BarNeedsYou, "12")}},
+		{Slot: "2", Bars: []view.LaneBar{bar(25, 0, view.BarWorking, "13")}},
+	}
 	today := testNow.Truncate(24 * time.Hour)
 	for i, n := range []view.DayNumbers{
 		{},
@@ -50,10 +58,10 @@ func overviewView() view.View {
 		n.Day = today.AddDate(0, 0, i-view.TrendDays+1)
 		v.Trends.Days = append(v.Trends.Days, n)
 	}
-	v.Trends.Cost = []view.ItemCost{{Item: "PVTI_w1", CostUSD: 4.10}, {Item: "PVTI_gone", CostUSD: 0.35}}
+	v.Trends.Cost = []view.ItemCost{{Item: "PVTI_w1", Ref: "acme/widgets#13", Title: "feat: widget sizes", CostUSD: 4.10}, {Item: "PVTI_gone", CostUSD: 0.35}}
 	v.Events = []view.Event{
-		{Event: opbrief.Event{Time: testNow.Add(-4 * time.Minute), Item: "PVTI_w1", Kind: "in review", PR: 21}},
-		{Event: opbrief.Event{Time: testNow.Add(-3 * time.Hour), Item: "PVTI_w1", Kind: "failed", Detail: "lint\x1b[2J\nfailed"}},
+		{Event: opbrief.Event{Time: testNow.Add(-4 * time.Minute), Item: "PVTI_w1", Kind: opbrief.InReview, PR: 21}},
+		{Event: opbrief.Event{Time: testNow.Add(-3 * time.Hour), Item: "PVTI_w1", Kind: opbrief.Failed, Detail: "lint\x1b[2J\nfailed"}},
 	}
 	return v
 }
@@ -79,9 +87,10 @@ func TestOverviewShowsEverySection(t *testing.T) {
 		m := overview(t, w, 80, overviewView())
 		got := plain(m)
 		for _, want := range []string{
-			"[Telemetry]", "weekly quota against even pace", "71% used, even pace 64%", "lanes over time", "at most 3 at once",
-			"today (UTC)", "merged by lanes", "first push green", "67% (2/3)", "wakes", "$2.40 est",
-			"cost by lane", "#13 feat: widget sizes", "$4.10", "PVTI_gone", "recent events", "in review #13 PR 21",
+			"[Telemetry]", "Weekly quota", "71% used", "even pace", "Lanes, last hour", "1 merged", "lane 1", "#13", "11:00",
+			"Today", "Merged", "First push green", "2 of 3", "Woken lanes", "$2.40",
+			"Cost by lane", "#13 feat: widget si", "$4.10", "PVTI_gone", "What just happened", "#13 passed CI, now in review", "11:56",
+			"#13 failed: lint failed",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%d columns lack %q:\n%s", w, want, got)
@@ -101,14 +110,14 @@ func TestOverviewWithNoDataSaysSoInOneLine(t *testing.T) {
 		m := overview(t, w, 40, v)
 		got := plain(m)
 		for _, want := range []string{
-			"no reading of this week's quota", "no lane worked in the last 24 hours", "no journal yet: no numbers",
+			"no reading of this week's quota", "no lane ran", "no journal yet: no numbers",
 			"no headless turn reported a cost", "no events yet",
 		} {
 			if !strings.Contains(got, want) {
 				t.Errorf("%d columns lack %q:\n%s", w, want, got)
 			}
 		}
-		if strings.Contains(got, "100%") || strings.Contains(got, "24h ago") {
+		if strings.Contains(got, "100%") || strings.Contains(got, "resets") {
 			t.Errorf("an empty chart is drawn:\n%s", got)
 		}
 		fitsWidth(t, m, w)
@@ -122,8 +131,8 @@ func TestOverviewDrawsAGapInTheReadings(t *testing.T) {
 	m := overview(t, 80, 80, overviewView())
 	var bottom string
 	for _, l := range strings.Split(plain(m), "\n") {
-		if strings.HasPrefix(l, "   0% ") {
-			bottom = strings.TrimRight(l[len("   0% "):], " ")
+		if strings.HasPrefix(l, "    0%  ") {
+			bottom = strings.TrimRight(l[len("    0%  "):], " ")
 		}
 	}
 	// Bars, then the hole in the readings, then bars again, and nothing ahead of now.
@@ -138,7 +147,7 @@ func TestOverviewLeavesOutWhatWasNotMeasuredAndShowsAges(t *testing.T) {
 	v.Trends.Days[last] = view.DayNumbers{Day: v.Trends.Days[last].Day, Known: true}
 	v.Trends.Quota[0].Readings = v.Trends.Quota[0].Readings[:2]
 	got := plain(overview(t, 80, 80, v))
-	for _, not := range []string{"$0.00", "0% (0/0)"} {
+	for _, not := range []string{"$0.00", "0 of 0"} {
 		if strings.Contains(got, not) {
 			t.Errorf("shows %q for what was not measured:\n%s", not, got)
 		}
@@ -185,7 +194,7 @@ func TestOverviewKeys(t *testing.T) {
 func TestGoldenOverview(t *testing.T) {
 	for _, w := range []int{160, 80} {
 		h := 26
-		if w < telemetryTwoFrom {
+		if w < trendsTwoFrom {
 			h = 34
 		}
 		m := New(Options{Theme: NewTheme(NerdGlyphs()), Now: func() time.Time { return testNow }})

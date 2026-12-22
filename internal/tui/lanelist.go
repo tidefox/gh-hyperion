@@ -67,6 +67,7 @@ type laneFacts struct {
 	asks   string    // why it waits on the operator
 	news   time.Time // when it last finished or asked
 	diff   *diffStat // nil when not counted
+	doing  LaneBlock // its latest running call, else its last block (boardcard.go)
 }
 
 type diffStat struct{ added, removed int }
@@ -710,6 +711,15 @@ func (r *rowReader) read(j rowJob, open func(string) (*LaneLog, error), now time
 	out, err := log.Poll()
 	if err != nil {
 		return unread(err)
+	}
+	if n := len(out.Blocks); n > 0 && out.Headless {
+		f.doing = out.Blocks[n-1]
+		for i := n - 1; i >= 0; i-- {
+			if out.Blocks[i].Status == ToolRunning {
+				f.doing = out.Blocks[i]
+				break
+			}
+		}
 	}
 	for _, b := range out.Blocks[max(0, len(out.Blocks)-peekLines):] {
 		for _, l := range blockLines(b) {

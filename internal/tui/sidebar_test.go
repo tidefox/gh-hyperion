@@ -155,10 +155,15 @@ func TestSidebarToggleOnAWideTerminal(t *testing.T) {
 
 func TestSidebarToggleOnTheBoard(t *testing.T) {
 	m := press(start(t, 160, 30, boardView()), "b")
-	narrowed := m.mainWidth()
+	if m.SidebarVisible() || m.mainWidth() != 160 {
+		t.Fatalf("the board does not open with the whole width: sidebar %v, main width %d", m.SidebarVisible(), m.mainWidth())
+	}
 	m = press(m, "s")
-	if m.SidebarVisible() || m.mainWidth() != 160 || m.mainWidth() <= narrowed {
-		t.Errorf("board with the sidebar hidden: visible %v, main width %d (was %d)", m.SidebarVisible(), m.mainWidth(), narrowed)
+	if !m.SidebarVisible() || m.mainWidth() >= 160 {
+		t.Errorf("s did not show the sidebar beside the board: visible %v, main width %d", m.SidebarVisible(), m.mainWidth())
+	}
+	if hidden := press(m, "s"); hidden.SidebarVisible() || hidden.mainWidth() != 160 {
+		t.Errorf("a second s did not hide it: main width %d", hidden.mainWidth())
 	}
 	for i, line := range strings.Split(m.View().Content, "\n") {
 		if w := ansi.StringWidth(line); w != 160 {

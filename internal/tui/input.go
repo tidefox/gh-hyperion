@@ -89,6 +89,8 @@ func (m *Model) paste(s string) {
 	switch {
 	case m.palette.step != paletteClosed:
 		m.pastePalette(s)
+	case m.filtering():
+		m.setFilter(m.bd.filter + printable(s))
 	case m.typing():
 		m.talk.cur.box.insert(s)
 	case m.noting():

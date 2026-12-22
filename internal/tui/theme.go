@@ -117,7 +117,9 @@ type Glyphs struct {
 	Stale     string
 	Rule      string
 	Ellipsis  string
-	Move      string // the hint for the arrow keys
+	Move      string // the hint for the arrow keys up and down
+	MoveAll   string // ...for all four
+	Minus     string // before a count of removed lines
 	// The top line's marks: items that need the operator, CI passed, failed and running, and
 	// the parts of a quota bar with its mark at even pace.
 	NeedsYou, Pass, Fail, Pending, BarFull, BarEmpty, Pace string
@@ -138,6 +140,8 @@ func NerdGlyphs() Glyphs {
 		Rule:      "\u2502", // │
 		Ellipsis:  "\u2026", // …
 		Move:      "\u2191\u2193",
+		MoveAll:   "\u2190\u2192\u2191\u2193",
+		Minus:     "\u2212", // −
 		NeedsYou:  "\u25c6", // ◆
 		Pass:      "\u2713", // ✓
 		Fail:      "\u2715", // ✕
@@ -168,6 +172,8 @@ func PlainGlyphs() Glyphs {
 		Rule:      "|",
 		Ellipsis:  "~",
 		Move:      "up/down",
+		MoveAll:   "arrows",
+		Minus:     "-",
 		NeedsYou:  "!",
 		Pass:      "ok",
 		Fail:      "FAIL",

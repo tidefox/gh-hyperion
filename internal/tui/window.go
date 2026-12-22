@@ -43,8 +43,13 @@ func (m Model) margins() (left, right int) {
 
 // teleBeside says whether the telemetry has its own column; swapped, whether it was swapped
 // in where there is no room for one.
-func (m Model) teleBeside() bool { return m.w >= threeFrom && !m.sideOff && !m.trends.open }
-func (m Model) swapped() bool    { return m.w < threeFrom && m.detail }
+func (m Model) teleBeside() bool {
+	if m.board && !(m.pane.focus && m.pane.log != nil) { // the board has the whole width until asked
+		return m.w >= threeFrom && m.bd.side && !m.trends.open
+	}
+	return m.w >= threeFrom && !m.sideOff && !m.trends.open
+}
+func (m Model) swapped() bool { return m.w < threeFrom && m.detail }
 
 // reading says whether the keys go to the conversation: the operator entered it, and no
 // telemetry covers it.
