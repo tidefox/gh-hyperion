@@ -113,12 +113,12 @@ func TestTheCursorStaysInAScrolledBox(t *testing.T) {
 		}
 		m = do(m, "ten")
 		has(t, plain(m), []string{"five", "ten"}, []string{"four"}) // six rows
-		cursorAfter(t, m, "   ten", "")
+		cursorAfter(t, m, "  ten", "")
 		bottom := m.View().Cursor.Y
 		for range 7 {
 			m = do(m, "up")
 		}
-		cursorAfter(t, m, "   thr", "ee")
+		cursorAfter(t, m, "> thr", "ee")
 		has(t, plain(m), []string{"three", "eight"}, []string{"nine"})
 		if y := m.View().Cursor.Y; y != bottom-5 {
 			t.Errorf("width %d: the cursor is on line %d, the box starts at %d", w, y, bottom-5)

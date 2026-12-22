@@ -92,7 +92,7 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: cfgDir, Pace: tui.PaceReader(vo.Root, cfgDir),
-		Slots: a.Project.MaxLanes, Verify: a.Commands.Verify}
+		Slots: a.Project.MaxLanes, Verify: vo.Verify}
 	if a.Lab.Conversation {
 		talk := openTalker(ctx, dir, filepath.Dir(adapterPath), stderr)
 		// A turn runs in its own process group: quitting must not leave it behind.

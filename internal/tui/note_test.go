@@ -85,7 +85,7 @@ func sayIt(m Model, note string) Model {
 func TestNoteBoxShowsTheCommandAndRunsItOnAYes(t *testing.T) {
 	for _, w := range []int{100, 130, 170} {
 		m, s := noteOn(t, true, w, lanerec.RunnerHeadless)
-		has(t, plain(m), []string{"m writes a note"}, nil)
+		has(t, plain(m), []string{"Say something to this lane"}, nil)
 		m = press(m, "m", "mind the cache", "enter")
 		has(t, plain(m), []string{"hyp lane say -C /work/acme-widgets -- PVTI_w1", "'mind the cache'", "run it? y/n"}, nil)
 		if len(s.calls) != 0 {
@@ -96,7 +96,7 @@ func TestNoteBoxShowsTheCommandAndRunsItOnAYes(t *testing.T) {
 		if len(s.calls) != 1 || !slices.Equal(s.calls[0], want) {
 			t.Fatalf("width %d: calls %v", w, s.calls)
 		}
-		has(t, plain(m), []string{"a note for this lane", "(sent)"}, []string{"run it?"}) // sent, and ready for more
+		has(t, plain(m), []string{"Say something to this lane", "(sent)"}, []string{"run it?"}) // sent, and ready for more
 	}
 }
 
