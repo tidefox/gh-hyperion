@@ -13,7 +13,7 @@
                               ▂▂▅▆▆ · · ·                                         lane 3                          ▄▄▄▄▄▄▄▄▄    ▄▄▄▄▄          ▄▄▄▄▄▄▄▄
    20%                   ▃▃▅▆▆· ·                                                                                 #35          #37            #42
                   · ▂▂▄ ·
-    0%  · ▁▁▂▄▄▆▆▇████████████████████                                            lane 4         ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄     ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+    0%  · ▁▁▂▄▄▆▆▇                                                                lane 4         ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄     ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                                                                                                  #34                              #39
         Sat                        now                      resets Sat 22:00
         ▄ used    · even pace to an 80% target                                              21:00          21:15          21:30                     now
@@ -23,21 +23,21 @@
 
   Today                                                Cost by lane                             measured     What just happened                           live
 
-  Merged               9            ▂ ▃ ▅ ▂ ▆ █ ▅      #38 Receipts by email  ██████████████████   $0.42     21:58  ● #41 started the full verify
+  Merged               9            ▂ ▃ ▅ ▂ ▆   ▅      #38 Receipts by email                       $0.42     21:58  ● #41 started the full verify
 
-                                                       #41 Cart total         █████████████        $0.31     21:57  ✓ #41 committed
+                                                       #41 Cart total                              $0.31     21:57  ✓ #41 committed
   Spent                $4.10        ▃ ▂ ▅ ▃ ▆ ▇ ▅
-                                                       #36 Keep the cart      ███████████          $0.27     21:55  ● #44 claimed by lane 2
+                                                       #36 Keep the cart                           $0.27     21:55  ● #44 claimed by lane 2
 
-  First push green     8 of 9       ▇ █ ▆ █ █ █ ▇      #35 Show stock         █████████            $0.22     21:54  ◆ #42 asked you a question
+  First push green     8 of 9       ▇   ▆       ▇      #35 Show stock                              $0.22     21:54  ◆ #42 asked you a question
 
-                                                       #39 Empty cart         ████████             $0.18     21:51  ◆ #39 is ready to approve
+                                                       #39 Empty cart                              $0.18     21:51  ◆ #39 is ready to approve
   Claim to merge       14m          ▅ ▄ ▆ ▃ ▃ ▂ ▂
-                                                       #42 Rounding rule      █████                $0.12     21:49  ✓ #38 merged
+                                                       #42 Rounding rule                           $0.12     21:49  ✓ #38 merged
 
-  Woken lanes          1            ▁ ▁ ▂ ▁ ▃ ▁ ▁      #37 Trim spaces        ████                 $0.09     21:42  ✕ #38 failed CI, woken once
+  Woken lanes          1            ▁ ▁ ▂ ▁ ▃ ▁ ▁      #37 Trim spaces                             $0.09     21:42  ✕ #38 failed CI, woken once
 
-                                                       #44 Search by colour   ███                  $0.06     21:40  ✓ #37 merged
+                                                       #44 Search by colour                        $0.06     21:40  ✓ #37 merged
   Commands refused     3            ▁ ▁ ▁ ▁ ▁ ▇ ▃
 
 

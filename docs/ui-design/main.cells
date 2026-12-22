@@ -9,7 +9,7 @@
 40 orange panel | 82 - background | 15 blue panel | 23 border panel
 40 - panel | 82 text background | 38 - panel
 4 orange+bold panel | 31 text+bold panel | 5 green panel | 82 - background | 25 text+bold panel | 13 dim panel
-33 orange panel | 7 dim panel | 5 green+bold background | 6 secondary background | 62 text background | 9 dim background | 13 blue panel | 1 blue ? | 15 blue panel | 1 blue ? | 8 blue panel
+33 orange panel | 7 dim panel | 5 green+bold background | 6 secondary background | 62 text background | 9 dim background | 13 blue panel | 1 - blue | 15 blue panel | 1 - blue | 8 blue panel
 40 - panel | 5 red+bold background | 26 text background | 44 secondary background | 7 dim background | 38 dim panel
 37 secondary+bold panel | 3 dim panel | 82 - background | 38 - panel
 1 - panel | 3 blue+bold selected | 31 text+bold selected | 4 dim selected | 1 - panel | 82 text background | 30 text+bold panel | 8 dim panel

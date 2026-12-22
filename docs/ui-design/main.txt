@@ -9,7 +9,7 @@
     Asks: which rule for tax?                                                                                               ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
                                            I will write the failing test first, then fix the total.
   ◆ Fix empty cart crash           new                                                                                      Activity               last 12 min
-    Ready for your approval      +9 −2     + Wrote internal/cart/total_test.go                                   +28 −0     ▁▂▅▇▆▃▂▁▂▃▆█▇▅▂▁▁▃▅▆▇▅▃▂▄▆▇█▆▄▅▇▆▅
+    Ready for your approval      +9 −2     + Wrote internal/cart/total_test.go                                   +28 −0     ▁▂▅▇▆▃▂▁▂▃▆ ▇▅▂▁▁▃▅▆▇▅▃▂▄▆▇ ▆▄▅▇▆▅
                                            ✕ go test ./internal/cart   2 failed, as expected                       1.9s     reading   editing   testing
   Working                            2
   ● Cart total with coupons        12m     The test fails for the right reason: a big coupon goes below zero.               Done when                   3 of 4

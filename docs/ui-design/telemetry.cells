@@ -13,7 +13,7 @@
 35 blue panel | 3 background blue | 41 text panel | 1 - background | 34 secondary panel | 28 green panel | 4 blue panel | 14 orange panel
 25 dim panel | 5 blue panel | 8 background blue | 41 - panel | 1 - background | 80 dim panel
 20 text panel | 3 blue panel | 15 background blue | 41 - panel | 1 - background | 80 - panel
-8 dim panel | 2 text panel | 8 blue panel | 20 blue ? | 41 - panel | 1 - background | 17 secondary panel | 33 green panel | 13 blue panel | 17 orange panel
+8 dim panel | 2 text panel | 8 blue panel | 20 - blue | 41 - panel | 1 - background | 17 secondary panel | 33 green panel | 13 blue panel | 17 orange panel
 79 - panel | 1 - background | 80 dim panel
 35 dim panel | 25 text+bold panel | 19 dim panel | 1 - background | 80 - panel
 10 blue panel | 8 secondary panel | 2 text panel | 59 secondary panel | 1 - background | 68 dim panel | 12 text+bold panel
@@ -23,21 +23,21 @@
 52 - panel | 1 - background | 53 - panel | 1 - background | 53 - panel
 52 text+bold panel | 1 - background | 43 text+bold panel | 10 secondary panel | 1 - background | 47 text+bold panel | 6 secondary panel
 52 - panel | 1 - background | 53 - panel | 1 - background | 53 - panel
-23 secondary panel | 13 text+bold panel | 10 green panel | 1 green ? | 5 green panel | 1 - background | 25 secondary panel | 18 blue ? | 10 text panel | 1 - background | 9 dim panel | 2 blue panel | 42 text panel
+23 secondary panel | 13 text+bold panel | 10 green panel | 1 - green | 5 green panel | 1 - background | 25 secondary panel | 18 - blue | 10 text panel | 1 - background | 9 dim panel | 2 blue panel | 42 text panel
 52 - panel | 1 - background | 53 - panel | 1 - background | 53 - panel
-52 - panel | 1 - background | 25 secondary panel | 13 blue ? | 15 text panel | 1 - background | 9 dim panel | 2 green panel | 42 text panel
+52 - panel | 1 - background | 25 secondary panel | 13 - blue | 15 text panel | 1 - background | 9 dim panel | 2 green panel | 42 text panel
 23 secondary panel | 13 text+bold panel | 16 blue panel | 1 - background | 53 - panel | 1 - background | 53 - panel
-52 - panel | 1 - background | 25 secondary panel | 11 blue ? | 17 text panel | 1 - background | 9 dim panel | 2 blue panel | 42 text panel
+52 - panel | 1 - background | 25 secondary panel | 11 - blue | 17 text panel | 1 - background | 9 dim panel | 2 blue panel | 42 text panel
 52 - panel | 1 - background | 53 - panel | 1 - background | 53 - panel
-23 secondary panel | 13 text+bold panel | 2 green panel | 1 green ? | 3 green panel | 1 green ? | 1 - panel | 1 green ? | 1 - panel | 1 green ? | 5 green panel | 1 - background | 25 secondary panel | 9 blue ? | 19 text panel | 1 - background | 9 dim panel | 2 orange panel | 42 text panel
+23 secondary panel | 13 text+bold panel | 2 green panel | 1 - green | 3 green panel | 1 - green | 1 - panel | 1 - green | 1 - panel | 1 - green | 5 green panel | 1 - background | 25 secondary panel | 9 - blue | 19 text panel | 1 - background | 9 dim panel | 2 orange panel | 42 text panel
 52 - panel | 1 - background | 53 - panel | 1 - background | 53 - panel
-52 - panel | 1 - background | 25 secondary panel | 8 blue ? | 20 text panel | 1 - background | 9 dim panel | 2 orange panel | 42 text panel
+52 - panel | 1 - background | 25 secondary panel | 8 - blue | 20 text panel | 1 - background | 9 dim panel | 2 orange panel | 42 text panel
 23 secondary panel | 13 text+bold panel | 16 blue panel | 1 - background | 53 - panel | 1 - background | 53 - panel
-52 - panel | 1 - background | 25 secondary panel | 5 blue ? | 23 text panel | 1 - background | 9 dim panel | 2 green panel | 42 text panel
+52 - panel | 1 - background | 25 secondary panel | 5 - blue | 23 text panel | 1 - background | 9 dim panel | 2 green panel | 42 text panel
 52 - panel | 1 - background | 53 - panel | 1 - background | 53 - panel
-23 secondary panel | 13 text+bold panel | 16 orange panel | 1 - background | 25 secondary panel | 4 blue ? | 24 text panel | 1 - background | 9 dim panel | 2 red panel | 42 text panel
+23 secondary panel | 13 text+bold panel | 16 orange panel | 1 - background | 25 secondary panel | 4 - blue | 24 text panel | 1 - background | 9 dim panel | 2 red panel | 42 text panel
 52 - panel | 1 - background | 53 - panel | 1 - background | 53 - panel
-52 - panel | 1 - background | 25 secondary panel | 3 blue ? | 25 text panel | 1 - background | 9 dim panel | 2 green panel | 42 text panel
+52 - panel | 1 - background | 25 secondary panel | 3 - blue | 25 text panel | 1 - background | 9 dim panel | 2 green panel | 42 text panel
 23 secondary panel | 13 text+bold panel | 16 secondary panel | 1 - background | 53 - panel | 1 - background | 53 - panel
 52 - panel | 1 - background | 53 - panel | 1 - background | 53 - panel
 52 - panel | 1 - background | 53 - panel | 1 - background | 53 - panel
