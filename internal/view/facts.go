@@ -287,7 +287,7 @@ func readStream(path string, mod time.Time, verify string) (StreamFacts, error) 
 					if bl.Type != "tool_use" || l.Timestamp.IsZero() {
 						continue
 					}
-					full := bl.Name == "Bash" && runsVerify(bl.Input.Command, verify)
+					full := bl.Name == "Bash" && RunsVerify(bl.Input.Command, verify)
 					out.Calls = append(out.Calls, l.Timestamp)
 					out.Work = append(out.Work, workOf(bl.Name, bl.Input.Command, full))
 					if full {
