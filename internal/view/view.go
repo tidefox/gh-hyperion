@@ -78,6 +78,8 @@ type View struct {
 	Project  string       `json:"project"`
 	Built    time.Time    `json:"built"`
 	Snapshot SnapshotInfo `json:"snapshot"`
+	// BaseCI is the CI of the base branch, from the snapshot.
+	BaseCI BaseCI `json:"base_ci"`
 	// Foreman says whether the foreman is held: a halt or a pause, or neither.
 	Foreman Foreman `json:"foreman"`
 	// LastBrief is when the operator last took a brief; zero if never. An event after it is New.
@@ -105,6 +107,16 @@ type SnapshotInfo struct {
 	Taken   time.Time     `json:"taken,omitzero"`
 	Age     time.Duration `json:"age,omitempty"`
 	Stale   bool          `json:"stale,omitempty"` // older than Options.StaleAfter, or never written
+}
+
+// BaseCI is the CI of the base branch's head commit as the foreman last read it.
+type BaseCI struct {
+	Branch string `json:"branch,omitempty"`
+	SHA    string `json:"sha,omitempty"`
+	// Verdict is one of foreman's BaseCI verdicts; unknown when the snapshot holds none.
+	Verdict string        `json:"verdict"`
+	Seen    time.Time     `json:"seen,omitzero"` // zero if it was never read
+	Age     time.Duration `json:"age,omitempty"` // Built less Seen; zero if it was never read
 }
 
 // Foreman is whether the foreman is held, from the pause and halt files.
@@ -218,7 +230,8 @@ func buildView(o Options, streams streamCache) (View, error) {
 	jr.Now = func() time.Time { return now }
 
 	b := builder{o: o, jr: jr, now: now, streams: streams}
-	v := View{Project: o.Project, Built: now, Groups: []Group{}, Columns: []Column{}, Lanes: []Lane{}, Events: []Event{}}
+	v := View{Project: o.Project, Built: now, Groups: []Group{}, Columns: []Column{}, Lanes: []Lane{}, Events: []Event{},
+		BaseCI: BaseCI{Verdict: foreman.BaseCIUnknown}}
 	snap, haveSnap := b.snapshot(&v)
 	b.foreman(&v)
 	b.items(&v, snap, haveSnap)
@@ -259,7 +272,22 @@ func (b builder) snapshot(v *View) (foreman.Snapshot, bool) {
 		v.Snapshot = SnapshotInfo{Stale: true}
 		return foreman.Snapshot{}, false
 	}
+	if s.BaseCI != nil {
+		v.BaseCI = baseCI(*s.BaseCI, b.now)
+	}
 	return s, true
+}
+
+func baseCI(s foreman.SnapshotBaseCI, now time.Time) BaseCI {
+	c := BaseCI{Branch: s.Branch, SHA: s.SHA, Verdict: foreman.BaseCIUnknown, Seen: s.Seen}
+	switch s.Verdict {
+	case foreman.BaseCIPassing, foreman.BaseCIFailing, foreman.BaseCIPending:
+		c.Verdict = s.Verdict
+	}
+	if !s.Seen.IsZero() {
+		c.Age = now.Sub(s.Seen)
+	}
+	return c
 }
 
 func (b builder) foreman(v *View) {
