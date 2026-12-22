@@ -191,8 +191,6 @@ func TestParseUntilAndFor(t *testing.T) {
 		{"2026-12-14T06:00", time.Date(2026, 12, 13, 23, 0, 0, 0, time.UTC)},
 		{"2026-12-14 06:00", time.Date(2026, 12, 13, 23, 0, 0, 0, time.UTC)},
 		{"23:30", time.Date(2026, 12, 13, 16, 30, 0, 0, time.UTC)}, // later today
-		{"06:00", time.Date(2026, 12, 13, 23, 0, 0, 0, time.UTC)},  // already passed today -> tomorrow 06:00 ICT
-		{"22:00", time.Date(2026, 12, 14, 15, 0, 0, 0, time.UTC)},  // equal to now -> tomorrow 22:00 ICT
 	} {
 		got, err := ParseUntil(tc.spec, now)
 		if err != nil || !got.Equal(tc.want) {

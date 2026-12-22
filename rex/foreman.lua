@@ -33,7 +33,7 @@
 --   claim      claim from Ready on start when a slot is free, and after a lane's pull request merges (default true)
 --   max_lanes  at most N lanes running at once (1 to project.max_lanes; default $HYPERION_MAX_LANES, then adapter)
 --   max_claims at most N claims in this run; past it, running lanes go on and nothing more is claimed
---   until      end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM local time)
+--   until      end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM, read in the host's zone)
 --   hours      claiming window in hours from startup (mutually exclusive with until)
 --   attended   let that claim take a human-gated item (default false)
 --   plan      run `hyp plan` off the tick's critical path (default true); see below
@@ -1121,7 +1121,10 @@ probe = rex.every(0.5, function()
     extra = extra .. ", max " .. max_claims .. " claims"
   end
   if budget_until ~= "" then
-    extra = extra .. ", until " .. budget_until
+    extra = extra .. ", until " .. budget_until .. " UTC"
+    if gate.until_local and gate.until_local ~= "" then
+      extra = extra .. " (" .. gate.until_local .. " host zone)"
+    end
   end
   if not gate.allow then
     extra = extra .. ", " .. tostring(gate.reason or gate.stopped_by)
