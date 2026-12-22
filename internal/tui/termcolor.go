@@ -34,9 +34,9 @@ type termInput struct {
 	held      []byte // the start of what may be a reply
 	confirmed bool   // held is certainly a reply, not keys
 
-	colours  termColours
-	got      uint8 // a bit for each colour answered: 0 foreground, 1 to 6 ANSI, 7 background
-	waiting  bool  // the terminal was asked and DA1's reply has not come
+	colours termColours
+	got     uint8 // a bit for each colour answered: 0 foreground, 1 to 6 ANSI, 7 background
+	waiting bool  // the terminal was asked and DA1's reply has not come
 }
 
 func newTermInput(r io.Reader) *termInput {
