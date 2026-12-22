@@ -52,9 +52,12 @@ type listState struct {
 	seenErr error  // why what was seen could not be kept
 }
 
-// row is one entry of the list: a group header (item < 0) or one of its items.
+// row is one entry of the list: a group header (item < 0), one of its items, or one of the
+// conductor's rows above them (talk.go), which have no group.
 type row struct {
 	group, item int
+	talk        talkRow
+	conv        int // of a rowTalk, the conversation's index
 }
 
 // laneFacts is what the state directory and a lane's worktree say of an item, beyond the View.
@@ -75,6 +78,18 @@ func (laneListView) lines(m Model, w int) []string { return m.list(w) }
 func (laneListView) own(Model) []binding { return nil }
 
 func (laneListView) does(m Model, a action) string {
+	if r, ok := m.cursorRow(); ok && r.talk != rowLane {
+		switch {
+		case a == actOpen && r.talk == rowMore:
+			return "more"
+		case a == actOpen:
+			return "conversation"
+		case a == actHarness && r.talk == rowTalk:
+			return "full harness"
+		case a == actSide || a == actPeek:
+			return ""
+		}
+	}
 	switch a {
 	case actMove:
 		return "select"
@@ -144,6 +159,10 @@ func (laneListView) run(m *Model, a action, key string) tea.Cmd {
 		m.moveTo(len(m.rows) - 1)
 	case actOpen:
 		return m.openSelected()
+	case actHarness:
+		if r, ok := m.cursorRow(); ok && r.talk == rowTalk {
+			return m.openHarness(m.talk.list[r.conv].ID)
+		}
 	}
 	return nil
 }
@@ -151,6 +170,10 @@ func (laneListView) run(m *Model, a action, key string) tea.Cmd {
 // openSelected opens the card of the selected item, else its lane's conversation, else folds
 // the selected group.
 func (m *Model) openSelected() tea.Cmd {
+	if r, ok := m.cursorRow(); ok && r.talk != rowLane {
+		m.openTalkRow(r)
+		return nil
+	}
 	if m.openChoice() {
 		return nil
 	}
@@ -177,8 +200,9 @@ func (laneListView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
 			}
 			again := m.cursor == i
 			m.cursor, m.pane.focus = i, false
+			m.leaveTalk()
 			m.reveal()
-			if m.rows[i].item < 0 {
+			if m.rows[i].item < 0 && m.rows[i].talk == rowLane {
 				m.toggleAtCursor()
 			} else if again { // a click on the selected item opens it, as enter does
 				return m.openSelected()
@@ -205,6 +229,9 @@ func (m Model) cursorKey() string {
 }
 
 func (m Model) keyOf(r row) string {
+	if r.talk != rowLane {
+		return m.talkRowKey(r)
+	}
 	g := m.groups[r.group]
 	if r.item < 0 {
 		return "g:" + g.Name
@@ -237,7 +264,7 @@ func listGroups(v view.View) []view.Group {
 // buildRows lists the list's groups, each followed by its items unless the group is folded.
 func (m *Model) buildRows() {
 	m.groups = listGroups(m.v)
-	m.rows = nil
+	m.rows = m.talkRows()
 	for gi, g := range m.groups {
 		m.rows = append(m.rows, row{group: gi, item: -1})
 		if m.collapsed[g.Name] {
@@ -309,7 +336,7 @@ func (m *Model) toggleAtCursor() {
 		return
 	}
 	r := m.rows[m.cursor]
-	if r.item >= 0 {
+	if r.item >= 0 || r.group < 0 {
 		return
 	}
 	m.setCollapsed(m.groups[r.group], !m.collapsed[m.groups[r.group].Name])
@@ -318,7 +345,7 @@ func (m *Model) toggleAtCursor() {
 // fold folds (or unfolds) the group the cursor is in; from an item, folding moves the cursor to
 // the group's header.
 func (m *Model) fold(f bool) {
-	if m.cursor >= len(m.rows) {
+	if m.cursor >= len(m.rows) || m.rows[m.cursor].group < 0 {
 		return
 	}
 	g := m.groups[m.rows[m.cursor].group]
@@ -415,7 +442,7 @@ func (m Model) list(w int) []string {
 			out = append(out, t.Muted.Render(ansi.Truncate(" "+s, w, t.Glyphs.Ellipsis)))
 		}
 	}
-	if m.haveV && len(m.rows) == 0 {
+	if m.haveV && len(m.groups) == 0 {
 		note("no lanes, and nothing up next")
 	}
 	for _, p := range m.v.Problems {
@@ -430,6 +457,9 @@ func (m Model) list(w int) []string {
 // row is the lines of the row at i, each w cells.
 func (m Model) row(i, w int) []string {
 	t, r := m.theme, m.rows[i]
+	if r.talk != rowLane {
+		return []string{m.talkListRow(i, w)}
+	}
 	g := m.groups[r.group]
 	sel := i == m.cursor
 	cur := " "

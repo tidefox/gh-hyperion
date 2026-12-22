@@ -28,7 +28,7 @@ const (
 	actCommands
 	actPace
 	actConductor
-	actAsk // type the selected item into the conductor
+	actAsk // put the selected item into the conductor's box
 	actPage
 	actTop
 	actBottom
@@ -121,6 +121,8 @@ func (m Model) focused() pane {
 	switch {
 	case m.trends.open:
 		return trendsView{}
+	case m.talk.focus && !m.swapped():
+		return talkView{}
 	case m.reading() && m.choice.focus:
 		return cardView{}
 	case m.reading():
@@ -167,6 +169,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	// The palette is typed into: it takes every key itself.
 	if m.palette.step != paletteClosed {
 		return m.paletteKey(msg)
+	}
+	if m.typing() {
+		return m.talkKey(msg)
 	}
 	key := msg.String()
 	for _, b := range m.bindings() {
@@ -242,11 +247,11 @@ func (window) does(m Model, a action) string {
 			return "diff"
 		}
 	case actConductor:
-		if !over {
+		if !over && m.talk.api != nil {
 			return "conductor"
 		}
 	case actAsk:
-		if !over {
+		if !over && m.talk.api != nil {
 			return "ask the conductor"
 		}
 	}
@@ -256,6 +261,9 @@ func (window) does(m Model, a action) string {
 func (window) run(m *Model, a action, _ string) tea.Cmd {
 	switch a {
 	case actQuit:
+		if m.talk.api != nil {
+			m.talk.api.Stop()
+		}
 		return tea.Quit
 	case actHelp:
 		m.help = helpState{open: true}
@@ -271,6 +279,7 @@ func (window) run(m *Model, a action, _ string) tea.Cmd {
 		}
 	case actBoard:
 		m.pane, m.detail, m.trends.open = streamPane{}, false, false
+		m.leaveTalk()
 		m.toggleBoard()
 	case actTelemetry:
 		m.toggleSidebar()
@@ -290,10 +299,4 @@ func (window) run(m *Model, a action, _ string) tea.Cmd {
 		return m.openConductor(true)
 	}
 	return nil
-}
-
-// quiet says whether a key that works is left off the bottom line: the conductor's keys
-// only say what is missing outside Rex.
-func (m Model) quiet(a action) bool {
-	return (a == actConductor || a == actAsk) && m.conductor.getenv("REX_BLOCK") == ""
 }

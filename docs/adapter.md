@@ -544,10 +544,11 @@ claude -p --output-format stream-json --verbose --include-partial-messages --inc
 #### The conversation
 
 The operator's own conversation (`docs/adr/0031-ui-design-and-conductor-inside.md`) is run by
-`internal/conductor`; nothing draws it yet. It is the operator's Claude Code, on their own
+`internal/conductor` and drawn by `hyp ui` (`docs/ui-design.md`), which without
+`conversation = true` has no conductor at all. It is the operator's Claude Code, on their own
 login and config, in the project's main checkout, one turn at a time across processes. A
 linked worktree is refused, and `conversation` is read again at each turn. A turn is stopped on
-request or after 15 minutes, with the processes it started. It reads and proposes, and cannot
+request, when the UI quits, or after 15 minutes, with the processes it started. It reads and proposes, and cannot
 write. The launch settings hold that, not the prompt:
 
 ```

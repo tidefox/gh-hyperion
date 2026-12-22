@@ -50,6 +50,8 @@ type Options struct {
 	// os.Getenv when nil.
 	Rex    Rex
 	Getenv func(string) string
+	// Talk is the conductor (talk.go). It is nil while [lab] conversation is off.
+	Talk Talker
 }
 
 // Model is the UI's state. It is a value: Update returns the next one. A view keeps its own
@@ -93,7 +95,8 @@ type Model struct {
 	pools   func(now time.Time) ([]PacePool, error)
 	pace    pacePanel // the pacing panel, when open (pace.go)
 
-	conductor conductorState // the pane beside the UI (conductor.go)
+	conductor conductorState // Rex, and the bottom line's note (conductor.go)
+	talk      talkState      // the conductor's conversations (talk.go)
 }
 
 type (
@@ -128,12 +131,15 @@ func New(o Options) Model {
 	if o.Getenv == nil {
 		o.Getenv = os.Getenv
 	}
-	return Model{
+	m := Model{
 		conductor: conductorState{rex: o.Rex, getenv: o.Getenv},
+		talk:      newTalkState(o.Talk),
 		dir:       o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
 	}
+	m.buildRows()
+	return m
 }
 
 // Close releases the mouse-zone worker. Run calls it; a test may.
@@ -141,7 +147,7 @@ func (m Model) Close() { m.zone.Close() }
 
 // Init loads the first View, reads the quota and starts the clock.
 func (m Model) Init() tea.Cmd {
-	return tea.Batch(m.reload(), m.tick(), m.readQuota())
+	return tea.Batch(m.reload(), m.tick(), m.readQuota(), m.listTalks())
 }
 
 func (m Model) tick() tea.Cmd {
@@ -165,6 +171,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m = next.(Model)
 	follow := m.follow()
 	m.syncCard()
+	m.followTalk()
 	var read tea.Cmd
 	if m.pane.log != nil && !m.pane.read { // one a card opened; nothing while a read runs
 		read = m.pollStream()
@@ -201,6 +208,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(act, m.readPace(), m.readQuota())
 	case conductorMsg:
 		m.conductor.busy, m.conductor.note = false, msg.note
+	case talkMsg:
+		cmd := msg.take(&m)
+		return m, cmd
 	case paceMsg:
 		m.takePace(msg)
 	case paceSimMsg:
@@ -287,7 +297,7 @@ func (m Model) SelectedGroup() (view.Group, bool) {
 	if m.board {
 		return m.boardGroup()
 	}
-	if m.cursor >= len(m.rows) {
+	if m.cursor >= len(m.rows) || m.rows[m.cursor].group < 0 {
 		return view.Group{}, false
 	}
 	return m.groups[m.rows[m.cursor].group], true

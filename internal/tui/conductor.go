@@ -6,35 +6,30 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
-// The conductor (docs/adr/0030-conductor-beside-ui.md) is the operator's own Claude Code, in a
-// Rex pane beside the UI. `c` opens or focuses it; `a` also types the selected item into its
-// input. The UI never presses a key in it: what is typed is the operator's to submit.
+// The full harness (docs/adr/0031, point 3): `o` opens the conductor's conversation in the
+// harness's own interface, in a Rex pane beside the UI, where its own permission prompts
+// apply. The UI presses no key in it, and sends the conversation nothing while the pane is
+// there (talk.go).
 
 // Rex runs the rex CLI with args and returns what it printed.
 type Rex func(args ...string) ([]byte, error)
 
 const (
-	// conductorLabel marks the pane, per project. It must not start with "hyp:", which the
-	// foreman reads as a lane's pane.
+	// conductorLabel marks such a pane, per project and conversation. It must not start with
+	// "hyp:", which the foreman reads as a lane's pane.
 	conductorLabel = "hyp-conductor:"
 	rexTimeout     = 5 * time.Second
 	titleCells     = 80
 )
-
-// dialogWords are what Claude Code shows in dialogs that foreman.LooksLikePrompt does not
-// look for. A typed digit can answer a dialog, so nothing is typed into one.
-var dialogWords = []string{"do you trust", "trust this folder", "enter to confirm", "enter to select"}
 
 type conductorState struct {
 	rex    Rex
@@ -57,88 +52,49 @@ func execRexCLI(args ...string) ([]byte, error) {
 	return out, err
 }
 
-// openConductor opens or focuses the conductor; with ask it also types the selected item
-// into it.
-func (m *Model) openConductor(ask bool) tea.Cmd {
+// openHarness opens the conversation in the full harness, or focuses its pane.
+func (m *Model) openHarness(session string) tea.Cmd {
 	c := &m.conductor
+	if session == "" {
+		return nil
+	}
+	argv, dir := m.talk.api.Harness(session)
 	anchor := c.getenv("REX_BLOCK")
 	switch {
+	case len(argv) == 0:
+		return nil
+	case m.talk.running != nil && m.talk.running.session == session:
+		c.note = "a turn is running: wait for it, or ctrl+x stops it"
+		return nil
 	case anchor == "":
-		c.note = "the conductor needs Rex: run hyp ui in a Rex pane"
+		c.note = "outside Rex, run it yourself: " + strings.Join(argv, " ") + "  (in " + dir + ")"
 		return nil
 	case c.busy:
 		return nil
-	case !m.haveV:
-		c.note = "still reading the state directory"
-		return nil
 	}
-	line := ""
-	if ask {
-		it, ok := m.askedItem()
-		if !ok {
-			c.note = "ask the conductor acts on an item: select one first"
-			return nil
-		}
-		line = contextLine(it)
-	}
-	dir, err := filepath.Abs(m.dir)
-	if err != nil {
-		c.note = "cannot find the project directory: " + err.Error()
-		return nil
-	}
-	c.busy, c.note = true, "looking for the conductor"+m.theme.Glyphs.Ellipsis
-	rex, label := c.rex, conductorLabel+m.v.Project
-	return func() tea.Msg { return conductorMsg{note: runConductor(rex, anchor, label, dir, line)} }
+	c.busy, c.note = true, "opening the full harness"+m.theme.Glyphs.Ellipsis
+	rex, label := c.rex, m.harnessLabel(session)
+	return func() tea.Msg { return conductorMsg{note: runHarness(rex, anchor, label, dir, argv)} }
 }
 
-// runConductor does one request and says what happened. An empty line types nothing.
-func runConductor(rex Rex, anchor, label, dir, line string) string {
+// runHarness does one request and says what happened.
+func runHarness(rex Rex, anchor, label, dir string, argv []string) string {
 	block, err := findBlock(rex, label)
 	if err != nil {
 		// Not knowing whether one is open, opening another could make a second.
 		return "cannot list Rex panes: " + err.Error()
 	}
-	if block == "" {
-		if _, err := rex("split", "-b", anchor, "--split", "right", "--label", label, "--cwd", dir, "--", "claude", "/hyp"); err != nil {
-			return "cannot open the conductor: " + err.Error()
+	if block != "" {
+		if _, err := rex("block", "focus", block); err != nil {
+			return "cannot focus the full harness: " + err.Error()
 		}
-		if line != "" {
-			// Claude is still starting: text typed now could be lost or answer its trust dialog.
-			return "conductor opened; nothing typed yet: press a again once it is ready"
-		}
-		return "conductor opened"
+		return "full harness focused"
 	}
-	if _, err := rex("block", "focus", block); err != nil {
-		return "cannot focus the conductor: " + err.Error()
+	args := append([]string{"split", "-b", anchor, "--split", "right", "--label", label, "--cwd", dir, "--"}, argv...)
+	if _, err := rex(args...); err != nil {
+		return "cannot open the full harness: " + err.Error()
 	}
-	if line == "" {
-		return "conductor focused"
-	}
-	screen, err := rex("capture", "-b", block, "--trim")
-	if err != nil {
-		return "nothing typed: cannot read the conductor's screen: " + err.Error()
-	}
-	if atDialog(string(screen)) {
-		return "nothing typed: the conductor is at a dialog; answer it first"
-	}
-	if _, err := rex("send", "-b", block, line); err != nil {
-		return "cannot type into the conductor: " + err.Error()
-	}
-	return "typed into the conductor, not submitted"
-}
-
-func atDialog(screen string) bool {
-	if foreman.LooksLikePrompt(screen) {
-		return true
-	}
-	lines := strings.Split(strings.TrimRight(screen, "\n \t"), "\n")
-	tail := strings.ToLower(strings.Join(lines[max(0, len(lines)-12):], "\n"))
-	for _, w := range dialogWords {
-		if strings.Contains(tail, w) {
-			return true
-		}
-	}
-	return false
+	return "full harness opened: close it before you send more here"
 }
 
 // findBlock is the id of the block labelled label in any session, "" when there is none.
@@ -193,8 +149,8 @@ func (m Model) askedItem() (view.Item, bool) {
 	return view.Item{ID: m.pane.log.item}, true
 }
 
-// contextLine is what is typed about an item: one line with no control characters, so that
-// nothing in a title can submit it.
+// contextLine is what `a` puts in the text box about an item: one line with no control
+// characters.
 func contextLine(it view.Item) string {
 	s := "Item " + it.ID
 	var about []string
