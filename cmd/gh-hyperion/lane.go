@@ -41,6 +41,12 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       reported as "status not set: ..." without undoing the close). A lane closed any other
       way, or with --force, keeps its Status: where that item goes is a person's decision.
       Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
+  gh-hyperion lane headless [-C dir] [--prompt text] <item>
+      Runs one turn of a headless lane ([lab] lane_runner = "headless") as claude -p and
+      returns when claude does. It is what the lane's pane runs; rex/lane.lua starts it.
+      The stream goes to <item>.stream.jsonl in the state directory. A turn past
+      deadlines.lane_turn_minutes is stopped with its processes. Exit 0 when the journal
+      has the turn's verify pass, 1 otherwise, 2 on bad usage.
   gh-hyperion lane record [-C dir] [--with-token] <item>
       Prints a claimed lane's record as JSON, from the state directory: what rex/lane.lua
       reopens a lane from (the command, the variables to remove, the settings). <item> is
@@ -135,6 +141,9 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
 const cleanupWait = 10 * time.Minute
 
 func laneCmd(args []string, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "headless" {
+		return laneHeadlessCmd(args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "record" {
 		return laneRecordCmd(args[1:], stdout, stderr)
 	}

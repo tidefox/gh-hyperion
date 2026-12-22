@@ -21,6 +21,9 @@
 -- harness has exited). With dry=true it opens nothing and returns what it would have opened,
 -- which is how to try the script without a claim.
 --
+-- A headless lane ([lab] lane_runner = "headless") has the same pane, running `hyp lane
+-- headless` in it: that runs one `claude -p` turn and exits, and a reopen runs the next.
+--
 -- The result is a table: item, ref, branch, worktree, lane, harness, block_id, window_id.
 -- The tab's pane is labelled "hyp:<item id>", which is how the foreman finds it. The pane
 -- stays open after the harness exits, so what it printed can be read.
@@ -198,6 +201,20 @@ local function command(info, reopening)
   end
   if not reopening then
     return argv
+  end
+  -- A headless lane's command is `hyp lane headless`, which builds claude's own at every turn:
+  -- it resumes the session when there is a transcript and starts it when there is none (an
+  -- escalated lane has a new session), so only the prompt is added here.
+  if info.runner == "headless" then
+    local out = {}
+    for i, v in ipairs(argv) do
+      out[i] = v
+    end
+    if args.prompt and tostring(args.prompt) ~= "" then
+      out[#out + 1] = "--prompt"
+      out[#out + 1] = tostring(args.prompt)
+    end
+    return out
   end
   if truthy(args.fresh) then
     local out = {}
