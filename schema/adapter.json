@@ -327,6 +327,11 @@
           "type": "string",
           "enum": ["pane", "headless"],
           "default": "pane"
+        },
+        "conversation": {
+          "description": "Whether the /hyp skill offers the operator intercepts (docs/adr/0024-operator-intercepts.md). Off: /hyp only routes.",
+          "type": "boolean",
+          "default": false
         }
       }
     },

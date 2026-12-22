@@ -130,6 +130,7 @@ file = ".github/labels.yml"              # reviewed label file for hyp labels sy
 
 [lab]
 lane_runner = "pane"                     # how a Claude Code lane runs: "pane" or "headless"
+conversation = false                     # whether /hyp offers the operator intercepts
 
 [attribution]
 enabled        = true
@@ -444,10 +445,7 @@ Switches for what is still being tried; each is off by default.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `lane_runner` | `"pane"` or `"headless"` | `"pane"` | How a Claude Code lane runs. `pane` is the harness's terminal UI in a Rex pane. `headless` runs each turn as `claude -p` (below). Fixed for a lane at its claim, so changing it moves no running lane. An `agy` lane and an operator-run lane are not changed by it |
-
-`conversation` (boolean, default `false`: whether the `/hyp` skill offers the operator
-intercepts) is decided in `docs/adr/0024-operator-intercepts.md` and **not yet built**, so the
-adapter check rejects it as an unknown key until the slice that adds it lands.
+| `conversation` | boolean | `false` | Whether the `/hyp` skill offers the operator intercepts (`docs/adr/0024-operator-intercepts.md`). Off, `/hyp` only routes |
 
 Like the other policy-free keys the table is read from the adapter at the project's main
 checkout, never a lane's worktree, and it is not a host overlay key. A `hyp` older than a key
