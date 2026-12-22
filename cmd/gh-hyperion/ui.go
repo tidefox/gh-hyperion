@@ -24,8 +24,10 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain]
       (halt, resume, hold, release, stop, say, override, pace) for the selected item: each shows
       its hyp command, runs it on y and shows the answer. p shows the pacing panel: each pool's
       readings, mode and target, and a replay from pace simulate; m or a click picks a mode, left
-      and right the target, d how long, Enter shows the hyp pace command to confirm. The UI makes
-      no GitHub call and changes nothing itself. The marks are Nerd Font glyphs; --plain, HYP_UI_GLYPHS=plain, or a
+      and right the target, d how long, Enter shows the hyp pace command to confirm. In Rex, c
+      opens the conductor (claude running /hyp) in a pane beside the UI, or focuses it, and a
+      also types the selected item into it without submitting. The UI makes no GitHub call and
+      changes nothing in the project itself. The marks are Nerd Font glyphs; --plain, HYP_UI_GLYPHS=plain, or a
       terminal that has no such font (TERM=linux or dumb) uses ASCII. Exit 0 on quit, 1 on an
       error, 2 on bad usage.`
 
