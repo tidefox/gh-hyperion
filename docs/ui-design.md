@@ -18,7 +18,13 @@ see its numbers on the right. What needs the operator is always in sight.
 | 120 to 159 | Lane list and conversation; `t` swaps telemetry in |
 | Under 120 | One at a time; `esc` goes back to the list |
 
-A key means the same at every width.
+A key means the same at every width. At 160 and up, where the telemetry is already on screen,
+`t` hides and shows it. The board takes the list's and the conversation's room, with the
+telemetry beside it at 160 and up.
+
+The top line names only the views that are built. What is not known is left out; an old quota or
+CI reading, or an old snapshot, shows its age. As the terminal narrows the quota bars shorten,
+then the snapshot's age goes while it is fresh, then the other views' names and the project.
 
 ## Lanes (home)
 
@@ -97,7 +103,8 @@ Everything a click does has a key.
 | `esc` | Back | `t` | Telemetry |
 | `v` | Detail | `ctrl+p` | All commands |
 | `d` | Diff | `o` | Open in the full harness (conductor) |
-| `?` | All keys here | | |
+| `?` | All keys here | `q` | Quit |
+| `p` | Pacing | `a` | Type the selected item into the conductor (in Rex) |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp`
 command first and runs on a yes. Approving and merging stay on GitHub; the UI links there.
