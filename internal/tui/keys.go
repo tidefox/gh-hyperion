@@ -40,6 +40,7 @@ const (
 	actFor
 	actClear
 	actReload
+	actNote // a note to the lane whose conversation is read
 )
 
 // binding is one row of a key table. label is how the bottom line names the key; a row with
@@ -170,6 +171,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.typing() {
 		return m.talkKey(msg)
+	}
+	if m.noting() {
+		return m.noteKey(msg)
 	}
 	key := msg.String()
 	for _, b := range m.bindings() {

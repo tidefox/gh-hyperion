@@ -97,6 +97,7 @@ type Model struct {
 
 	conductor conductorState // Rex, and the bottom line's note (conductor.go)
 	talk      talkState      // the conductor's conversations (talk.go)
+	note      noteState      // the box under a lane's conversation (note.go)
 }
 
 type (
@@ -171,6 +172,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m = next.(Model)
 	follow := m.follow()
 	m.syncCard()
+	m.syncNote()
 	m.followTalk()
 	var read tea.Cmd
 	if m.pane.log != nil && !m.pane.read { // one a card opened; nothing while a read runs
@@ -208,6 +210,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(act, m.readPace(), m.readQuota())
 	case conductorMsg:
 		m.conductor.busy, m.conductor.note = false, msg.note
+	case noteMsg:
+		cmd := m.takeNote(msg)
+		return m, cmd
 	case talkMsg:
 		cmd := msg.take(&m)
 		return m, cmd

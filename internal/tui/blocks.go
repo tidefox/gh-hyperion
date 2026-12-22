@@ -63,6 +63,7 @@ const (
 type entry struct {
 	from, to   int
 	fold, card bool
+	note       int // one of the lane's notes (note.go), counted from 1; from and to are where
 }
 
 // folds says whether a block joins a folded line at the level. What runs now never does, and
@@ -108,6 +109,9 @@ func (m *Model) regroup() {
 	m.pane.entries = nil
 	if m.pane.read {
 		m.pane.entries = group(m.pane.out, m.level)
+		if m.talk.api != nil {
+			m.pane.entries = withNotes(m.pane.entries, m.pane.out)
+		}
 	}
 	if m.pane.log != nil && m.choice.item == m.pane.log.item {
 		n := len(m.pane.out.Blocks)
@@ -118,7 +122,7 @@ func (m *Model) regroup() {
 // key names an entry that can be opened, "" for one that cannot. It stays the entry's while
 // the stream grows.
 func (p streamPane) key(e entry) string {
-	if e.from < 0 || e.card {
+	if e.from < 0 || e.card || e.note > 0 {
 		return ""
 	}
 	b := p.out.Blocks[e.from]
@@ -173,6 +177,9 @@ func (m Model) entryLines(i, w int) []string {
 			out = append(out, l.s)
 		}
 		return out
+	}
+	if e.note > 0 {
+		return m.noteLines(m.pane.out.Notes[e.note-1], w)
 	}
 	open := m.showsInside(e)
 	var statuses []byte
@@ -424,7 +431,7 @@ func (m Model) foldLine(e entry, w int, open bool) string {
 
 // spot is a line of the conversation: the entry that holds the block, and a line of it.
 type spot struct {
-	block, line int
+	block, note, line int
 }
 
 // at is the index of the entry that holds the block.
@@ -444,8 +451,11 @@ func (m Model) headRows() int {
 	return 2
 }
 
-// bodyHeight is the lines under them.
-func (m Model) bodyHeight() int { return max(1, m.listHeight()-m.headRows()) }
+// bodyHeight is the lines under them, and above the note's box.
+func (m Model) bodyHeight() int {
+	box, _ := m.noteRows(m.mainWidth())
+	return max(1, m.listHeight()-m.headRows()-len(box))
+}
 
 // tail is the entry and line at which the last screenful starts.
 func (m Model) tail(w int) (int, int) {
@@ -465,6 +475,10 @@ func (m Model) first(w int) (int, int) {
 		return ti, tl
 	}
 	i := m.pane.at(m.pane.top.block)
+	// A note starts at the same block as what follows it.
+	for i+1 < len(m.pane.entries) && m.pane.entries[i].note != m.pane.top.note && m.pane.entries[i+1].from == m.pane.top.block {
+		i++
+	}
 	l := max(0, min(m.pane.top.line, len(m.entryLines(i, w))-1))
 	if i > ti || i == ti && l > tl { // the end is nearer than a screenful
 		return ti, tl
@@ -524,7 +538,7 @@ func (m *Model) hold(i, l int) {
 		m.pane.held = false
 		return
 	}
-	m.pane.held, m.pane.top = true, spot{block: m.pane.entries[i].from, line: l}
+	m.pane.held, m.pane.top = true, spot{block: m.pane.entries[i].from, note: m.pane.entries[i].note, line: l}
 }
 
 // scrollStream moves d lines up from where the pane is (down when d is negative).
@@ -608,7 +622,7 @@ func (m *Model) toggle(key string) {
 	m.pane.sel = key
 	m.pane.toggled[key] = !m.pane.toggled[key]
 	line = max(0, min(line, len(m.entryLines(top, w))-1))
-	m.pane.held, m.pane.top = true, spot{block: m.pane.entries[top].from, line: line}
+	m.pane.held, m.pane.top = true, spot{block: m.pane.entries[top].from, note: m.pane.entries[top].note, line: line}
 	over := at + len(m.entryLines(i, w)) - m.bodyHeight()
 	if m.showsInside(m.pane.entries[i]) && over > 0 {
 		m.scrollStream(-min(over, at))

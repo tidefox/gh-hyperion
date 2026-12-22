@@ -149,6 +149,10 @@ func (m Model) footer() string {
 		for _, h := range m.talkHints() {
 			hints = append(hints, hint{h[0], h[1]})
 		}
+	} else if m.noting() {
+		for _, h := range m.noteHints() {
+			hints = append(hints, hint{h[0], h[1]})
+		}
 	} else {
 		for _, b := range m.bindings() {
 			if b.label != "" {
