@@ -58,10 +58,11 @@ const (
 )
 
 // entry is one thing drawn: a block, or a run of blocks folded into one line. It covers the
-// blocks from..to-1; the note above them all has from -1.
+// blocks from..to-1; the note above them all has from -1, and the card below them all
+// (cards.go) has from and to past the last.
 type entry struct {
-	from, to int
-	fold     bool
+	from, to   int
+	fold, card bool
 }
 
 // folds says whether a block joins a folded line at the level. What runs now never does, and
@@ -104,15 +105,20 @@ func newStreamPane(log *LaneLog, it view.Item) streamPane {
 
 // regroup makes the entries of what was read at the level now chosen.
 func (m *Model) regroup() {
+	m.pane.entries = nil
 	if m.pane.read {
 		m.pane.entries = group(m.pane.out, m.level)
+	}
+	if m.pane.log != nil && m.choice.item == m.pane.log.item {
+		n := len(m.pane.out.Blocks)
+		m.pane.entries = append(m.pane.entries, entry{from: n, to: n, card: true})
 	}
 }
 
 // key names an entry that can be opened, "" for one that cannot. It stays the entry's while
 // the stream grows.
 func (p streamPane) key(e entry) string {
-	if e.from < 0 {
+	if e.from < 0 || e.card {
 		return ""
 	}
 	b := p.out.Blocks[e.from]
@@ -161,6 +167,13 @@ type cachedLines struct {
 // entryLines is an entry's lines at w cells, without the selection's mark.
 func (m Model) entryLines(i, w int) []string {
 	e := m.pane.entries[i]
+	if e.card { // drawn every time: it is short, and changes with the focus
+		var out []string
+		for _, l := range m.choiceBody(w) {
+			out = append(out, l.s)
+		}
+		return out
+	}
 	open := m.showsInside(e)
 	var statuses []byte
 	live := e.from < 0
@@ -453,25 +466,34 @@ type streamRow struct {
 	text  string
 	key   string // of the entry whose first line this is, when it opens
 	entry int
+	card  bool   // a line of the card
+	pick  string // what a click on such a line presses
 }
 
 // visible is the lines on screen at width w.
 func (m Model) visible(w int) []streamRow {
 	t := m.theme
-	if !m.pane.read {
-		return []streamRow{{text: " " + t.Muted.Render("reading"+t.Glyphs.Ellipsis)}}
-	}
 	h := m.bodyHeight()
 	var out []streamRow
+	if !m.pane.read {
+		out = append(out, streamRow{text: " " + t.Muted.Render("reading"+t.Glyphs.Ellipsis)})
+	}
 	for i, l := m.first(w); i < len(m.pane.entries) && len(out) < h; i, l = i+1, 0 {
 		lines := m.entryLines(i, w)
 		key := m.pane.key(m.pane.entries[i])
+		var card []cardLine
+		if m.pane.entries[i].card {
+			card = m.choiceBody(w)
+		}
 		head := 0 // the first line past the blank one names the entry
 		if len(lines) > 1 && lines[0] == "" {
 			head = 1
 		}
 		for ; l < len(lines) && len(out) < h; l++ {
 			r := streamRow{text: lines[l], entry: i}
+			if card != nil && l > 0 {
+				r.card, r.pick = true, card[l].key
+			}
 			if l == head && key != "" {
 				r.key = key
 				if m.pane.focus && key == m.pane.sel {
@@ -584,11 +606,19 @@ func (m *Model) toggle(key string) {
 	m.hold(m.first(w))
 }
 
-// clickStream opens or closes the line at row y of the screen, under the top line and the
-// pane's title.
+// clickStream takes a click at row y of the screen, under the top line and the pane's title: on
+// the card it gives it the focus and picks what is there, and elsewhere takes the focus from
+// it, opening or closing the line clicked.
 func (m *Model) clickStream(y int) {
 	rows := m.visible(m.mainWidth())
-	if i := y - 2; i >= 0 && i < len(rows) && rows[i].key != "" {
+	i := y - 2
+	if i >= 0 && i < len(rows) && rows[i].card {
+		m.pane.focus, m.choice.focus = true, true
+		m.pick(rows[i].pick)
+		return
+	}
+	m.choice.focus = false
+	if i >= 0 && i < len(rows) && rows[i].key != "" {
 		m.pane.focus = true
 		m.toggle(rows[i].key)
 	}

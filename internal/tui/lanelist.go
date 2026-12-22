@@ -579,11 +579,11 @@ func (m Model) workingMark() string {
 	return m.theme.Glyphs.Pending // ●
 }
 
-// markOpened records what the operator has open: a card, or a conversation they entered. It
+// markOpened records what the operator has open: a conversation they entered. It
 // is recorded when it is opened, when it has news while open, and when it is left.
 func (m *Model) markOpened() {
-	open := m.choice.item
-	if open == "" && m.reading() {
+	open := ""
+	if m.reading() {
 		open = m.pane.log.item
 	}
 	last := m.opened

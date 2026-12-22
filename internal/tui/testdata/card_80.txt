@@ -1,0 +1,24 @@
+acme-widgets  [Lanes] Board  1 lane  snapshot 0s old               ! 1 needs you
+>acme/widgets#13  Normal  no heartbeat yet
+
+ turn: claim
+
+ I'll add sizes to the widget list, then run the tests.
+
+ > thought, read 2 files, searched once                                     24s
+   ok edit widgets/list.go +2 -1                                             1s
+
+>! Question for you
+   Which cache should widgets use?
+   a) an LRU of 100 entries
+   b) a TTL of one minute  (recommended)
+   c) none
+   d) something else: type your own answer
+   a letter shows the hyp command, which runs on a yes
+
+
+
+
+
+
+letter choose  v detail  G follow  esc back  up/down scroll  n next  ? keys

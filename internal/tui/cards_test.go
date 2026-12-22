@@ -129,15 +129,9 @@ func TestRulingFreeTextChoice(t *testing.T) {
 func clickCard(t *testing.T, m Model, text string) Model {
 	t.Helper()
 	for i, l := range strings.Split(plain(m), "\n") {
-		x := strings.Index(l, text)
-		if x < 0 {
-			continue
+		if x := strings.Index(l, text); x >= 0 {
+			return send(m, tea.MouseMsg{X: x, Y: i, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 		}
-		id := pickID(i - 1) // the header is the screen's first line
-		for n := 0; n < 200 && m.zone.Get(id) == nil; n++ {
-			time.Sleep(time.Millisecond)
-		}
-		return send(m, tea.MouseMsg{X: x, Y: i, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
 	}
 	t.Fatalf("%q is not on screen:\n%s", text, plain(m))
 	return m

@@ -181,9 +181,8 @@ func (m *Model) nextNeedsYou() {
 	if len(items) == 0 {
 		return
 	}
-	cur, carded := m.choice.item, m.choice.item != ""
+	cur, carded := "", m.reading() && m.choice.focus
 	switch {
-	case carded:
 	case m.reading():
 		cur = m.pane.log.item
 	default:
