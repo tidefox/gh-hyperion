@@ -21,7 +21,15 @@
 -- anyway, with the open pull requests and checks that each lane's `hyp tick` last saw. It costs
 -- no GitHub call, and its "taken" time tells a reader how stale it is.
 --
--- It holds no state. Which lanes exist comes from the board (a lane is an item whose Lane is
+-- Pushes run off the tick's critical path: `hyp push` runs commands.pre_pr, which may take as
+-- long as a lane's turn, so each is its own bounded background process (`rex.exec.start`), at
+-- most MAX_PUSHES at once. While a lane's runs, its lane is not looked at; the other lanes and
+-- the claims go on. A push past the cap is not queued: the lane is looked at again when a slot
+-- frees, and `hyp tick` says again what to do. `hyp push` journals its own success or failure,
+-- and holds a lock that keeps `hyp tick` and a second push off the lane, so a foreman started
+-- while a push still runs does not start another. Stopping the script stops its pushes.
+--
+-- It keeps no state on disk. Which lanes exist comes from the board (a lane is an item whose Lane is
 -- set), which of them this host runs from the journal, how each is doing from the heartbeat
 -- and the pane, and what the pull request says from GitHub, all read again on every tick, so
 -- the script may be stopped and started at any time and picks up where things stand.
@@ -378,7 +386,96 @@ local function reopen(item, prompt, fresh)
   return true
 end
 
--- run_ops carries out a plan's ops in order and stops at the first that fails.
+-- ---- background pushes ----
+
+local MAX_PUSHES = 2 -- so that parallel test suites do not overload the host
+local PUSH_POLL = 5 -- seconds between looks at whether a push has ended
+
+local pushes = {} -- by item id: { proc, row }, the pushes that run
+local push_count = 0
+local push_waiting = {} -- by item id: the row of a lane whose push found no free slot
+local wait_logged = {} -- by item id: that wait has been logged
+local poll_pending = false
+
+-- start_push starts the lane's `hyp push` in the background, or notes that the lane waits for
+-- a free slot. It returns false and why only when the process cannot be started.
+local function start_push(argv, timeout, row)
+  if push_count >= MAX_PUSHES then
+    push_waiting[row.item] = row
+    if not wait_logged[row.item] then
+      log(row.item, "push waits: " .. push_count .. " pushes already running")
+      wait_logged[row.item] = true
+    end
+    return true
+  end
+  local proc, err = rex.exec.start(argv, { cwd = project, timeout = timeout })
+  if proc == nil then
+    return false, tostring(err)
+  end
+  pushes[row.item] = { proc = proc, row = row, timeout = timeout }
+  push_count = push_count + 1
+  wait_logged[row.item] = nil
+  log(row.item, "push running in the background (" .. push_count .. " of " .. MAX_PUSHES .. ")")
+  return true
+end
+
+-- reap_push waits for the lane's push, which has normally ended, and logs how. It returns the
+-- lane's row and whether the push succeeded.
+local function reap_push(item)
+  local push = pushes[item]
+  pushes[item] = nil
+  push_count = push_count - 1
+  local r, err = push.proc:wait()
+  local why = nil
+  if r == nil then
+    why = tostring(err)
+  elseif r.timed_out then
+    why = "timed out after " .. tostring(push.timeout) .. "s"
+  elseif not r.ok then
+    why = trim(r.stderr)
+    if why == "" then
+      why = trim(r.stdout)
+    end
+    if why == "" then
+      why = hyp .. " push exited " .. tostring(r.code)
+    end
+  end
+  if why then
+    log(item, "stopped: op 1 (hyp) failed: " .. why)
+  else
+    log(item, "push finished")
+  end
+  return push.row, why == nil
+end
+
+local function running_pushes()
+  local items = {}
+  for item in pairs(pushes) do
+    items[#items + 1] = item
+  end
+  table.sort(items)
+  return items
+end
+
+-- reap_pushes reaps every push that has ended, without waiting for any, and returns the rows
+-- of those that succeeded and how many ended.
+local function reap_pushes()
+  local rows, ended = {}, 0
+  for _, item in ipairs(running_pushes()) do
+    if not pushes[item].proc:running() then
+      local row, good = reap_push(item)
+      ended = ended + 1
+      if good then
+        rows[#rows + 1] = row
+      end
+    end
+  end
+  return rows, ended
+end
+
+-- run_ops carries out a plan's ops in order and stops at the first that fails. A push is
+-- started and not waited for, and is the last op run: what follows it is for `hyp tick` to say
+-- once it has ended.
 local function run_ops(step, ctx)
   for i, op in ipairs(step.ops or {}) do
     local ok, why = op_allowed(op)
@@ -407,21 +504,32 @@ local function run_ops(step, ctx)
         if op.argv[1] == "push" or op.argv[1] == "rebase" or op.argv[1] == "reviewer" then
           timeout = PUSH_TIMEOUT
         end
-        local r, rerr = run(argv, { stdin = stdin, timeout = timeout })
-        if r == nil then
-          good, err = false, rerr
-        elseif not r.ok then
-          good, err = false, trim(r.stderr)
-          if err == "" then
-            err = trim(r.stdout)
+        if op.argv[1] == "push" then
+          if ctx.follow_up then
+            log("  left to the next tick")
+            return true
           end
-          if err == "" then
-            err = hyp .. " " .. tostring(op.argv[1]) .. " exited " .. tostring(r.code)
+          good, err = start_push(argv, timeout, ctx.row)
+          if good then
+            return true
           end
-        elseif op.argv[1] == "automerge" then
-          local out = trim(r.stdout)
-          if out ~= "" then
-            log("  " .. out:gsub("\n", " "))
+        else
+          local r, rerr = run(argv, { stdin = stdin, timeout = timeout })
+          if r == nil then
+            good, err = false, rerr
+          elseif not r.ok then
+            good, err = false, trim(r.stderr)
+            if err == "" then
+              err = trim(r.stdout)
+            end
+            if err == "" then
+              err = hyp .. " " .. tostring(op.argv[1]) .. " exited " .. tostring(r.code)
+            end
+          elseif op.argv[1] == "automerge" then
+            local out = trim(r.stdout)
+            if out ~= "" then
+              log("  " .. out:gsub("\n", " "))
+            end
           end
         end
       elseif op.op == "send" then
@@ -906,8 +1014,13 @@ local rechecks = {}
 local recheck_lane
 
 -- tick_lane looks at one lane this host runs: it captures the pane, asks `hyp tick` and carries
--- out the ops. `map` is the panes by label.
-local function tick_lane(row, map)
+-- out the ops. `map` is the panes by label. A lane whose push runs is left alone: no second
+-- act is planned for it. follow_up is the look right after a push, which starts no other.
+local function tick_lane(row, map, follow_up)
+  if pushes[row.item] then
+    return
+  end
+  push_waiting[row.item] = nil -- set again if this look plans a push and finds no slot
   local block = map["hyp:" .. row.item]
   local state = pane_state(block)
   local screen = ""
@@ -933,7 +1046,7 @@ local function tick_lane(row, map)
     if step.action ~= "none" then
       log(row.item, row.ref or "", step.action, step.kind or "", "-", step.reason or "")
     end
-    local ctx = { block = (state ~= "missing") and block or nil, screen = screen, item = row.item }
+    local ctx = { block = (state ~= "missing") and block or nil, screen = screen, item = row.item, row = row, follow_up = follow_up }
     local good, why = run_ops(step, ctx)
     if not good then
       log(row.item, "stopped: " .. tostring(why))
@@ -942,10 +1055,8 @@ local function tick_lane(row, map)
     return step, true
   end
   local step, good = run_tick()
-  -- Right after `hyp push` opens a pull request, ask `hyp tick` once more immediately so
-  -- auto-merge is armed without waiting for the next interval when merge.auto is set.
   if good and step and step.action == "push" and not dry then
-    step, good = run_tick()
+    return -- the push runs in the background, or waits for a slot
   end
   if good and step then
     if step.action == "close" then
@@ -972,6 +1083,71 @@ local function tick_lane(row, map)
   end
 end
 
+-- after_pushes looks, without waiting for the interval, at the lanes whose push has just
+-- succeeded (right after `hyp push` opens a pull request, so auto-merge is armed when
+-- merge.auto is set), and then, as pushes have ended and slots are free, at the lanes whose
+-- push waited for one.
+local function after_pushes(done)
+  local waiting = {}
+  for _, row in pairs(push_waiting) do
+    waiting[#waiting + 1] = row
+  end
+  table.sort(waiting, function(a, b) return a.item < b.item end)
+  if #done == 0 and #waiting == 0 then
+    return
+  end
+  local map, perr = panes()
+  if map == nil then
+    log(perr)
+    return
+  end
+  for _, row in ipairs(done) do
+    tick_lane(row, map, true)
+  end
+  for _, row in ipairs(waiting) do
+    tick_lane(row, map)
+  end
+end
+
+-- arm_push_poll has the pushes looked at again shortly, while any runs.
+local poll_pushes
+local function arm_push_poll()
+  if once or poll_pending or push_count == 0 then
+    return
+  end
+  poll_pending = true
+  rex.after(PUSH_POLL, poll_pushes)
+end
+
+poll_pushes = function()
+  poll_pending = false
+  -- A running tick reaps them itself, and arms the poll again when it ends.
+  if busy then
+    return
+  end
+  busy = true
+  local ok, err = pcall(function()
+    local done, ended = reap_pushes()
+    if ended > 0 then
+      after_pushes(done)
+    end
+  end)
+  busy = false
+  if not ok then
+    log("push error: " .. tostring(err))
+  end
+  arm_push_poll()
+end
+
+-- drain_pushes waits for every push, the waiting ones included: stopping the script would stop
+-- them (once=true).
+local function drain_pushes()
+  while push_count > 0 do
+    local row, good = reap_push(running_pushes()[1])
+    after_pushes(good and { row } or {})
+  end
+end
+
 -- recheck_lane looks at one lane again, outside the interval. The next interval is never
 -- moved. A tick that is running when the time comes gets one retry a little later: past that
 -- the lane waits for the next interval, as it did before.
@@ -995,6 +1171,7 @@ recheck_lane = function(row, retries)
   if not ok then
     log("recheck error: " .. tostring(err))
   end
+  arm_push_poll()
 end
 
 local function tick()
@@ -1005,6 +1182,7 @@ local function tick()
   busy = true
   closed_now = 0
   local ok, err = pcall(function()
+    reap_pushes() -- a finished push frees its slot, and the loop below looks at its lane
     local rows, serr = hyp_json(status_args())
     if rows == nil then
       log("status failed: " .. tostring(serr))
@@ -1015,6 +1193,7 @@ local function tick()
       log(perr)
       return
     end
+    push_waiting = {} -- the loop notes again which lanes still wait
     for _, row in ipairs(rows) do
       if row.host == "local" then
         tick_lane(row, map)
@@ -1047,6 +1226,7 @@ local function tick()
   if not ok then
     log("tick error: " .. tostring(err))
   end
+  arm_push_poll()
 end
 
 -- ---- start ----
@@ -1144,6 +1324,7 @@ probe = rex.every(0.5, function()
   started = true
   tick()
   if once then
+    drain_pushes()
     if plan_proc ~= nil then
       reap_plan()
     end

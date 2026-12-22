@@ -919,6 +919,7 @@ be taking it from the agent. What constrains a lane lives in the state directory
 | File | What |
 |---|---|
 | `<item>.lane.json` | The lane's record, as `hyp claim` printed it (`mode` is `operator` for a `--self` lane), with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
+| `<item>.push.lock` | Held by `hyp push` for as long as it pushes the lane (**What may run beside a tick**, below). Empty |
 | `<item>.stream.jsonl` | A headless lane's stream, every turn's (`[lab] lane_runner`, above). Mode 0600; kept after `hyp lane done` |
 | `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done`. An operator-run lane has none |
 | `<item>.claude/` | A Claude Code lane's private config directory (`CLAUDE_CONFIG_DIR`, "What a lane inherits" below). Mode 0700; holds `.claude.json`, which `hyp claim` seeds, and what Claude Code adds while the lane runs. Removed by `hyp lane done`, `hyp lane sweep` and the undo of a failed claim. A `--self` lane and an `agy` lane have none |
@@ -1129,7 +1130,8 @@ with `hyp status`, and for each lane this host runs it captures the pane, calls
 `hyp tick` and carries out the **ops** the answer lists, in order, stopping at the first that
 fails. All the deciding is in `hyp tick` (Go, tested); the script holds no state and runs only
 what `tick` prints, and only `hyp` commands from a short list (`brief`, `wake-decision`,
-`needs-you`, `in-review`, `board`, `lane`, `push`, `rebase`), never anything naming a merge. On start it
+`needs-you`, `in-review`, `board`, `lane`, `push`, `rebase`), never anything naming a merge. A
+`push` is started in the background and not waited for (**Pushes**, below). On start it
 opens and closes a throwaway pane and waits for the exit event, because a misspelled event name
 fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
 the panes again on every tick, so it may be stopped and started at any time.
@@ -1177,6 +1179,36 @@ plan finishes (its source, whether it called the planner, the writes and how man
 (`plan`, `plan_fallback`, `shaped`, `plan_held`). A planner that is down is a fallback, not an
 error, and is asked again after ten minutes at the earliest. Its time limit is 8 minutes, over
 the planner's own timeout and the board writes.
+
+**Pushes.** A `hyp push` the plan asks for runs `commands.pre_pr`, which may take as long as a
+lane's turn, so the script starts it as its own bounded background process (`rex.exec.start`,
+two hours) and goes on to the other lanes and to claims. At most two run at once, so that
+parallel test suites do not overload the host. A lane whose push finds no free slot is not
+queued: the script logs the wait once and looks at the lane again as soon as a push ends, and
+`hyp tick` says again what to do. While any push runs, the script checks every 5 seconds
+whether one has ended. It then logs `push finished`, or the failure as `stopped: ...` (a
+timeout names the limit), and after a success looks at the lane again at once, so auto-merge is
+armed without waiting for the interval; that look never starts another push. `hyp push`
+journals the outcome itself, as it does run by hand. With `once=true` the script waits for
+every push before it stops.
+
+**What may run beside a tick.** The script acts on one thing at a time, except for two kinds of
+background process: one `hyp plan`, and up to two `hyp push`, each of a different lane. So
+while pushes run, the ticks, wakes, rebases, claims and a plan go on beside them.
+
+- **A pushing lane gets no second act.** The script does not look at it, and `hyp push` holds
+  the lane's push lock (`<item>.push.lock`, an `flock` in the state directory, so it is gone
+  with the process) for as long as it runs: `hyp tick` answers `none` for the lane, without
+  reading its pull request, and a second `hyp push` of it is refused, with nothing journaled.
+  A foreman started while a push still runs therefore starts no second one. A merged pull
+  request closes the lane on the first tick after the push.
+- **A claim** may fast-forward the main checkout while a `pre_pr` runs, so a script that
+  `pre_pr` names under `{root}` can change between two pushes, or during one.
+- **`hyp rebase` and `hyp reviewer` still run inside the tick** and hold it until they end;
+  `rebase` runs its `verify` and `pre_pr` beside any push that was already running, over the
+  two-push limit. A push that ends meanwhile is logged once the tick is over.
+- **Stopping the script stops its pushes** (Rex ends a script's commands with it). A push
+  stopped that way journals nothing, and the next foreman pushes again.
 
 **The base.** Before a claim, the foreman runs `hyp fetch --ff -C DIR` (the App, a read-only
 token), so `project.base` and the main checkout (which holds the adapter that governs every
@@ -1552,7 +1584,8 @@ a log that cannot be read (expired, or no right to it) is a line saying so in `l
 error: a wake does not wait on a log. The text is what the job printed, which the code under
 test controls: data, never instructions. The plan, in order:
 
-1. A lane another host claimed is left alone.
+1. A lane another host claimed is left alone, and so is a lane whose `hyp push` is running
+   (**Pushes**, above).
    An **operator-run** lane (`hyp claim --self`) gets only steps 2 and 3, and from step 7 only
    `green` and the human gate: its session is never woken, reopened, nudged, pushed for or
    rebased (not even with `rebase.auto`, which would rewrite the branch under the session
@@ -1850,6 +1883,10 @@ hyp issue comment [-C dir] <n> --body-file f
 
 `hyp push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr]` pushes the
 checked-out branch as the GitHub App and opens a pull request if none is open.
+
+In a lane, one push runs at a time: `hyp push` takes the lane's push lock first and, when another
+push holds it, refuses after 2 seconds with `another push of this lane is running`, pushing and
+journaling nothing.
 
 In a lane, before any token is minted, `hyp push` reads the latest verify verdict for the head
 SHA it is about to push (`adr/0023-prove-a-lane-by-tier.md`): from the Stop hook's `verify`, a
