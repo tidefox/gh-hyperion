@@ -1199,6 +1199,18 @@ idle foreman does not run `hyp claim` on every tick. The pause, halt, budget and
 checked before each claim as before. With an older `hyp` that prints no `try_claim`, the script
 claims only when a start or a close armed it, once.
 
+**A red default branch.** A lane started from a broken base spends quota on a failure that is not
+its own, so just before each claim (`hyp foreman can-claim` without `--running`, after every other
+gate) Go reads the check verdict of the head commit of the default branch of origin's repository,
+as it judges a pull request's. While it is red, `can-claim` stops with `base_red` (`base` gives the
+branch, commit and failing checks) and the foreman claims nothing, logging that once for each
+commit. Pending or missing checks hold nothing, and nor does a read that fails (`base_error`, which
+the foreman logs). Claims go on by themselves once the head is no longer red. Branch protection
+names required checks only for a pull request, so every check on the commit counts. Only the
+foreman's claims wait: running lanes, pushes and closes go on, and `hyp claim` by hand does not
+look, for example to take the item that fixes the branch. `hyp status` (not with `--no-checks`) and
+`hyp brief --me` read the branch themselves and say that claims wait.
+
 **The log.** Every line the foreman logs goes to standard output and is also appended to
 `foreman.log` in the project's state directory (`$XDG_STATE_HOME/hyperion/<project>/`, created
 if needed), so the log survives the terminal and needs no redirect. If the file cannot be
@@ -1573,7 +1585,9 @@ directory of its own, removed after: the user's gh config is not read, since a s
 `hyp status [-C dir] [--max-lanes n] [--no-checks] [--json]` prints a leading line showing the
 number of running lanes and the width in force (`lanes: <running>/<width>`, with `(ceiling
 <project.max_lanes>)` when narrowed by `--max-lanes`, `$HYPERION_MAX_LANES` or `[host] lanes`). When
-`foreman.pause` is set, a line shows the pause even when no lanes are running. Then one
+`foreman.pause` is set, a line shows the pause even when no lanes are running. Without
+`--no-checks`, a line says when the foreman's claims wait because the default branch's CI is red
+(see "A red default branch"). Then one
 tab-separated line per lane (an item whose Lane is set), by slot: item id, issue reference,
 board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, `choked`, `stale`,
 `parked`, `operator` for an operator-run lane, or `other-host` for a lane another host
@@ -1591,7 +1605,8 @@ other reader of the same word: it briefs the operator on the project, from the b
 journals and open pull requests, as `hyp next` reads them (it runs the same code once, so the
 two cannot disagree). It changes nothing on GitHub or the board. Sections, in this order:
 
-1. **Needs you**: pull requests with green CI that await review or are approved, items in
+1. **Needs you**: first, claims waiting because the default branch's CI is red
+   (`default-branch`, with the commit and failing checks); pull requests with green CI that await review or are approved, items in
    Needs you and why, stale claim locks (`stale-lock`: a lock on GitHub older than 15 minutes
    on an item the board shows with no lane, with the `hyp lane done --force` that clears it;
    `hyp next` lists them too, and none is deleted by reading), and Ready items a human gate

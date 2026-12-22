@@ -19,7 +19,8 @@ import (
 )
 
 const briefMeUsage = `  gh-hyperion brief --me [-C dir] [--json | --markdown] [--peek] [--max-lanes n]
-      Briefs the operator on the project: what needs them (pull requests to review or merge,
+      Briefs the operator on the project: what needs them (claims waiting because the default
+      branch's CI is red, pull requests to review or merge,
       items in Needs you, human gates, closed quota gates, proposed ADRs referenced by open
       items, split parents whose parts are all Done, and Inbox items missing Ready contract
       fields), the lanes in flight with their pull request and CI state, host quota pace and
@@ -44,7 +45,7 @@ const (
 )
 
 type briefAttention struct {
-	Kind    string   `json:"kind"` // pull-request, needs-you, stale-lock, gate, quota, proposed-adr, split-parent or inbox-incomplete
+	Kind    string   `json:"kind"` // default-branch, pull-request, needs-you, stale-lock, gate, quota, proposed-adr, split-parent or inbox-incomplete
 	Item    string   `json:"item,omitempty"`
 	Ref     string   `json:"ref,omitempty"`
 	Title   string   `json:"title"`
@@ -219,6 +220,7 @@ func doBriefMe(ctx context.Context, dir string, maxLanes int, maxLanesSet bool, 
 	if err != nil {
 		return operatorBrief{}, run, err
 	}
+	red, redErr := readBaseRed(ctx, e.root, e.now, stderr)
 	last, haveLast, err := opbrief.ReadState(e.jr, e.a.Project.Name)
 	if err != nil {
 		return operatorBrief{}, run, err
@@ -237,6 +239,13 @@ func doBriefMe(ctx context.Context, dir string, maxLanes int, maxLanesSet bool, 
 		Errors:      rep.Errors,
 		Attention:   attention(rep, items, e.a.Gates.Human, quotaSummary, designAtt),
 		Next:        rep.Next,
+	}
+	if redErr != nil {
+		b.Errors = append(b.Errors, "default branch checks: "+oneLine(redErr.Error(), 200))
+	}
+	if red != nil {
+		// First: every claim of the foreman's waits on it.
+		b.Attention = append([]briefAttention{{Kind: "default-branch", Title: "claims wait for the default branch", Why: red.String()}}, b.Attention...)
 	}
 	if len(b.Next) > briefNextLimit {
 		b.Next = b.Next[:briefNextLimit]

@@ -62,6 +62,11 @@
 -- A planner that is down gives a fallback and costs no tick: this script only logs when a
 -- plan is running or finished.
 --
+-- Before a claim `hyp foreman can-claim` reads the checks on the head of the default branch.
+-- While one has failed, nothing is claimed (logged once for each commit, with the failed
+-- checks); claims go on by themselves once the head is no longer red. Running lanes, their
+-- pushes and closes go on, and `hyp claim` by hand does not look.
+--
 -- Before a claim it fetches and fast-forwards the default branch with `hyp fetch --ff` (the
 -- App, a read-only token), so `project.base` and the main checkout's adapter are current. A
 -- transient fetch failure is logged and the claim goes ahead from what the checkout has. When
@@ -590,6 +595,7 @@ local announced_quota = nil
 local announced_claim_quota = nil
 local announced_ff = nil
 local announced_skew = nil
+local announced_base = nil
 
 local function status_args()
   -- --snapshot: the board that status reads anyway is also written to snapshot.json in the state
@@ -676,6 +682,12 @@ local function check_claim_gate()
       log("quota gates open; claiming resumed")
       announced_quota = nil
     end
+    if gate.base_error and gate.base_error ~= "" then
+      log("cannot read the default branch's checks, claiming anyway: " .. tostring(gate.base_error))
+    elseif announced_base ~= nil then
+      log("default branch is no longer red; claiming resumed")
+      announced_base = nil
+    end
     return true, nil
   end
   local why = tostring(gate.reason or gate.stopped_by or "blocked")
@@ -690,6 +702,14 @@ local function check_claim_gate()
     if announced_pause ~= pkey then
       log("not claiming: " .. why .. " (running lanes go on)")
       announced_pause = pkey
+    end
+  elseif gate.stopped_by == "base_red" then
+    -- Keyed by the commit: a check that fails later on the same one is not news.
+    announced_pause = nil
+    local bkey = (gate.base and gate.base.sha) or why
+    if announced_base ~= bkey then
+      log("not claiming: " .. why .. " (running lanes go on)")
+      announced_base = bkey
     end
   elseif gate.stopped_by == "quota" then
     announced_pause = nil
