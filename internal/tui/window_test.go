@@ -51,8 +51,10 @@ func windowOn(t *testing.T, w, h int, pools []PacePool) Model {
 	})
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: w, Height: h})
-	m = send(m, viewMsg{v: windowView(), changed: true})
+	next, cmd := m.Update(viewMsg{v: windowView(), changed: true})
+	m = run(next.(Model), cmd) // the conversation and the list's lines
 	m = run(m, m.readQuota())
+	m = press(m, "g")
 	for range 3 { // down to PVTI_w1, delivering what the conversation reads
 		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyDown})
 		m = run(next.(Model), cmd)
@@ -150,7 +152,7 @@ func TestThreeWidths(t *testing.T) {
 	// On screen: the list, the conversation, the telemetry.
 	shows := func(m Model) [3]bool {
 		s := plain(m)
-		return [3]bool{strings.Contains(s, "Needs you  1"), strings.Contains(s, "turn ended"), strings.Contains(s, "pull request #21")}
+		return [3]bool{strings.Contains(s, "Needs you  1"), strings.Contains(s, "tokens 2 in"), strings.Contains(s, "pull request #21")}
 	}
 	for _, c := range []struct {
 		w    int
@@ -192,7 +194,7 @@ func TestUnbuiltKeysDoNothingAndAreNotHinted(t *testing.T) {
 	for _, w := range []int{80, 160} {
 		m := windowOn(t, w, 30, nil)
 		before := plain(m)
-		for _, k := range []string{"v", "d", "o", " "} {
+		for _, k := range []string{"v", "d", "o"} {
 			next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
 			if cmd != nil || plain(next.(Model)) != before {
 				t.Errorf("%d columns: %q did something:\n%s", w, k, plain(next.(Model)))
@@ -201,7 +203,7 @@ func TestUnbuiltKeysDoNothingAndAreNotHinted(t *testing.T) {
 		help := press(m, "?")
 		for _, b := range help.bindings() {
 			switch b.act {
-			case actDetail, actDiff, actHarness, actPeek:
+			case actDetail, actDiff, actHarness:
 				t.Errorf("%q is hinted", b.keys)
 			}
 		}
@@ -211,7 +213,7 @@ func TestUnbuiltKeysDoNothingAndAreNotHinted(t *testing.T) {
 				t.Errorf("%d columns: ? lacks %q:\n%s", w, want, out)
 			}
 		}
-		for _, not := range []string{"detail", "diff", "peek", "harness"} {
+		for _, not := range []string{"detail", "diff", "harness"} {
 			if strings.Contains(out, not) {
 				t.Errorf("? offers %q:\n%s", not, out)
 			}

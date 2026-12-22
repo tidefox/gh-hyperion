@@ -153,7 +153,7 @@ func TestNerdGlyphsDrawInTheList(t *testing.T) {
 	defer m.Close()
 	m = send(m, viewMsg{v: testView(), changed: true})
 	out := plain(m)
-	if !strings.Contains(out, NerdGlyphs().Group["Working"]) || !strings.Contains(out, NerdGlyphs().Expanded) {
+	if !strings.Contains(out, NerdGlyphs().NeedsYou+" Needs you") || !strings.Contains(out, NerdGlyphs().Expanded) {
 		t.Errorf("the nerd set is not drawn:\n%s", out)
 	}
 }

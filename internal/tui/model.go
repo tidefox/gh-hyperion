@@ -43,6 +43,9 @@ type Options struct {
 	Exec  Exec   // runs an act's hyp command; this binary when nil
 	// Pace reads the pools for the top line and the pacing panel (PaceReader).
 	Pace func(now time.Time) ([]PacePool, error)
+	// ConfigDir is the host's config directory, where what the operator has opened is kept
+	// (seen.go); with none it is kept in memory only.
+	ConfigDir string
 	// Rex and Getenv are how the conductor is reached (conductor.go); the rex CLI and
 	// os.Getenv when nil.
 	Rex    Rex
@@ -78,6 +81,7 @@ type Model struct {
 	help  helpState  // the ? overlay (help.go)
 
 	dir     string
+	cfgDir  string
 	exec    Exec
 	palette palette    // the command palette, when open (palette.go)
 	choice  choiceCard // the card of an item in Needs you, when open (cards.go)
@@ -97,7 +101,7 @@ type (
 	tickMsg time.Time
 )
 
-// New returns a Model with the cursor on the first group.
+// New returns a Model; its first View places the cursor (lanelist.go).
 func New(o Options) Model {
 	if o.Interval <= 0 {
 		o.Interval = DefaultInterval
@@ -122,7 +126,7 @@ func New(o Options) Model {
 	}
 	return Model{
 		conductor: conductorState{rex: o.Rex, getenv: o.Getenv},
-		dir:       o.Dir, exec: o.Exec, pools: o.Pace,
+		dir:       o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
 	}
@@ -156,6 +160,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	m = next.(Model)
 	follow := m.follow()
+	m.markOpened()
 	return m, tea.Batch(cmd, follow)
 }
 
@@ -171,12 +176,17 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.setView(msg.v)
 		}
 		m.refreshChoice()
+		rows := m.pollRows()
 		if m.stale {
 			m.stale = false
 			cmd := m.reload()
 			m.loading = cmd != nil
-			return m, cmd
+			return m, tea.Batch(cmd, rows)
 		}
+		return m, rows
+	case rowsMsg:
+		m.facts, m.busy = msg, false
+		m.reveal()
 	case actMsg:
 		m.pace.touched = m.pace.touched && msg.err != nil // a refused act keeps what was set
 		act := m.takeAct(msg)
@@ -192,7 +202,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case laneMsg:
 		m.takeStream(msg)
 	case tickMsg:
-		lane := tea.Batch(m.pollStream(), m.pollPace(), m.pollQuota())
+		lane := tea.Batch(m.pollStream(), m.pollPace(), m.pollQuota(), m.pollRows())
 		if m.loading {
 			return m, tea.Batch(lane, m.tick())
 		}
@@ -211,6 +221,9 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // there.
 func (m *Model) setView(v view.View) {
 	key, bid := m.cursorKey(), m.boardCursorID()
+	if !m.haveV {
+		m.seen = openSeen(m.cfgDir, v.Project)
+	}
 	m.v, m.haveV = v, true
 	m.boardSettle(bid)
 	m.buildRows()
@@ -221,6 +234,7 @@ func (m *Model) setView(v view.View) {
 			break
 		}
 	}
+	m.place()
 	m.reveal()
 }
 
@@ -230,14 +244,7 @@ func (m *Model) reveal() {
 		m.revealBoard()
 		return
 	}
-	h := m.listHeight()
-	if m.cursor < m.top {
-		m.top = m.cursor
-	}
-	if m.cursor >= m.top+h {
-		m.top = m.cursor - h + 1
-	}
-	m.top = max(0, min(m.top, max(0, len(m.rows)-h)))
+	m.revealList()
 }
 
 // listHeight is the lines the body has: all but the top and bottom lines.
@@ -256,7 +263,7 @@ func (m Model) Selected() (view.Item, bool) {
 		return view.Item{}, false
 	}
 	r := m.rows[m.cursor]
-	return m.v.Groups[r.group].Items[r.item], true
+	return m.groups[r.group].Items[r.item], true
 }
 
 // SelectedGroup is the group the cursor is in.
@@ -267,7 +274,7 @@ func (m Model) SelectedGroup() (view.Group, bool) {
 	if m.cursor >= len(m.rows) {
 		return view.Group{}, false
 	}
-	return m.v.Groups[m.rows[m.cursor].group], true
+	return m.groups[m.rows[m.cursor].group], true
 }
 
 func orElse(s, d string) string {

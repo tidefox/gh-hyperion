@@ -54,7 +54,7 @@ func conduct(t *testing.T, f *fakeRex, block, key string) Model {
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	m = send(m, viewMsg{v: testView(), changed: true})
-	m = press(m, "down")
+	m = press(m, "g", "down")
 	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
 	if cmd != nil {
 		next, _ = next.(Model).Update(cmd())

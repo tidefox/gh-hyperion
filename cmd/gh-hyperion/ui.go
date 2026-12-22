@@ -17,9 +17,11 @@ import (
 )
 
 const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
-      Opens the terminal UI (docs/adr/0027-terminal-ui.md): the project's items grouped by stage,
-      read from the state directory the foreman writes, with a sidebar for the one selected.
-      Up and down (or k and j) or a click select, Enter or a click on a group folds it, Tab shows
+      Opens the terminal UI (docs/adr/0027-terminal-ui.md): the items that need you, the working
+      ones and the Ready ones, read from the state directory the foreman writes, with a sidebar
+      for the one selected. A lane shows its latest line and the lines its commits change; it
+      says new until you open it (kept in ui-seen-<project>.json in the config directory).
+      Space peeks. Up and down (or k and j) or a click select, Enter or a click on a group folds it, Tab shows
       the sidebar on a narrow terminal, q or Ctrl+C quits. Enter on an item in a lane (or a second
       click on it) shows what the lane is doing, as lane tail prints it; Esc goes back. Ctrl+P lists the operator's acts
       (halt, resume, hold, release, stop, say, override, pace) for the selected item: each shows
@@ -75,7 +77,7 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, Pace: tui.PaceReader(vo.Root, cfgDir)}
+	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: cfgDir, Pace: tui.PaceReader(vo.Root, cfgDir)}
 	if err := tui.Run(ctx, o, os.Stdin, stdout); err != nil {
 		fmt.Fprintln(stderr, "ui:", err)
 		return 1

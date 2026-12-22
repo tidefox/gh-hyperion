@@ -37,7 +37,7 @@ func cardOn(t *testing.T, f *fakeHyp, kind, reason string) (Model, *journal.Jour
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	m = send(m, viewMsg{v: testView(), changed: true})
-	return press(m, "down"), jr
+	return press(m, "g", "down"), jr
 }
 
 func needsYouEntry(t *testing.T, jr *journal.Journal, kind, reason string) {
