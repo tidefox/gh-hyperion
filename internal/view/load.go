@@ -102,9 +102,10 @@ func (l *Loader) Watch(ctx context.Context, interval time.Duration, out chan<- V
 
 // Fingerprint summarises every file a View of the project is built from: the project's
 // directory (journals, lane records, heartbeats, snapshot, operator brief, pause and halt)
-// and the host's usage snapshots beside it. It is the name, size and modification time of
-// each, so it changes when a file is added, removed, appended to or replaced, and it reads
-// no file. The usage files of other projects' pools are included: a pool is host-wide.
+// and the host's usage snapshots beside it. It is the name, size, modification time and
+// inode number of each, so it changes when a file is added, removed, appended to or replaced
+// by rename, even within the clock's resolution by one of the same size, and it reads no
+// file. The usage files of other projects' pools are included: a pool is host-wide.
 func Fingerprint(root, project string) (string, error) {
 	jr, err := journal.New(root)
 	if err != nil {
@@ -133,7 +134,7 @@ func Fingerprint(root, project string) (string, error) {
 			if err != nil {
 				return err
 			}
-			lines = append(lines, fmt.Sprintf("%s%s|%d|%d", prefix, e.Name(), fi.Size(), fi.ModTime().UnixNano()))
+			lines = append(lines, fmt.Sprintf("%s%s|%d|%d|%d", prefix, e.Name(), fi.Size(), fi.ModTime().UnixNano(), fileID(fi)))
 		}
 		return nil
 	}
