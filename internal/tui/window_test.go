@@ -152,7 +152,7 @@ func TestThreeWidths(t *testing.T) {
 	// On screen: the list, the conversation, the telemetry.
 	shows := func(m Model) [3]bool {
 		s := plain(m)
-		return [3]bool{strings.Contains(s, "Needs you  1"), strings.Contains(s, "tokens 2 in"),strings.Contains(s, "pull request #21")}
+		return [3]bool{strings.Contains(s, "Needs you  1"), strings.Contains(s, "tokens 2 in"), strings.Contains(s, "pull request #21")}
 	}
 	for _, c := range []struct {
 		w    int
