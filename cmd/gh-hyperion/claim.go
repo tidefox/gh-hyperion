@@ -67,14 +67,18 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       attribution trailer names the model that ran. --effort (else $HYPERION_EFFORT) is one of
       low, medium, high, xhigh or max: a Claude Code lane launches with --effort LEVEL, records
       it, and resumes with it; an unknown level, or any lane that is not Claude Code, is refused
-      before the claim changes anything on GitHub. Does not fetch: run git fetch first.
+      before the claim changes anything on GitHub. With --self, see below. Does not fetch: run git fetch first.
       --self: the session running this command works the lane itself (an operator-run lane).
       It takes any Size. Everything else above is done, but nothing is launched, no harness hooks are written, and the
       foreman leaves the lane alone: it never wakes, nudges, pushes or rebases it, though it
       still closes it once its pull request merges. The lane holds its slot. The JSON's launch
       has the HYPERION_HARNESS and HYPERION_MODEL its commits need, and no command. --harness
       (default $HYPERION_HARNESS) names the harness the session runs, as the trailer spells it
-      (claude-code, agy); without a known one the claim refuses.
+      (claude-code, agy); without a known one the claim refuses. A Claude Code lane records the
+      effort level its session ran at when claimed: --effort, else $CLAUDE_EFFORT, which Claude
+      Code sets; a later change of level is not seen. $HYPERION_EFFORT is for launched lanes and
+      is not read. An unknown $CLAUDE_EFFORT warns and records none; an unknown --effort is
+      refused. Another harness refuses --effort and ignores $CLAUDE_EFFORT.
       Exit 0 on a claim, 1 on a refusal or API error, 2 on bad usage.
   gh-hyperion brief [-C dir] [--stdout] [<item>]
       Writes the lane's .hyperion/brief.md again, from the issue as it is now, the
@@ -113,7 +117,7 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.attended, "attended", false, "a human is here: claim human-gated items too")
 	fs.BoolVar(&o.self, "self", false, "the session running this command works the lane itself: nothing is launched and the foreman leaves the lane alone")
 	fs.StringVar(&o.model, "model", "", "the model the lane will run (default $HYPERION_MODEL)")
-	fs.StringVar(&o.effort, "effort", "", "the effort level a Claude Code lane runs at: low, medium, high, xhigh or max (default $HYPERION_EFFORT)")
+	fs.StringVar(&o.effort, "effort", "", "the effort level a Claude Code lane runs at: low, medium, high, xhigh or max (default $HYPERION_EFFORT; with --self, $CLAUDE_EFFORT)")
 	fs.StringVar(&o.harness, "harness", "", "with --self, the harness this session runs, as the trailer spells it: claude-code or agy (default $HYPERION_HARNESS)")
 	fs.IntVar(&o.maxLanes, "max-lanes", 0, "at most this many lanes running at once (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
 	fs.StringVar(&o.repo, "repo", "", "the repository a draft becomes an issue in, owner/name (default: the remote of project.base)")
@@ -136,7 +140,8 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	if o.harness == "" {
 		o.harness = strings.TrimSpace(os.Getenv("HYPERION_HARNESS"))
 	}
-	if o.effort == "" {
+	// $HYPERION_EFFORT sets the level of a lane Hyperion launches; a --self lane launches nothing.
+	if o.effort == "" && !o.self {
 		o.effort = strings.TrimSpace(os.Getenv("HYPERION_EFFORT"))
 	}
 	if err := lane.CheckEffort(o.effort); err != nil {
@@ -413,12 +418,16 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		if err != nil {
 			return lane.Info{}, err
 		}
-		if o.effort != "" {
-			return lane.Info{}, errors.New("--effort does not apply to --self: the session that claimed the lane already runs at its own effort")
-		}
 		info.ModelClass = choice.Class
 		if info, err = lane.SelfHarness(choice.Model, o.harness, info); err != nil {
 			return lane.Info{}, err
+		}
+		var warning string
+		if info, warning, err = lane.WithSessionEffort(info, o.effort, os.Getenv(lane.SessionEffortEnv)); err != nil {
+			return lane.Info{}, err
+		}
+		if warning != "" {
+			fmt.Fprintln(stderr, "claim:", warning)
 		}
 	} else {
 		if !modelPicked {

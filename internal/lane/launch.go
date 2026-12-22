@@ -97,6 +97,42 @@ func WithEffort(i Info, effort string) (Info, error) {
 	return i, nil
 }
 
+// SessionEffortEnv is the variable in which Claude Code tells a session's commands the effort
+// level it runs at.
+const SessionEffortEnv = "CLAUDE_EFFORT"
+
+// WithSessionEffort records the effort level of the operator's own session on a lane
+// SelfHarness filled in: asked (--effort) when given, else session ($CLAUDE_EFFORT). Nothing is
+// launched, so it is a fact about the lane, never a setting. A harness that takes no effort
+// level refuses asked and ignores session. A session level Hyperion does not know is not the
+// operator's to fix at claim time, so it records none and returns a warning.
+func WithSessionEffort(i Info, asked, session string) (out Info, warning string, err error) {
+	d, err := driver.Get(i.Harness)
+	if err != nil {
+		return i, "", err
+	}
+	levels := d.Efforts()
+	if asked != "" {
+		if err := CheckEffort(asked); err != nil {
+			return i, "", err
+		}
+		if !slices.Contains(levels, asked) {
+			return i, "", fmt.Errorf("effort %q: only a lane whose harness takes an effort level can have one, and this one runs %s", asked, i.Harness)
+		}
+		i.Effort = asked
+		return i, "", nil
+	}
+	session = strings.TrimSpace(session)
+	if session == "" || len(levels) == 0 {
+		return i, "", nil
+	}
+	if !slices.Contains(levels, session) {
+		return i, fmt.Sprintf("$%s: unknown effort %q (known: %s); the lane records none", SessionEffortEnv, session, strings.Join(levels, ", ")), nil
+	}
+	i.Effort = session
+	return i, "", nil
+}
+
 // SelfHarness is Harness for a lane the operator's own session works (hyp claim --self): it
 // checks the model, takes the harness the session runs as the trailer spells it (claude-code,
 // agy: --harness, else $HYPERION_HARNESS) and gives the environment its commits need, but has

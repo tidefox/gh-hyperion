@@ -50,6 +50,7 @@ type LaneCost struct {
 	Model      string             `json:"model,omitempty"`
 	ModelClass string             `json:"model_class,omitempty"`
 	Size       string             `json:"size,omitempty"`
+	Effort     string             `json:"effort,omitempty"` // the effort level on the claim; "" when it had none
 	Windows    map[string]float64 `json:"windows,omitempty"`
 	Outcome    LaneOutcome        `json:"outcome"`
 	Source     string             `json:"source,omitempty"` // CostEstimate or CostTurns
@@ -389,6 +390,9 @@ func closeEntryCost(claim *journal.Entry, run []journal.Entry, closeEntry journa
 			if lc.Size == "" {
 				lc.Size = stringField(claim.Fields, "size")
 			}
+			if lc.Effort == "" {
+				lc.Effort = stringField(claim.Fields, "effort")
+			}
 		}
 		if lc.ModelClass == "" && lc.Model != "" {
 			lc.ModelClass = ModelClass(lc.Model)
@@ -408,7 +412,7 @@ func closeEntryCost(claim *journal.Entry, run []journal.Entry, closeEntry journa
 	fullRun = append(fullRun, *claim)
 	fullRun = append(fullRun, run...)
 	outcome := LaneOutcomeFromJournal(fullRun, merged)
-	return MeasureLaneCost(
+	lc, ok := MeasureLaneCost(
 		startSnap,
 		endSnap,
 		stringField(claim.Fields, "harness"),
@@ -416,6 +420,8 @@ func closeEntryCost(claim *journal.Entry, run []journal.Entry, closeEntry journa
 		stringField(claim.Fields, "size"),
 		outcome,
 	)
+	lc.Effort = stringField(claim.Fields, "effort")
+	return lc, ok
 }
 
 func sortCostSamples(samples []CostSample) {
