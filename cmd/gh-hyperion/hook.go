@@ -135,7 +135,7 @@ func conductorGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		return 2
 	}
 	if why := conductor.Guard(*hyp, in.ToolName, in.ToolInput); why != "" {
-		stdout.Write(hook.DenyJSON(why))
+		stdout.Write(hook.RefuseJSON(why))
 	}
 	return 0
 }

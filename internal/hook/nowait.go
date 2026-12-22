@@ -39,11 +39,14 @@ func NoWait(tool string, toolInput json.RawMessage) string {
 
 // DenyJSON is the PreToolUse answer that refuses the call and tells the agent why. reason
 // is for the log; the agent is told NoWaitMessage.
-func DenyJSON(reason string) []byte {
+func DenyJSON(reason string) []byte { return RefuseJSON(NoWaitMessage + " (" + reason + ")") }
+
+// RefuseJSON is the PreToolUse answer that refuses the call and tells the agent message.
+func RefuseJSON(message string) []byte {
 	b, _ := json.Marshal(map[string]any{"hookSpecificOutput": map[string]any{
 		"hookEventName":            "PreToolUse",
 		"permissionDecision":       "deny",
-		"permissionDecisionReason": NoWaitMessage + " (" + reason + ")",
+		"permissionDecisionReason": message,
 	}})
 	return append(b, '\n')
 }
