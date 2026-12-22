@@ -80,6 +80,9 @@ func (m Model) columns() []column {
 		main = column{p: trendsView{}, on: c.Background}
 	case m.swapped():
 		main = column{p: telemetryView{}, left: 2, right: 2, on: c.Panel}
+		if m.talkChosen() {
+			main.p = talkSide{}
+		}
 	case m.pane.focus && m.pane.log != nil:
 		main = column{p: conversationView{}, left: left, right: right, on: c.Background}
 	case m.board:

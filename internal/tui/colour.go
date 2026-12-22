@@ -146,7 +146,7 @@ func derive(t termColours) Palette {
 		Dim:       text(mix(t.fg, bg, 0.41), needsYou),
 		Blue:      text(blue),
 		Orange:    text(orange, needsYou),
-		Green:     text(green, added),
+		Green:     text(green, needsYou, added),
 		Red:       text(red, removed),
 	}
 }

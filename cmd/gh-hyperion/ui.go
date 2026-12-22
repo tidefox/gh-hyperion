@@ -38,8 +38,9 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       conversation = true the list starts with the Conductor, your own Claude Code in the main
       checkout, which reads and proposes only: c opens it, Enter sends and Ctrl+J starts a
       line. A proposal is a card with its hyp board apply
-      command: with the card focused (Enter on an empty box, or a click) y runs it, e asks for
-      another and n drops it. o opens the conversation in Claude Code itself: in Rex beside the
+      command: in the empty box y runs it, e asks for another and n drops it, each once Enter
+      follows; any other key makes the letter text. With the card focused (Enter on an empty
+      box, or a click) the letter alone does. o opens the conversation in Claude Code itself: in Rex beside the
       UI, else in place of the UI until you close it.
       A lane's conversation then has a text box: m or a click writes a note, Enter shows its
       hyp lane say command and y runs it.
@@ -170,7 +171,7 @@ func (t *talker) Turn(session, message string, on func(driver.StreamEvent)) (tui
 	t.turns.Add(1)
 	defer t.turns.Done()
 	res, err := t.c.Run(t.ctx, conductor.Turn{Message: message, Session: session, OnEvent: on})
-	out := tui.TalkResult{Session: res.Session, CostUSD: res.CostUSD, ContextTokens: res.ContextTokens,
+	out := tui.TalkResult{Session: res.Session, Model: res.Model, CostUSD: res.CostUSD, ContextTokens: res.ContextTokens,
 		ContextWindow: res.ContextWindow, Refused: res.Refused}
 	for _, p := range res.Proposals {
 		shown, perr := shownProposal(p)

@@ -226,6 +226,9 @@ func (m Model) entryLines(i, w int) []string {
 	if e.from < 0 {
 		return m.firstLines(w)
 	}
+	if b := m.pane.out.Blocks[e.from]; b.drawn != nil {
+		return b.drawn(w)
+	}
 	open, gap := m.showsInside(e), m.gap(i)
 	sel := m.pane.focus && m.pane.sel != "" && m.pane.sel == m.pane.key(e)
 	var statuses []byte

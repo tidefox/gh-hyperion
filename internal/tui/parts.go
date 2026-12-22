@@ -20,6 +20,8 @@ type seg struct {
 	bold bool
 	on   Colour
 	url  string // an OSC 8 link's target
+
+	italic bool
 }
 
 // The styles of text. Text is what is read first, second beside it, dim what may be skipped.
@@ -73,7 +75,7 @@ func (s seg) draw(on Colour) string {
 	if s.fg != "" {
 		st = st.Foreground(s.fg.Color())
 	}
-	out := st.Bold(s.bold).Render(s.s)
+	out := st.Bold(s.bold).Italic(s.italic).Render(s.s)
 	if s.url != "" {
 		out = link(out, s.url)
 	}
@@ -174,7 +176,11 @@ func (t Theme) meter(cells int, share float64, colour Colour, mark float64) []se
 		run(full-at-1, true), run(cells-max(full, at+1), false)}
 }
 
-// wrapText is words cut into lines of at most w cells.
+// wrapText is words cut into lines of at most w cells, with no spaces at their ends.
 func wrapText(s string, w int) []string {
-	return strings.Split(ansi.Wrap(s, max(1, w), ""), "\n")
+	out := strings.Split(ansi.Wrap(s, max(1, w), ""), "\n")
+	for i := range out {
+		out[i] = strings.TrimRight(out[i], " ")
+	}
+	return out
 }

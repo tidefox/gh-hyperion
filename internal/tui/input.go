@@ -90,6 +90,7 @@ func (m *Model) paste(s string) {
 	case m.palette.step != paletteClosed:
 		m.pastePalette(s)
 	case m.typing():
+		m.typeOn()
 		m.talk.cur.box.insert(s)
 	case m.noting():
 		if d := m.draft(); d.step == noteEdit && s != "" {

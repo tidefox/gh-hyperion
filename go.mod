@@ -13,6 +13,7 @@ require (
 	github.com/lrstanley/bubblezone/v2 v2.0.1
 	github.com/mattn/go-isatty v0.0.20
 	github.com/muesli/cancelreader v0.2.2
+	github.com/yuin/goldmark v1.8.8
 )
 
 require (
