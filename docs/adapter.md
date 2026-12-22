@@ -464,10 +464,19 @@ claude -p --output-format stream-json --verbose --include-partial-messages --inc
 ```
 
 - **The stream** goes to `<state>/<project>/<item>.stream.jsonl` (mode 0600), one JSON object
-  per line as `claude` printed it, each turn appended after the last; a turn begins with a
-  `system`/`init` line. The token is replaced by `<redacted>` in any line that holds it whole.
+  per line as `claude` printed it, each turn appended after the last. The runner begins each
+  turn with a marker line of its own:
+  `{"type":"hyperion","subtype":"turn","session_id":...,"wake":...,"resume":...}`. The token is replaced by `<redacted>` in any line that holds it whole.
   It is for viewers: nothing judges a lane from it. It stays after `hyp lane done`, as the
   journal does. The pane shows the model's text, each tool call and a line every 10 seconds.
+- **Sessions.** A failure wake runs its turn in a new session (`--session-id`,
+  ADR 0028): the prompt names the brief and carries the failure note. A turn cut off, by a usage
+  limit once it resets or by a dead pane, is resumed (`--resume`). The limit is found in the
+  pane, as for a pane lane.
+- **Turns** are journaled as `headless_turn` (`session`, `resume`, `wake`). `wake` is the
+  wake's kind (`ci_failed`, `review_changes`, ...), `claim`, `escalate`, `usage_limit`, or
+  `reopen` when the journal has nothing newer than the last turn. The stream marker holds the
+  same.
 - **Allow rules.** No one can approve a prompt under `-p`, so a command with no rule is
   refused. Each turn writes `permissions.allow` into the lane's settings: `git add`, `commit`,
   `rm`, `mv` and `rebase`, `hyp lane report`, and the adapter's `commands.verify` and

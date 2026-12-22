@@ -34,6 +34,10 @@ import (
 // under -p, so the entry says which rule the lane is missing, or that a deny rule held.
 const KindPermissionDenied = "permission_denied"
 
+// KindTurn is the start of a headless turn: the session claude is given, whether it is
+// resumed, and what asked for the turn.
+const KindTurn = "headless_turn"
+
 const (
 	maxDenials     = 10               // journaled per turn: a looping model must not fill the journal
 	maxCommand     = 500              // bytes of a denied command kept
@@ -274,7 +278,21 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	}
 	turnCtx, cancel := context.WithTimeout(ctx, t.Limit)
 	defer cancel()
-	cmd := exec.CommandContext(turnCtx, binary, headlessArgs(rec, t.Prompt)...)
+	resume := hasTranscript(rec)
+	turn := map[string]any{"session": rec.Session, "resume": resume, "wake": turnWake(before)}
+	if _, err := t.Journal.Append(rec.Project, rec.Item, KindTurn, turn); err != nil {
+		return TurnResult{}, err
+	}
+	// The stream file holds every turn's lines: this one says where a turn begins. It is shaped
+	// like claude's own, of a type its parser skips.
+	marker, err := json.Marshal(map[string]any{"type": "hyperion", "subtype": "turn", "session_id": rec.Session, "resume": resume, "wake": turn["wake"]})
+	if err != nil {
+		return TurnResult{}, err
+	}
+	if _, err := f.Write(append(marker, '\n')); err != nil {
+		return TurnResult{}, fmt.Errorf("the stream file %s: %w", streamPath, err)
+	}
+	cmd := exec.CommandContext(turnCtx, binary, headlessArgs(rec, t.Prompt, resume)...)
 	cmd.Dir = rec.Worktree
 	cmd.Env = headlessEnv(t.Environ, rec, token)
 	errTail := &lastWrites{max: stderrTail}
@@ -333,6 +351,31 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	return fail("claude -p ended without a verify verdict", output)
 }
 
+// turnWake is what the journal says asked for the turn about to start: the kind of the wake,
+// "review_changes", "escalate", "usage_limit" or "claim", and "reopen" when nothing did since
+// the turn before. A park counts as the resume, which the foreman journals only after it has
+// reopened the lane.
+func turnWake(entries []journal.Entry) string {
+	for _, e := range slices.Backward(entries) {
+		switch e.Kind {
+		case lanerec.KindWake:
+			kind, _ := e.Fields["failure_kind"].(string)
+			return kind
+		case lanerec.KindReviewWake:
+			return "review_changes"
+		case lanerec.KindEscalate:
+			return "escalate"
+		case lanerec.KindParked, lanerec.KindResumed:
+			return "usage_limit"
+		case lanerec.KindClaim:
+			return "claim"
+		case KindTurn:
+			return "reopen"
+		}
+	}
+	return "reopen"
+}
+
 // verdict is what the entries written during a turn say of it, the latest first. A failure
 // that names a kind or a head is the foreman's record of CI, not the Stop hook's.
 func verdict(during []journal.Entry) (TurnResult, bool) {
@@ -350,13 +393,13 @@ func verdict(during []journal.Entry) (TurnResult, bool) {
 }
 
 // headlessArgs is claude's command line for a turn: the lane's session is resumed once it has
-// a transcript and started under its id until then.
-func headlessArgs(rec Info, prompt string) []string {
+// a transcript (resume) and started under its id until then.
+func headlessArgs(rec Info, prompt string, resume bool) []string {
 	if prompt == "" {
 		prompt = Prompt
 	}
 	session := "--session-id"
-	if hasTranscript(rec) {
+	if resume {
 		session = "--resume"
 	}
 	args := []string{
