@@ -35,7 +35,8 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       or in the item's hyperion block) unless --attended; passes over any Ready item missing
       a field of the Ready contract (acceptance, paths, done_when, class in its hyperion
       block, and Size on the board); passes over an item whose claim lock another host holds
-      (see below; a named item refuses, naming that host); refuses when the effective lane
+      (see below; a named item refuses, naming that host); passes over an item that was split
+      into parts, which carry the work (a named one refuses); refuses when the effective lane
       width is full (--max-lanes, else $HYPERION_MAX_LANES, else host.lanes of the host
       overlay, else project.max_lanes; 1 up to
       project.max_lanes, which is the project's ceiling), passes over an item whose
