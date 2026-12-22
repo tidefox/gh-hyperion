@@ -35,7 +35,8 @@ import (
 
 const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr] [--no-automerge]
       Pushes the checked-out branch as the GitHub App and opens its pull request
-      if none is open. Needs the App ID, HYPERION_APP_ID else
+      if none is open. In a lane, one push runs at a time: while one does, a second is
+      refused and hyp tick plans no act for the lane. Needs the App ID, HYPERION_APP_ID else
       $XDG_CONFIG_HOME/hyperion/app-id; the key is HYPERION_APP_KEY, else
       $XDG_CONFIG_HOME/hyperion/app.pem. Never pushes the default branch. Before pushing,
       it looks up every pull request whose head is this branch, open or not, and refuses
@@ -114,6 +115,13 @@ func pushCmd(args []string, stdout, stderr io.Writer) int {
 
 		noAutomerge: *noAutomerge,
 	}
+	// One push of a lane at a time: hyp tick plans nothing for the lane while it is held.
+	release, err := lockLanePush(opts.dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "push:", err)
+		return 1
+	}
+	defer release()
 	// No limit here: the pre_pr check has the adapter's, and the push after it has pushTimeout.
 	if err := doPushOptions(context.Background(), opts, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, "push:", err)

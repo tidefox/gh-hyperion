@@ -97,7 +97,17 @@ local fake_rex = {
   after = function(_, fn) fn() end,
   sleep = function() end,
   stop = function() end,
-  exec = function(argv)
+  exec = setmetatable({
+    -- hyp push runs in the background; this one has ended by the time it is looked at.
+    start = function(argv)
+      if argv[1] ~= "hyp" or argv[2] ~= "push" then
+        error("unexpected start: " .. table.concat(argv, " "))
+      end
+      calls[#calls + 1] = "push"
+      local r = { ok = true, code = 0, stdout = "push: opened #7 https://github.com/acme/widgets/pull/7\n", stderr = "" }
+      return { running = function() return false end, wait = function() return r end }
+    end,
+  }, { __call = function(_, argv)
     if argv[1] == "rex" and argv[2] == "session" and argv[3] == "ls" then
       return { ok = true, code = 0, stdout = '{"sessions":[{"session_id":"session:a"}]}', stderr = "" }
     end
@@ -130,10 +140,6 @@ local fake_rex = {
         return { ok = true, code = 0, stdout = '{"item":"PVTI_1","ref":"acme/widgets#1","action":"review","reason":"CI is green","ops":[{"op":"hyp","argv":["in-review","-C","/tmp/acme","--pr","https://github.com/acme/widgets/pull/7","PVTI_1"]}]}', stderr = "" }
       end
     end
-    if argv[1] == "hyp" and argv[2] == "push" then
-      calls[#calls + 1] = "push"
-      return { ok = true, code = 0, stdout = "push: opened #7 https://github.com/acme/widgets/pull/7\n", stderr = "" }
-    end
     if argv[1] == "hyp" and argv[2] == "automerge" then
       calls[#calls + 1] = "automerge"
       if mode == "fail" then
@@ -146,7 +152,7 @@ local fake_rex = {
       return { ok = true, code = 0, stdout = "PVTI_1 moved to In review\n", stderr = "" }
     end
     error("unexpected exec: " .. table.concat(argv, " "))
-  end,
+  end }),
 }
 
 local env = setmetatable({

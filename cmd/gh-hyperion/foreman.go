@@ -69,6 +69,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       "recheck_seconds": how long until it will have, rounded up, and the foreman looks at that
       lane once more then instead of at the next interval, so the push follows the idle prompt
       by about 30 s plus a few, not by up to a whole interval more. A lane with a Stop hook has none.
+      While a hyp push of the lane runs, the step is "none".
   gh-hyperion in-review [-C dir] [--pr url] [--sha sha] [--json] <item>
       CI is green and no human gate holds the item: moves it to In review and posts one
       line on its issue (as for needs-you), then journals "review_requested". When the
@@ -643,6 +644,17 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	l, err := e.local(item)
 	if err != nil {
 		return foreman.Step{}, err
+	}
+	// No second act while the lane's push runs, whoever started it: the lock outlives a
+	// foreman's memory of it. Nothing else of the lane is read, so it costs no call.
+	if l.Local {
+		pushing, err := lanePushRunning(e.jr, e.a.Project.Name, item.ID)
+		if err != nil {
+			return foreman.Step{}, err
+		}
+		if pushing {
+			return foreman.Step{Item: item.ID, Ref: item.Ref(), Action: foreman.ActNone, Reason: "a push is running for this lane"}, nil
+		}
 	}
 	f := foreman.Facts{
 		Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch,

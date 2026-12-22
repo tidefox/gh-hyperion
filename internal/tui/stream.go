@@ -228,7 +228,7 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 	for _, e := range evs {
 		switch e.Kind {
 		case driver.StreamText:
-			l.blocks = append(l.blocks, LaneBlock{Kind: BlockText, Text: clean(e.Text)})
+			l.blocks = append(l.blocks, LaneBlock{Kind: BlockText, Text: cleanOutput(e.Text)})
 		case driver.StreamToolCall:
 			l.blocks = append(l.blocks, toolBlock(e, ToolRunning))
 		case driver.StreamToolResult:
@@ -332,9 +332,9 @@ func BeatLine(b *hook.Beat, now time.Time) string {
 	return "heartbeat " + formatAge(now.Sub(b.Time)) + " ago: " + oneLineText(strings.TrimSpace(b.Event+" "+b.Tool))
 }
 
-// clean drops the control characters of text a model or a tool wrote, which goes to a
+// cleanOutput drops the control characters of text a model or a tool wrote, which goes to a
 // terminal, and widens its tabs.
-func clean(s string) string {
+func cleanOutput(s string) string {
 	s = strings.ReplaceAll(s, "\t", "    ")
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && unicode.IsControl(r) {
@@ -344,7 +344,7 @@ func clean(s string) string {
 	}, s)
 }
 
-func oneLineText(s string) string { return strings.Join(strings.Fields(clean(s)), " ") }
+func oneLineText(s string) string { return strings.Join(strings.Fields(cleanOutput(s)), " ") }
 
 // The stream pane: the main view while the operator looks at a lane.
 
