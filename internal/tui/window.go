@@ -93,13 +93,14 @@ func (m Model) columns() []column {
 
 // View is the screen: the alternate one, with clicks and the wheel reported.
 func (m Model) View() tea.View {
-	v := tea.NewView(m.screen())
-	v.AltScreen, v.MouseMode = true, tea.MouseModeCellMotion
+	screen, cursor := m.screen()
+	v := tea.NewView(screen)
+	v.AltScreen, v.MouseMode, v.Cursor = true, tea.MouseModeCellMotion, cursor
 	return v
 }
 
-// screen draws it.
-func (m Model) screen() string {
+// screen draws it, and finds the cursor when a text box has the keys.
+func (m Model) screen() (string, *tea.Cursor) {
 	h := m.listHeight()
 	var body string
 	switch p := m.overlay(); {
@@ -122,7 +123,9 @@ func (m Model) screen() string {
 		}
 		body = lipgloss.JoinHorizontal(lipgloss.Top, parts...)
 	}
-	return m.zone.Scan(m.topLine() + "\n" + body + "\n" + m.footer())
+	// The mark goes before the zones are read: bubblezone would count it as text.
+	screen, cursor := takeCursor(m.topLine() + "\n" + body + "\n" + m.footer())
+	return m.zone.Scan(screen), cursor
 }
 
 // mouse gives the message to the view under the pointer.

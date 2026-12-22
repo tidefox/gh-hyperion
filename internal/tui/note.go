@@ -209,10 +209,6 @@ func (m Model) noteRows(w int) (rows []string, cut bool) {
 			add(cleanOutput(l))
 		}
 	}
-	cursor := ""
-	if on && d.step == noteEdit {
-		cursor = t.Glyphs.Cursor
-	}
 	hint := noteHint
 	switch {
 	case !m.pane.focus: // beside the list, where m is not yet its key
@@ -221,7 +217,7 @@ func (m Model) noteRows(w int) (rows []string, cut bool) {
 		hint = "a note for this lane"
 	}
 
-	rows = append(rows, d.box.view(w-1, cursor, t.Muted.Render(hint))...)
+	rows = append(rows, d.box.view(w-1, on && d.step == noteEdit, t.Muted.Render(hint))...)
 	switch d.step {
 	case noteConfirm:
 		add(commandLine(d.args))

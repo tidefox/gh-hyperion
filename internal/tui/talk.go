@@ -878,10 +878,10 @@ func (m *Model) inTalk(f func(tm *Model)) {
 // boxLines is the text box with the rule above it.
 func (m Model) boxLines(w int) []string {
 	t := m.theme
-	cursor, hint := "", "enter here, or on the row, to type"
+	focus, hint := false, "enter here, or on the row, to type"
 	switch {
 	case m.talk.focus && m.talk.typing:
-		cursor, hint = t.Glyphs.Cursor, "say what you want; enter sends, ctrl+j starts a line"
+		focus, hint = true, "say what you want; enter sends, ctrl+j starts a line"
 	case m.talk.focus:
 		hint = "enter, or a click, to type"
 	}
@@ -889,7 +889,7 @@ func (m Model) boxLines(w int) []string {
 	if t.Glyphs.Name != "plain" {
 		out[0] = t.Rule.Render(strings.Repeat("\u2500", max(0, w)))
 	}
-	for _, l := range m.talk.cur.box.view(w, cursor, hint) {
+	for _, l := range m.talk.cur.box.view(w, focus, hint) {
 		out = append(out, m.zone.Mark("talk-box-"+strconv.Itoa(len(out)), padTo(l, w, "")))
 	}
 	return out

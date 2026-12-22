@@ -1,27 +1,62 @@
 package tui
 
 import (
-	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
+	"charm.land/bubbles/v2/textarea"
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
 // The conductor's text box: several lines, with pasted text kept as it was. Enter is not its
-// key: talk.go sends on it. ctrl+j or alt+enter starts a new line, since a terminal does not
-// tell shift+enter from enter.
+// key: talk.go sends on it. ctrl+j, alt+enter or shift+enter starts a new line; not every
+// terminal tells shift+enter from enter. A bubbles textarea holds the text, wraps it and
+// scrolls it; its cursor is the terminal's own.
 
 // boxRows is the most lines of text the box shows; longer text scrolls with the cursor.
 const boxRows = 6
 
-type textBox struct {
-	r  []rune
-	at int // the cursor, as an index into r
+// boxPrompt is the cells before the box's text.
+const boxPrompt = 3
+
+// textBox is empty when zero. A copy of one that holds text shares it.
+type textBox struct{ ta *textarea.Model }
+
+func (b textBox) String() string {
+	if b.ta == nil {
+		return ""
+	}
+	return b.ta.Value()
 }
 
-func (b textBox) String() string { return string(b.r) }
+// area is the box's textarea, made when there is none.
+func (b *textBox) area() *textarea.Model {
+	if b.ta == nil {
+		ta := textarea.New()
+		ta.SetStyles(textarea.Styles{}) // the terminal's own text, on no surface
+		ta.SetVirtualCursor(false)
+		ta.ShowLineNumbers = false
+		ta.CharLimit, ta.MaxWidth = 0, 0 // hyp lane say has the last word on a note's length
+		ta.DynamicHeight, ta.MinHeight, ta.MaxHeight = true, 1, boxRows
+		ta.SetPromptFunc(boxPrompt, func(p textarea.PromptInfo) string {
+			if p.LineNumber == 0 {
+				return " > "
+			}
+			return "   "
+		})
+		ta.Focus()
+		b.ta = &ta
+	}
+	return b.ta
+}
+
+// settle scrolls a textarea to its cursor after its text or size changed.
+func settle(ta *textarea.Model) {
+	ta.View() // the viewport scrolls only over what it was last given
+	ta.SetHeight(ta.Height())
+}
 
 // typedText is text as the box holds it: line ends as newlines, no escape sequences and no
 // other control characters, so what is shown is what is sent.
@@ -36,29 +71,9 @@ func typedText(s string) string {
 }
 
 func (b *textBox) insert(s string) {
-	in := []rune(typedText(s))
-	b.r = slices.Insert(slices.Clone(b.r), b.at, in...)
-	b.at += len(in)
-}
-
-func (b *textBox) cut(from, to int) {
-	b.r = slices.Delete(slices.Clone(b.r), from, to)
-	b.at = from
-}
-
-// lineStart and lineEnd are the ends of the typed line that holds i.
-func (b textBox) lineStart(i int) int {
-	for i > 0 && b.r[i-1] != '\n' {
-		i--
-	}
-	return i
-}
-
-func (b textBox) lineEnd(i int) int {
-	for i < len(b.r) && b.r[i] != '\n' {
-		i++
-	}
-	return i
+	ta := b.area()
+	ta.InsertString(typedText(s))
+	settle(ta)
 }
 
 // keyText is what a key types: its text, or the character of an alt chord.
@@ -92,111 +107,89 @@ func (m *Model) paste(s string) {
 	}
 }
 
-// key applies an editing key and says whether it was one. Up on the first typed line and down
-// on the last are not: they scroll the conversation.
+// key applies an editing key and says whether it was one. Up on the first line and down on
+// the last are not: they scroll the conversation.
 func (b *textBox) key(msg tea.KeyPressMsg) bool {
 	if s := keyText(msg); s != "" {
 		b.insert(s)
 		return true
 	}
+	ta := b.area()
 	switch msg.String() {
 	case "ctrl+j", "alt+enter", "shift+enter":
 		b.insert("\n")
-	case "backspace", "shift+backspace":
-		if b.at > 0 {
-			b.cut(b.at-1, b.at)
-		}
-	case "delete":
-		if b.at < len(b.r) {
-			b.cut(b.at, b.at+1)
-		}
-	case "left":
-		b.at = max(0, b.at-1)
-	case "right":
-		b.at = min(len(b.r), b.at+1)
-	case "home", "ctrl+a":
-		b.at = b.lineStart(b.at)
-	case "end", "ctrl+e":
-		b.at = b.lineEnd(b.at)
-	case "ctrl+u":
-		b.cut(b.lineStart(b.at), b.at)
-	case "ctrl+w":
-		i := b.at
-		for i > 0 && unicode.IsSpace(b.r[i-1]) {
-			i--
-		}
-		for i > 0 && !unicode.IsSpace(b.r[i-1]) {
-			i--
-		}
-		b.cut(i, b.at)
+		return true
 	case "up":
-		start := b.lineStart(b.at)
-		if start == 0 {
+		if ta.Line() == 0 && ta.LineInfo().RowOffset == 0 {
 			return false
 		}
-		prev := b.lineStart(start - 1)
-		b.at = min(prev+b.at-start, start-1)
 	case "down":
-		end := b.lineEnd(b.at)
-		if end == len(b.r) {
+		if l := ta.LineInfo(); ta.Line() == ta.LineCount()-1 && l.RowOffset >= l.Height-1 {
 			return false
 		}
-		b.at = min(end+1+b.at-b.lineStart(b.at), b.lineEnd(end+1))
+	case "ctrl+u":
+		if ta.Column() == 0 {
+			return true // it cuts to the start of the line, and joins none
+		}
+	case "shift+backspace":
+		msg = tea.KeyPressMsg{Code: tea.KeyBackspace}
+	case "backspace", "delete", "left", "right", "home", "ctrl+a", "end", "ctrl+e", "ctrl+w":
 	default:
 		return false
 	}
+	*ta, _ = ta.Update(msg)
 	return true
 }
 
-// view is the box's text at w cells, at most boxRows lines around the cursor, which is drawn
-// when cursor is not "". An empty box shows hint.
-func (b textBox) view(w int, cursor, hint string) []string {
-	room := max(1, w-4) // the prompt, and a cell for the cursor
-	if len(b.r) == 0 {
-		return []string{" > " + cursor + ansi.Truncate(hint, max(0, room-1), "")}
-	}
-	var rows []string
-	on, col, width := 0, 0, 0
-	var line []rune
-	end := func() {
-		rows = append(rows, string(line))
-		line, width = nil, 0
-	}
-	for i := 0; ; i++ {
-		var r rune
-		if i < len(b.r) {
-			r = b.r[i]
-		}
-		n := ansi.StringWidth(string(r))
-		if i < len(b.r) && r != '\n' && width+n > room {
-			end()
-		}
-		if i == b.at {
-			on, col = len(rows), len(line)
-		}
-		if i == len(b.r) {
-			end()
-			break
-		}
-		if r == '\n' {
-			end()
-			continue
-		}
-		line, width = append(line, r), width+n
-	}
-	first := max(0, min(on-boxRows+1, len(rows)-boxRows))
+// view is the box's lines at w cells, at most boxRows of them around the cursor. With focus,
+// the line that holds the cursor is marked with its cell (cursorAt). An empty box shows hint.
+func (b *textBox) view(w int, focus bool, hint string) []string {
+	room := max(1, w-boxPrompt-1) // a cell is the cursor's
 	var out []string
-	for i := first; i < len(rows) && len(out) < boxRows; i++ {
-		s := rows[i]
-		if i == on && cursor != "" {
-			r := []rune(s)
-			s = string(r[:col]) + cursor + string(r[col:])
+	row, col := 0, boxPrompt
+	if b.String() == "" {
+		out = []string{" > " + ansi.Truncate(hint, max(0, room-1), "")}
+	} else {
+		ta := b.area()
+		ta.SetWidth(boxPrompt + room)
+		settle(ta)
+		out = strings.Split(ta.View(), "\n")
+		for i := range out {
+			out[i] = strings.TrimRight(out[i], " ")
 		}
-		lead := "   "
-		if i == 0 {
-			lead = " > "
-		}
-		out = append(out, lead+s)
+		c := ta.Cursor()
+		row, col = c.Y, c.X
+	}
+	if focus && row >= 0 && row < len(out) {
+		out[row] = cursorAt(col, out[row])
 	}
 	return out
+}
+
+// A pane says where the terminal's cursor goes by marking one of its lines with cursorAt. The
+// mark takes no cells, so it goes wherever the line is put; takeCursor finds it on the drawn
+// screen and takes it out. A line that is cut off takes its mark with it.
+const (
+	cursorOpen  = "\x1b_hyp-cursor;"
+	cursorClose = "\x1b\\"
+)
+
+// cursorAt marks line as holding the cursor, col cells in from its start.
+func cursorAt(col int, line string) string {
+	return cursorOpen + strconv.Itoa(col) + cursorClose + line
+}
+
+// takeCursor is the screen without its cursor mark, and the cursor the mark asks for, nil when
+// there is none. Its shape is a blinking bar: Bubble Tea has no way to leave the terminal's.
+func takeCursor(screen string) (string, *tea.Cursor) {
+	before, rest, found := strings.Cut(screen, cursorOpen)
+	if !found {
+		return screen, nil
+	}
+	n, after, _ := strings.Cut(rest, cursorClose)
+	col, _ := strconv.Atoi(n)
+	line := before[strings.LastIndexByte(before, '\n')+1:]
+	c := tea.NewCursor(ansi.StringWidth(line)+col, strings.Count(before, "\n"))
+	c.Shape = tea.CursorBar
+	return before + after, c
 }
