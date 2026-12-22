@@ -10,13 +10,14 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
 // The board snapshot gives a reader (the TUI, say) the board, the foreman's pull requests and
 // their checks without a GitHub call of its own. Each foreman tick writes it to
 // <state>/<project>/snapshot.json from what the tick has already read: the board's items
-// (the tick's one board read) and the pull request each lane's own `hyp tick` last looked at,
+// (the tick's one board read, with each item's contract from its body) and the pull request each lane's own `hyp tick` last looked at,
 // kept beside the lane's journal as <item>.pr. It adds no call to GitHub.
 //
 // A reader tells a stale snapshot by Taken: the time the board was read. A foreman that has
@@ -52,6 +53,26 @@ type SnapshotItem struct {
 	Tier       string `json:"tier,omitempty"`
 	Created    string `json:"created,omitempty"`
 	AgeSeconds *int   `json:"age_seconds,omitempty"` // since the item joined the board, as of Taken
+	// Contract is what the item's hyperion block asks for; nil if it has none that reads.
+	Contract *SnapshotContract `json:"contract,omitempty"`
+}
+
+// SnapshotContract is an item's contract. The text is the item body's, so a viewer treats it
+// as untrusted.
+type SnapshotContract struct {
+	Acceptance []string `json:"acceptance,omitempty"`
+	Paths      []string `json:"paths,omitempty"`
+	DoneWhen   string   `json:"done_when,omitempty"`
+}
+
+// contractOf is the contract in an item's body; nil for a body with no block, a block that
+// cannot be read, or one that says none of the three.
+func contractOf(body string) *SnapshotContract {
+	s, _, err := lane.ParseSpec(body)
+	if err != nil || len(s.Acceptance) == 0 && len(s.Paths) == 0 && s.DoneWhen == "" {
+		return nil
+	}
+	return &SnapshotContract{Acceptance: s.Acceptance, Paths: s.Paths, DoneWhen: s.DoneWhen}
 }
 
 // SnapshotPR is a lane's open pull request as its tick last saw it.
@@ -108,7 +129,7 @@ func BuildSnapshot(project string, now time.Time, items []board.Item, tier func(
 	now = now.UTC()
 	s := Snapshot{Version: SnapshotVersion, Project: project, Taken: now, Items: []SnapshotItem{}, PullRequests: []SnapshotPR{}}
 	for _, it := range items {
-		si := SnapshotItem{ID: it.ID, Ref: it.Ref(), Kind: it.Kind, Title: it.Title, Status: it.Status, Lane: it.Lane, Created: it.Created}
+		si := SnapshotItem{ID: it.ID, Ref: it.Ref(), Kind: it.Kind, Title: it.Title, Status: it.Status, Lane: it.Lane, Created: it.Created, Contract: contractOf(it.Body)}
 		if tier != nil {
 			si.Tier = tier(it)
 		}

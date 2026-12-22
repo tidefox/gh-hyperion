@@ -22,6 +22,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/usage"
 )
 
 // A headless lane ([lab] lane_runner = "headless") runs each turn as `claude -p`. The lane's
@@ -36,7 +37,7 @@ const KindPermissionDenied = "permission_denied"
 
 // KindTurn is the start of a headless turn: the session claude is given, whether it is
 // resumed, and what asked for the turn.
-const KindTurn = "headless_turn"
+const KindTurn = usage.KindHeadlessTurn
 
 const (
 	maxDenials     = 10               // journaled per turn: a looping model must not fill the journal
@@ -318,6 +319,14 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	if err := s.flush(); err != nil {
 		return TurnResult{}, fmt.Errorf("the stream file %s: %w", streamPath, err)
 	}
+	// What the turn spent is journaled however it ended. A turn killed before its result has
+	// nothing to journal.
+	if s.spent != nil {
+		u := usage.NewTurnUsage(before, rec.Session, resume, *s.spent, s.spentUSD)
+		if _, err := t.Journal.Append(rec.Project, rec.Item, usage.KindTurnUsage, u.Fields()); err != nil {
+			return TurnResult{}, err
+		}
+	}
 
 	entries, err := t.Journal.Read(rec.Project, rec.Item)
 	if err != nil {
@@ -472,6 +481,9 @@ type turnStream struct {
 	denied  map[string]bool
 	noLogin bool
 	err     error
+
+	spent    *usage.Tokens // the session's totals, as the latest result line has them
+	spentUSD float64
 }
 
 func (s *turnStream) Write(p []byte) (int, error) {
@@ -515,6 +527,14 @@ func (s *turnStream) line(line []byte) {
 	}
 	for _, e := range evs {
 		switch e.Kind {
+		case driver.StreamUsage:
+			// A turn can print several results, and a crashed session's is zeroed.
+			if m := e.SessionTokens; m != nil {
+				total := usage.Tokens{Input: int64(m.Input), CacheWrite: int64(m.CacheWrite), CacheRead: int64(m.CacheRead), Output: int64(m.Output)}
+				if total != (usage.Tokens{}) || e.CostUSD > 0 {
+					s.spent, s.spentUSD = &total, e.CostUSD
+				}
+			}
 		case driver.StreamText:
 			fmt.Fprintln(s.out, printable(e.Text))
 		case driver.StreamToolCall:

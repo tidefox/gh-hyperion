@@ -31,6 +31,8 @@ type Loader struct {
 	fp   string
 	last View
 	have bool
+
+	streams streamCache
 }
 
 // NewLoader returns a Loader for the options.
@@ -53,7 +55,10 @@ func (l *Loader) Reload() (v View, changed bool, err error) {
 	if l.have && fp == l.fp {
 		return l.last, false, nil
 	}
-	nv, err := Build(l.Options)
+	if l.streams == nil {
+		l.streams = streamCache{}
+	}
+	nv, err := buildView(l.Options, l.streams)
 	if err != nil {
 		return l.last, false, err
 	}

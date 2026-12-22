@@ -64,6 +64,8 @@ type Report struct {
 	Wakes       WakeStats      `json:"wakes"`
 	Habits      HabitStats     `json:"habits"`
 	Shadow      ShadowStats    `json:"shadow"`
+	Runners     []RunnerStats  `json:"runners"`
+	Cells       []CellStats    `json:"cells,omitempty"` // with Options.BySizeModel
 }
 
 // MergedStats reports merged pull requests in the period, split by factory vs operator,
@@ -207,4 +209,6 @@ type Options struct {
 	BotLogins []string // optional extra bot logins (e.g. from adapter attribution.bots)
 	Since     time.Time
 	Until     time.Time
+	// BySizeModel adds Report.Cells: the runner comparison per Size x harness/model.
+	BySizeModel bool
 }

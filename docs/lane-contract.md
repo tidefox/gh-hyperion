@@ -138,7 +138,9 @@ are `internal/driver/testdata/claude-headless-{retry,fail}.jsonl`, and
   `subtype: success`, `is_error: false`. A headless runner reads the journal's `failure`
   entry, never the result.
 - **Usage is on the result event:** `total_cost_usd`, `usage` (input, cache and output
-  tokens), `modelUsage` per model, `num_turns` and `permission_denials`. Hook events
+  tokens), `modelUsage` per model, `num_turns` and `permission_denials`. `total_cost_usd` and
+  `modelUsage` are the session's running totals over `--resume`; `usage` is that call's main
+  loop alone (Claude Code's "Track cost and usage" page, not recorded here). Hook events
   (`hook_started`, `hook_response`) appear only with `--include-hook-events`.
 - **The deny rules hold**: a `git push` is refused (a `permission_denied` event, and an entry
   in `permission_denials`). So is every Bash command no rule allows, because nothing can

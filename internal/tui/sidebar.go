@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -74,6 +75,42 @@ func issueURL(it view.Item) string {
 	return host + "/" + repo + "/issues/" + num
 }
 
+// clean makes text from an item's body or the journal safe to draw on one line: no escape
+// sequences and no control characters.
+func clean(s string) string {
+	return strings.Join(strings.FieldsFunc(ansi.Strip(s), func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}), " ")
+}
+
+// wrapped is text as lines of at most w cells, the first after mark and the rest indented
+// under it.
+func wrapped(mark, s string, w int) []string {
+	indent := strings.Repeat(" ", ansi.StringWidth(mark))
+	lines := strings.Split(ansi.Wrap(clean(s), max(1, w-len(indent)), ""), "\n")
+	for i := range lines {
+		if i == 0 {
+			lines[i] = mark + lines[i]
+		} else {
+			lines[i] = indent + lines[i]
+		}
+	}
+	return lines
+}
+
+// formatTokens is a token count in a few characters.
+func formatTokens(n int) string {
+	switch {
+	case n < 1000:
+		return strconv.Itoa(n)
+	case n < 10_000:
+		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	case n < 1_000_000:
+		return fmt.Sprintf("%dk", n/1000)
+	}
+	return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+}
+
 // sidebar draws the context of the selection at width w: no controls, only facts.
 func (m Model) sidebar(w int) []string {
 	t := m.theme
@@ -135,6 +172,40 @@ func (m Model) sidebar(w int) []string {
 			names("advisory", p.Checks.Advisory)
 			if !p.Seen.IsZero() {
 				field("seen", formatAge(m.now().Sub(p.Seen))+" ago")
+			}
+		}
+		// The short facts come before the contract: it is the longest, so it is what a short
+		// terminal cuts.
+		if u := it.Usage; u != nil {
+			out = append(out, "", t.Group.Render("usage"))
+			field("tokens", fmt.Sprintf("%s in, %s out, %s cached",
+				formatTokens(u.Input+u.CacheWrite), formatTokens(u.Output), formatTokens(u.CacheRead)))
+			if u.CostUSD > 0 {
+				field("cost", fmt.Sprintf("$%.2f", u.CostUSD))
+			}
+		}
+		if len(it.Proof) > 0 {
+			out = append(out, "", t.Group.Render("proof"))
+			for _, p := range it.Proof {
+				out = append(out, wrapped("- ", strings.TrimPrefix(p, "hyperion: proof: "), w-1)...)
+			}
+		}
+		if c := it.Contract; c != nil {
+			out = append(out, "", t.Group.Render("contract"))
+			list := func(k string, items []string) {
+				if len(items) == 0 {
+					return
+				}
+				out = append(out, t.Muted.Render(k))
+				for _, s := range items {
+					out = append(out, wrapped("- ", s, w-1)...)
+				}
+			}
+			list("acceptance", c.Acceptance)
+			list("paths", c.Paths)
+			if c.DoneWhen != "" {
+				out = append(out, t.Muted.Render("done when"))
+				out = append(out, wrapped("  ", c.DoneWhen, w-1)...)
 			}
 		}
 	} else if g, ok := m.SelectedGroup(); ok {

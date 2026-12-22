@@ -46,6 +46,9 @@ func (m Model) mainWidth() int {
 
 // main draws the main view's lines at width w: the board or the grouped list.
 func (m Model) main(w int) []string {
+	if m.pane.log != nil {
+		return m.streamView(w)
+	}
 	if m.board {
 		return m.boardLines(w)
 	}

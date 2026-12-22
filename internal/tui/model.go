@@ -39,6 +39,8 @@ type Options struct {
 	Theme    Theme
 	Interval time.Duration    // DefaultInterval when zero
 	Now      func() time.Time // time.Now when nil
+	// Lanes opens a lane's output (LaneLogs); with none, no lane's stream can be opened.
+	Lanes func(item string) (*LaneLog, error)
 }
 
 // Model is the UI's state. It is a value: Update returns the next one.
@@ -48,6 +50,8 @@ type Model struct {
 	interval time.Duration
 	now      func() time.Time
 	zone     *zone.Manager
+	lanes    func(item string) (*LaneLog, error)
+	pane     streamPane // a lane's output in place of the main view (stream.go)
 
 	w, h    int
 	v       view.View
@@ -92,7 +96,7 @@ func New(o Options) Model {
 		o.Theme = NewTheme(PlainGlyphs())
 	}
 	return Model{
-		src: o.Source, theme: o.Theme, interval: o.Interval, now: o.Now,
+		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, collapsed: map[string]bool{},
 	}
 }
@@ -132,17 +136,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil && (msg.changed || !m.haveV) {
 			m.setView(msg.v)
 		}
+	case laneMsg:
+		m.takeStream(msg)
 	case tickMsg:
+		lane := m.pollStream()
 		if m.loading {
-			return m, m.tick()
+			return m, tea.Batch(lane, m.tick())
 		}
 		cmd := m.reload()
 		m.loading = cmd != nil
-		return m, tea.Batch(cmd, m.tick())
+		return m, tea.Batch(cmd, lane, m.tick())
 	case tea.KeyMsg:
 		return m.key(msg)
 	case tea.MouseMsg:
-		m.mouse(msg)
+		return m, m.mouse(msg)
 	}
 	return m, nil
 }
@@ -150,11 +157,20 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "b":
+		m.pane = streamPane{}
 		m.toggleBoard()
 		return m, nil
 	case "s":
 		m.toggleSidebar()
 		return m, nil
+	}
+	if m.pane.log != nil {
+		return m.streamKey(msg)
+	}
+	if msg.String() == "enter" {
+		if cmd, ok := m.openStream(); ok {
+			return m, cmd
+		}
 	}
 	if m.board {
 		return m.boardKey(msg)
@@ -188,10 +204,19 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m *Model) mouse(msg tea.MouseMsg) {
+func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
+	if m.pane.log != nil {
+		switch {
+		case msg.Button == tea.MouseButtonWheelUp && msg.Action == tea.MouseActionPress:
+			m.scrollStream(1)
+		case msg.Button == tea.MouseButtonWheelDown && msg.Action == tea.MouseActionPress:
+			m.scrollStream(-1)
+		}
+		return nil
+	}
 	if m.board {
 		m.boardMouse(msg)
-		return
+		return nil
 	}
 	switch {
 	case msg.Button == tea.MouseButtonWheelUp && msg.Action == tea.MouseActionPress:
@@ -200,21 +225,26 @@ func (m *Model) mouse(msg tea.MouseMsg) {
 		m.move(1)
 	case msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress:
 		if m.folded() && m.detail {
-			return // the sidebar fills the screen: no row to hit
+			return nil // the sidebar fills the screen: no row to hit
 		}
 		for i := range m.rows {
 			z := m.zone.Get(rowID(i))
 			if z == nil || !z.InBounds(msg) {
 				continue
 			}
+			again := m.cursor == i
 			m.cursor = i
 			m.reveal()
 			if m.rows[i].item < 0 {
 				m.toggleAtCursor()
+			} else if again { // a click on the selected item opens it, as enter does
+				cmd, _ := m.openStream()
+				return cmd
 			}
-			return
+			return nil
 		}
 	}
+	return nil
 }
 
 func rowID(i int) string { return fmt.Sprintf("row-%d", i) }
@@ -447,6 +477,12 @@ func (m Model) footer() string {
 	hints := []hint{{t.Glyphs.Move, "select"}, {"enter", "fold"}, {"b", "board"}}
 	if m.board {
 		hints = []hint{{t.Glyphs.Move, "select"}, {"enter", "open"}, {"b", "list"}}
+	}
+	if it, ok := m.Selected(); ok && m.streamable(it) {
+		hints[1].what = "stream"
+	}
+	if m.pane.log != nil {
+		hints = []hint{{t.Glyphs.Move, "scroll"}, {"G", "follow"}, {"esc", "back"}}
 	}
 	if m.folded() {
 		hints = append(hints, hint{"tab", "details"}) // s does the same; the line has room for one
