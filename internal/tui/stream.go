@@ -425,7 +425,7 @@ func (m Model) streamKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
 		return m, tea.Quit
-	case "up", "k", "ctrl+p":
+	case "up", "k":
 		m.scrollStream(1)
 	case "down", "j", "ctrl+n":
 		m.scrollStream(-1)

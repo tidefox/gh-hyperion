@@ -1,6 +1,7 @@
 // Package tui is the terminal UI over the state directory (docs/adr/0027-terminal-ui.md): a
-// Bubbletea model that draws internal/view's read model and changes nothing. Its first screen
-// is the grouped activity list with a context sidebar and a key-hint line.
+// Bubbletea model that draws internal/view's read model and changes nothing itself: the
+// operator's acts are `hyp` commands it runs (palette.go). Its first screen is the grouped
+// activity list with a context sidebar and a key-hint line.
 //
 // The model is a plain value that takes messages (keys, mouse, a new View) and draws a
 // string, so a test drives it without a terminal. Only Run starts a program. Nothing outside
@@ -41,6 +42,8 @@ type Options struct {
 	Now      func() time.Time // time.Now when nil
 	// Lanes opens a lane's output (LaneLogs); with none, no lane's stream can be opened.
 	Lanes func(item string) (*LaneLog, error)
+	Dir   string // the project directory the acts run in; "." when empty
+	Exec  Exec   // runs an act's hyp command; this binary when nil
 }
 
 // Model is the UI's state. It is a value: Update returns the next one.
@@ -68,6 +71,11 @@ type Model struct {
 
 	board bool       // the board of columns in place of the grouped list (board.go)
 	bd    boardState // where the board's cursor and scrolling are
+
+	dir     string
+	exec    Exec
+	palette palette // the command palette, when open (palette.go)
+	stale   bool    // an act finished during a read: read again after it
 }
 
 // row is one line of the activity list: a group header (item < 0) or one of its items.
@@ -95,7 +103,14 @@ func New(o Options) Model {
 	if o.Theme.Glyphs.Name == "" {
 		o.Theme = NewTheme(PlainGlyphs())
 	}
+	if o.Dir == "" {
+		o.Dir = "."
+	}
+	if o.Exec == nil {
+		o.Exec = execHyp
+	}
 	return Model{
+		dir: o.Dir, exec: o.Exec,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, collapsed: map[string]bool{},
 	}
@@ -136,6 +151,14 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil && (msg.changed || !m.haveV) {
 			m.setView(msg.v)
 		}
+		if m.stale {
+			m.stale = false
+			cmd := m.reload()
+			m.loading = cmd != nil
+			return m, cmd
+		}
+	case actMsg:
+		return m, m.takeAct(msg)
 	case laneMsg:
 		m.takeStream(msg)
 	case tickMsg:
@@ -155,7 +178,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.palette.step != paletteClosed {
+		return m.paletteKey(msg)
+	}
 	switch msg.String() {
+	case "ctrl+p":
+		m.openPalette()
+		return m, nil
 	case "b":
 		m.pane = streamPane{}
 		m.toggleBoard()
@@ -178,7 +207,7 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "q", "ctrl+c":
 		return m, tea.Quit
-	case "up", "k", "ctrl+p":
+	case "up", "k":
 		m.move(-1)
 	case "down", "j", "ctrl+n":
 		m.move(1)
@@ -205,6 +234,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 }
 
 func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
+	if m.palette.step != paletteClosed {
+		return nil // nothing under the palette is on screen to hit
+	}
 	if m.pane.log != nil {
 		switch {
 		case msg.Button == tea.MouseButtonWheelUp && msg.Action == tea.MouseActionPress:
@@ -408,6 +440,9 @@ func (m Model) SelectedGroup() (view.Group, bool) {
 
 // View draws the screen.
 func (m Model) View() string {
+	if m.palette.step != paletteClosed {
+		return m.zone.Scan(m.frame(m.header(), fit(m.paletteLines(), m.w, m.listHeight()), m.footer()))
+	}
 	if !m.haveV {
 		msg := "reading the state directory" + m.theme.Glyphs.Ellipsis
 		if m.err != nil {
@@ -489,7 +524,13 @@ func (m Model) footer() string {
 	} else {
 		hints = append(hints, hint{"s", "sidebar"})
 	}
-	hints = append(hints, hint{"q", "quit"})
+	hints = append(hints, hint{"q", "quit"}, hint{"ctrl+p", "acts"})
+	if m.palette.step != paletteClosed {
+		hints = nil
+		for _, h := range m.paletteHints() {
+			hints = append(hints, hint{h[0], h[1]})
+		}
+	}
 	var b []string
 	for _, h := range hints {
 		b = append(b, t.Key.Render(h.key)+" "+t.Muted.Render(h.what))
