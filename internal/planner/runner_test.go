@@ -162,9 +162,21 @@ func TestClaudeRunnerKillsSubprocessGroupOnTimeout(t *testing.T) {
 		t.Fatalf("read child pid: %v", err)
 	}
 	pidStr := strings.TrimSpace(string(raw))
-	// Confirm the spawned child is no longer running.
-	if err := exec.Command("kill", "-0", pidStr).Run(); err == nil {
-		_ = exec.Command("kill", "-9", pidStr).Run()
-		t.Fatalf("child process %s survived timeout", pidStr)
+	// Confirm the spawned child is no longer running. A killed child stays a zombie until
+	// whatever adopted it reaps it, which `kill -0` cannot tell from a running one.
+	for deadline := time.Now().Add(2 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		out, err := exec.Command("ps", "-o", "stat=", "-p", pidStr).Output()
+		var exit *exec.ExitError
+		if err != nil && !errors.As(err, &exit) {
+			t.Fatalf("ps: %v", err)
+		}
+		state := strings.TrimSpace(string(out))
+		if state == "" || strings.HasPrefix(state, "Z") {
+			return
+		}
+		if time.Now().After(deadline) {
+			_ = exec.Command("kill", "-9", pidStr).Run()
+			t.Fatalf("child process %s survived timeout (state %s)", pidStr, state)
+		}
 	}
 }
