@@ -88,6 +88,7 @@ type Model struct {
 	exec    Exec
 	palette palette    // the command palette, when open (palette.go)
 	choice  choiceCard // the card of the conversation on screen (cards.go)
+	whole   wholeDiff  // a lane's whole diff, when open (diff.go)
 	stale   bool       // an act finished during a read: read again after it
 	pools   func(now time.Time) ([]PacePool, error)
 	pace    pacePanel // the pacing panel, when open (pace.go)
@@ -208,6 +209,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.takeQuota(msg)
 	case laneMsg:
 		m.takeStream(msg)
+	case wholeMsg:
+		m.takeDiff(msg)
 	case tickMsg:
 		lane := tea.Batch(m.pollStream(), m.pollPace(), m.pollQuota(), m.pollRows())
 		if m.loading {

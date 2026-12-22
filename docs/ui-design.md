@@ -51,6 +51,10 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
   and refused ones. Normal is the table above. Verbose folds nothing and opens commands.
   `↑` `↓` go to the next line that opens, and scroll where there is none; `enter` or a click
   opens it. Scrolled up, the view stays put; at the bottom, or on `G`, it follows again.
+- **Diffs.** An edit shows the first ten lines of its diff and opens to the rest, up to 2,000.
+  The diff is the stream's own patch: an edit without one is its file name alone. `d` shows the
+  lane's commits against its base, read-only, until `d` or `esc`; uncommitted changes are not
+  in it, since comparing them could run the worktree's filters.
 - **Telemetry.** This lane's cost, time, tokens, context, activity, done-when list, files,
   model, effort, refused commands and wakes.
 

@@ -1,19 +1,27 @@
 acme-widgets  [Lanes] Board Telemetry  1 lane  snapshot 30s old                                                                                    ! 1 needs you
  v ! Needs you  1                       |>acme/widgets#13  Normal  no heartbeat yet                                      |
- ! #12 fix: widget cache              2h|                                                                                | acme/widgets#13
-                                        | turn: claim                                                                    | feat: widget sizes
- v * Working  2                         |                                                                                |
->* #13 feat: widget sizes               | I'll add sizes to the widget list, then run the tests.                         | model sonnet
->                                       |                                                                                |
- * #14 feat: widget colours             | > thought, read 2 files, searched once                                     24s | item
-                                        |   ok edit widgets/list.go +2 -1                                             1s | status In progress
- v Up next  1                           | > FAIL go test ./widgets  failed  FAIL    acme/widgets    0.4s             12s | lane 2
-   #15 docs: widget guide               | > ok go vet ./...                                                           3s | issue acme/widgets#13
+ ! #12 fix: widget cache              2h| + Claimed > * Building > Verify > Push > CI > Approval > Merged                | acme/widgets#13
+                                        |                                                                                | feat: widget sizes
+ v * Working  2                         | turn: claim                                                                    |
+>* #13 feat: widget sizes               |                                                                                | model sonnet
+>                                       | I'll add sizes to the widget list, then run the tests.                         |
+ * #14 feat: widget colours             |                                                                                | item
+                                        | > thought, read 2 files, searched once                                     24s | status In progress
+ v Up next  1                           |   ok edit widgets/list.go +2 -1                                             1s | lane 2
+   #15 docs: widget guide               |     12   a                                                                     | issue acme/widgets#13
+                                        |     13 - b                                                                     |
+                                        |     13 + B                                                                     | lane 2
+                                        |     14 + B2                                                                    | state working
+                                        |     15   c                                                                     | harness claude
+                                        | > FAIL go test ./widgets  failed  FAIL    acme/widgets    0.4s             12s |
+                                        | > ok go vet ./...                                                           3s |
                                         | > FAIL git push  refused  Permission to run git push was denied.               |
-                                        |                                                                                | lane 2
-                                        | One size was missing. Running the tests again.                                 | state working
-                                        |                                                                                | harness claude
+                                        |                                                                                |
+                                        | One size was missing. Running the tests again.                                 |
+                                        |                                                                                |
                                         |   running go test ./...                                                    42s |
+                                        |                                                                                |
+                                        |                                                                                |
                                         |                                                                                |
                                         |                                                                                |
                                         |                                                                                |

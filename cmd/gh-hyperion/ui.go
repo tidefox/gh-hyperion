@@ -24,7 +24,8 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       Space peeks. Up and down (or k and j) or a click select, Enter or a click on a group folds it, Tab shows
       the sidebar on a narrow terminal, q or Ctrl+C quits. Enter on an item in a lane (or a second
       click on it) shows the lane's work as a conversation: v sets the detail, Enter or a click
-      opens a command's output, Esc goes back. Ctrl+P lists the operator's acts
+      opens a command's output or the rest of an edit's diff, Esc goes back. d shows the lane's
+      committed changes against its base, read-only. Ctrl+P lists the operator's acts
       (halt, resume, hold, release, stop, say, override, pace) for the selected item: each shows
       its hyp command, runs it on y and shows the answer. p shows the pacing panel: each pool's
       readings, mode and target, and a replay from pace simulate; m or a click picks a mode, left

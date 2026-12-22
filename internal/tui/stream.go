@@ -59,8 +59,11 @@ type LaneBlock struct {
 	// Output is what a tool answered: its last lines, cleaned. Earlier counts those left out.
 	Output  []string // BlockTool
 	Earlier int      // BlockTool
-	// Added and Removed are the lines an edit's input changes.
-	Added, Removed int // BlockTool
+	// Added and Removed are the lines an edit changed, and Diff the first of them, by the
+	// stream's patch; all empty for an edit it does not describe. DiffMore counts those left out.
+	Added, Removed int        // BlockTool
+	Diff           []diffLine // BlockTool
+	DiffMore       int        // BlockTool
 	// Started and Ended are the harness's own times, zero where the stream gave none.
 	Started, Ended time.Time // BlockTool, BlockThink
 
@@ -98,6 +101,8 @@ type LaneOutput struct {
 	Beat    *hook.Beat // nil if the lane has not beaten
 	// Gen changes when the stream was replaced, so that Blocks are not the earlier ones.
 	Gen int
+	// Journal is the item's journal, for the path line.
+	Journal []journal.Entry
 }
 
 // LaneLog reads one lane's output, each Poll taking only what the stream has gained. It is not
@@ -139,6 +144,11 @@ func (l *LaneLog) Poll() (LaneOutput, error) {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		return o, err
 	}
+	entries, err := l.jr.Read(l.project, l.item)
+	if err != nil {
+		return o, err
+	}
+	o.Journal = entries
 	path, err := l.jr.File(l.project, l.item, lane.StreamExt)
 	if err != nil {
 		return o, err
@@ -155,10 +165,6 @@ func (l *LaneLog) Poll() (LaneOutput, error) {
 		return o, err
 	}
 	if !o.Headless {
-		entries, err := l.jr.Read(l.project, l.item)
-		if err != nil {
-			return o, err
-		}
 		for _, e := range entries {
 			o.Blocks = append(o.Blocks, eventBlock(e))
 		}
@@ -283,6 +289,11 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 					b.Status = ToolError
 				}
 			}
+			if b.Status == ToolOK && toolClass(b.Tool) == classEdit {
+				if d, ok := editDiff(line); ok {
+					b.Added, b.Removed, b.Diff, b.DiffMore = d.added, d.removed, d.lines, d.more
+				}
+			}
 		case driver.StreamPermissionDenied:
 			if i := l.call(e.ToolID); i >= 0 {
 				l.blocks[i].Status = ToolDenied
@@ -350,49 +361,6 @@ func outputTail(s string) (lines []string, earlier int) {
 	return lines, earlier
 }
 
-// changed counts the lines an edit puts in and takes away, past those both texts share at the
-// start and the end.
-func changed(from, to string) (added, removed int) {
-	split := func(s string) []string {
-		if s == "" {
-			return nil
-		}
-		return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
-	}
-	a, b := split(from), split(to)
-	for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
-		a, b = a[1:], b[1:]
-	}
-	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
-		a, b = a[:len(a)-1], b[:len(b)-1]
-	}
-	return len(b), len(a)
-}
-
-// editCounts is the lines a call's input changes: an edit's old and new text, each of a list of
-// them, or a written file's content.
-func editCounts(input json.RawMessage) (added, removed int) {
-	type change struct {
-		Old string `json:"old_string"`
-		New string `json:"new_string"`
-	}
-	var in struct {
-		Old     string   `json:"old_string"`
-		New     string   `json:"new_string"`
-		Edits   []change `json:"edits"`
-		Content string   `json:"content"`
-		Source  string   `json:"new_source"`
-	}
-	if json.Unmarshal(input, &in) != nil {
-		return 0, 0
-	}
-	for _, c := range append(in.Edits, change{in.Old, in.New}, change{New: in.Content}, change{New: in.Source}) {
-		a, r := changed(c.Old, c.New)
-		added, removed = added+a, removed+r
-	}
-	return added, removed
-}
-
 // call is the index of the block of the tool call with this id, or -1.
 func (l *LaneLog) call(id string) int {
 	for i := len(l.blocks) - 1; i >= 0 && id != ""; i-- {
@@ -428,11 +396,7 @@ func toolBlock(e driver.StreamEvent, status string) LaneBlock {
 			}
 		}
 	}
-	b := LaneBlock{Kind: BlockTool, Tool: oneLineText(e.Tool), Text: ansi.Truncate(oneLineText(what), summaryMax, "..."), Status: status, id: e.ToolID}
-	if toolClass(b.Tool) == classEdit {
-		b.Added, b.Removed = editCounts(e.Input)
-	}
-	return b
+	return LaneBlock{Kind: BlockTool, Tool: oneLineText(e.Tool), Text: ansi.Truncate(oneLineText(what), summaryMax, "..."), Status: status, id: e.ToolID}
 }
 
 func card(reason string, u *driver.StreamEvent) LaneBlock {
