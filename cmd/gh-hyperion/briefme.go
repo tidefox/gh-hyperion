@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"strings"
 	"time"
@@ -17,7 +18,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/opbrief"
 )
 
-const briefMeUsage = `  gh-hyperion brief --me [-C dir] [--json | --markdown] [--peek]
+const briefMeUsage = `  gh-hyperion brief --me [-C dir] [--json | --markdown] [--peek] [--max-lanes n]
       Briefs the operator on the project: what needs them (pull requests to review or merge,
       items in Needs you, human gates, closed quota gates, proposed ADRs referenced by open
       items, split parents whose parts are all Done, and Inbox items missing Ready contract
@@ -25,6 +26,8 @@ const briefMeUsage = `  gh-hyperion brief --me [-C dir] [--json | --markdown] [-
       lane headroom, what happened since the last brief (from the journals, plus new Inbox
       items), Ready in claim order with its blocks, the top of Inbox, and the next one to
       three acts.
+      The slot count is the lane width hyp status shows: --max-lanes, else $HYPERION_MAX_LANES,
+      else host.lanes of the host overlay, else project.max_lanes.
       It is hyp next and hyp status in one output, and changes nothing on GitHub or the board.
       The time of each brief is kept in the state directory, so a second brief shows only
       what changed since the first; --peek leaves that time alone. A brief taken from inside
@@ -117,7 +120,8 @@ func wantsMe(args []string) bool {
 
 func briefMeCmd(args []string, stdout, stderr io.Writer) int {
 	var dir string
-	var me, asJSON, asMD, peek bool
+	var me, asJSON, asMD, peek, maxLanesSet bool
+	var maxLanes int
 	fs := flag.NewFlagSet("brief", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
@@ -125,14 +129,20 @@ func briefMeCmd(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
 	fs.BoolVar(&asMD, "markdown", false, "print markdown")
 	fs.BoolVar(&peek, "peek", false, "do not move the time the next brief counts from")
+	fs.IntVar(&maxLanes, "max-lanes", 0, "effective lane width to show (1 to project.max_lanes; default $HYPERION_MAX_LANES, then host.lanes, then project.max_lanes)")
 	rest, err := parseInterspersed(fs, args)
 	if err != nil || len(rest) != 0 || !me || (asJSON && asMD) {
 		fmt.Fprintln(stderr, "usage:\n"+briefMeUsage)
 		return 2
 	}
+	fs.Visit(func(f *flag.Flag) {
+		if f.Name == "max-lanes" {
+			maxLanesSet = true
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), foremanWait)
 	defer cancel()
-	b, st, err := doBriefMe(ctx, dir, stderr)
+	b, st, err := doBriefMe(ctx, dir, maxLanes, maxLanesSet, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "brief:", err)
 		return 1
@@ -170,12 +180,22 @@ type briefRun struct {
 }
 
 // doBriefMe gathers the brief. It reads the board once and hands it to the same code that
-// hyp next runs, so the two cannot disagree about what is in flight.
-func doBriefMe(ctx context.Context, dir string, stderr io.Writer) (operatorBrief, briefRun, error) {
+// hyp next runs, so the two cannot disagree about what is in flight. The slot count is the
+// lane width hyp status shows: flag, environment, host overlay, then the adapter.
+func doBriefMe(ctx context.Context, dir string, maxLanes int, maxLanesSet bool, stderr io.Writer) (operatorBrief, briefRun, error) {
 	e, err := openLaneEnv(ctx, dir)
 	if err != nil {
 		return operatorBrief{}, briefRun{}, err
 	}
+	width, err := lane.ResolveHostMaxLanes(maxLanes, maxLanesSet, os.Getenv(lane.MaxLanesEnv), e.a.Host.Lanes, e.a.Project.MaxLanes)
+	if err != nil {
+		return operatorBrief{}, briefRun{}, err
+	}
+	// hyp next reads the width from Project.MaxLanes, so hand it a copy that carries the
+	// effective one; the ceiling stays in the adapter the caller loaded.
+	eff := *e.a
+	eff.Project.MaxLanes = width.Value
+	e.a = &eff
 	run := briefRun{env: e, started: e.now}
 	if _, err := lane.FindState(e.jr, dir); err == nil {
 		run.inLane = true
