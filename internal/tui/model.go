@@ -44,6 +44,8 @@ type Options struct {
 	Lanes func(item string) (*LaneLog, error)
 	Dir   string // the project directory the acts run in; "." when empty
 	Exec  Exec   // runs an act's hyp command; this binary when nil
+	// Pace reads the pools for the pacing panel (PaceReader).
+	Pace func(now time.Time) ([]PacePool, error)
 }
 
 // Model is the UI's state. It is a value: Update returns the next one.
@@ -77,6 +79,8 @@ type Model struct {
 	palette palette    // the command palette, when open (palette.go)
 	choice  choiceCard // the card of an item in Needs you, when open (cards.go)
 	stale   bool       // an act finished during a read: read again after it
+	pools   func(now time.Time) ([]PacePool, error)
+	pace    pacePanel // the pacing panel, when open (pace.go)
 }
 
 // row is one line of the activity list: a group header (item < 0) or one of its items.
@@ -111,7 +115,7 @@ func New(o Options) Model {
 		o.Exec = execHyp
 	}
 	return Model{
-		dir: o.Dir, exec: o.Exec,
+		dir: o.Dir, exec: o.Exec, pools: o.Pace,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, collapsed: map[string]bool{},
 	}
@@ -160,11 +164,17 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, cmd
 		}
 	case actMsg:
-		return m, m.takeAct(msg)
+		m.pace.touched = m.pace.touched && msg.err != nil // a refused act keeps what was set
+		act := m.takeAct(msg)
+		return m, tea.Batch(act, m.readPace())
+	case paceMsg:
+		m.takePace(msg)
+	case paceSimMsg:
+		m.takeSim(msg)
 	case laneMsg:
 		m.takeStream(msg)
 	case tickMsg:
-		lane := m.pollStream()
+		lane := tea.Batch(m.pollStream(), m.pollPace())
 		if m.loading {
 			return m, tea.Batch(lane, m.tick())
 		}
@@ -186,7 +196,13 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.choice.item != "" {
 		return m.choiceKey(msg)
 	}
+	if m.pace.open {
+		return m.paceKey(msg)
+	}
 	switch msg.String() {
+	case "p":
+		cmd := m.openPace()
+		return m, cmd
 	case "ctrl+p":
 		m.openPalette()
 		return m, nil
@@ -248,6 +264,9 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	if m.choice.item != "" {
 		m.choiceMouse(msg)
 		return nil
+	}
+	if m.pace.open {
+		return m.paceMouse(msg)
 	}
 	if m.pane.log != nil {
 		switch {
@@ -465,6 +484,9 @@ func (m Model) View() string {
 	if m.choice.item != "" {
 		return m.zone.Scan(m.frame(m.header(), fit(m.choiceLines(), m.w, m.listHeight()), m.footer()))
 	}
+	if m.pace.open {
+		return m.zone.Scan(m.frame(m.header(), fit(m.paceLines(), m.w, m.listHeight()), m.footer()))
+	}
 	if !m.haveV {
 		msg := "reading the state directory" + m.theme.Glyphs.Ellipsis
 		if m.err != nil {
@@ -549,7 +571,13 @@ func (m Model) footer() string {
 	} else {
 		hints = append(hints, hint{"s", "sidebar"})
 	}
-	hints = append(hints, hint{"q", "quit"}, hint{"ctrl+p", "acts"})
+	hints = append(hints, hint{"q", "quit"}, hint{"ctrl+p", "acts"}, hint{"p", "pacing"})
+	if m.pace.open && m.palette.step == paletteClosed {
+		hints = nil
+		for _, h := range m.paceHints() {
+			hints = append(hints, hint{h[0], h[1]})
+		}
+	}
 	if m.choice.item != "" && m.palette.step == paletteClosed {
 		hints = nil
 		for _, h := range m.choiceHints() {
