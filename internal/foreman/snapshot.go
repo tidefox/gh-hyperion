@@ -18,7 +18,8 @@ import (
 // their checks without a GitHub call of its own. Each foreman tick writes it to
 // <state>/<project>/snapshot.json from what the tick has already read: the board's items
 // (the tick's one board read, with each item's contract from its body) and the pull request each lane's own `hyp tick` last looked at,
-// kept beside the lane's journal as <item>.pr. It adds no call to GitHub.
+// kept beside the lane's journal as <item>.pr. Its one call to GitHub of its own is for the CI
+// of the base branch (NextBaseCI), at most once a BaseCIInterval.
 //
 // A reader tells a stale snapshot by Taken: the time the board was read. A foreman that has
 // stopped writes no more, so the snapshot's age (Age, Stale) grows. Each pull request carries
@@ -31,6 +32,16 @@ const (
 	SnapshotVersion = 1
 	// PRSeenExt is the extension of the sidecar a lane's tick leaves its pull request in.
 	PRSeenExt = ".pr"
+	// BaseCIInterval is the least time between two reads of the base branch's CI.
+	BaseCIInterval = time.Minute
+)
+
+// The CI verdicts of the base branch's head commit.
+const (
+	BaseCIPassing = "passing"
+	BaseCIFailing = "failing"
+	BaseCIPending = "pending"
+	BaseCIUnknown = "unknown" // no check has reported, or the branch was never read
 )
 
 // Snapshot is the file.
@@ -40,6 +51,40 @@ type Snapshot struct {
 	Taken        time.Time      `json:"taken"` // when the board was read, UTC
 	Items        []SnapshotItem `json:"items"`
 	PullRequests []SnapshotPR   `json:"pull_requests"` // open ones only
+	// BaseCI is the base branch's CI; nil in a snapshot written without it.
+	BaseCI *SnapshotBaseCI `json:"base_ci,omitempty"`
+}
+
+// SnapshotBaseCI is the CI of the base branch's head commit as last read.
+type SnapshotBaseCI struct {
+	Branch  string    `json:"branch"`
+	SHA     string    `json:"sha,omitempty"`
+	Verdict string    `json:"verdict"`
+	Seen    time.Time `json:"seen,omitzero"`  // when SHA and Verdict were read, UTC; zero if never
+	Tried   time.Time `json:"tried,omitzero"` // when a read was last tried, failed ones included
+}
+
+// NextBaseCI is the base CI for the next snapshot, where prev is the last one's. It calls read,
+// for the head SHA and verdict of branch, only when the last try was BaseCIInterval or more
+// before now. A failed read returns its error with prev's value and old Seen. A prev of
+// another branch is dropped.
+func NextBaseCI(prev *SnapshotBaseCI, branch string, now time.Time, read func() (sha, verdict string, err error)) (*SnapshotBaseCI, error) {
+	now = now.UTC()
+	next := SnapshotBaseCI{Branch: branch, Verdict: BaseCIUnknown}
+	if prev != nil && prev.Branch == branch {
+		next = *prev
+		// A try dated after now (the clock was set back) does not hold the next one.
+		if since := now.Sub(prev.Tried); since >= 0 && since < BaseCIInterval {
+			return &next, nil
+		}
+	}
+	next.Tried = now
+	sha, verdict, err := read()
+	if err != nil {
+		return &next, err
+	}
+	next.SHA, next.Verdict, next.Seen = sha, verdict, now
+	return &next, nil
 }
 
 // SnapshotItem is one board item.

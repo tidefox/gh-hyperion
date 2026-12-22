@@ -43,6 +43,7 @@ func snapshotItem(t *testing.T, s foreman.Snapshot, id string) foreman.SnapshotI
 
 func TestStatusSnapshotWritesBoard(t *testing.T) {
 	e := newNextEnv(t)
+	newBaseCIFake(t)
 	e.setItems(
 		boardIssue("PVTI_snap0001", board.InProgress, "feat: lane work", "```hyperion\nclass = \"routine\"\n```\n", "P1", "1", 41),
 		boardIssue("PVTI_snap0002", board.Ready, "docs: next up", "", "P2", "", 0),
@@ -84,8 +85,10 @@ func TestStatusWithoutSnapshotWritesNothing(t *testing.T) {
 	}
 }
 
-func TestStatusSnapshotCostsNoGitHubCalls(t *testing.T) {
+// The base branch's CI is the one read a snapshot makes of its own.
+func TestStatusSnapshotCostsOnlyTheBaseBranchRead(t *testing.T) {
 	e := newNextEnv(t)
+	base := newBaseCIFake(t)
 	e.setItems(boardIssue("PVTI_snap0004", board.InProgress, "feat: x", "", "P1", "1", 42))
 	e.gh.prs = []nextFakePR{{Number: 7, State: "OPEN"}}
 	before := e.gh.queries
@@ -95,6 +98,9 @@ func TestStatusSnapshotCostsNoGitHubCalls(t *testing.T) {
 	if e.gh.queries != before {
 		t.Errorf("the snapshot made %d GitHub queries", e.gh.queries-before)
 	}
+	if base.queries != 1 {
+		t.Errorf("the snapshot read the base branch %d times, want 1", base.queries)
+	}
 	for _, op := range e.board.Ops() {
 		if op != "Project" && op != "Items" {
 			t.Errorf("status --snapshot sent board write %q", op)
@@ -103,9 +109,10 @@ func TestStatusSnapshotCostsNoGitHubCalls(t *testing.T) {
 }
 
 // A lane's tick leaves the pull request it looked at; the snapshot lists it with its checks,
-// and drops it once merged, without a call of its own.
+// and drops it once merged, without a call of its own for the pull request.
 func TestSnapshotListsOpenPullRequestsFromTick(t *testing.T) {
 	e := newNextEnv(t)
+	newBaseCIFake(t)
 	const id = "PVTI_snap0005"
 	e.setItems(boardIssue(id, board.InProgress, "feat: export", "", "P1", "1", 43))
 	wt := makeWorktreeWithCommits(t, e.root, "feat/snap-export", 1)
@@ -177,6 +184,7 @@ func TestSnapshotListsOpenPullRequestsFromTick(t *testing.T) {
 
 func TestSnapshotTimeShowsStaleness(t *testing.T) {
 	e := newNextEnv(t)
+	newBaseCIFake(t)
 	e.setItems(boardIssue("PVTI_snap0006", board.Ready, "docs: b", "", "P2", "", 0))
 	if code, _, errb := hyp("status", "-C", e.root, "--no-checks", "--snapshot"); code != 0 {
 		t.Fatalf("status --snapshot: code %d, stderr %q", code, errb)

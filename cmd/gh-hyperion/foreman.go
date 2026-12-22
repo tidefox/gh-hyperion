@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -367,7 +368,7 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	fs.IntVar(&maxLanes, "max-lanes", 0, "effective lane width to show (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
 	fs.BoolVar(&noChecks, "no-checks", false, "do not look at pull requests")
 	fs.BoolVar(&asJSON, "json", false, "print JSON")
-	fs.BoolVar(&snapshot, "snapshot", false, "write the board snapshot to the state directory")
+	fs.BoolVar(&snapshot, "snapshot", false, "write the board snapshot, with the base branch's CI, to the state directory")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
 		return 2
@@ -454,6 +455,7 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 	}
 	if snapshot {
 		snap := foreman.BuildSnapshot(e.a.Project.Name, e.now, items, itemTier, foreman.ReadPRSeen(e.jr, e.a.Project.Name, items))
+		snap.BaseCI = nextBaseCI(ctx, e, stderr)
 		if err := foreman.WriteSnapshot(e.jr, snap); err != nil {
 			fmt.Fprintln(stderr, "status: warning: cannot write the snapshot:", oneLine(err.Error(), 200))
 		}
@@ -1681,6 +1683,57 @@ const baseChecksQuery = `query DefaultBranchChecks($owner: String!, $name: Strin
   }
 }`
 
+// namedChecksQuery is baseChecksQuery for the branch $ref names, answered under the same key.
+var namedChecksQuery = strings.NewReplacer(
+	"query DefaultBranchChecks(", "query BaseBranchChecks($ref: String!, ",
+	"defaultBranchRef {", "defaultBranchRef: ref(qualifiedName: $ref) {",
+).Replace(baseChecksQuery)
+
+// nextBaseCI is the snapshot's record of the CI of the adapter's project.base, which need not
+// be the default branch. A read that fails warns and keeps the last snapshot's value.
+func nextBaseCI(ctx context.Context, e *laneEnv, stderr io.Writer) *foreman.SnapshotBaseCI {
+	var prev *foreman.SnapshotBaseCI
+	if s, err := foreman.ReadSnapshot(e.jr, e.a.Project.Name); err == nil {
+		prev = s.BaseCI
+	}
+	base := e.a.Project.Base
+	branch := strings.TrimPrefix(strings.TrimPrefix(base, "refs/remotes/"), "refs/heads/")
+	if remote, rest, ok := strings.Cut(branch, "/"); ok {
+		if _, err := lane.Git(ctx, e.root, "remote", "get-url", remote); err == nil {
+			branch = rest
+		}
+	}
+	next, err := foreman.NextBaseCI(prev, branch, e.now, func() (string, string, error) {
+		ctx, cancel := context.WithTimeout(ctx, baseWait)
+		defer cancel()
+		rem, err := lane.Repo{Dir: e.root}.Remote(ctx, base)
+		if err != nil {
+			return "", "", err
+		}
+		head, err := readBranchHead(ctx, rem.Owner, rem.Repo, namedChecksQuery, map[string]any{"ref": "refs/heads/" + branch}, e.now, stderr)
+		switch {
+		case err != nil:
+			return "", "", err
+		case head == nil:
+			return "", "", fmt.Errorf("%s/%s has no branch %s", rem.Owner, rem.Repo, branch)
+		}
+		verdict := foreman.BaseCIPending
+		switch {
+		case head.Verdict.Counted == 0:
+			verdict = foreman.BaseCIUnknown
+		case head.Verdict.Verdict == watch.Red:
+			verdict = foreman.BaseCIFailing
+		case head.Verdict.Verdict == watch.Green:
+			verdict = foreman.BaseCIPassing
+		}
+		return head.SHA, verdict, nil
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, "status: warning: base branch checks:", oneLine(err.Error(), 200))
+	}
+	return next
+}
+
 // baseMaxPages bounds the pages of checks, 100 to a page.
 const baseMaxPages = 5
 
@@ -1713,14 +1766,35 @@ type baseChecksData struct {
 	}
 }
 
-// readBaseRed reads the checks on the head of the default branch of origin's repository and
-// judges them as a pull request's are judged. nil with no error means it is not red: green,
-// pending, no checks at all, or no origin to ask about.
+// branchHead is a branch's head commit and what its checks say of it.
+type branchHead struct {
+	Name, SHA string
+	Verdict   watch.Verdict // zero when nothing has reported on the commit
+}
+
+// readBaseRed reads the checks on the head of the default branch of origin's repository. nil
+// with no error means it is not red: green, pending, no checks at all, or no origin to ask
+// about.
 func readBaseRed(ctx context.Context, root string, now time.Time, stderr io.Writer) (*baseRed, error) {
 	owner, name := resolveRepo(ctx, root, nil)
 	if owner == "" || name == "" {
 		return nil, nil
 	}
+	head, err := readBranchHead(ctx, owner, name, baseChecksQuery, nil, now, stderr)
+	if err != nil || head == nil || head.Verdict.Verdict != watch.Red {
+		return nil, err
+	}
+	red := &baseRed{Branch: head.Name, SHA: head.SHA}
+	for _, f := range head.Verdict.Failing {
+		red.Failing = append(red.Failing, oneLine(f.Name, 100)+" ("+f.Conclusion+")")
+	}
+	return red, nil
+}
+
+// readBranchHead reads the head of the branch that query asks for, with every check on it, and
+// judges the checks as a pull request's are judged. nil with no error means there is no such
+// branch.
+func readBranchHead(ctx context.Context, owner, name, query string, extra map[string]any, now time.Time, stderr io.Writer) (*branchHead, error) {
 	gh, err := openGitHub(ctx, owner, name, readPerms, stderr)
 	if err != nil {
 		return nil, err
@@ -1733,20 +1807,24 @@ func readBaseRed(ctx context.Context, root string, now time.Time, stderr io.Writ
 	for page := 0; page < baseMaxPages; page++ {
 		var data baseChecksData
 		vars := map[string]any{"owner": owner, "name": name, "after": after}
-		if err := gh.GraphQL(ctx, baseChecksQuery, vars, &data); err != nil {
+		maps.Copy(vars, extra)
+		if err := gh.GraphQL(ctx, query, vars, &data); err != nil {
 			return nil, err
 		}
 		if data.Repository == nil {
 			return nil, fmt.Errorf("no repository %s/%s", owner, name)
 		}
 		ref := data.Repository.DefaultBranchRef
-		if ref == nil || ref.Target.StatusCheckRollup == nil {
-			return nil, nil // an empty repository, or nothing has reported on the head commit
+		if ref == nil {
+			return nil, nil // an empty repository, or no such branch
 		}
 		if page > 0 && ref.Target.Oid != head {
-			return nil, errors.New("the default branch moved while its checks were read")
+			return nil, errors.New("the branch moved while its checks were read")
 		}
 		head = ref.Target.Oid
+		if ref.Target.StatusCheckRollup == nil {
+			return &branchHead{Name: ref.Name, SHA: head}, nil // nothing has reported on it
+		}
 		contexts := ref.Target.StatusCheckRollup.Contexts
 		for _, n := range contexts.Nodes {
 			c := watch.Check{Source: n.Typename, Name: n.Name, Status: strings.ToLower(n.Status), Conclusion: strings.ToLower(n.Conclusion), Started: n.StartedAt}
@@ -1766,16 +1844,9 @@ func readBaseRed(ctx context.Context, root string, now time.Time, stderr io.Writ
 			continue
 		}
 		v := watch.Evaluate(watch.Snapshot{State: "open", Head: head, Checks: checks}, watch.Limits{}, watch.Since{}, now)
-		if v.Verdict != watch.Red {
-			return nil, nil
-		}
-		red := &baseRed{Branch: ref.Name, SHA: head}
-		for _, f := range v.Failing {
-			red.Failing = append(red.Failing, oneLine(f.Name, 100)+" ("+f.Conclusion+")")
-		}
-		return red, nil
+		return &branchHead{Name: ref.Name, SHA: head, Verdict: v}, nil
 	}
-	return nil, fmt.Errorf("the head of the default branch has more than %d checks", baseMaxPages*100)
+	return nil, fmt.Errorf("the head of the branch has more than %d checks", baseMaxPages*100)
 }
 
 // claimHarness picks the harness that hyp claim would run for order: the first installed
