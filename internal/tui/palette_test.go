@@ -32,7 +32,7 @@ func paletteOn(t *testing.T, f *fakeHyp, src *fakeSource) Model {
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: 100, Height: 24})
 	m = send(m, viewMsg{v: testView(), changed: true})
-	return send(press(m, "down"), ctrlP)
+	return send(press(m, "g", "down"), ctrlP)
 }
 
 // yes confirms the act on screen and delivers its answer; the command returned is what the

@@ -54,13 +54,13 @@ func (f *fakeSource) Reload() (view.View, bool, error) {
 }
 
 // start is a Model at w x h with v loaded, as the program would have it after its first
-// WindowSizeMsg and View.
+// WindowSizeMsg and View, with the cursor then moved to the top.
 func start(t *testing.T, w, h int, v view.View) Model {
 	t.Helper()
 	m := New(Options{Theme: NewTheme(PlainGlyphs()), Now: func() time.Time { return testNow }})
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: w, Height: h})
-	return send(m, viewMsg{v: v, changed: true})
+	return press(send(m, viewMsg{v: v, changed: true}), "g")
 }
 
 func send(m Model, msg tea.Msg) Model {
@@ -139,14 +139,10 @@ func TestQuitKeys(t *testing.T) {
 
 func TestListShowsTheViewsGroupsWithCounts(t *testing.T) {
 	out := plain(start(t, 100, 24, testView()))
-	for _, want := range []string{"Needs you  1", "Working  2", "In review  0", "Ready  1", "Inbox  0", "acme/widgets#13 feat: widget sizes", "snapshot 30s old", "q quit"} {
+	for _, want := range []string{"Needs you  1", "Working  2", "Up next  1", "acme/widgets#13 feat: widget sizes", "snapshot 30s old", "q quit"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("screen lacks %q:\n%s", want, out)
 		}
-	}
-	at := func(s string) int { return strings.Index(out, s) }
-	if !(at("Needs you") < at("Working") && at("Working") < at("In review") && at("In review") < at("Ready") && at("Ready") < at("Inbox")) {
-		t.Errorf("groups are not in the view's order:\n%s", out)
 	}
 }
 
@@ -172,14 +168,12 @@ func TestArrowKeysMoveTheSelection(t *testing.T) {
 		t.Fatalf("after up: %q", g.Name)
 	}
 	m = press(m, "G")
-	if got := selectedID(t, m); got != "" {
-		if g, _ := m.SelectedGroup(); g.Name != view.GroupInbox {
-			t.Fatalf("G: %q", g.Name)
-		}
+	if got := selectedID(t, m); got != "PVTI_r1" {
+		t.Fatalf("G: %q", got)
 	}
 	m = press(m, "down", "down", "down")
-	if g, _ := m.SelectedGroup(); g.Name != view.GroupInbox {
-		t.Errorf("the cursor left the list: %q", g.Name)
+	if got := selectedID(t, m); got != "PVTI_r1" {
+		t.Errorf("the cursor left the list: %q", got)
 	}
 	m = press(m, "g")
 	if g, _ := m.SelectedGroup(); g.Name != view.GroupNeedsYou {
@@ -231,17 +225,6 @@ func TestLeftFoldsFromAnItemToItsHeader(t *testing.T) {
 	m = press(m, "right")
 	if m.Collapsed(view.GroupWorking) {
 		t.Error("right did not unfold")
-	}
-}
-
-func TestAnEmptyGroupDoesNotCollapse(t *testing.T) {
-	m := start(t, 100, 24, testView())
-	m = press(m, "down", "down", "down", "down", "down") // In review header
-	if g, _ := m.SelectedGroup(); g.Name != view.GroupInReview {
-		t.Fatalf("at %q", g.Name)
-	}
-	if m = press(m, "enter"); m.Collapsed(view.GroupInReview) {
-		t.Error("an empty group collapsed")
 	}
 }
 
@@ -364,7 +347,7 @@ func TestTheCursorStaysOnScreenInALongList(t *testing.T) {
 	}
 	m := start(t, 100, 10, v)
 	m = press(m, "G")
-	if !strings.Contains(plain(m), "Inbox") {
+	if !strings.Contains(plain(m), "widget guide") {
 		t.Errorf("the last row is off screen:\n%s", plain(m))
 	}
 	m = press(m, "g")
@@ -493,9 +476,9 @@ func TestItemsFromBuildFixture(t *testing.T) {
 	m = send(m, m.reload()())
 	v, _, _ := l.Reload()
 	out := plain(m)
-	for _, g := range v.Groups {
+	for _, g := range listGroups(v) {
 		if !strings.Contains(out, g.Name) {
-			t.Errorf("the screen lacks the view's group %q:\n%s", g.Name, out)
+			t.Errorf("the screen lacks the group %q:\n%s", g.Name, out)
 		}
 		for _, it := range g.Items {
 			if !strings.Contains(out, it.Title) {

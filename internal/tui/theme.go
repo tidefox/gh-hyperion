@@ -235,11 +235,3 @@ func themeFrom(p Palette, g Glyphs) Theme {
 		Key:      lipgloss.NewStyle().Bold(true),
 	}
 }
-
-// groupMark is the glyph for a group, and the style it is drawn in.
-func (t Theme) groupMark(name string) string {
-	if m, ok := t.Glyphs.Group[name]; ok {
-		return m
-	}
-	return t.Glyphs.Other
-}
