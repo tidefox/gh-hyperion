@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/conductor"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -29,7 +30,11 @@ const hookUsage = `  gh-hyperion hook heartbeat [--project p --item i]
       commands.verify; the first failure blocks the stop and hands the agent the output,
       the second ends the turn as failed. Without --project and --item, a hook finds its
       lane by the harness's directory among the records in the state directory; outside a
-      lane each does nothing and exits 0. They never touch the board.`
+      lane each does nothing and exits 0. They never touch the board.
+  gh-hyperion hook conductor-guard --hyp <path>
+      The operator's conversation's PreToolUse hook (docs/adapter.md, "The conversation"):
+      refuses every tool call but a file read or a named hyp read. Exit 2, which blocks the
+      call, when it cannot judge it.`
 
 // verifyRunner runs the verify command; tests replace it.
 var verifyRunner hook.Runner = hook.ShellRunner
@@ -41,6 +46,8 @@ func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "heartbeat", "no-wait", "verify":
+	case "conductor-guard":
+		return conductorGuard(args[1:], stdin, stdout, stderr)
 	default:
 		fmt.Fprintln(stderr, "usage:\n"+hookUsage)
 		return 2
@@ -108,6 +115,27 @@ func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
 		defer cancel()
 		stdout.Write(hook.Verify(ctx, jr, rec, in.SessionID, verifyRunner).JSON())
+	}
+	return 0
+}
+
+// conductorGuard is the conversation's PreToolUse hook (internal/conductor). Unlike a lane's
+// hooks it fails closed: exit 2 blocks the tool call when the hook cannot judge it.
+func conductorGuard(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("hook conductor-guard", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	hyp := fs.String("hyp", "", "the hyp binary the conversation may run")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *hyp == "" {
+		fmt.Fprintln(stderr, "usage:\n"+hookUsage)
+		return 2
+	}
+	in, err := hook.ReadInput(stdin)
+	if err != nil || in.ToolName == "" {
+		fmt.Fprintln(stderr, "hook conductor-guard: no tool call to judge, so it is refused")
+		return 2
+	}
+	if why := conductor.Guard(*hyp, in.ToolName, in.ToolInput); why != "" {
+		stdout.Write(hook.DenyJSON(why))
 	}
 	return 0
 }

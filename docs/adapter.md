@@ -471,7 +471,7 @@ Switches for what is still being tried; each is off by default.
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `lane_runner` | `"pane"` or `"headless"` | `"pane"` | How a Claude Code lane runs. `pane` is the harness's terminal UI in a Rex pane. `headless` runs each turn as `claude -p` (below). Fixed for a lane at its claim, so changing it moves no running lane. An `agy` lane and an operator-run lane are not changed by it |
-| `conversation` | boolean | `false` | Whether the `/hyp` skill offers the operator intercepts (`docs/adr/0024-operator-intercepts.md`). Off, `/hyp` only routes |
+| `conversation` | boolean | `false` | Whether the `/hyp` skill offers the operator intercepts (`docs/adr/0024-operator-intercepts.md`), and whether the operator's conversation may run ("The conversation", below). Off, `/hyp` only routes and no conversation starts |
 
 Like the other policy-free keys the table is read from the adapter at the project's main
 checkout, never a lane's worktree, and it is not a host overlay key. A `hyp` older than a key
@@ -539,6 +539,54 @@ claude -p --output-format stream-json --verbose --include-partial-messages --inc
 - **The time limit** is `deadlines.lane_turn_minutes`, for the whole turn, verify included.
   Past it `claude` is killed with every process it started. Closing the pane does the same,
   and journals no failure.
+
+#### The conversation
+
+The operator's own conversation (`docs/adr/0031-ui-design-and-conductor-inside.md`) is run by
+`internal/conductor`; nothing draws it yet. It is the operator's Claude Code, on their own
+login and config, in the project's main checkout, one turn at a time across processes. A
+linked worktree is refused, and `conversation` is read again at each turn. A turn is stopped on
+request or after 15 minutes, with the processes it started. It reads and proposes, and cannot
+write. The launch settings hold that, not the prompt:
+
+```
+claude -p --output-format stream-json --verbose --restricted --tools Read,Grep,Glob,Bash
+  --permission-mode dontAsk --strict-mcp-config --disallowedTools 'mcp__*'
+  --disable-slash-commands --no-chrome --settings <json> --append-system-prompt <note>
+  [--model <model>] [--effort <level>] --session-id|--resume <session>
+```
+
+The message goes on standard input. This needs a Claude Code with `--restricted` (2.1.248 or
+later); an older one does not start.
+
+- **Settings.** `--restricted` loads no user, project or local settings, and keeps the file
+  tools inside the project. `<json>` denies `Edit`, `Write`, `NotebookEdit`, `WebFetch`,
+  `WebSearch`, any command with `--yes`, the lane deny rules and reading hyp's config
+  directory and the App key; it allows the commands below.
+- **The guard.** Claude Code runs some read-only shell commands with no rule, and a rule
+  matches only the start of a command. So a `PreToolUse` hook, `hyp hook conductor-guard`,
+  refuses every tool but `Read`, `Grep`, `Glob` and `Bash`, and every command that is not one
+  of the reads, spelled with the absolute path of `hyp`, with no quote, variable, glob, pipe
+  or redirect. A hook that cannot judge a call exits 2, which refuses it.
+- **The reads** are `status [--json] [--no-checks]`, `next [--json]`, `brief --me --peek
+  [--json|--markdown]`, `board list [--status Inbox|Ready|Done] [--json]`, `stats [--since d]
+  [--by size,model] [--json]`, `adapter check [--json]` and `board apply [--json] <file>`
+  without `--yes`, on a file inside the project.
+- **Environment.** The GitHub tokens, `HYPERION_APP_ID`, `HYPERION_APP_KEY`,
+  `HYPERION_BOARD_TOKEN`, the provider API keys and git's redirect variables are removed. The
+  reads find the board token in the `board-token` file or through `gh`'s login, and the App's
+  key and ID in the config directory. A token that is only in the environment does not reach
+  them, and the conversation warns of it.
+- **Proposals.** The model cannot write a file. It puts a change set in a fenced block marked
+  `hyperion-changes`; the package writes it to `<state>/<project>/conductor/proposals/`, checks
+  it with `hyp board apply` without `--yes`, and returns the file, the diff and the command
+  with `--yes`, which it never runs. At most 5 a turn. A caller checks the card again at the
+  operator's yes: if the file or the diff changed, it is a new proposal and needs a new yes.
+- **What is kept.** `<state>/<project>/conductor/conversations.json` holds each conversation's
+  session id, title and time, and no text; Claude Code keeps the transcript. The title is the
+  caller's, else the first line of the first message, cut to 60 characters.
+- **Reported.** The stream's events, the conversation's cost so far (the CLI's estimate), and
+  the context it holds out of the model's window.
 
 ### `[labels]`
 
