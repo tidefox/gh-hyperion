@@ -492,15 +492,15 @@ func Plan(f Facts) Step {
 		// fail the same way. The lane fixes it with a new commit, within its wakes. A woken
 		// lane that found nothing to fix (a flaky check) ends its turn with the head unchanged
 		// and a clean tree: the push goes on, which reruns commands.pre_pr, and only a second
-		// real failure counts toward the wakes and the same-failure rule.
+		// real failure counts toward the wakes and the same-failure rule. A review reply with no
+		// new commit is the same: its head is the pushed one, and only a failure since that push
+		// counts.
 		prePRRerun := false
-		if f.Pushed == "" || f.Head != f.Pushed {
-			if why, ok := prePRFailedAt(f.Entries, f.Head); ok {
-				if !prePRWokenUnchanged(f.Entries, f.Head) {
-					return wake(KindPrePRFailed, why)
-				}
-				prePRRerun = true
+		if why, ok := prePRFailedAt(f.Entries, f.Head); ok {
+			if !prePRWokenUnchanged(f.Entries, f.Head) {
+				return wake(KindPrePRFailed, why)
 			}
+			prePRRerun = true
 		}
 		// Tier M: a fresh reviewer reads this head once, before it is pushed (with the reviewer
 		// off, the step only journals that it did not). Its answer is
