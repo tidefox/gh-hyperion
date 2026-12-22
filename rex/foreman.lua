@@ -795,6 +795,61 @@ local function fetch_base()
   return true
 end
 
+-- WAITS_ON turns a reason `hyp claim` passed an item over (internal/lane/pick.go and
+-- cmd/gh-hyperion) into what the item waits on. Each pattern is matched after the "): " that
+-- closes the item's title, since a title may itself hold parentheses and colons.
+local WAITS_ON = {
+  { "it depends on (%S+) %(", "waits on %s" },
+  { "its paths overlap lane (%S+)", "waits on lane %s (paths overlap)" },
+  { "it predicts no paths, so it may overlap lane (%S+)", "waits on lane %s (no predicted paths)" },
+  { "that lane predicts no paths, so it may overlap lane (%S+)", "waits on lane %s (no predicted paths)" },
+  { "it conflicts with lane (%S+)", "waits on lane %s (conflict)" },
+  { "already in lane (%S+)", "is already in lane %s" },
+  { "open ruling: ", "waits on a ruling" },
+  { "human%-gated by (%b\"\")", "waits on an attended claim (gate %s)" },
+  { "Ready contract missing: (.*)$", "waits on its Ready contract (%s)" },
+  { "hyperion block: ", "waits on a fix to its hyperion block" },
+  { "the body has %d+ hyperion blocks", "waits on a fix to its hyperion block" },
+  { "it was split into parts", "waits on its parts" },
+  { "Size (%a+) is over", "waits on a split (Size %s)" },
+  { "claimed on another host %(host ([^,%)]+)", "is claimed on host %s" },
+  { "author .- is not trusted", "waits on a trusted author" },
+  { "author is unknown", "waits on a trusted author" },
+}
+
+-- short_nothing puts `hyp claim`'s "nothing to claim" answer in one short line: that no item
+-- is Ready, or how many were passed over and what each waits on. It drops everything before
+-- the answer (rex's "Error:", the claim lock notice). nil when it cannot read the answer.
+local function short_nothing(output)
+  if output:find("nothing to claim: no item is Ready", 1, true) then
+    return "no item is Ready"
+  end
+  local _, stop = output:find("nothing to claim; every Ready item was passed over:", 1, true)
+  if not stop then
+    return nil
+  end
+  local items = {}
+  for line in output:sub(stop + 1):gmatch("[^\n]+") do
+    local id = line:match("^%s+(%S+) %(")
+    if id then
+      local first, waits = nil, nil
+      for _, w in ipairs(WAITS_ON) do
+        local at, _, what = line:find("%): " .. w[1])
+        if at and (not first or at < first) then
+          first, waits = at, string.format(w[2], what)
+        end
+      end
+      -- A reason this list does not know is given as hyp wrote it.
+      waits = waits or line:match("^%s+%S+ %b(): (.*)$") or "was passed over"
+      items[#items + 1] = id .. " " .. trim(waits)
+    end
+  end
+  if #items == 0 then
+    return nil
+  end
+  return #items .. " Ready item" .. (#items == 1 and "" or "s") .. " passed over: " .. table.concat(items, "; ")
+end
+
 -- claim_one checks pause and budget, fetches and fast-forwards the base, then runs lane.lua
 -- (`hyp claim` and pane open). Never kills a running lane. It returns "claimed", "none" (the
 -- answer was "nothing to claim": no item Ready, or every one passed over), "error" (the claim
@@ -860,7 +915,7 @@ local function claim_one()
       want_claim = false
       announced_claim_quota = nil
       -- Nothing Ready, or every Ready item passed over, is a normal answer.
-      log("nothing claimed: " .. msg)
+      log("nothing claimed: " .. (short_nothing(r.stderr .. "\n" .. r.stdout) or msg))
       return "none"
     else
       -- Any other failure (an adapter or board error, a bad flag) is not an answer about the
