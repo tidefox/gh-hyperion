@@ -339,22 +339,9 @@ func (m *Model) openTalkRow(r row) {
 	}
 }
 
-// openConductor is `c`: the conversation last on screen. With ask (`a`) the selected item is
-// also put into its text box, not sent.
-func (m *Model) openConductor(ask bool) tea.Cmd {
-	line := ""
-	if ask {
-		it, ok := m.askedItem()
-		if !ok {
-			m.conductor.note = "ask the conductor acts on an item: select one first"
-			return nil
-		}
-		line = contextLine(it)
-	}
+// openConductor is `c`: the conversation last on screen.
+func (m *Model) openConductor() tea.Cmd {
 	m.enterTalk(m.talk.cur)
-	if line != "" {
-		m.talk.cur.box.insert(line)
-	}
 	return nil
 }
 
@@ -447,6 +434,11 @@ func (m *Model) send() tea.Cmd {
 	message := strings.TrimSpace(t.box.String())
 	if m.talk.running != nil {
 		m.conductor.note = "a turn is running: wait for it, or ctrl+x stops it"
+		return nil
+	}
+	// A pane being opened may not be there yet for the check below to find.
+	if m.conductor.busy {
+		m.conductor.note = "nothing sent: the full harness is opening"
 		return nil
 	}
 	t.retire()

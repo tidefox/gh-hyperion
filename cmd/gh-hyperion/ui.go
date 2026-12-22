@@ -35,10 +35,11 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       readings, mode and target, and a replay from pace simulate; m or a click picks a mode, left
       and right the target, d how long, Enter shows the hyp pace command to confirm. With [lab]
       conversation = true the list starts with the Conductor, your own Claude Code in the main
-      checkout, which reads and proposes only: c opens it, a puts the selected item in its text
-      box, Enter sends and Ctrl+J starts a line. A proposal is a card with its hyp board apply
+      checkout, which reads and proposes only: c opens it, Enter sends and Ctrl+J starts a
+      line. A proposal is a card with its hyp board apply
       command: with the card focused (Enter on an empty box, or a click) y runs it, e asks for
-      another and n drops it. In Rex, o opens the conversation in Claude Code beside the UI.
+      another and n drops it. o opens the conversation in Claude Code itself: in Rex beside the
+      UI, else in place of the UI until you close it.
       The UI makes no GitHub call and changes nothing in the project itself. The marks are Nerd
       Font glyphs; --plain, HYP_UI_GLYPHS=plain, or a
       terminal that has no such font (TERM=linux or dumb) uses ASCII. The colours are mixed from

@@ -2,10 +2,14 @@ package tui
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/muesli/cancelreader"
 )
 
 // The terminal is asked for its colours with OSC 10, 11 and 4, then for its device attributes
@@ -25,10 +29,19 @@ const (
 
 // termInput reads the terminal and takes the replies to colourQuery out of what it reads, so
 // that one that comes late, or only in part, never reaches the UI as key presses. It reads for
-// as long as the UI runs. One goroutine at a time may call its methods.
+// as long as the UI runs, but while the terminal is let go of. One goroutine at a time may
+// call its methods; letGo and takeBack are for another, the one that runs the harness.
 type termInput struct {
-	chunks <-chan []byte
+	src    io.Reader
+	raw    func(on bool) error // sets the terminal's mode; nil where it is not ours
+	chunks chan []byte
 	err    error // set before chunks is closed
+
+	mu     sync.Mutex    // held by Read
+	stop   chan struct{} // closed by letGo
+	done   chan struct{} // closed when the reading goroutine has ended
+	cancel func() bool   // interrupts its read; false when it cannot
+	shut   func() error  // frees what cancel needs, once the goroutine has ended
 
 	ready     []byte // key presses not yet read
 	held      []byte // the start of what may be a reply
@@ -40,23 +53,71 @@ type termInput struct {
 }
 
 func newTermInput(r io.Reader) *termInput {
-	chunks := make(chan []byte, 16)
-	t := &termInput{chunks: chunks}
+	t := &termInput{src: r, chunks: make(chan []byte, 16)}
+	t.start()
+	return t
+}
+
+// start begins reading src.
+func (t *termInput) start() {
+	r, cancel, shut := t.src, func() bool { return false }, func() error { return nil }
+	if c, err := cancelreader.NewReader(t.src); err == nil {
+		r, cancel, shut = c, c.Cancel, c.Close
+	}
+	stop, done := make(chan struct{}), make(chan struct{})
+	t.stop, t.done, t.cancel, t.shut = stop, done, cancel, shut
 	go func() {
-		defer close(chunks)
+		defer close(done)
 		buf := make([]byte, 256)
 		for {
 			n, err := r.Read(buf)
+			if errors.Is(err, cancelreader.ErrCanceled) {
+				return
+			}
 			if n > 0 {
-				chunks <- bytes.Clone(buf[:n])
+				select {
+				case t.chunks <- bytes.Clone(buf[:n]):
+				case <-stop:
+					return
+				}
 			}
 			if err != nil {
 				t.err = err
+				close(t.chunks)
 				return
 			}
 		}
 	}()
-	return t
+}
+
+// letGo stops reading, so that another process gets every key, and gives the terminal its own
+// mode back. A Read that waits returns cancelreader.ErrCanceled, which ends Bubbletea's read
+// loop: it cannot interrupt one itself.
+func (t *termInput) letGo() error {
+	close(t.stop)
+	if t.cancel() {
+		<-t.done
+		_ = t.shut()
+	}
+	t.mu.Lock()
+	t.ready, t.held, t.confirmed = nil, nil, false
+	t.mu.Unlock()
+	if t.raw != nil {
+		return t.raw(false)
+	}
+	return nil
+}
+
+// takeBack reads again after letGo.
+func (t *termInput) takeBack() error {
+	var err error
+	if t.raw != nil {
+		err = t.raw(true)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.start()
+	return err
 }
 
 // ask writes colourQuery to w and waits at most timeout for the answer. ok is false unless
@@ -84,7 +145,15 @@ wait:
 
 // Read returns key presses: everything the terminal sends but the replies.
 func (t *termInput) Read(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	stop := t.stop
 	for len(t.ready) == 0 {
+		select {
+		case <-stop:
+			return 0, cancelreader.ErrCanceled
+		default:
+		}
 		var grace <-chan time.Time
 		if len(t.held) > 0 {
 			d := keyGrace
@@ -94,6 +163,8 @@ func (t *termInput) Read(p []byte) (int, error) {
 			grace = time.After(d)
 		}
 		select {
+		case <-stop:
+			return 0, cancelreader.ErrCanceled
 		case c, open := <-t.chunks:
 			if open {
 				t.feed(c)

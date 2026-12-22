@@ -5,20 +5,17 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os/exec"
-	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
-
-	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
 // The full harness (docs/adr/0031, point 3): `o` opens the conductor's conversation in the
-// harness's own interface, in a Rex pane beside the UI, where its own permission prompts
-// apply. The UI presses no key in it, and sends the conversation nothing while the pane is
-// there (talk.go).
+// harness's own interface, where its own permission prompts apply: in Rex, in a pane beside
+// the UI; in any other terminal, in place of the UI, which comes back when it closes. The UI
+// presses no key in it, and sends the conversation nothing while it is open there (talk.go).
 
 // Rex runs the rex CLI with args and returns what it printed.
 type Rex func(args ...string) ([]byte, error)
@@ -28,14 +25,18 @@ const (
 	// "hyp:", which the foreman reads as a lane's pane.
 	conductorLabel = "hyp-conductor:"
 	rexTimeout     = 5 * time.Second
-	titleCells     = 80
 )
 
 type conductorState struct {
 	rex    Rex
 	getenv func(string) string
-	busy   bool   // a request is in flight: a second one could open a second pane
+	busy   bool   // the harness is being opened: no second one, and nothing sent meanwhile
 	note   string // what the last request did, shown until the next key
+	// tty is the input Run reads itself, to be let go of while the harness has the terminal;
+	// nil where Bubbletea reads the terminal.
+	tty *termInput
+	// inPlace runs the harness in place of the UI; tea.Exec when nil.
+	inPlace func(tea.ExecCommand, tea.ExecCallback) tea.Cmd
 }
 
 // conductorMsg is a finished request's answer.
@@ -52,7 +53,81 @@ func execRexCLI(args ...string) ([]byte, error) {
 	return out, err
 }
 
-// openHarness opens the conversation in the full harness, or focuses its pane.
+// harnessExec is the harness run in place of the UI. Bubbletea leaves the screen before Run
+// and takes it back after.
+type harnessExec struct {
+	*exec.Cmd
+	tty *termInput
+}
+
+func (h harnessExec) Run() (err error) {
+	if h.tty != nil {
+		defer func() { err = errors.Join(err, h.tty.takeBack()) }()
+		if err := h.tty.letGo(); err != nil {
+			return err
+		}
+	}
+	return h.Cmd.Run()
+}
+
+// The Set methods leave alone what is set already, as Bubbletea's own do.
+func (h harnessExec) SetStdin(r io.Reader) {
+	if h.Stdin == nil {
+		h.Stdin = r
+	}
+}
+
+func (h harnessExec) SetStdout(w io.Writer) {
+	if h.Stdout == nil {
+		h.Stdout = w
+	}
+}
+
+func (h harnessExec) SetStderr(w io.Writer) {
+	if h.Stderr == nil {
+		h.Stderr = w
+	}
+}
+
+// harnessClosedMsg says the harness that had the UI's place has ended.
+type harnessClosedMsg struct {
+	session string
+	err     error
+}
+
+func (msg harnessClosedMsg) take(m *Model) tea.Cmd {
+	m.conductor.busy, m.conductor.note = false, "back from the full harness"
+	if msg.err != nil {
+		m.conductor.note = "the full harness: " + clean(msg.err.Error())
+	}
+	if t := m.talk.byID[msg.session]; t != nil {
+		t.note("opened in the full harness: what was said there is not drawn here")
+	}
+	// Leaving the screen turned the mouse off.
+	return tea.Batch(tea.EnableMouseCellMotion, m.listTalks())
+}
+
+// harnessInPlace gives the terminal to the harness until it ends.
+func (m *Model) harnessInPlace(session, dir string, argv []string) tea.Cmd {
+	c := &m.conductor
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = dir
+	if c.tty != nil {
+		// The terminal itself, not the input Bubbletea was given.
+		cmd.Stdin = c.tty.src
+	}
+	run := c.inPlace
+	if run == nil {
+		run = tea.Exec
+	}
+	c.busy = true
+	return run(harnessExec{Cmd: cmd, tty: c.tty}, func(err error) tea.Msg {
+		return harnessClosedMsg{session: session, err: err}
+	})
+}
+
+// openHarness opens the conversation in the full harness: in Rex in a pane beside the UI, or
+// by focusing the one there is, else in place of the UI.
 func (m *Model) openHarness(session string) tea.Cmd {
 	c := &m.conductor
 	if session == "" {
@@ -66,11 +141,10 @@ func (m *Model) openHarness(session string) tea.Cmd {
 	case m.talk.running != nil && m.talk.running.session == session:
 		c.note = "a turn is running: wait for it, or ctrl+x stops it"
 		return nil
-	case anchor == "":
-		c.note = "outside Rex, run it yourself: " + strings.Join(argv, " ") + "  (in " + dir + ")"
-		return nil
 	case c.busy:
 		return nil
+	case anchor == "":
+		return m.harnessInPlace(session, dir, argv)
 	}
 	c.busy, c.note = true, "opening the full harness"+m.theme.Glyphs.Ellipsis
 	rex, label := c.rex, m.harnessLabel(session)
@@ -132,35 +206,4 @@ func findBlock(rex Rex, label string) (string, error) {
 		}
 	}
 	return "", nil
-}
-
-// askedItem is the item on screen: the one whose output is being read, else the selected one.
-func (m Model) askedItem() (view.Item, bool) {
-	if !m.reading() {
-		return m.Selected()
-	}
-	for _, g := range m.v.Groups {
-		for _, it := range g.Items {
-			if it.ID == m.pane.log.item {
-				return it, true
-			}
-		}
-	}
-	return view.Item{ID: m.pane.log.item}, true
-}
-
-// contextLine is what `a` puts in the text box about an item: one line with no control
-// characters.
-func contextLine(it view.Item) string {
-	s := "Item " + it.ID
-	var about []string
-	for _, a := range []string{it.Ref, it.Status} {
-		if a != "" {
-			about = append(about, a)
-		}
-	}
-	if len(about) > 0 {
-		s += " (" + strings.Join(about, ", ") + ")"
-	}
-	return clean(s+": "+ansi.Truncate(clean(it.Title), titleCells, "...")) + " "
 }

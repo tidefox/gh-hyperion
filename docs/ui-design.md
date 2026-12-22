@@ -70,8 +70,10 @@ One conversation per goal, listed under the Conductor row; an old one can be reo
 4. **Follow.** The conversation links to its lanes. A lane's question is answered in the lane.
 
 `o` opens the same conversation in the full harness, for long design work, images, or anything
-the UI does not draw. In Rex it opens in a pane beside the UI; elsewhere the UI shows the
-command to run.
+the UI does not draw. In Rex it opens in a pane beside the UI, and the UI sends the
+conversation nothing until that pane is closed. In any other terminal it takes the UI's place,
+and the UI returns when it closes. What was said there is not drawn in the UI. `o` is hinted
+only on a conversation that has started.
 
 - **Box.** Takes several lines and pasted text. `enter` sends, `ctrl+j` or `alt+enter` starts a
   line, `esc` leaves the box to scroll, `ctrl+x` stops a running turn.
@@ -126,8 +128,7 @@ Everything a click does has a key.
 | `v` | Detail | `ctrl+p` | All commands |
 | `d` | Diff | `o` | Open in the full harness (conductor) |
 | `?` | All keys here | `q` | Quit |
-| `p` | Pacing | `a` | Put the selected item into the conductor's box |
-| `T` | The Telemetry view, and back | | |
+| `p` | Pacing | `T` | The Telemetry view, and back |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp`
 command first and runs on a yes. Approving and merging stay on GitHub; the UI links there.
