@@ -1,7 +1,8 @@
 // Package view is the read model of the factory: one pure builder of what any viewer shows
 // (a terminal UI, a status line, a web page), from the state directory alone
 // (docs/adr/0027-terminal-ui.md, rule 2). It reads the board snapshot the foreman writes each
-// tick, the operator brief's state file, the usage snapshots and the journals and lane files,
+// tick, the operator brief's state file, the usage snapshots, the journals and lane files and
+// the streams of headless lanes,
 // and it makes no call to GitHub or to anything else on a network. It writes nothing.
 //
 // A View holds the facts as of the time it was built. Every GitHub fact in it (an item's
@@ -137,6 +138,13 @@ type Item struct {
 	AgeSeconds *int   `json:"age_seconds,omitempty"` // as of the snapshot's Taken
 	// PR is the item's open pull request as its lane's tick last saw it; nil if none.
 	PR *foreman.SnapshotPR `json:"pr,omitempty"`
+	// Contract is the snapshot's; nil if the item has none.
+	Contract *foreman.SnapshotContract `json:"contract,omitempty"`
+	// Proof lists the proof lines the journal has for the item's latest claim, oldest first.
+	Proof []string `json:"proof,omitempty"`
+	// Usage is the item's tokens and cost; nil when no turn has reported them, as for a lane
+	// that is not headless.
+	Usage *Usage `json:"usage,omitempty"`
 }
 
 // Lane is one item running in a lane.
@@ -182,7 +190,10 @@ type Event struct {
 
 // Build reads the state directory and returns the View. It fails only when the project name
 // or the root cannot be used; any state it cannot read is named in Problems.
-func Build(o Options) (View, error) {
+func Build(o Options) (View, error) { return buildView(o, nil) }
+
+// buildView is Build with what a Loader remembers of the streams it has read; nil reads them all.
+func buildView(o Options, streams streamCache) (View, error) {
 	jr, err := journal.New(o.Root)
 	if err != nil {
 		return View{}, err
@@ -206,7 +217,7 @@ func Build(o Options) (View, error) {
 	}
 	jr.Now = func() time.Time { return now }
 
-	b := builder{o: o, jr: jr, now: now}
+	b := builder{o: o, jr: jr, now: now, streams: streams}
 	v := View{Project: o.Project, Built: now, Groups: []Group{}, Columns: []Column{}, Lanes: []Lane{}, Events: []Event{}}
 	snap, haveSnap := b.snapshot(&v)
 	b.foreman(&v)
@@ -220,6 +231,8 @@ type builder struct {
 	o   Options
 	jr  *journal.Journal
 	now time.Time
+
+	streams streamCache
 }
 
 func (b builder) problem(v *View, format string, args ...any) {
@@ -273,7 +286,7 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 	for _, si := range snap.Items {
 		it := Item{
 			ID: si.ID, Ref: si.Ref, Kind: si.Kind, Title: si.Title, Status: si.Status, Lane: si.Lane,
-			Tier: si.Tier, AgeSeconds: si.AgeSeconds,
+			Tier: si.Tier, AgeSeconds: si.AgeSeconds, Contract: si.Contract,
 		}
 		if p, has := prs[si.ID]; has {
 			p := p
@@ -283,6 +296,8 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 			b.problem(v, "item %s has status %q, which is not one of the board's", si.ID, si.Status)
 			continue
 		}
+		it.Proof = b.proof(v, si)
+		it.Usage = b.usage(v, si.ID)
 		byStatus[si.Status] = append(byStatus[si.Status], it)
 		if si.Lane != "" {
 			laneItems = append(laneItems, it)
