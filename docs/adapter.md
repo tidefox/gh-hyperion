@@ -190,7 +190,7 @@ Name the narrowest command that does the job.
 The list is read at each turn from the adapter at the project's main checkout, never a lane's
 worktree, and it is not a host overlay key. A `hyp` older than the key rejects the adapter
 that sets it, so rebuild `hyp` before merging one
-([`adr/0031-commands-a-headless-lane-may-run.md`](adr/0031-commands-a-headless-lane-may-run.md)).
+([`adr/0032-commands-a-headless-lane-may-run.md`](adr/0032-commands-a-headless-lane-may-run.md)).
 
 **Scripts from the main checkout (`{root}`).** `commands.pre_pr`, `commands.verify` and
 `commands.cleanup` all run with the lane's worktree as their working directory, so a relative
