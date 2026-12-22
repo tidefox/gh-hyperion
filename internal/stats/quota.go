@@ -120,10 +120,11 @@ func ReadQuota(stateRoot, configDir string, hostRuns []LaneRun, since, until tim
 func evaluatePool(stateRoot string, p usage.Pool, configured bool, hostRuns []LaneRun, sinceUTC, untilUTC time.Time) PoolStats {
 	p = fillPoolDefaults(p)
 	ps := PoolStats{
-		Pool:       p.Name,
-		Harness:    p.Harness,
-		Window:     p.WeeklyWindow,
-		Configured: configured,
+		Pool:        p.Name,
+		Harness:     p.Harness,
+		Window:      p.WeeklyWindow,
+		ShortWindow: p.ShortWindow,
+		Configured:  configured,
 	}
 	if configured {
 		ws := p.WeeklyShare

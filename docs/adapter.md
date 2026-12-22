@@ -1334,6 +1334,18 @@ made (failure kind `blocked`). The gate is read from the item's latest `needs_yo
 named by the operator; an item in any other Needs you is refused with the kind named. It never lifts the owner's approval, a human gate
 (`gates.human`, the tier L gate), CI, or the verdict at the head; the list is closed.
 
+### Cost by model: `hyp stats`
+
+`hyp stats` prints one row per exact model, effort level and Size (`cost_by_model` in `--json`),
+so a new release or level can be judged on measured cost and outcome. It takes every lane of the
+period, operator-run ones included; aborted claims are left out. A row has its lanes, the median
+weekly and short window cost with the number of lanes that had a reading, the first-push green
+rate and the wakes per lane. A median of fewer than 3 readings is marked as too few to compare
+(`too_few`). The model is the claim's, never its class, so two releases of one family are two
+rows. A lane the foreman escalated reads `first>second`, since its cost covers both. A lane with
+no recorded effort or model shows `unknown`. A quota reading covers the whole account, so lanes
+that ran side by side share it. The report predicts nothing: pacing still buckets by model class.
+
 ### Comparing runners: `hyp stats`
 
 `hyp stats` sets headless lanes beside pane lanes (operator-run lanes are neither): lanes,

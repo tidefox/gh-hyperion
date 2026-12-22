@@ -66,6 +66,9 @@ type Report struct {
 	Shadow      ShadowStats    `json:"shadow"`
 	Runners     []RunnerStats  `json:"runners"`
 	Cells       []CellStats    `json:"cells,omitempty"` // with Options.BySizeModel
+
+	CostByModel     []ModelCostRow `json:"cost_by_model"`
+	CostByModelNote string         `json:"cost_by_model_note"`
 }
 
 // MergedStats reports merged pull requests in the period, split by factory vs operator,
@@ -139,6 +142,7 @@ type PoolStats struct {
 	Pool          string     `json:"pool"`
 	Harness       string     `json:"harness"`
 	Window        string     `json:"window"`
+	ShortWindow   string     `json:"-"`
 	Source        string     `json:"source,omitempty"`
 	AccountWide   bool       `json:"account_wide"`
 	Configured    bool       `json:"configured"`
