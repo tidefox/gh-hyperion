@@ -128,6 +128,9 @@ habits = "ab"                            # habit block in the lane brief: "ab" (
 [labels]
 file = ".github/labels.yml"              # reviewed label file for hyp labels sync
 
+[lab]
+lane_runner = "pane"                     # how a Claude Code lane runs: "pane" or "headless"
+
 [attribution]
 enabled        = true
 trailer        = "Assisted-by"           # value "<harness>:<model>", one line per tool
@@ -434,15 +437,56 @@ is in neither group.
 
 ### `[lab]`
 
-Decided in `docs/adr/0024-operator-intercepts.md`; **not yet built**, so the adapter check still
-rejects the table as an unknown key until the slice that adds it lands.
+Switches for what is still being tried; each is off by default.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `conversation` | boolean | `false` | Whether the `/hyp` skill offers the operator intercepts (below). Off, `/hyp` is only a router: it names the one existing skill or `hyp` command that fits a request and offers no intercept. The `hyp lane` and `hyp foreman` commands work whatever it says; it decides only what the skill offers |
+| `lane_runner` | `"pane"` or `"headless"` | `"pane"` | How a Claude Code lane runs. `pane` is the harness's terminal UI in a Rex pane. `headless` runs each turn as `claude -p` (below). Fixed for a lane at its claim, so changing it moves no running lane. An `agy` lane and an operator-run lane are not changed by it |
 
-Like the other policy-free keys it is read from the adapter at the project's main checkout, never
-a lane's worktree, and it is not a host overlay key.
+`conversation` (boolean, default `false`: whether the `/hyp` skill offers the operator
+intercepts) is decided in `docs/adr/0024-operator-intercepts.md` and **not yet built**, so the
+adapter check rejects it as an unknown key until the slice that adds it lands.
+
+Like the other policy-free keys the table is read from the adapter at the project's main
+checkout, never a lane's worktree, and it is not a host overlay key. A `hyp` older than a key
+rejects the adapter that sets it, so rebuild `hyp` before merging one.
+
+#### Headless lanes
+
+The lane still has its pane, and the pane runs `hyp lane headless -C <root> <item>`: one turn,
+which ends when `claude` does. A wake, a resume or an escalation reopens the lane through
+`rex/lane.lua`, which runs the next turn with `--prompt`. The turn is
+
+```
+claude -p --output-format stream-json --verbose --include-partial-messages --include-hook-events
+  --permission-mode acceptEdits --settings <item>.settings.json --model <model>
+  --session-id|--resume <session> [--effort <level>] -- <prompt>
+```
+
+- **The stream** goes to `<state>/<project>/<item>.stream.jsonl` (mode 0600), one JSON object
+  per line as `claude` printed it, each turn appended after the last; a turn begins with a
+  `system`/`init` line. The token is replaced by `<redacted>` in any line that holds it whole.
+  It is for viewers: nothing judges a lane from it. It stays after `hyp lane done`, as the
+  journal does. The pane shows the model's text, each tool call and a line every 10 seconds.
+- **Allow rules.** No one can approve a prompt under `-p`, so a command with no rule is
+  refused. Each turn writes `permissions.allow` into the lane's settings: `git add`, `commit`,
+  `rm`, `mv` and `rebase`, `hyp lane report`, and the adapter's `commands.verify` and
+  `commands.pre_pr` (as a whole and part by part; a part of more than one word also with more
+  arguments). Edits in the worktree need no rule (`acceptEdits`). Every deny rule stays and
+  wins. A project whose lanes need another command cannot run them headless yet.
+- **Refusals** are journaled as `permission_denied` (`tool`, `command`, `message`), at most 10
+  a turn.
+- **Login.** The runner reads the token file itself and gives it, with the lane's private
+  `CLAUDE_CONFIG_DIR`, to `claude` alone: the launch `hyp claim` prints holds no token. With
+  no usable token or no private directory nothing is started.
+- **The end of a turn** is judged from the journal (`verify_passed`, or the Stop hook's
+  `failure`), never from the stream's `result` event, which says `success` for a failed lane.
+  A turn that ends with neither (no login, a crash, the time limit) is journaled as a
+  `failure` that says why; the foreman finds the pane exited and wakes the lane within the
+  choke budget.
+- **The time limit** is `deadlines.lane_turn_minutes`, for the whole turn, verify included.
+  Past it `claude` is killed with every process it started. Closing the pane does the same,
+  and journals no failure.
 
 ### `[labels]`
 
@@ -859,6 +903,7 @@ be taking it from the agent. What constrains a lane lives in the state directory
 | File | What |
 |---|---|
 | `<item>.lane.json` | The lane's record, as `hyp claim` printed it (`mode` is `operator` for a `--self` lane), with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
+| `<item>.stream.jsonl` | A headless lane's stream, every turn's (`[lab] lane_runner`, above). Mode 0600; kept after `hyp lane done` |
 | `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done`. An operator-run lane has none |
 | `<item>.claude/` | A Claude Code lane's private config directory (`CLAUDE_CONFIG_DIR`, "What a lane inherits" below). Mode 0700; holds `.claude.json`, which `hyp claim` seeds, and what Claude Code adds while the lane runs. Removed by `hyp lane done`, `hyp lane sweep` and the undo of a failed claim. A `--self` lane and an `agy` lane have none |
 
@@ -1597,6 +1642,8 @@ launch command and, as its first prompt, the brief and a short failure note
 Either way the launch command, the variables to remove and the settings come from the state
 directory (`hyp lane record`), never from the worktree. CI output is never typed into a pane;
 the failure note is part of the harness's arguments, fenced as data.
+A headless lane's launch is the runner (`[lab] lane_runner`, above): the same prompt reaches it
+as `--prompt`, and the new session has no transcript, so the turn starts it.
 
 `hyp in-review [--pr url] [--sha sha] <item>` moves the item to In review and posts
 `hyperion: ready for review: <url> (CI is green)`, the same way `needs-you` does; it is repeatable.

@@ -76,6 +76,7 @@ worktree.
 | State directory | `<item>.lane.json` (0600) | The record: project, item, `root` (the project's main checkout), worktree, session, launch command, variables to remove. Hooks, `hyp push`, `hyp brief` and `hyp lane record` decide from this one |
 | State directory | `<item>.settings.json` (0600) | The settings the harness loads with `--settings`: hooks and attribution for Claude Code (again on a resume), or per-session `trustedWorkspaces` for `agy` (this worktree only) |
 | State directory | `<item>.claude/` (0700) | A Claude Code lane's private config directory, `CLAUDE_CONFIG_DIR`: seeded `.claude.json`, then what Claude Code writes. No user skills, plugins, settings or MCP servers. Removed by `hyp lane done` (`docs/adr/0021-lane-private-claude-config.md`) |
+| State directory | `<item>.stream.jsonl` (0600) | A headless lane's stream, for viewers. Nothing judges a lane from it |
 | State directory | `<item>.jsonl`, `<item>.heartbeat` | The journal (append-only) and the lane's last sign of life |
 | Worktree | `.hyperion/brief.md` | For the lane to read. `hyp brief` will not write through a symlink at it or at `.hyperion` |
 | Worktree | `.hyperion/lane.json` | A copy of the record for people and tools. Nothing reads it to decide anything |
@@ -144,10 +145,11 @@ are `internal/driver/testdata/claude-headless-{retry,fail}.jsonl`, and
   approve a prompt under `-p`: the recorded turn could not `git add` or `git commit` under
   `acceptEdits`.
 
-What blocks a headless lane, none of it the Stop hook: it needs allow rules for the commands
-it must run (commit, the project's tests), which the driver's settings do not carry today,
-and a login in the lane's private `CLAUDE_CONFIG_DIR`, where the first attempt failed with
-"Not logged in".
+What blocked a headless lane, none of it the Stop hook: it needs allow rules for the commands
+it must run (commit, the project's tests), and a login in the lane's private
+`CLAUDE_CONFIG_DIR`, where the first attempt failed with "Not logged in". The runner behind
+`[lab] lane_runner = "headless"` adds both at every turn (`docs/adapter.md`, "Headless
+lanes"); the driver's settings and the pane lane carry neither.
 
 ## Pushing
 
