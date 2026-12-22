@@ -1,4 +1,4 @@
-acme-widgets  Lanes [Board]  1 lane  snapshot 30s old                                                                                              ! 1 needs you
+acme-widgets  Lanes [Board] Telemetry  1 lane  snapshot 30s old                                                                                    ! 1 needs you
 Inbox  9               |Ready  1               |Working  2             |In review  1           |Done today  1            |
  #30                 1h| #15 P1 L           10m|>#12 P0 S      $0.80 2h| #11 P2 S           25h| #9 P2 XS      $0.31 2d  | acme/widgets#12
  idea: widget export 1 | feat: widget colours  | fix: widget cache     | docs: widget guide    | fix: widget crash       | fix: widget cache
@@ -21,4 +21,4 @@ Inbox  9               |Ready  1               |Working  2             |In revie
  #36                 7h|                       |                       |                       |                         |
  idea: widget export 7 |                       |                       |                       |                         |
  2 more                |                       |                       |                       |                         |
-left/right column  up/down select  enter open  esc lanes  n next  ? keys  q quit  b lanes  t telemetry  ctrl+p acts  p pacing
+left/right column  up/down select  enter open  esc lanes  n next  ? keys  q quit  b lanes  t telemetry  T overview  ctrl+p acts  p pacing

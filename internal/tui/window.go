@@ -29,7 +29,7 @@ type column struct {
 
 // teleBeside says whether the telemetry has its own column; swapped, whether it was swapped
 // in where there is no room for one.
-func (m Model) teleBeside() bool { return m.w >= threeFrom && !m.sideOff }
+func (m Model) teleBeside() bool { return m.w >= threeFrom && !m.sideOff && !m.trends.open }
 func (m Model) swapped() bool    { return m.w < threeFrom && m.detail }
 
 // reading says whether the keys go to the conversation: the operator entered it, and no
@@ -37,7 +37,7 @@ func (m Model) swapped() bool    { return m.w < threeFrom && m.detail }
 func (m Model) reading() bool { return m.pane.focus && m.pane.log != nil && !m.swapped() }
 
 // sideBySide says whether the lane list and the conversation are both on screen.
-func (m Model) sideBySide() bool { return !m.board && m.w >= twoFrom }
+func (m Model) sideBySide() bool { return !m.board && !m.trends.open && m.w >= twoFrom }
 
 // mainWidth is the width of the conversation's column, or the board's on the board view.
 func (m Model) mainWidth() int {
@@ -55,6 +55,8 @@ func (m Model) mainWidth() int {
 func (m Model) columns() []column {
 	var main pane = laneListView{}
 	switch {
+	case m.trends.open:
+		main = trendsView{}
 	case m.swapped():
 		main = telemetryView{}
 	case m.pane.focus && m.pane.log != nil:
@@ -193,7 +195,7 @@ func (m *Model) nextNeedsYou() {
 	at := slices.IndexFunc(items, func(it view.Item) bool { return it.ID == cur })
 	id := items[(at+1)%len(items)].ID
 	m.help, m.choice, m.pace.open = helpState{}, choiceCard{}, false
-	m.pane, m.detail = streamPane{}, false
+	m.pane, m.detail, m.trends.open = streamPane{}, false, false
 	if !m.board || !m.boardSelect(id) {
 		m.board = false
 		m.listSelect(id)

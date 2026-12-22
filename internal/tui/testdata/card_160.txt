@@ -1,4 +1,4 @@
-acme-widgets  [Lanes] Board  1 lane  snapshot 0s old                                                                                               ! 1 needs you
+acme-widgets  [Lanes] Board Telemetry  1 lane  snapshot 0s old                                                                                     ! 1 needs you
  v ! Needs you  1                       |>acme/widgets#13  Normal  no heartbeat yet                                      |
 >! #13 feat: widget sizes               |                                                                                | acme/widgets#13
 >                                       | turn: claim                                                                    | feat: widget sizes
@@ -21,4 +21,4 @@ acme-widgets  [Lanes] Board  1 lane  snapshot 0s old                            
                                         |                                                                                |
                                         |                                                                                |
                                         |                                                                                |
-letter choose  v detail  G follow  esc back  up/down scroll  n next  ? keys  q quit  t telemetry  ctrl+p acts  p pacing
+letter choose  v detail  G follow  esc back  up/down scroll  n next  ? keys  q quit  t telemetry  T overview  ctrl+p acts  p pacing

@@ -1,4 +1,4 @@
-acme-widgets  Lanes [Board]  1 lane  snapshot 30s old              ! 1 needs you
+acme-widgets  Lanes [Board] Telemetry  1 lane  snapshot 30s old    ! 1 needs you
 Inbox  9                  |Ready  1                  |Working  2               >
  #30                    1h| #15 P1 L              10m|>#12 P0 S         $0.80 2h
  idea: widget export 1    | feat: widget colours     | fix: widget cache

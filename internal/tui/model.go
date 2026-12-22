@@ -78,6 +78,8 @@ type Model struct {
 	board bool       // the board view in place of the lanes (board.go)
 	bd    boardState // where the board's cursor and scrolling are
 
+	trends trendsState // the Telemetry view in place of both (telemetry.go)
+
 	quota quotaState // the top line's quota readings (topline.go)
 	help  helpState  // the ? overlay (help.go)
 
@@ -261,6 +263,9 @@ func (m Model) Collapsed(group string) bool { return m.collapsed[group] }
 // Selected is the item under the cursor, and false when the cursor is on a group header (or
 // there is nothing).
 func (m Model) Selected() (view.Item, bool) {
+	if m.trends.open {
+		return view.Item{}, false
+	}
 	if m.board {
 		return m.boardSelected()
 	}
@@ -273,6 +278,9 @@ func (m Model) Selected() (view.Item, bool) {
 
 // SelectedGroup is the group the cursor is in.
 func (m Model) SelectedGroup() (view.Group, bool) {
+	if m.trends.open {
+		return view.Group{}, false
+	}
 	if m.board {
 		return m.boardGroup()
 	}

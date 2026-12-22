@@ -76,7 +76,9 @@ the UI does not draw.
   `ctrl+p`, promote, shows the `hyp board apply` diff and applies it on a yes.
 - **Telemetry.** Weekly quota against even pace, lanes over time, today's numbers with a
   seven-day trend, cost by lane, and recent events. A number that was not measured is left out,
-  never guessed; an old one shows its age.
+  never guessed; an old one shows its age. `T` opens it (`t` is the sidebar). Days are UTC.
+  Merges are those lanes made, as the journals tell: one made outside any lane is not counted.
+  In a chart a gap is blank and a measured zero is a baseline.
 
 ## Colour
 
@@ -113,6 +115,7 @@ Everything a click does has a key.
 | `d` | Diff | `o` | Open in the full harness (conductor) |
 | `?` | All keys here | `q` | Quit |
 | `p` | Pacing | `a` | Type the selected item into the conductor (in Rex) |
+| `T` | The Telemetry view, and back | | |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp`
 command first and runs on a yes. Approving and merging stay on GitHub; the UI links there.
