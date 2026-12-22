@@ -33,3 +33,8 @@ auto = "squash"                          # main allows squash only; GitHub waits
 [review]
 reviewers = ["tidefox"]
 reviewer  = "none"                       # tier M reviewer off: a choice, not a gap
+
+# Trial: Claude Code lanes claimed while this is set run headless (`claude -p`, docs/adapter.md).
+# To undo, delete this [lab] table (the default is "pane"); running lanes keep their runner.
+[lab]
+lane_runner = "headless"
