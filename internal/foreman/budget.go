@@ -57,7 +57,7 @@ type ClaimDecision struct {
 	Claims    int       `json:"claims"`
 	MaxClaims int       `json:"max_claims,omitempty"`
 	Remaining int       `json:"remaining_claims,omitempty"`
-	Until     time.Time `json:"until,omitempty"`
+	Until     time.Time `json:"until,omitzero"`
 	// UntilLocal is Until in the host's zone, for a person to read next to the UTC time.
 	UntilLocal string `json:"until_local,omitempty"`
 }
