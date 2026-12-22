@@ -36,20 +36,29 @@ func moveV5ToInbox(t *testing.T, root string) {
 	if next == string(b) {
 		t.Fatal("fixture has changed: the edit matched nothing")
 	}
-	// Replace the way the foreman does: write beside, then rename.
+	// Replace the way the foreman does: write beside, then rename. The edit keeps the file's
+	// size ("Ready" and "Inbox" are both five bytes), and the new file is given the old one's
+	// modification time, as two writes within a coarse clock's resolution would have.
+	old, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
 	tmp := filepath.Join(root, "acme-widgets", ".snapshot-test")
 	if err := os.WriteFile(tmp, []byte(next), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(tmp, old.ModTime(), old.ModTime()); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Rename(tmp, p); err != nil {
 		t.Fatal(err)
 	}
-	// The edit keeps the file's size ("Ready" and "Inbox" are both five bytes), so the loader
-	// can only see it by the modification time, and a filesystem with a coarse clock may give
-	// both writes the same one. Move the time on.
-	later := time.Now().Add(2 * time.Second)
-	if err := os.Chtimes(p, later, later); err != nil {
+	now, err := os.Stat(p)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if now.Size() != old.Size() || !now.ModTime().Equal(old.ModTime()) {
+		t.Fatalf("size %d to %d, time %v to %v: want both unchanged", old.Size(), now.Size(), old.ModTime(), now.ModTime())
 	}
 }
 
