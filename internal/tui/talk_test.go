@@ -285,7 +285,8 @@ func TestTheConductorRowIsFirstAndCOpensIt(t *testing.T) {
 	if selectedID(t, m) != "PVTI_n1" {
 		t.Errorf("did not open on what needs you")
 	}
-	has(t, out, []string{"c conductor"}, nil)
+	// The bottom line holds what fits whole: the hint needs more than 100 cells.
+	has(t, plain(send(m, tea.WindowSizeMsg{Width: 120, Height: 30})), []string{"c conductor"}, nil)
 
 	got := do(m, "c")
 	has(t, plain(got), []string{"new conversation", "say what you want; enter sends"}, []string{"Needs you  1"})
