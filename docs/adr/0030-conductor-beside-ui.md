@@ -1,6 +1,6 @@
 # 30. The conductor runs beside the terminal UI
 
-- Status: accepted
+- Status: superseded by 0031
 - Date: 2026-12-22
 
 ## Context
