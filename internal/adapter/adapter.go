@@ -61,6 +61,7 @@ type Adapter struct {
 	Context     Context     `toml:"context" json:"context"`
 	Brief       Brief       `toml:"brief" json:"brief"`
 	Labels      Labels      `toml:"labels" json:"labels"`
+	Lab         Lab         `toml:"lab" json:"lab"`
 
 	// Host, Overlay and Origins come from the per-host overlay (overlay.go) and only Load
 	// fills them: Parse, which reads the adapter on the default branch, never sees it.
@@ -223,6 +224,17 @@ type Labels struct {
 	File string `toml:"file" json:"file"` // path to the reviewed label file, relative to the project root
 }
 
+// Lab holds switches for what is still being tried. Each is off by default.
+type Lab struct {
+	LaneRunner string `toml:"lane_runner" json:"lane_runner"` // how a Claude Code lane runs: "pane" (default) or "headless"
+}
+
+// The values of lab.lane_runner.
+const (
+	RunnerPane     = "pane"     // the harness's own terminal UI in a Rex pane
+	RunnerHeadless = "headless" // each turn as `claude -p`, its stream in the state directory
+)
+
 // Defaults are the values of the keys a file may leave out. Name and Worktree depend on the
 // project's directory and are filled in by Parse.
 func Defaults() Adapter {
@@ -239,6 +251,7 @@ func Defaults() Adapter {
 		Context:     Context{Extra: []string{}},
 		Brief:       Brief{Habits: "ab"},
 		Labels:      Labels{File: DefaultLabelsFile},
+		Lab:         Lab{LaneRunner: RunnerPane},
 	}
 }
 
@@ -608,6 +621,10 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 			bad(fmt.Sprintf("context.extra[%d]", i), "duplicate glob %q", g)
 		}
 		seen[g] = true
+	}
+
+	if r := a.Lab.LaneRunner; r != RunnerPane && r != RunnerHeadless {
+		bad("lab.lane_runner", "must be %q or %q, got %q", RunnerPane, RunnerHeadless, r)
 	}
 
 	if f := a.Labels.File; strings.TrimSpace(f) == "" || strings.ContainsAny(f, "\r\n\x00") {

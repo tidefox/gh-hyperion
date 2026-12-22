@@ -317,6 +317,19 @@
         }
       }
     },
+    "lab": {
+      "description": "Switches for what is still being tried; each is off by default.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lane_runner": {
+          "description": "How a Claude Code lane runs: \"pane\" is its terminal UI in a Rex pane; \"headless\" runs each turn as claude -p, its stream in the state directory. Fixed for a lane at its claim.",
+          "type": "string",
+          "enum": ["pane", "headless"],
+          "default": "pane"
+        }
+      }
+    },
     "labels": {
       "description": "Repository label taxonomy synced by hyp labels sync.",
       "type": "object",

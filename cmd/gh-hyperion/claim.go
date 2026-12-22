@@ -176,10 +176,10 @@ func readClaudeToken() (string, error) {
 }
 
 // launchWithToken adds the token to the launch of a lane the foreman will start with Claude
-// Code. An operator-run lane, which nothing launches, and any other harness are returned as
-// they are.
+// Code. An operator-run lane, which nothing launches, any other harness, and a headless lane,
+// whose runner reads the token itself, are returned as they are.
 func launchWithToken(info lane.Info) (lane.Info, error) {
-	if !harnessTakesToken(info.Harness) || info.Operator() || info.ConfigDir == "" {
+	if !harnessTakesToken(info.Harness) || info.Operator() || info.ConfigDir == "" || info.Runner == lanerec.RunnerHeadless {
 		return info, nil
 	}
 	tok, err := readClaudeToken()
@@ -477,6 +477,9 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		}
 		if info, err = lane.WithEffort(info, o.effort); err != nil {
 			return lane.Info{}, err
+		}
+		if a.Lab.LaneRunner == adapter.RunnerHeadless && harnessRunsHeadless(info.Harness) && info.ConfigDir != "" {
+			info = lane.Headless(info, hyp)
 		}
 	}
 	if err := checkClaimQuotaWithPoll(ctx, jr, a.Project.Name, info.Harness, info.Model, item.Size, items, local, clock(), !quotaPolled, stderr); err != nil {
@@ -1119,6 +1122,12 @@ func countRunningForHarness(jr *journal.Journal, project string, items []board.I
 		}
 	}
 	return count, nil
+}
+
+// harnessRunsHeadless reports whether harness has a headless mode, as its driver says.
+func harnessRunsHeadless(harness string) bool {
+	d, err := driver.Get(harness)
+	return err == nil && d.Caps().Headless
 }
 
 // harnessTakesToken reports whether a lane of harness signs in with the owner's token and a

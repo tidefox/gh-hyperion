@@ -160,12 +160,13 @@ func clipText(s string, n int) string {
 }
 
 // RecordFreshSession gives a Claude lane's record, and its launch command, a new session ID.
+// A headless lane's launch is the runner, which reads the session from the record.
 func RecordFreshSession(jr *journal.Journal, project, item string) error {
 	rec, err := lanerec.ReadState(jr, project, item)
 	if err != nil {
 		return err
 	}
-	if rec.Harness != "claude" || !slices.Contains(rec.Launch.Argv, "--session-id") {
+	if rec.Harness != "claude" || rec.Runner != lanerec.RunnerHeadless && !slices.Contains(rec.Launch.Argv, "--session-id") {
 		return fmt.Errorf("lane %s has no session to replace: only a claude lane can start a fresh one", item)
 	}
 	session, err := lane.NewSession()

@@ -34,7 +34,7 @@ type overlayDoc struct {
 // 0019), so the overlay names them in its error.
 var policyTables = []string{
 	"project", "commands", "gates", "deadlines", "attribution", "merge", "rebase", "review",
-	"claim", "context", "labels",
+	"claim", "context", "labels", "lab",
 }
 
 // hostKeyList is every host key in the order shown by HostKeys: the keys the overlay may set.

@@ -45,6 +45,11 @@ var gitHooks = map[string]bool{
 	"p4-pre-submit": true, "post-index-change": true,
 }
 
+// StreamExt is a headless lane's stream in the state directory, beside its journal
+// (<item>.stream.jsonl): what `claude -p` printed, one turn after another, for viewers. It
+// stays after the lane is done, as the journal does.
+const StreamExt = ".stream.jsonl"
+
 // IsOwnFile reports whether rel, a slash-separated path below a worktree's .hyperion
 // directory, names a file that `hyp claim` writes there.
 func IsOwnFile(rel string) bool {
