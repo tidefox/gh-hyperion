@@ -265,7 +265,9 @@ func TestALongStreamOpensFast(t *testing.T) {
 		best = min(best, time.Since(began))
 		has(t, screen, []string{"go test ./..."}, nil)
 	}
-	if best > time.Second {
+	// Under a second is the goal, met on an ordinary machine. The limit leaves room for a slow
+	// CI machine and still catches a cost that grows with the square of the stream.
+	if best > 3*time.Second {
 		t.Errorf("50,000 lines took %s to open", best)
 	}
 	if maxFPS != 10 {

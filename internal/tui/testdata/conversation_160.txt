@@ -1,14 +1,14 @@
 acme-widgets  [Lanes] Board  1 lane  snapshot 30s old                                                                                              ! 1 needs you
  v ! Needs you  1                       |>acme/widgets#13  Normal  no heartbeat yet                                      |
-    #12 fix: widget cache        1 T2 2h|                                                                                | acme/widgets#13
- v * Working  2                         | turn: claim                                                                    | feat: widget sizes
->   #13 feat: widget sizes             2|                                                                                |
-    #14 feat: widget colours           3| I'll add sizes to the widget list, then run the tests.                         | model sonnet
-   ? In review  0                       |                                                                                |
- v + Ready  1                           | > thought, read 2 files, searched once                                     24s | item
-    #15 docs: widget guide              |   ok edit widgets/list.go +2 -1                                             1s | status In progress
-   - Inbox  0                           | > FAIL go test ./widgets  failed  FAIL    acme/widgets    0.4s             12s | lane 2
-                                        | > ok go vet ./...                                                           3s | issue acme/widgets#13
+ ! #12 fix: widget cache              2h|                                                                                | acme/widgets#13
+                                        | turn: claim                                                                    | feat: widget sizes
+ v * Working  2                         |                                                                                |
+>* #13 feat: widget sizes               | I'll add sizes to the widget list, then run the tests.                         | model sonnet
+>                                       |                                                                                |
+ * #14 feat: widget colours             | > thought, read 2 files, searched once                                     24s | item
+                                        |   ok edit widgets/list.go +2 -1                                             1s | status In progress
+ v Up next  1                           | > FAIL go test ./widgets  failed  FAIL    acme/widgets    0.4s             12s | lane 2
+   #15 docs: widget guide               | > ok go vet ./...                                                           3s | issue acme/widgets#13
                                         | > FAIL git push  refused  Permission to run git push was denied.               |
                                         |                                                                                | lane 2
                                         | One size was missing. Running the tests again.                                 | state working

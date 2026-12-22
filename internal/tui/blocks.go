@@ -135,8 +135,8 @@ func (p streamPane) key(e entry) string {
 	return fmt.Sprintf("#%d", e.from)
 }
 
-// opened says whether an entry shows what is in it. Verbose opens commands by itself.
-func (m Model) opened(e entry) bool {
+// showsInside says whether an entry shows what is in it. Verbose opens commands by itself.
+func (m Model) showsInside(e entry) bool {
 	k := m.pane.key(e)
 	if k == "" {
 		return false
@@ -161,7 +161,7 @@ type cachedLines struct {
 // entryLines is an entry's lines at w cells, without the selection's mark.
 func (m Model) entryLines(i, w int) []string {
 	e := m.pane.entries[i]
-	open := m.opened(e)
+	open := m.showsInside(e)
 	var statuses []byte
 	live := e.from < 0
 	for j := max(0, e.from); j < e.to; j++ {
@@ -577,7 +577,7 @@ func (m *Model) toggle(key string) {
 	line = max(0, min(line, len(m.entryLines(top, w))-1))
 	m.pane.held, m.pane.top = true, spot{block: m.pane.entries[top].from, line: line}
 	over := at + len(m.entryLines(i, w)) - m.bodyHeight()
-	if m.opened(m.pane.entries[i]) && over > 0 {
+	if m.showsInside(m.pane.entries[i]) && over > 0 {
 		m.scrollStream(-min(over, at))
 		return
 	}
