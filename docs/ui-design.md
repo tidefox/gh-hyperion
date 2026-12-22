@@ -31,39 +31,50 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
 - **List.** Conductor first, then Needs you, Working, Up next. Two lines a lane: state, title
   and age, then the latest line, lines changed. Opens on the first item that needs you. A lane
   that finished since you last looked says `new`.
-- **Conversation.** The path on one line (Claimed, Building, Verify, Push, CI, Approval,
-  Merged), then blocks:
+- **Conversation.** Above it: the item and the detail level, what the operator must know (it
+  cannot be read, it is scrolled up, the lane has given no sign of life), and the path (Claimed,
+  Building, Verify, Push, CI, Approval, Merged). Where the path does not fit, only the step the
+  lane is on is named. Then blocks, text at most 72 cells wide:
 
   | Block | Drawn as |
   |---|---|
-  | Text | Plain text, no frame |
-  | Reading, searching, thinking | One folded line with counts and time |
-  | Edit | File name, lines changed, the diff |
+  | Text | Plain text, no frame, an empty line around it |
+  | Reading, searching | One folded line: the folders by name, counts and time |
+  | Thinking | A line of its own, with its time |
+  | Edit | A raised box: file, lines changed, the diff. A new file is one line that opens |
   | Command or test | One line: result, summary, time. Opens to its output |
-  | Running now | Live line with elapsed time, and a bar only where the total is known |
+  | Commit | One line with its subject |
+  | Running now | Live line with elapsed time |
+  | The full verify | The same line whether the lane or its Stop hook runs it, and a bar against the time it last took, where that is known |
   | Question for you | A card with lettered answers |
 
+  A command counts as reading only by its parts (`internal/view`, `ParseCommand`). A test whose
+  output names a failure has failed, whatever its exit code; one that went to the background has
+  not passed. The end of a turn is drawn only when it ended badly, or in Verbose.
   The card is the last thing in the conversation, on the needs-you surface. Its letters answer
   only while it has the focus, which `enter` on the item or a click on the card gives it. After
   an answer it shows what was chosen. An item waiting for approval has a card too, with its
-  checks and the pull request's link, and nothing that approves or merges.
-  `v` sets the detail, the same for every lane. Summary folds every call but the running, failed
-  and refused ones. Normal is the table above. Verbose folds nothing and opens commands.
-  `↑` `↓` go to the next line that opens, and scroll where there is none; `enter` or a click
-  opens it. Scrolled up, the view stays put; at the bottom, or on `G`, it follows again.
+  checks and the pull request's link, and nothing that approves or merges. The question is what
+  the lane asked up to its first question mark, and a choice "a) Title: what it means" is split
+  at the colon. Under the card, or alone, one line says what an idle lane waits for.
+  `v` or a click on the level sets the detail, the same for every lane. Summary folds every call
+  but the running, failed and refused ones. Normal is the table above. Verbose folds nothing and
+  opens commands. `↑` `↓` go to the next line that opens, and scroll where there is none;
+  `enter` or a click opens it. Scrolled up, the view stays put; at the bottom, or on `G`, it
+  follows again.
 - **Note box.** Only with `[lab] conversation = true`, at the foot of the conversation of an
-  item that holds a lane. `m` or a click gives it the keys, `esc` takes them back; it takes
-  several lines, sent as one. `enter` shows the `hyp lane say` command, `y` runs it and `n` goes
-  back to the text; leaving the box drops a waiting yes. A refusal is shown above the box, and
-  the text is kept. Each note of the lane's run stands in the conversation where it was said,
-  marked `sent`, then `seen` once the journal says a brief carried it to the lane.
+  item that holds a lane, and not while a question has the focus. `m` or a click gives it the
+  keys, `esc` takes them back; it takes several lines, sent as one. `enter` shows the
+  `hyp lane say` command, `y` runs it and `n` goes back to the text; leaving the box drops a
+  waiting yes. A refusal is shown above the box, and the text is kept. Each note of the lane's
+  run stands in the conversation where it was said, marked `sent`, then `seen` once the journal
+  says a brief carried it to the lane.
 
   ```text
    before the note
 
-   note: mind the cache  (sent)
+  > mind the cache                                          sent
 
-  ---------------------------------------------------------------
    > start with the CSV writer
    hyp lane say -C /work/acme-widgets -- PVTI_w1 'start with the CSV writer'
    run it? y/n

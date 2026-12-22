@@ -200,7 +200,7 @@ func TestSelectingAHeadlessLaneShowsItsStream(t *testing.T) {
 	appendStream(t, jr, lines(lineTurn, lineText, lineCall, lineOK, lineResult))
 	m := openStream(t, 120, jr)
 	got := plain(m)
-	for _, want := range []string{"Plan", "read the parser", "ok go test", "turn ended: end_turn"} {
+	for _, want := range []string{"Plan", "read the parser", "ok go test", "Write   refused"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lacks %q:\n%s", want, got)
 		}
@@ -228,13 +228,16 @@ func TestStreamScrollsAndFollows(t *testing.T) {
 	}
 	appendStream(t, jr, lines(lineResult))
 	m := openStream(t, 60, jr)
-	if !strings.Contains(plain(m), "turn ended") {
+	if !strings.Contains(plain(m), "refused") {
 		t.Fatalf("does not open at the end:\n%s", plain(m))
 	}
-	if m = press(m, "g"); !strings.Contains(plain(m), "turn: claim") {
+	if m = press(m, "v"); !strings.Contains(plain(m), "tokens 2 in") {
+		t.Fatalf("more detail does not keep to the end:\n%s", plain(m))
+	}
+	if m = press(m, "g"); !strings.Contains(plain(m), "Woken by the foreman to begin") {
 		t.Errorf("g does not reach the start:\n%s", plain(m))
 	}
-	if m = press(m, "G"); !strings.Contains(plain(m), "turn ended") {
+	if m = press(m, "G"); !strings.Contains(plain(m), "tokens 2 in") {
 		t.Errorf("G does not reach the end:\n%s", plain(m))
 	}
 }

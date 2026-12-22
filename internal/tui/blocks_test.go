@@ -95,29 +95,30 @@ func has(t *testing.T, screen string, want, not []string) {
 func TestRecordedStreamAtEachDetailLevel(t *testing.T) {
 	m := conversationOn(t, 80, 40, recorded()...)
 	has(t, plain(m), []string{
-		"Normal", "I'll add sizes",
-		"thought, read 2 files, searched once",
-		"ok edit widgets/list.go +2 -1",
-		"FAIL go test ./widgets  failed  FAIL    acme/widgets    0.4s",
+		"I'll add sizes",
+		"> Thought it through",
+		"> Explored the widgets   2 files, 1 search",
+		"Edited /w/widgets/list.go", "+2 -1",
+		"FAIL go test ./widgets   FAIL acme/widgets 0.4s",
 		"ok go vet ./...",
-		"FAIL git push  refused",
+		"FAIL git push   refused",
 		"running go test ./...",
-		"v detail",
 	}, []string{"private", "want 3 sizes", "size.go", "[ok]", "+--"})
+	has(t, plain(conversationOn(t, 160, 40, recorded()...)), []string{"Normal v", "v detail"}, nil)
 
 	m = press(m, "v")
 	has(t, plain(m), []string{
-		"Verbose", "thought", "read widgets/list.go", "read widgets/size.go", "search func List",
+		"Verbose", "Thought", "Read /w/widgets/list.go", "Read /w/widgets/size.go", "Searched func List",
 		"want 3 sizes, got 2", "(no output)",
-	}, []string{"private", "read 2 files"})
+	}, []string{"private", "2 files"})
 
 	m = press(m, "v")
 	has(t, plain(m), []string{
-		"Summary", "thought, read 2 files, searched once, 1 edit",
-		"FAIL go test ./widgets", "1 command", "FAIL git push", "running go test ./...",
+		"Summary", "Worked on the widgets   2 files, 1 search, 1 edit",
+		"FAIL go test ./widgets", "FAIL git push", "running go test ./...",
 	}, []string{"go vet", "list.go", "want 3 sizes"})
 
-	if got := plain(press(m, "v")); !strings.Contains(got, "Normal") {
+	if got := plain(press(m, "v")); strings.Contains(got, "Summary") || !strings.Contains(got, "Thought it through") {
 		t.Errorf("v does not come round:\n%s", got)
 	}
 }
@@ -132,11 +133,11 @@ func TestTheRunningLineCountsAndHasNoBar(t *testing.T) {
 		}
 		return ""
 	}
-	if got := row(m); !strings.HasSuffix(got, "42s") || strings.ContainsAny(got, "#%") {
+	if got := row(m); !strings.HasSuffix(got, "0:42") || strings.ContainsAny(got, "#%") {
 		t.Errorf("running line %q", got)
 	}
 	m.now = func() time.Time { return testNow.Add(time.Minute) }
-	if got := row(m); !strings.HasSuffix(got, "1m") {
+	if got := row(m); !strings.HasSuffix(got, "1:42") {
 		t.Errorf("a minute on: %q", got)
 	}
 }
@@ -146,7 +147,7 @@ func TestTheDetailLevelHoldsForEveryLane(t *testing.T) {
 	m = press(m, "esc", "down")
 	next, cmd := m.Update(enterKey())
 	m = run(next.(Model), cmd)
-	if got := plain(m); !strings.Contains(got, "acme/widgets#14  Verbose") {
+	if got := plain(m); !strings.Contains(got, "#14") || !strings.Contains(got, "Verbose") {
 		t.Errorf("another lane lost the level:\n%s", got)
 	}
 }
@@ -156,9 +157,9 @@ func TestACommandOpensToItsOutputByKeyAndByClick(t *testing.T) {
 	const output = "want 3 sizes, got 2"
 	// The lines that open, from the bottom: git push, go vet, go test.
 	m = press(m, "up", "up", "up")
-	has(t, plain(m), []string{">> FAIL go test ./widgets"}, []string{output})
+	has(t, plain(m), []string{"> FAIL go test ./widgets"}, []string{output})
 	m = press(m, "enter")
-	has(t, plain(m), []string{">v FAIL go test ./widgets", output}, nil)
+	has(t, plain(m), []string{"> FAIL go test ./widgets", output}, nil)
 	m = press(m, "enter")
 	has(t, plain(m), nil, []string{output})
 
@@ -174,7 +175,7 @@ func TestACommandOpensToItsOutputByKeyAndByClick(t *testing.T) {
 
 	// A folded line opens to its calls.
 	m = press(m, "up", "up", "enter")
-	has(t, plain(m), []string{"read widgets/size.go", "search func List"}, nil)
+	has(t, plain(m), []string{"Read /w/widgets/size.go", "Searched func List"}, nil)
 }
 
 func TestEnterWithNothingSelectedOpensTheLastLineThatOpens(t *testing.T) {
@@ -283,11 +284,14 @@ func TestEnterSkipsASelectionScrolledOffTheScreen(t *testing.T) {
 		t.Fatalf("up selected nothing:\n%s", plain(m))
 	}
 	m = press(m, "g", "enter")
-	has(t, plain(m), []string{"read widgets/size.go"}, nil)
+	has(t, plain(m), []string{"Read /w/widgets/size.go"}, nil)
 }
 
 // The screens the pull request shows.
 func TestGoldenConversation(t *testing.T) {
+	local := time.Local // the claim's time is the operator's clock's
+	time.Local = time.UTC
+	t.Cleanup(func() { time.Local = local })
 	for _, w := range []int{160, 80} {
 		var got strings.Builder
 		for _, l := range strings.Split(plain(pathOn(t, w, 32, recorded()...)), "\n") {

@@ -43,7 +43,11 @@ func yes(t *testing.T, m Model) (Model, tea.Cmd) {
 	if cmd == nil {
 		t.Fatalf("y ran nothing:\n%s", plain(next.(Model)))
 	}
-	next, cmd = next.(Model).Update(cmd())
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok { // with a read of the open lane
+		msg = batch[0]()
+	}
+	next, cmd = next.(Model).Update(msg)
 	return next.(Model), cmd
 }
 

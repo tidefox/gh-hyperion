@@ -121,6 +121,9 @@ type Glyphs struct {
 	// The top line's marks: items that need the operator, CI passed, failed and running, and
 	// the parts of a quota bar with its mark at even pace.
 	NeedsYou, Pass, Fail, Pending, BarFull, BarEmpty, Pace string
+	// Open is a step not begun or something at rest, Back the way to the view before, Line a
+	// ruled line's cell, and Minus stands before a count of removed lines.
+	Open, Back, Line, Minus string
 	// Group maps a view group's name to its mark; Other is for a name it does not know.
 	Group map[string]string
 	Other string
@@ -130,8 +133,8 @@ type Glyphs struct {
 func NerdGlyphs() Glyphs {
 	return Glyphs{
 		Name:      "nerd",
-		Expanded:  "\uf078", //
-		Collapsed: "\uf054", //
+		Expanded:  "\u25be", // ▾
+		Collapsed: "\u25b8", // ▸
 		Cursor:    "\u258c", // ▌
 		Alarm:     "\uf071", //
 		Stale:     "\uf017", //
@@ -145,6 +148,10 @@ func NerdGlyphs() Glyphs {
 		BarFull:   "\u2501", // ━
 		BarEmpty:  "\u2501", // ━, in the border's colour
 		Pace:      "\u2503", // ┃
+		Open:      "\u25cb", // ○
+		Back:      "\u2039", // ‹
+		Line:      "\u2500", // ─
+		Minus:     "\u2212", // −
 		Group: map[string]string{
 			"Needs you": "\uf0f3", //
 			"Working":   "\uf013", //
@@ -175,6 +182,10 @@ func PlainGlyphs() Glyphs {
 		BarFull:   "#",
 		BarEmpty:  ".",
 		Pace:      "|",
+		Open:      "o",
+		Back:      "<",
+		Line:      "-",
+		Minus:     "-",
 		Group: map[string]string{
 			"Needs you": "!",
 			"Working":   "*",
@@ -209,6 +220,22 @@ func GlyphsFor(plain bool, getenv func(string) string) Glyphs {
 		return PlainGlyphs()
 	}
 	return NerdGlyphs()
+}
+
+// cell is a mark in one cell: the plain set says a result in a word, which a run of marks has
+// no room for.
+func (g Glyphs) cell(mark string) string {
+	if g.Name == "plain" {
+		switch mark {
+		case g.Pass:
+			return "+"
+		case g.Fail:
+			return "x"
+		case g.Pending:
+			return "*"
+		}
+	}
+	return mark
 }
 
 // NewTheme builds the theme of the 16 ANSI colours around a glyph set.
