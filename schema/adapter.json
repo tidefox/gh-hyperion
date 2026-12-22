@@ -44,7 +44,7 @@
       }
     },
     "commands": {
-      "description": "The project's own entry points. Hyperion only calls them. Each is one line, a shell command or a harness command.",
+      "description": "The project's own entry points. Hyperion only calls them. Each is one line, a shell command or a harness command; lane_allow is a list of command prefixes.",
       "type": "object",
       "additionalProperties": false,
       "required": ["verify"],
@@ -73,6 +73,16 @@
           "description": "Removes what a finished lane left behind. Runs in the lane's worktree; {root} expands to the project's main checkout, and any {root} path must stay inside it (checked by internal/adapter).",
           "type": "string",
           "pattern": "^[^\\r\\n]*[^\\s][^\\r\\n]*$"
+        },
+        "lane_allow": {
+          "description": "Command prefixes a headless lane may run beyond its own, each as written and with more arguments; the deny rules win over them. At least two words, and no shell operator, redirect, substitution, wildcard, parenthesis or backslash, quoted or not; {root} is not expanded here (checked by internal/adapter). Read from the adapter at the project's main checkout.",
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "pattern": "^[ \\t]*[^ \\t\\r\\n$`;|&<>*?\\[\\]()\\\\]+([ \\t]+[^ \\t\\r\\n$`;|&<>*?\\[\\]()\\\\]+)+[ \\t]*$"
+          },
+          "default": []
         }
       }
     },

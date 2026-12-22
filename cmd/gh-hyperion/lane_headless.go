@@ -61,6 +61,11 @@ func doLaneHeadless(ctx context.Context, dir, item, prompt string, out io.Writer
 	if rec.Runner != lanerec.RunnerHeadless {
 		return lane.TurnResult{}, fmt.Errorf("%s is not a headless lane", item)
 	}
+	// -C may name any directory of the project, a lane's worktree too, and the lane can edit
+	// what is there: what the turn may run is the main checkout's to say.
+	if a, _, err = loadProject(rec.Root); err != nil {
+		return lane.TurnResult{}, err
+	}
 	var commands []string
 	for _, c := range []string{a.Commands.Verify, a.Commands.PrePR} {
 		expanded, err := adapter.ExpandRoot(c, rec.Root)
@@ -71,6 +76,7 @@ func doLaneHeadless(ctx context.Context, dir, item, prompt string, out io.Writer
 	}
 	return lane.RunTurn(ctx, lane.Turn{
 		Rec: rec, Prompt: prompt, Limit: time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute,
-		Token: readClaudeToken, Allow: lane.HeadlessAllow(commands...), Journal: jr, Out: out, Environ: os.Environ(),
+		Token: readClaudeToken, Allow: lane.AllowPrefixes(lane.HeadlessAllow(commands...), a.Commands.LaneAllow),
+		Journal: jr, Out: out, Environ: os.Environ(),
 	})
 }

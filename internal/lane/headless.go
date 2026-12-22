@@ -92,6 +92,21 @@ func HeadlessAllow(commands ...string) []string {
 	return allow
 }
 
+// AllowPrefixes adds to allow the rules of the adapter's commands.lane_allow: each prefix as
+// written and with more arguments. The adapter's check is what keeps a prefix from being one
+// word or shell syntax. The deny rules win over these too.
+func AllowPrefixes(allow, prefixes []string) []string {
+	for _, p := range prefixes {
+		p = strings.TrimSpace(p)
+		for _, rule := range []string{"Bash(" + p + ")", "Bash(" + p + ":*)"} {
+			if !slices.Contains(allow, rule) {
+				allow = append(allow, rule)
+			}
+		}
+	}
+	return allow
+}
+
 // shellParts splits a command line at &&, ||, ;, | and & outside quotes and brackets, and
 // looks inside a ( ) or { } group. It is for writing allow rules, not for running: a part it
 // gets wrong matches nothing.
@@ -165,7 +180,7 @@ type Turn struct {
 	Prompt  string                 // what the turn is told; Prompt when empty
 	Limit   time.Duration          // the adapter's deadlines.lane_turn_minutes
 	Token   func() (string, error) // the owner's Claude Code token (ADR 0021)
-	Allow   []string               // HeadlessAllow, from the adapter as it is now
+	Allow   []string               // HeadlessAllow and AllowPrefixes, from the adapter as it is now
 	Journal *journal.Journal
 	Out     io.Writer // the lane's pane, nil for none
 	Binary  string    // claude, unless a test says otherwise
