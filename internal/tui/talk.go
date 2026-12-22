@@ -314,7 +314,7 @@ func (m Model) typing() bool {
 
 // enterTalk gives the conversation the keys, at its text box.
 func (m *Model) enterTalk(t *talk) {
-	m.board, m.detail, m.peek = false, false, ""
+	m.board, m.detail, m.peek, m.trends.open = false, false, "", false
 	m.pane, m.choice = streamPane{}, choiceCard{}
 	m.talk.cur, m.talk.focus, m.talk.typing, m.talk.card = t, true, true, false
 	key := "t:"

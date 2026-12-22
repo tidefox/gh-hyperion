@@ -393,3 +393,13 @@ func TestScreensAt160And80(t *testing.T) {
 		}
 	}
 }
+
+func TestTelemetryAndTheConductorReplaceEachOther(t *testing.T) {
+	m := talking(t, 160, 30, &fakeTalker{}, nil, Options{})
+
+	got := do(m, "T", "c", "hello")
+	has(t, plain(got), []string{"[Lanes]", "new conversation", "hello"}, []string{"[Telemetry]"})
+
+	got = do(got, "esc", "T") // out of the box, still in the conversation
+	has(t, plain(got), []string{"[Telemetry]"}, []string{"new conversation"})
+}
