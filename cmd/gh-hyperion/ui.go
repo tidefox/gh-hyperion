@@ -22,8 +22,10 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain]
       the sidebar on a narrow terminal, q or Ctrl+C quits. Enter on an item in a lane (or a second
       click on it) shows what the lane is doing, as lane tail prints it; Esc goes back. Ctrl+P lists the operator's acts
       (halt, resume, hold, release, stop, say, override, pace) for the selected item: each shows
-      its hyp command, runs it on y and shows the answer. The UI makes no GitHub call and changes
-      nothing itself. The marks are Nerd Font glyphs; --plain, HYP_UI_GLYPHS=plain, or a
+      its hyp command, runs it on y and shows the answer. p shows the pacing panel: each pool's
+      readings, mode and target, and a replay from pace simulate; m or a click picks a mode, left
+      and right the target, d how long, Enter shows the hyp pace command to confirm. The UI makes
+      no GitHub call and changes nothing itself. The marks are Nerd Font glyphs; --plain, HYP_UI_GLYPHS=plain, or a
       terminal that has no such font (TERM=linux or dumb) uses ASCII. Exit 0 on quit, 1 on an
       error, 2 on bad usage.`
 
@@ -48,14 +50,15 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	vo := view.Options{Project: a.Project.Name}
-	if cfgDir, err := configDir(); err == nil {
+	cfgDir, err := configDir()
+	if err == nil {
 		if cfg, err := quota.LoadConfig(cfgDir); err == nil {
 			vo.Usage = cfg
 		}
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: tui.NewTheme(tui.GlyphsFor(plain, nil))}
+	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: tui.NewTheme(tui.GlyphsFor(plain, nil)), Pace: tui.PaceReader(vo.Root, cfgDir)}
 	if err := tui.Run(ctx, o, os.Stdin, stdout); err != nil {
 		fmt.Fprintln(stderr, "ui:", err)
 		return 1
