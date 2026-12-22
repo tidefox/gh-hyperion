@@ -28,7 +28,6 @@ const (
 	actCommands
 	actPace
 	actConductor
-	actAsk // put the selected item into the conductor's box
 	actPage
 	actTop
 	actBottom
@@ -77,7 +76,6 @@ func keyTable(g Glyphs) []binding {
 		{actCommands, []string{"ctrl+p"}, "ctrl+p"},
 		{actPace, []string{"p"}, "p"},
 		{actConductor, []string{"c"}, "c"},
-		{actAsk, []string{"a"}, "a"},
 		{actSide, []string{"left", "right", "h", "l"}, ""},
 		{actPage, []string{"pgup", "pgdown", "ctrl+u", "ctrl+d"}, ""},
 		{actTop, []string{"home", "g"}, ""},
@@ -250,10 +248,6 @@ func (window) does(m Model, a action) string {
 		if !over && m.talk.api != nil {
 			return "conductor"
 		}
-	case actAsk:
-		if !over && m.talk.api != nil {
-			return "ask the conductor"
-		}
 	}
 	return ""
 }
@@ -294,9 +288,7 @@ func (window) run(m *Model, a action, _ string) tea.Cmd {
 	case actDiff:
 		return m.openDiff()
 	case actConductor:
-		return m.openConductor(false)
-	case actAsk:
-		return m.openConductor(true)
+		return m.openConductor()
 	}
 	return nil
 }

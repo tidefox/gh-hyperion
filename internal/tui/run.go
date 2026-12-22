@@ -20,8 +20,8 @@ const maxFPS = 10
 // Run opens the UI on in and out (a terminal) and returns when the operator quits or ctx is
 // done. It uses the alternate screen and cell-motion mouse reporting, and writes nothing to
 // disk but what the operator has opened (seen.go). The only commands it runs are the acts the
-// operator confirms (palette.go), the rex commands that reach the conductor (conductor.go) and
-// read-only git diffs of each lane (diff.go).
+// operator confirms (palette.go), the rex commands and the full harness that reach the
+// conductor (conductor.go) and read-only git diffs of each lane (diff.go).
 func Run(ctx context.Context, o Options, in io.Reader, out io.Writer) error {
 	// On Windows Bubbletea reads the console through the file itself, so there the terminal is
 	// not asked for its colours.
@@ -34,12 +34,20 @@ func Run(ctx context.Context, o Options, in io.Reader, out io.Writer) error {
 		}
 		defer func() { _ = term.Restore(f.Fd(), state) }()
 		replies = newTermInput(f)
+		replies.raw = func(on bool) error {
+			if !on {
+				return term.Restore(f.Fd(), state)
+			}
+			_, err := term.MakeRaw(f.Fd())
+			return err
+		}
 		in = replies
 	}
 	o.Theme = settleTheme(o.Theme, replies, out, os.Getenv)
 
 	m := New(o)
 	defer m.Close()
+	m.conductor.tty = replies
 	var model tea.Model = m
 	if m.theme.Paint {
 		model = painted{m, baseSequence(m.theme.Colours)}

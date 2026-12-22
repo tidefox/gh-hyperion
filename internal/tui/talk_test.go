@@ -33,6 +33,8 @@ func proposalOf(id string) TalkProposal {
 
 // fakeTalker answers each turn with the next of its results.
 type fakeTalker struct {
+	argv     []string // the harness command, claude when nil
+	dir      string
 	list     []TalkRef
 	results  []TalkResult
 	sent     [][2]string // session, message
@@ -74,6 +76,9 @@ func (f *fakeTalker) Recheck(p TalkProposal) (TalkProposal, bool, error) {
 }
 
 func (f *fakeTalker) Harness(session string) ([]string, string) {
+	if f.argv != nil {
+		return f.argv, f.dir
+	}
 	return []string{"claude", "--resume", session}, "/work/acme-widgets"
 }
 
@@ -323,16 +328,10 @@ func TestTheBoxTakesSeveralLinesAndPastedText(t *testing.T) {
 	}
 }
 
-func TestAPutsTheItemInTheBoxAndOOpensTheFullHarness(t *testing.T) {
-	m := talking(t, 100, 30, &fakeTalker{}, nil, Options{})
-	got := do(m, "a")
-	if line := got.talk.cur.box.String(); !strings.HasPrefix(line, "Item PVTI_n1 (") {
-		t.Fatalf("box = %q", line)
-	}
-
+func TestInRexOOpensTheFullHarnessBesideTheUI(t *testing.T) {
 	rex := &fakeRex{}
 	f := &fakeTalker{list: []TalkRef{{ID: "s-old", Title: "widget colours", Updated: testNow}}}
-	m = talking(t, 100, 30, f, nil, Options{Rex: rex.run, Getenv: func(string) string { return "b0" }})
+	m := talking(t, 100, 30, f, nil, Options{Rex: rex.run, Getenv: func(string) string { return "b0" }})
 	do(m, "g", "down", "o")
 	want := []string{"split", "-b", "b0", "--split", "right", "--label", "hyp-conductor:acme-widgets:s-old",
 		"--cwd", "/work/acme-widgets", "--", "claude", "--resume", "s-old"}
@@ -341,7 +340,7 @@ func TestAPutsTheItemInTheBoxAndOOpensTheFullHarness(t *testing.T) {
 	}
 	// While that pane is there, nothing is sent to the conversation.
 	rex.open, rex.label = true, "hyp-conductor:acme-widgets:s-old"
-	got = do(m, "g", "down", "enter", "hello", "enter")
+	got := do(m, "g", "down", "enter", "hello", "enter")
 	if len(f.sent) != 0 || got.talk.cur.box.String() != "hello" {
 		t.Errorf("sent %q", f.sent)
 	}
