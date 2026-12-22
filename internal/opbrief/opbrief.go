@@ -103,12 +103,22 @@ type Event struct {
 	Kind   string    `json:"kind"`
 	PR     int       `json:"pr,omitempty"`
 	Detail string    `json:"detail,omitempty"`
+	// Wake says which wake for its kind of failure this is, counted from 1. Only an event that a
+	// caller of EventsWith names has it.
+	Wake int `json:"wake,omitempty"`
 }
 
 // Events reads every journal of the project and returns the entries after since and up to
 // and including until, oldest first. Journal kinds map to events as the constants above say;
 // the rest (wakes, heartbeats, verify tries) are the lane's own business and are left out.
 func Events(j *journal.Journal, project string, since, until time.Time) ([]Event, error) {
+	return EventsWith(j, project, since, until, nil)
+}
+
+// EventsWith is Events for a viewer that lists more than the brief: name is asked first what an
+// entry is, and an entry it does not know is the brief's to name. The item, the time and the
+// pull request are filled in for both.
+func EventsWith(j *journal.Journal, project string, since, until time.Time, name func(journal.Entry) (Event, bool)) ([]Event, error) {
 	items, err := j.Items(project)
 	if err != nil {
 		return nil, err
@@ -127,11 +137,17 @@ func Events(j *journal.Journal, project string, since, until time.Time) ([]Event
 			if !e.Time.After(since) || e.Time.After(until) {
 				continue
 			}
-			ev, ok := eventOf(e, pr)
-			if !ok {
-				continue
+			var ev Event
+			ok := false
+			if name != nil {
+				ev, ok = name(e)
 			}
-			ev.Item = item
+			if !ok {
+				if ev, ok = eventOf(e); !ok {
+					continue
+				}
+			}
+			ev.Time, ev.Item, ev.PR = e.Time, item, pr
 			out = append(out, ev)
 		}
 	}
@@ -139,8 +155,8 @@ func Events(j *journal.Journal, project string, since, until time.Time) ([]Event
 	return out, nil
 }
 
-func eventOf(e journal.Entry, pr int) (Event, bool) {
-	ev := Event{Time: e.Time, PR: pr}
+func eventOf(e journal.Entry) (Event, bool) {
+	var ev Event
 	switch e.Kind {
 	case lanerec.KindClaim:
 		ev.Kind = Claimed

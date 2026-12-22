@@ -13,6 +13,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/conductor"
 	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/tui"
@@ -81,7 +82,7 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ui:", err)
 		return 1
 	}
-	vo := view.Options{Project: a.Project.Name}
+	vo := uiViewOptions(a, filepath.Dir(adapterPath))
 	cfgDir, err := configDir()
 	if err == nil {
 		if cfg, err := quota.LoadConfig(cfgDir); err == nil {
@@ -102,6 +103,15 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// uiViewOptions is what the UI builds its view from, for the project whose main checkout is root.
+func uiViewOptions(a *adapter.Adapter, root string) view.Options {
+	o := view.Options{Project: a.Project.Name}
+	if cmd, err := adapter.ExpandRoot(a.Commands.Verify, root); err == nil { // else the lane's hook says so
+		o.Verify = cmd
+	}
+	return o
 }
 
 // talker is internal/conductor as the UI reaches it (tui.Talker). err is why there is no
