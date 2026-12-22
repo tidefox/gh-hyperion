@@ -154,9 +154,8 @@ type Item struct {
 	Contract *foreman.SnapshotContract `json:"contract,omitempty"`
 	// Proof lists the proof lines the journal has for the item's latest claim, oldest first.
 	Proof []string `json:"proof,omitempty"`
-	// Usage is the item's tokens and cost; nil when no turn has reported them, as for a lane
-	// that is not headless.
-	Usage *Usage `json:"usage,omitempty"`
+	// Telemetry is what was measured of the item's latest run; nil if it was never claimed.
+	Telemetry *Telemetry `json:"telemetry,omitempty"`
 }
 
 // Lane is one item running in a lane.
@@ -325,7 +324,7 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 			continue
 		}
 		it.Proof = b.proof(v, si)
-		it.Usage = b.usage(v, si.ID)
+		it.Telemetry = b.telemetry(v, si.ID)
 		byStatus[si.Status] = append(byStatus[si.Status], it)
 		if si.Lane != "" {
 			laneItems = append(laneItems, it)

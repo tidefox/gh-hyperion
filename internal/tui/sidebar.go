@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -118,10 +119,12 @@ func formatTokens(n int) string {
 	return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
 }
 
-// sidebar draws the context of the selection at width w: no controls, only facts.
+// sidebar draws the context of the selection at width w: no controls, only facts. The
+// measured numbers come first and the longest lists last, so a short terminal cuts those.
 func (m Model) sidebar(w int) []string {
 	t := m.theme
 	var out []string
+	head := func(s string) { out = append(out, "", t.Group.Render(s)) }
 	field := func(k, v string) {
 		if v != "" {
 			out = append(out, t.Muted.Render(k+" ")+v)
@@ -132,36 +135,29 @@ func (m Model) sidebar(w int) []string {
 			field(k, strings.Join(ns, ", "))
 		}
 	}
+	list := func(items []string) {
+		for _, s := range items {
+			out = append(out, wrapped("- ", s, w-1)...)
+		}
+	}
 	out = append(out, "")
 	if it, ok := m.Selected(); ok {
-		out = append(out, t.Group.Render(orElse(it.Ref, it.ID)), it.Title, "")
-		field("status", it.Status)
-		field("kind", it.Kind)
-		field("lane", it.Lane)
-		field("tier", it.Tier)
-		if it.AgeSeconds != nil {
-			field("age", formatAge(time.Duration(*it.AgeSeconds)*time.Second))
+		out = append(out, t.Group.Render(orElse(it.Ref, it.ID)), it.Title)
+		var ln *view.Lane
+		for i := range m.v.Lanes {
+			if m.v.Lanes[i].Item == it.ID {
+				ln = &m.v.Lanes[i]
+			}
 		}
-		if u := issueURL(it); u != "" {
-			field("issue", link(it.Ref, u))
+		var run view.Telemetry
+		if it.Telemetry != nil {
+			run = *it.Telemetry
 		}
-		for _, l := range m.v.Lanes {
-			if l.Item != it.ID {
-				continue
-			}
-			out = append(out, "", t.Group.Render("lane "+l.Slot))
-			field("state", l.State)
-			field("harness", l.Harness)
-			field("model", l.Model)
-			if l.Heartbeat != nil {
-				field("beat", formatAge(m.now().Sub(l.Heartbeat.Time))+" ago")
-			}
-			if l.Last != nil {
-				field("last", l.Last.Kind+" "+formatAge(m.now().Sub(l.Last.Time))+" ago")
-			}
-			if l.Parked != nil {
-				field("parked", "usage limit")
-			}
+		if run.Model == "" && ln != nil {
+			run.Model = ln.Model
+		}
+		if numbers := m.telemetry(run, w-1); len(numbers) > 0 {
+			out = append(append(out, ""), numbers...)
 		}
 		if p := it.PR; p != nil {
 			out = append(out, "", t.Group.Render("pull request ")+link(fmt.Sprintf("#%d", p.PR), p.URL))
@@ -181,39 +177,52 @@ func (m Model) sidebar(w int) []string {
 				field("seen", formatAge(m.now().Sub(p.Seen))+" ago")
 			}
 		}
-		// The short facts come before the contract: it is the longest, so it is what a short
-		// terminal cuts.
-		if u := it.Usage; u != nil {
-			out = append(out, "", t.Group.Render("usage"))
-			field("tokens", fmt.Sprintf("%s in, %s out, %s cached",
-				formatTokens(u.Input+u.CacheWrite), formatTokens(u.Output), formatTokens(u.CacheRead)))
-			if u.CostUSD > 0 {
-				field("cost", fmt.Sprintf("$%.2f", u.CostUSD))
+		c := it.Contract
+		if c != nil && (c.DoneWhen != "" || len(c.Acceptance) > 0) {
+			head("done when")
+			if c.DoneWhen != "" {
+				out = append(out, wrapped("", c.DoneWhen, w-1)...)
 			}
+			list(c.Acceptance)
+		}
+		if len(run.Files) > 0 {
+			head("files edited")
+			out = append(out, m.files(run.Files, w-1)...)
 		}
 		if len(it.Proof) > 0 {
-			out = append(out, "", t.Group.Render("proof"))
+			head("proof")
 			for _, p := range it.Proof {
-				out = append(out, wrapped("- ", strings.TrimPrefix(p, "hyperion: proof: "), w-1)...)
+				list([]string{strings.TrimPrefix(p, "hyperion: proof: ")})
 			}
 		}
-		if c := it.Contract; c != nil {
-			out = append(out, "", t.Group.Render("contract"))
-			list := func(k string, items []string) {
-				if len(items) == 0 {
-					return
-				}
-				out = append(out, t.Muted.Render(k))
-				for _, s := range items {
-					out = append(out, wrapped("- ", s, w-1)...)
-				}
+		head("item")
+		field("status", it.Status)
+		field("kind", it.Kind)
+		field("lane", it.Lane)
+		field("tier", it.Tier)
+		if it.AgeSeconds != nil {
+			field("age", formatAge(time.Duration(*it.AgeSeconds)*time.Second))
+		}
+		if u := issueURL(it); u != "" {
+			field("issue", link(it.Ref, u))
+		}
+		if ln != nil {
+			head("lane " + ln.Slot)
+			field("state", ln.State)
+			field("harness", ln.Harness)
+			if ln.Heartbeat != nil {
+				field("beat", formatAge(m.now().Sub(ln.Heartbeat.Time))+" ago")
 			}
-			list("acceptance", c.Acceptance)
-			list("paths", c.Paths)
-			if c.DoneWhen != "" {
-				out = append(out, t.Muted.Render("done when"))
-				out = append(out, wrapped("  ", c.DoneWhen, w-1)...)
+			if ln.Last != nil {
+				field("last", ln.Last.Kind+" "+formatAge(m.now().Sub(ln.Last.Time))+" ago")
 			}
+			if ln.Parked != nil {
+				field("parked", "usage limit")
+			}
+		}
+		if c != nil && len(c.Paths) > 0 {
+			head("paths")
+			list(c.Paths)
 		}
 	} else if g, ok := m.SelectedGroup(); ok {
 		out = append(out, t.Group.Render(g.Name), fmt.Sprintf("%d item(s)", len(g.Items)), "")
@@ -226,6 +235,135 @@ func (m Model) sidebar(w int) []string {
 	}
 	for i := range out {
 		out[i] = " " + ansi.Truncate(out[i], w-1, t.Glyphs.Ellipsis)
+	}
+	return out
+}
+
+// telemetry is the measured numbers of a run, as lines of at most w cells. What was not
+// measured has no line.
+func (m Model) telemetry(r view.Telemetry, w int) []string {
+	t, now := m.theme, m.now()
+	var out []string
+	field := func(k, v string) { out = append(out, t.Muted.Render(k+" ")+v) }
+	// measured is a field with the age of its number when that is old: on a line of its own
+	// when there is no room beside it.
+	measured := func(k, v string, at time.Time) {
+		field(k, v)
+		age := now.Sub(at)
+		if at.IsZero() || age <= view.DefaultStaleAfter {
+			return
+		}
+		old := t.Warn.Render(formatAge(age) + " old")
+		if last := len(out) - 1; ansi.StringWidth(out[last])+2+ansi.StringWidth(old) <= w {
+			out[last] += "  " + old
+		} else {
+			out = append(out, "  "+old)
+		}
+	}
+	claimed := !r.Claimed.IsZero()
+	if claimed {
+		end := now
+		if !r.Closed.IsZero() {
+			end = r.Closed
+		}
+		field("time", formatAge(end.Sub(r.Claimed))+" since claim")
+	}
+	if r.Worked > 0 {
+		field("in turns", formatAge(r.Worked))
+	}
+	if r.CostUSD > 0 {
+		measured("cost", fmt.Sprintf("$%.2f estimate", r.CostUSD), r.MeasuredAt)
+	}
+	if u := r.Tokens; u != nil {
+		measured("tokens", fmt.Sprintf("%s in, %s out, %s cached",
+			formatTokens(int(u.Input+u.CacheWrite)), formatTokens(int(u.Output)), formatTokens(int(u.CacheRead))), r.MeasuredAt)
+		if r.Measured < r.Turns {
+			out = append(out, t.Muted.Render(fmt.Sprintf("  from %d of %d turns", r.Measured, r.Turns)))
+		}
+	}
+	if r.Context > 0 {
+		v := formatTokens(r.Context)
+		if r.Window > 0 {
+			v += fmt.Sprintf(" of %s (%d%%)", formatTokens(r.Window), r.Context*100/r.Window)
+		}
+		measured("context", v, r.ContextAt)
+	}
+	if n := len(r.Calls); n > 0 {
+		strip := t.Title.Render(t.activity(r.Calls, activityCells))
+		if span := r.Calls[n-1].Sub(r.Calls[0]); span >= time.Second {
+			strip += t.Muted.Render(" " + formatAge(span))
+		}
+		measured("activity", strip, r.Calls[n-1])
+	}
+	if r.Model != "" {
+		field("model", clean(r.Model))
+	}
+	if r.Effort != "" {
+		field("effort", clean(r.Effort))
+	}
+	if r.Refused != nil {
+		v := fmt.Sprint(*r.Refused)
+		if *r.Refused > 0 {
+			v = t.Alarm.Render(v)
+		}
+		field("refused commands", v)
+	}
+	if claimed {
+		field("wakes", fmt.Sprint(r.Wakes))
+	}
+	return out
+}
+
+const (
+	activityCells = 16
+	maxFiles      = 8
+)
+
+// activity is a strip of cells over the time from the first call to the last, each as high
+// as its share of the busiest one. calls is not empty and is oldest first.
+func (t Theme) activity(calls []time.Time, cells int) string {
+	levels := []rune(" \u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588")
+	if t.Glyphs.Name == "plain" {
+		levels = []rune(".:-=+*#")
+	}
+	first := calls[0]
+	span := calls[len(calls)-1].Sub(first)
+	if span <= 0 {
+		cells = 1
+	}
+	counts := make([]int, cells)
+	for _, c := range calls {
+		i := 0
+		if span > 0 {
+			i = min(cells-1, max(0, int(float64(c.Sub(first))/float64(span)*float64(cells))))
+		}
+		counts[i]++
+	}
+	busiest := slices.Max(counts)
+	var s strings.Builder
+	for _, n := range counts {
+		// Rounded up, so a cell with one call never looks like a cell with none.
+		s.WriteRune(levels[(n*(len(levels)-1)+busiest-1)/max(1, busiest)])
+	}
+	return s.String()
+}
+
+// files is a line for each of the most changed files: the path, cut from its start so the
+// name stays, and the lines added and removed.
+func (m Model) files(edits []view.FileEdit, w int) []string {
+	t := m.theme
+	var out []string
+	for _, f := range edits[:min(len(edits), maxFiles)] {
+		added, removed := fmt.Sprintf("+%d", f.Added), fmt.Sprintf("-%d", f.Removed)
+		room := max(1, w-len(added)-len(removed)-2)
+		path := clean(f.Path)
+		if n := ansi.StringWidth(path); n > room {
+			path = ansi.TruncateLeft(path, n-room+ansi.StringWidth(t.Glyphs.Ellipsis), t.Glyphs.Ellipsis)
+		}
+		out = append(out, padTo(path, room, "")+" "+t.Good.Render(added)+" "+t.Alarm.Render(removed))
+	}
+	if more := len(edits) - maxFiles; more > 0 {
+		out = append(out, t.Muted.Render(fmt.Sprintf("%d more", more)))
 	}
 	return out
 }
