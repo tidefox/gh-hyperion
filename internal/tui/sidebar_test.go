@@ -341,6 +341,8 @@ func TestTelemetryFollowsTheSelectionAndTShowsItWhenNarrow(t *testing.T) {
 func TestGoldenTelemetry(t *testing.T) {
 	for _, w := range []int{160, 80} {
 		m := selectItem(t, start(t, w, 40, telemetryOf(fullTelemetry(time.Minute))), "PVTI_w1")
+		// Outside a Rex block, so the hint line is the same wherever the test runs.
+		m.conductor.getenv = func(string) string { return "" }
 		if w < threeFrom {
 			m = press(m, "t")
 		}

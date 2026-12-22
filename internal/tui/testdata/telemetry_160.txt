@@ -37,4 +37,4 @@ acme-widgets  [Lanes] Board  1 lane  snapshot 30s old                           
                                         |                                                                                | proof
                                         |                                                                                | - tier S, verify pass at abc123,
                                         |                                                                                |   paths in scope
-up/down select  n next  ? keys  q quit  b board  t telemetry  ctrl+p acts  p pacing  c conductor  a ask the conductor
+up/down select  n next  ? keys  q quit  b board  t telemetry  ctrl+p acts  p pacing
