@@ -1,4 +1,4 @@
-acme-widgets  [Lanes] Board  1 lane  snapshot 30s old              ! 1 needs you
+acme-widgets  [Lanes] Board Telemetry  1 lane  snapshot 30s old    ! 1 needs you
 
  acme/widgets#13
  feat: widget sizes

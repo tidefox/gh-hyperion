@@ -1,0 +1,26 @@
+acme-widgets  Lanes Board [Telemetry]  1 lane  snapshot 30s old                                                                                    ◆ 1 needs you
+                                                                                │
+ weekly quota against even pace                                                 │ cost by lane, last 7 days, estimate
+ 71% used, even pace 64%, resets in 2d  read 2h ago                             │ #13 feat: widget sizes                           ████████████████████    $4.10
+ 100%                                               ──────────                  │ PVTI_gone                                        █▊                      $0.35
+                                        ▁▂ ─────────                            │
+                                ▁──────────                                     │ recent events
+                        ─────────█████████                                      │   4m in review #13 PR 21
+               ─────────        ██████████                                      │   3h failed #13: lint failed
+   0% ─────────████             ██████████                                      │
+      Dec 16                                            Dec 23                  │
+                                                                                │
+ lanes over time                                                                │
+ at most 3 at once                                                              │
+    3                                           ██                              │
+              ██████████                  ██████████                            │
+      ▁▁▁▁████████████████▁▁▁▁▁▁▁▁▁▁██████████████████                          │
+      24h ago                                      now                          │
+                                                                                │
+ today (UTC), trend over 7 days                                                 │
+ merged by lanes   2               ▃█▁▅▅                                        │
+ first push green  67% (2/3)       █▅ ▄▅                                        │
+ wakes             1               ▁█▁▄▄                                        │
+ cost              $2.40 est       ▃█ ▅▆                                        │
+
+↑↓ scroll  esc lanes  n next  ? keys  q quit  b board  T lanes  ctrl+p acts  p pacing

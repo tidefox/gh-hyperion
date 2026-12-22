@@ -24,6 +24,7 @@ const (
 	actQuit
 	actBoard // the board, and back
 	actTelemetry
+	actOverview // the Telemetry view
 	actCommands
 	actPace
 	actConductor
@@ -72,6 +73,7 @@ func keyTable(g Glyphs) []binding {
 		{actQuit, []string{"q", "ctrl+c"}, "q"},
 		{actBoard, []string{"b"}, "b"},
 		{actTelemetry, []string{"t", "tab", "s"}, "t"},
+		{actOverview, []string{"T"}, "T"},
 		{actCommands, []string{"ctrl+p"}, "ctrl+p"},
 		{actPace, []string{"p"}, "p"},
 		{actConductor, []string{"c"}, "c"},
@@ -115,6 +117,8 @@ func (m Model) focused() pane {
 		return p
 	}
 	switch {
+	case m.trends.open:
+		return trendsView{}
 	case m.reading() && m.choice.focus:
 		return cardView{}
 	case m.reading():
@@ -215,8 +219,17 @@ func (window) does(m Model, a action) string {
 			return "board"
 		}
 	case actTelemetry:
-		if !over {
+		// The sidebar is of a selection: the Telemetry view has none.
+		if !over && !m.trends.open {
 			return "telemetry"
+		}
+	case actOverview:
+		switch {
+		case over:
+		case m.trends.open:
+			return "lanes"
+		default:
+			return "overview"
 		}
 	case actPace:
 		if !over {
@@ -251,10 +264,16 @@ func (window) run(m *Model, a action, _ string) tea.Cmd {
 			m.toggleBoard()
 		}
 	case actBoard:
-		m.pane, m.detail = streamPane{}, false
+		m.pane, m.detail, m.trends.open = streamPane{}, false, false
 		m.toggleBoard()
 	case actTelemetry:
 		m.toggleSidebar()
+	case actOverview:
+		if m.trends.open {
+			m.closeTrends()
+		} else {
+			m.openTrends()
+		}
 	case actPace:
 		return m.openPace()
 	case actConductor:

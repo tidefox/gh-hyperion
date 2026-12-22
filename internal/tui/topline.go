@@ -168,7 +168,9 @@ func (m Model) viewNames(others bool) string {
 	for _, v := range []struct {
 		name string
 		on   bool
-	}{{"Lanes", !m.board}, {"Board", m.board}} {
+	}{
+		{"Lanes", !m.board && !m.trends.open}, {"Board", m.board}, {"Telemetry", m.trends.open},
+	} {
 		switch {
 		case v.on:
 			out = append(out, t.Title.Render("["+v.name+"]"))
