@@ -41,6 +41,16 @@ type palette struct {
 	err        error
 }
 
+// paletteView is the palette as a pane. It is typed into, so it takes its keys itself
+// (paletteKey), not from the table.
+type paletteView struct{}
+
+func (paletteView) lines(m Model, _ int) []string      { return m.paletteLines() }
+func (paletteView) own(Model) []binding                { return nil }
+func (paletteView) does(Model, action) string          { return "" }
+func (paletteView) run(*Model, action, string) tea.Cmd { return nil }
+func (paletteView) mouse(*Model, tea.MouseMsg) tea.Cmd { return nil }
+
 // actMsg is a finished act's answer.
 type actMsg struct {
 	out string
@@ -51,7 +61,7 @@ func (m *Model) openPalette() {
 	p := palette{step: paletteList}
 	var it view.Item
 	var ok bool
-	if m.pane.log != nil { // the item whose output is on screen
+	if m.reading() { // the item whose output is being read
 		p.item, p.name = m.pane.log.item, m.pane.name
 	} else if it, ok = m.Selected(); ok {
 		p.item, p.name = it.ID, orElse(it.Ref, it.ID)

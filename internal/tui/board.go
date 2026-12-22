@@ -32,29 +32,6 @@ type boardState struct {
 
 func cardID(col, i, line int) string { return fmt.Sprintf("card-%d-%d-%d", col, i, line) }
 
-// sidebarWidth is the width of the context sidebar beside the main view, rule included.
-func (m Model) sidebarWidth() int { return max(26, min(40, m.w/3)) }
-
-// mainWidth is the width of the main view (the list or the board): the whole screen when the
-// sidebar is folded or hidden, else what the sidebar leaves.
-func (m Model) mainWidth() int {
-	if !m.sidebarOn() {
-		return m.w
-	}
-	return m.w - m.sidebarWidth() - 1
-}
-
-// main draws the main view's lines at width w: the board or the grouped list.
-func (m Model) main(w int) []string {
-	if m.pane.log != nil {
-		return m.streamView(w)
-	}
-	if m.board {
-		return m.boardLines(w)
-	}
-	return m.list(w)
-}
-
 func (m *Model) toggleBoard() {
 	m.board = !m.board
 	m.reveal()
@@ -169,44 +146,81 @@ func (m *Model) revealBoard() {
 	m.bd.top = top
 }
 
-// boardKey takes a key while the board is on screen.
-func (m Model) boardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "q", "ctrl+c":
-		return m, tea.Quit
-	case "left", "h":
-		m.bd.col--
-		m.clampBoard()
-	case "right", "l":
-		m.bd.col++
-		m.clampBoard()
-	case "up", "k":
-		m.bd.row--
-	case "down", "j", "ctrl+n":
-		m.bd.row++
-	case "pgup", "ctrl+u":
-		m.bd.row -= m.cardsShown()
-	case "pgdown", "ctrl+d":
-		m.bd.row += m.cardsShown()
-	case "home", "g":
-		m.bd.row = 0
-	case "end", "G":
-		m.bd.row = m.columnLen(m.bd.col) - 1
-	case "enter", " ":
-		if _, ok := m.boardSelected(); ok {
-			m.detail = true
-		}
-	case "tab":
-		m.detail = !m.detail
-	case "esc":
-		m.detail = false
-	}
-	m.reveal()
-	return m, nil
+// kanbanView is the board as a pane.
+type kanbanView struct{}
+
+func (kanbanView) lines(m Model, w int) []string { return m.boardLines(w) }
+
+func (kanbanView) own(Model) []binding {
+	return []binding{{actSide, []string{"left", "right", "h", "l"}, "left/right"}}
 }
 
-// boardMouse takes the mouse while the board is on screen: the wheel scrolls the column under
-// the pointer, and a click on a card selects and opens it.
+func (kanbanView) does(m Model, a action) string {
+	switch a {
+	case actMove:
+		return "select"
+	case actSide:
+		return "column"
+	case actPage:
+		return "page"
+	case actTop:
+		return "first"
+	case actBottom:
+		return "last"
+	case actOpen:
+		if it, ok := m.Selected(); ok {
+			return orElse(m.opens(it), "open")
+		}
+	}
+	return ""
+}
+
+func (kanbanView) run(m *Model, a action, key string) tea.Cmd {
+	d := 1
+	if back1(key) {
+		d = -1
+	}
+	switch a {
+	case actMove:
+		m.bd.row += d
+	case actSide:
+		m.bd.col += d
+		m.clampBoard()
+	case actPage:
+		m.bd.row += d * m.cardsShown()
+	case actTop:
+		m.bd.row = 0
+	case actBottom:
+		m.bd.row = m.columnLen(m.bd.col) - 1
+	case actOpen:
+		if m.openChoice() {
+			return nil
+		}
+		if cmd, ok := m.openStream(); ok {
+			return cmd
+		}
+		m.showTelemetry()
+	}
+	m.reveal()
+	return nil
+}
+
+// mouse scrolls the column under the pointer with the wheel; a click on a card selects and
+// opens it.
+func (kanbanView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
+	m.boardMouse(msg)
+	if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.onBoardCursor(msg) {
+		m.openChoice()
+	}
+	return nil
+}
+
+// boardSelect puts the board's cursor on the item's card, when it has one.
+func (m *Model) boardSelect(id string) bool {
+	m.boardSettle(id)
+	return m.boardCursorID() == id
+}
+
 func (m *Model) boardMouse(msg tea.MouseMsg) {
 	if msg.Action != tea.MouseActionPress {
 		return
@@ -219,9 +233,6 @@ func (m *Model) boardMouse(msg tea.MouseMsg) {
 		}
 		m.scrollColumn(msg.X, d)
 	case tea.MouseButtonLeft:
-		if m.folded() && m.detail {
-			return // the sidebar fills the screen: no card to hit
-		}
 		first, n, _ := m.boardLayout(m.mainWidth())
 		for c := first; c < first+n && c < len(m.v.Columns); c++ {
 			top := m.bd.top[c]
@@ -232,7 +243,7 @@ func (m *Model) boardMouse(msg tea.MouseMsg) {
 						continue
 					}
 					m.bd.col, m.bd.row = c, i
-					m.detail = true
+					m.showTelemetry()
 					m.reveal()
 					return
 				}

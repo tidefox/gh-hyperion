@@ -8,43 +8,50 @@ import (
 	"time"
 	"unicode"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
-// The context sidebar draws the facts of whatever is selected and holds no controls (ADR 0027,
-// "Context sidebar"). Beside the list or the board it is on screen unless the operator hides it
-// with `s`; on a terminal narrower than foldBelow it is folded away and `s` (or Tab) shows it
-// in place of the main view.
+// The telemetry column draws the facts of whatever is selected and holds no controls. On a wide
+// terminal it is on screen unless the operator hides it with `t`; on a narrower one `t` swaps it
+// in.
 //
 // A pull request and an issue are drawn as OSC 8 hyperlinks, so a terminal that supports them
 // opens the page in the browser on a click (with the terminal's modifier key, since the UI
 // reports the mouse itself).
 
-// sidebarOn says whether the sidebar takes room beside the main view: a wide layout the operator
-// has not hidden.
-func (m Model) sidebarOn() bool { return !m.folded() && !m.sideOff }
+// SidebarVisible says whether the telemetry is on screen: in its own column on a wide terminal
+// unless the operator hid it, else swapped in by `t`.
+func (m Model) SidebarVisible() bool { return m.teleBeside() || m.swapped() }
 
-// SidebarVisible says whether the context sidebar is on screen: beside the main view unless
-// the operator hid it, or, on a narrow terminal, in place of it after `s` or Tab.
-func (m Model) SidebarVisible() bool {
-	if m.folded() {
-		return m.detail
-	}
-	return !m.sideOff
-}
-
-// toggleSidebar shows or hides the sidebar: on a narrow terminal it swaps with the main view,
-// on a wide one it gives the main view the whole width.
+// toggleSidebar is `t`: it hides or shows the column, or swaps the telemetry in and out.
 func (m *Model) toggleSidebar() {
-	if m.folded() {
-		m.detail = !m.detail
-	} else {
+	if m.w >= threeFrom {
 		m.sideOff = !m.sideOff
+	} else {
+		m.detail = !m.detail
 	}
 	m.reveal()
 }
+
+// showTelemetry puts the telemetry on screen.
+func (m *Model) showTelemetry() {
+	if m.w >= threeFrom {
+		m.sideOff = false
+	} else {
+		m.detail = true
+	}
+}
+
+type telemetryView struct{}
+
+func (telemetryView) lines(m Model, w int) []string      { return m.sidebar(w) }
+func (telemetryView) own(Model) []binding                { return nil }
+func (telemetryView) does(Model, action) string          { return "" }
+func (telemetryView) run(*Model, action, string) tea.Cmd { return nil }
+func (telemetryView) mouse(*Model, tea.MouseMsg) tea.Cmd { return nil }
 
 // link draws text as an OSC 8 hyperlink to target; with no target it is the text alone.
 func link(text, target string) string {

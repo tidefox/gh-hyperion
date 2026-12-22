@@ -267,7 +267,10 @@ func TestBoardSurvivesAViewWithNoColumns(t *testing.T) {
 
 func TestBoardQuitsAndHintsItsKeys(t *testing.T) {
 	m := press(start(t, 200, 24, boardView()), "b")
-	if !strings.Contains(plain(m), "b list") || !strings.Contains(plain(m), "enter open") {
+	if !strings.Contains(plain(m), "b lanes") || strings.Contains(plain(m), "enter open") {
+		t.Errorf("an empty column has nothing to open:\n%s", plain(m))
+	}
+	if m = press(m, "right"); !strings.Contains(plain(m), "enter open") {
 		t.Errorf("no board hints:\n%s", plain(m))
 	}
 	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}); cmd == nil {

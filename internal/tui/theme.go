@@ -111,6 +111,9 @@ type Glyphs struct {
 	Rule      string
 	Ellipsis  string
 	Move      string // the hint for the arrow keys
+	// The top line's marks: items that need the operator, CI passed, failed and running, and
+	// the parts of a quota bar with its mark at even pace.
+	NeedsYou, Pass, Fail, Pending, BarFull, BarEmpty, Pace string
 	// Group maps a view group's name to its mark; Other is for a name it does not know.
 	Group map[string]string
 	Other string
@@ -128,6 +131,13 @@ func NerdGlyphs() Glyphs {
 		Rule:      "\u2502", // │
 		Ellipsis:  "\u2026", // …
 		Move:      "\u2191\u2193",
+		NeedsYou:  "\u25c6", // ◆
+		Pass:      "\u2713", // ✓
+		Fail:      "\u2715", // ✕
+		Pending:   "\u25cf", // ●
+		BarFull:   "\u2501", // ━
+		BarEmpty:  "\u2500", // ─
+		Pace:      "\u2503", // ┃
 		Group: map[string]string{
 			"Needs you": "\uf0f3", //
 			"Working":   "\uf013", //
@@ -151,6 +161,13 @@ func PlainGlyphs() Glyphs {
 		Rule:      "|",
 		Ellipsis:  "~",
 		Move:      "up/down",
+		NeedsYou:  "!",
+		Pass:      "ok",
+		Fail:      "FAIL",
+		Pending:   "running",
+		BarFull:   "#",
+		BarEmpty:  ".",
+		Pace:      "|",
 		Group: map[string]string{
 			"Needs you": "!",
 			"Working":   "*",
