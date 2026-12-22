@@ -557,8 +557,8 @@ func (m Model) todayPanel(w, _ int) []string {
 	}
 	today := days[len(days)-1]
 	title := "Today"
-	if !m.now().UTC().Truncate(24 * time.Hour).Equal(today.Day) {
-		title = today.Day.Format("Jan 02")
+	if today.Day.Format(time.DateOnly) != m.now().Local().Format(time.DateOnly) {
+		title = today.Day.Format("Jan 02") + ", UTC" // an old view, or the hours the two days differ
 	}
 	out := m.spaced(m.panelHead(w, title, m.daysNote()...), w)
 	first := true
