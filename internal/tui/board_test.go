@@ -133,7 +133,7 @@ func TestSidebarFollowsTheBoardSelection(t *testing.T) {
 func TestClickOnACardSelectsAndOpensIt(t *testing.T) {
 	m := press(start(t, 60, 24, boardView()), "b", "right")
 	m.View()
-	for n := 0; n < 200 && m.zone.Get(cardID(1, 0, 0)) == nil; n++ {
+	for n := 0; n < 200 && m.zone.Get(cardID(1, 0, 1)) == nil; n++ {
 		time.Sleep(time.Millisecond)
 	}
 	z := m.zone.Get(cardID(1, 0, 1)) // the card's second line is part of it too
