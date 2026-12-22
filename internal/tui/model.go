@@ -74,8 +74,9 @@ type Model struct {
 
 	dir     string
 	exec    Exec
-	palette palette // the command palette, when open (palette.go)
-	stale   bool    // an act finished during a read: read again after it
+	palette palette    // the command palette, when open (palette.go)
+	choice  choiceCard // the card of an item in Needs you, when open (cards.go)
+	stale   bool       // an act finished during a read: read again after it
 }
 
 // row is one line of the activity list: a group header (item < 0) or one of its items.
@@ -151,6 +152,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil && (msg.changed || !m.haveV) {
 			m.setView(msg.v)
 		}
+		m.refreshChoice()
 		if m.stale {
 			m.stale = false
 			cmd := m.reload()
@@ -181,6 +183,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.palette.step != paletteClosed {
 		return m.paletteKey(msg)
 	}
+	if m.choice.item != "" {
+		return m.choiceKey(msg)
+	}
 	switch msg.String() {
 	case "ctrl+p":
 		m.openPalette()
@@ -197,6 +202,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.streamKey(msg)
 	}
 	if msg.String() == "enter" {
+		if m.openChoice() {
+			return m, nil
+		}
 		if cmd, ok := m.openStream(); ok {
 			return m, cmd
 		}
@@ -237,6 +245,10 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	if m.palette.step != paletteClosed {
 		return nil // nothing under the palette is on screen to hit
 	}
+	if m.choice.item != "" {
+		m.choiceMouse(msg)
+		return nil
+	}
 	if m.pane.log != nil {
 		switch {
 		case msg.Button == tea.MouseButtonWheelUp && msg.Action == tea.MouseActionPress:
@@ -247,7 +259,11 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 		return nil
 	}
 	if m.board {
+		hidden := m.folded() && m.detail // the sidebar covers the cards
 		m.boardMouse(msg)
+		if !hidden && msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.onBoardCursor(msg) {
+			m.openChoice()
+		}
 		return nil
 	}
 	switch {
@@ -270,6 +286,9 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 			if m.rows[i].item < 0 {
 				m.toggleAtCursor()
 			} else if again { // a click on the selected item opens it, as enter does
+				if m.openChoice() {
+					return nil
+				}
 				cmd, _ := m.openStream()
 				return cmd
 			}
@@ -443,6 +462,9 @@ func (m Model) View() string {
 	if m.palette.step != paletteClosed {
 		return m.zone.Scan(m.frame(m.header(), fit(m.paletteLines(), m.w, m.listHeight()), m.footer()))
 	}
+	if m.choice.item != "" {
+		return m.zone.Scan(m.frame(m.header(), fit(m.choiceLines(), m.w, m.listHeight()), m.footer()))
+	}
 	if !m.haveV {
 		msg := "reading the state directory" + m.theme.Glyphs.Ellipsis
 		if m.err != nil {
@@ -516,6 +538,9 @@ func (m Model) footer() string {
 	if it, ok := m.Selected(); ok && m.streamable(it) {
 		hints[1].what = "stream"
 	}
+	if it, ok := m.Selected(); ok && m.lanes != nil && it.Status == view.GroupNeedsYou {
+		hints[1].what = "card"
+	}
 	if m.pane.log != nil {
 		hints = []hint{{t.Glyphs.Move, "scroll"}, {"G", "follow"}, {"esc", "back"}}
 	}
@@ -525,6 +550,12 @@ func (m Model) footer() string {
 		hints = append(hints, hint{"s", "sidebar"})
 	}
 	hints = append(hints, hint{"q", "quit"}, hint{"ctrl+p", "acts"})
+	if m.choice.item != "" && m.palette.step == paletteClosed {
+		hints = nil
+		for _, h := range m.choiceHints() {
+			hints = append(hints, hint{h[0], h[1]})
+		}
+	}
 	if m.palette.step != paletteClosed {
 		hints = nil
 		for _, h := range m.paletteHints() {
