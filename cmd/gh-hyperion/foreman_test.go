@@ -138,6 +138,12 @@ func TestTickFollowsALaneThroughItsTurns(t *testing.T) {
 		t.Fatalf("no commits: %+v", s)
 	}
 	// With a commit, Hyperion pushes: the lane has no credential.
+	if err := os.WriteFile(filepath.Join(e.info.Worktree, "widget.txt"), []byte("widget\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lane.Git(context.Background(), e.info.Worktree, "add", "widget.txt"); err != nil {
+		t.Fatal(err)
+	}
 	head := e.commit(t)
 	s := tickPast(t, e, "alive", "done\n")
 	if s.Action != "push" || len(s.Ops) != 1 || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree {
@@ -150,8 +156,12 @@ func TestTickFollowsALaneThroughItsTurns(t *testing.T) {
 	// Pushed: CI is red, so the lane is woken. The failure is journaled for the brief.
 	e.pushed(t, head, 7)
 	s = e.tick(t, "alive", "done\n")
-	if s.Action != "wake" || s.Kind != "ci_failed" || opNames(s) != "hyp:brief hyp:wake-decision send key:enter" || s.PR != 7 {
+	if s.Action != "wake" || s.Kind != "ci_failed" || opNames(s) != "hyp:brief hyp:wake-decision hyp:lane close_pane reopen" || s.PR != 7 {
 		t.Fatalf("red: %+v (%s)", s, opNames(s))
+	}
+	// The fresh session is told the diff stat and the end of the log this tick fetched.
+	if p := s.Ops[len(s.Ops)-1].Prompt; !strings.Contains(p, "widget.txt") || !strings.Contains(p, "--- FAIL: TestWidgetExport") {
+		t.Errorf("failure note:\n%s", p)
 	}
 	es, _ := jr.Read("acme-widgets", "PVTI_claim0102")
 	last := es[len(es)-1]
@@ -548,10 +558,8 @@ func TestForemanBudgetAndTickObeyPauseAndLimits(t *testing.T) {
 	if s.Action != "wake" || s.Kind != "ci_failed" {
 		t.Fatalf("running lane while paused/over-budget should still wake: %+v", s)
 	}
-	for _, o := range s.Ops {
-		if o.Op == "close_pane" {
-			t.Fatalf("running lane session was killed: %+v", s.Ops)
-		}
+	if last := s.Ops[len(s.Ops)-1]; last.Op != "reopen" || !last.Fresh {
+		t.Fatalf("running lane session was killed: %+v", s.Ops)
 	}
 
 	// Merged while paused: lane closes, but claim_next is false.
@@ -693,7 +701,7 @@ func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 			"output":       "CONFLICT (content): Merge conflict in a.txt",
 		})
 		s = e.tick(t, "alive", "done\n")
-		if s.Action != foreman.ActWake || s.Kind != "conflict" || opNames(s) != "hyp:brief hyp:wake-decision send key:enter" {
+		if s.Action != foreman.ActWake || s.Kind != "conflict" || opNames(s) != "hyp:brief hyp:wake-decision hyp:lane close_pane reopen" {
 			t.Fatalf("after conflict: %+v (%s)", s, opNames(s))
 		}
 		for _, o := range s.Ops {

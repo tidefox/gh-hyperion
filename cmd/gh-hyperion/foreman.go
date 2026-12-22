@@ -679,6 +679,12 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	}
 
 	if !f.Operator { // an operator-run lane has no pane or heartbeat to read
+		// For the failure note of a fresh wake. Without it the note only lacks the stat.
+		if out, err := gitRaw(ctx, l.Worktree, cleanGit, "diff", "--stat", "--no-ext-diff", "--no-textconv", baseRef+"...HEAD"); err == nil {
+			f.DiffStat = string(out)
+		} else {
+			fmt.Fprintln(stderr, "tick: warning: no diff stat:", err)
+		}
 		// The tier M reviewer step is planned from the adapter on the default branch, and only
 		// for a head that is not pushed yet: a lane's own branch cannot switch the reviewer off.
 		// With review.reviewer = "none" the step journals reviewer_skipped (why "off").
@@ -757,6 +763,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	if r := step.Record; r != nil {
 		if f.PR != nil && f.PR.Kind == watch.KindCIFailed && r.Kind == watch.KindCIFailed && !failureRecorded(l.Entries, *r) {
 			r.Log = e.failureLog(ctx, item, *f.PR, stderr)
+			foreman.RefreshWakeNote(f, &step)
 		}
 		if err := recordFailure(e, item.ID, *r, l.Entries); err != nil {
 			return foreman.Step{}, err

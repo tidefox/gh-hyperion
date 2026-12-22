@@ -73,7 +73,7 @@ func TestTickReviewRequestedLifecycle(t *testing.T) {
 	// and rewrites the brief with "Review to address".
 	e.beat(t, hook.Beat{Time: now, Event: "Stop"})
 	s := e.tick(t, "alive", "done\n")
-	if s.Action != foreman.ActWake || s.Kind != foreman.KindReviewChanges || opNames(s) != "hyp:board hyp:lane hyp:brief send key:enter" {
+	if s.Action != foreman.ActWake || s.Kind != foreman.KindReviewChanges || opNames(s) != "hyp:board hyp:lane hyp:brief hyp:lane close_pane reopen" {
 		t.Fatalf("changes_requested wake: %+v (%s)", s, opNames(s))
 	}
 	// Run the hyp ops just as rex/foreman.lua does (a moment after the Stop beat).

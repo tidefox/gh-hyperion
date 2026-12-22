@@ -360,7 +360,7 @@ local function op_allowed(op)
 end
 
 -- reopen starts the lane's harness again in its worktree, resuming its session with the
--- prompt (or starting a fresh session on an escalated model when fresh is true), through
+-- prompt (or starting a fresh session, for a failure wake or an escalation, when fresh is true), through
 -- lane.lua. The lane is named by its item: lane.lua reads how to start it from hyp's record
 -- in the state directory, never from the worktree.
 local function reopen(item, prompt, fresh)
