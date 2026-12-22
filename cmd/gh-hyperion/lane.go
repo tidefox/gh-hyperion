@@ -47,6 +47,14 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       The stream goes to <item>.stream.jsonl in the state directory. A turn past
       deadlines.lane_turn_minutes is stopped with its processes. Exit 0 when the journal
       has the turn's verify pass, 1 otherwise, 2 on bad usage.
+  gh-hyperion lane tail [-C dir] [--follow] <item>
+      Prints what a lane is doing, from the state directory alone (no GitHub call, no
+      change). A headless lane's stream: the model's text, one line per tool call with its
+      status (ok, error, denied, running, no result), and a card when a turn ends. A pane
+      lane has no stream: its journal events and heartbeat are printed instead. <item> is the
+      board item's ID, or its issue as owner/name#N, #N or N. --follow goes on until
+      interrupted, printing a tool call once its result is known. Exit 0 on success, 1 on an
+      error, 2 on bad usage.
   gh-hyperion lane record [-C dir] [--with-token] <item>
       Prints a claimed lane's record as JSON, from the state directory: what rex/lane.lua
       reopens a lane from (the command, the variables to remove, the settings). <item> is
@@ -143,6 +151,9 @@ const cleanupWait = 10 * time.Minute
 func laneCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "headless" {
 		return laneHeadlessCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "tail" {
+		return laneTailCmd(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "record" {
 		return laneRecordCmd(args[1:], stdout, stderr)
