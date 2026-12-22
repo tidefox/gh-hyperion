@@ -1,0 +1,44 @@
+ hyperion  acme-widgets     Lanes   Board   Telemetry             ◆ 2 need you
+
+
+ ‹ Lanes   Cart total with coupons #41                             $0.31   12m
+
+ ✓✓ ● Verify ○○○○                                                  3 of 4 done
+ ─────────────────────────────────────────────────────────────────────────────
+ Claimed by the foreman, 21:46
+
+ I will write the failing test first, then fix the total.
+
+ + Wrote internal/cart/total_test.go                                    +28 −0
+ ✕ go test ./internal/cart   2 failed, as expected                        1.9s
+
+ The test fails for the right reason: a big coupon goes below zero.
+
+ ▸ Explored the cart   6 files, 3 searches                                  4s
+ ▸ Thought it through                                                      12s
+
+  Edited internal/cart/total.go                                         +5 −1
+  41   func Total(items []Item, c Coupon) Money {
+  42 −     return sum(items) - c.Amount
+  42 +     total := sum(items) - c.Amount
+  43 +     if total < 0 {
+  44 +         return 0
+  45 +     }
+  46 +     return total
+  47   }
+
+ ✓ go test ./internal/cart   14 passed                                    2.1s
+ ✓ Committed fix(cart): keep a total at zero or above                     0.1s
+
+ The rule holds for one coupon and for several. Running every check
+ before I hand this over.
+
+ ● Full verify   go vet, go test, 31 packages                             0:38
+   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+
+
+   Say something to this lane
+
+ esc lanes   t telemetry   d diff   n next   ctrl+p commands
