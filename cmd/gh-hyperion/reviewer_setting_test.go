@@ -98,8 +98,8 @@ func TestOffReviewerJournalsASkipAndTheLaneIsPushed(t *testing.T) {
 	useReviewer(t, rv)
 
 	s := e.tick(t, "alive", "done\n")
-	if s.Action != foreman.ActReviewer {
-		t.Fatalf("tick = %s, want the reviewer step that journals the skip", s.Action)
+	if s.Action != foreman.ActReviewer || !strings.Contains(s.Reason, "reviewer is off") {
+		t.Fatalf("tick = %s (%s), want the step that journals the skip, saying it is off", s.Action, s.Reason)
 	}
 	res, _, code := e.reviewer(t)
 	if code != 0 || res.Outcome != "skipped" || res.Why != "off" || len(rv.calls) != 0 {

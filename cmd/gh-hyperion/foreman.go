@@ -705,6 +705,8 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 				f.Tier = t
 				if ra, _, aerr := readAdapterAt(ctx, l.Worktree, cleanGit, baseRef); aerr == nil && ra != nil {
 					f.ReviewerStep = true
+					_, _, on := ra.Review.ReviewerSetting()
+					f.ReviewerOff = !on
 				}
 			}
 		}

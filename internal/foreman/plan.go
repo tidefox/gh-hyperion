@@ -116,6 +116,7 @@ type Facts struct {
 	// "none", journals reviewer_skipped with why "off" and lets the push go on.
 	Tier         string
 	ReviewerStep bool
+	ReviewerOff  bool // that adapter says "none": the step only journals the skip
 
 	// Model routing and escalation state. When Routed is false (all pinned lanes), the lane
 	// never escalates and goes to Needs you as before.
@@ -512,6 +513,9 @@ func Plan(f Facts) Step {
 			switch {
 			case !ok:
 				s.Action, s.Reason = ActReviewer, "tier M: a fresh reviewer reads this head before it is pushed"
+				if f.ReviewerOff {
+					s.Reason = "tier M: the reviewer is off, so this head is journaled as skipped before it is pushed"
+				}
 				s.Ops = []Op{hyp("", "reviewer", f.Item.ID)}
 				return s
 			case e.Kind == lanerec.KindReviewerBlocked:
