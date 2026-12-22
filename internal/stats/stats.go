@@ -255,7 +255,17 @@ func Build(opts Options, prs []PR, journals JournalData, quotaStats QuotaStats, 
 	// 7. Pacing decisions of pools in shadow mode, which admitted the claim anyway.
 	shadow := computeShadow(journals.Shadow, sinceUTC, untilUTC)
 
+	// 8. Headless against pane lanes, and by Size and model when asked.
+	lanes := comparedLanes(journals.ProjectRuns, sinceUTC, untilUTC)
+	weekly := weeklyWindows(quotaStats)
+	var cells []CellStats
+	if opts.BySizeModel {
+		cells = computeCells(lanes, prByNum, weekly)
+	}
+
 	return Report{
+		Runners:     computeRunners(lanes, prByNum, weekly),
+		Cells:       cells,
 		Project:     opts.Project,
 		Repo:        opts.Repo,
 		Since:       sinceUTC,

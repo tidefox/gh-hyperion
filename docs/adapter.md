@@ -483,6 +483,19 @@ claude -p --output-format stream-json --verbose --include-partial-messages --inc
   `commands.pre_pr` (as a whole and part by part; a part of more than one word also with more
   arguments). Edits in the worktree need no rule (`acceptEdits`). Every deny rule stays and
   wins. A project whose lanes need another command cannot run them headless yet.
+- **Cost** is journaled as `headless_usage` (`session`, `input`, `cache_write`, `cache_read`,
+  `output`, `cost_usd`, and the totals they were taken from, `session_total` and
+  `session_cost_usd`). The result line's `modelUsage` and `total_cost_usd` are the session's
+  running totals, subagents included, so a turn's spend is those less the session's previous
+  turn's. This needs Claude Code 2.1.277 or later, which carries the totals over `--resume`. A
+  total that went down counts as started over. A turn that prints no result (killed) journals
+  nothing, and the lane's cost says how many turns that was. `cost_usd` is the CLI's estimate
+  at list price, not a bill.
+- **Lane cost** is the sum of its turns. `hyp lane done` prints it and journals it in the
+  `close` entry's `cost` (`source = "turns"`, `turns`). A pane lane's `cost` has
+  `source = "estimate"`: the drop in the pool's quota over the lane, your own sessions
+  included. Quota pacing predicts from that estimate for both, since tokens do not convert to
+  a share of a subscription's window.
 - **Refusals** are journaled as `permission_denied` (`tool`, `command`, `message`), at most 10
   a turn.
 - **Login.** The runner reads the token file itself and gives it, with the lane's private
@@ -1240,6 +1253,15 @@ row, a kind a wake can fix, whose reason says "same failure twice") and the one 
 made (failure kind `blocked`). The gate is read from the item's latest `needs_you` entry, not
 named by the operator; an item in any other Needs you is refused with the kind named. It never lifts the owner's approval, a human gate
 (`gates.human`, the tier L gate), CI, or the verdict at the head; the list is closed.
+
+### Comparing runners: `hyp stats`
+
+`hyp stats` sets headless lanes beside pane lanes (operator-run lanes are neither): lanes,
+first-push green, wakes per lane, turn-end delay (the median time from the Stop hook's passing
+verdict to the push) and cost per merged change (what every closed lane spent, over those that
+merged). Cost is the quota estimate for both and, for headless lanes, the measured dollars and
+tokens. `--by size,model` prints the same per Size x harness/model cell, as claimed, and marks
+a cell with fewer than 5 lanes as `thin`.
 
 ### Looking at CI: `hyp watch <pr>`
 

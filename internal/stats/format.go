@@ -184,7 +184,7 @@ func Format(w io.Writer, r Report) error {
 
 	writeHabits(w, r.Habits)
 	writeShadow(w, r.Shadow)
-	return nil
+	return writeRunners(w, r.Runners, r.Cells)
 }
 
 func poolStateText(p PoolStats) string {
