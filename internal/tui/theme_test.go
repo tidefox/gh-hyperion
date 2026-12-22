@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -9,36 +10,71 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
-func TestThemeUsesAnsiColoursAndOneAccent(t *testing.T) {
-	th := NewTheme(NerdGlyphs())
+// themeColours is every colour a theme's styles draw with, as text and as filling.
+func themeColours(th Theme) (fg, bg map[lipgloss.Color]bool) {
+	fg, bg = map[lipgloss.Color]bool{}, map[lipgloss.Color]bool{}
 	v := reflect.ValueOf(th)
-	seen := map[lipgloss.Color]bool{}
 	for i := 0; i < v.NumField(); i++ {
 		st, ok := v.Field(i).Interface().(lipgloss.Style)
 		if !ok {
 			continue
 		}
-		for _, c := range []lipgloss.TerminalColor{st.GetForeground(), st.GetBackground()} {
-			col, ok := c.(lipgloss.Color)
-			if !ok {
-				continue // lipgloss.NoColor
-			}
-			seen[col] = true
+		if c, ok := st.GetForeground().(lipgloss.Color); ok {
+			fg[c] = true
+		}
+		if c, ok := st.GetBackground().(lipgloss.Color); ok {
+			bg[c] = true
 		}
 	}
-	nonANSI := 0
-	for c := range seen {
-		n, err := strconv.Atoi(string(c))
-		if err == nil && n >= 0 && n <= 15 {
-			continue
-		}
-		nonANSI++
-		if c != th.Accent {
-			t.Errorf("colour %q is neither one of the 16 ANSI colours nor the accent", c)
+	return fg, bg
+}
+
+func TestNoAnswerThemeIsAnsiWithNoFilledSurfaces(t *testing.T) {
+	th := NewTheme(NerdGlyphs())
+	fg, bg := themeColours(th)
+	for c := range fg {
+		if n, err := strconv.Atoi(string(c)); err != nil || n < 0 || n > 15 {
+			t.Errorf("colour %q is not one of the 16 ANSI colours", c)
 		}
 	}
-	if nonANSI != 1 {
-		t.Errorf("the theme has %d colours outside ANSI, want exactly the accent", nonANSI)
+	p := th.Colours
+	if len(bg) != 0 || p.Background+p.Panel+p.Raised+p.Selected+p.NeedsYouSurface+p.Added+p.Removed != "" {
+		t.Errorf("surfaces are filled: %v %+v", bg, p)
+	}
+	if got := th.NeedsYou.GetForeground(); got != lipgloss.Color("3") {
+		t.Errorf("needs you is %v, want yellow", got)
+	}
+}
+
+func TestNamedTheme(t *testing.T) {
+	th, err := NamedTheme("tidefox-blue", PlainGlyphs())
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile("../../docs/ui-design.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := reflect.ValueOf(th.Colours)
+	for i := 0; i < v.NumField(); i++ {
+		if hex := v.Field(i).String(); !strings.Contains(string(doc), "`"+hex+"`") {
+			t.Errorf("%s is %q, not a value in docs/ui-design.md", v.Type().Field(i).Name, hex)
+		}
+	}
+	want := Palette{
+		Background: "#141414", Panel: "#1b1b1b", Raised: "#232323", Selected: "#252d3c",
+		NeedsYouSurface: "#3a2d25", Added: "#2d3725", Removed: "#3a2524", Border: "#3b3b3b",
+		Text: "#f2f2f2", Secondary: "#d9d9d9", Dim: "#979797",
+		Blue: "#73a2ff", Orange: "#f2a56d", Green: "#a5e366", Red: "#ed6b6b",
+	}
+	if th.Colours != want || !th.Paint {
+		t.Errorf("got %+v, paint %v", th.Colours, th.Paint)
+	}
+	checkContrast(t, "tidefox-blue", th.Colours)
+
+	_, err = NamedTheme("no-such", PlainGlyphs())
+	if err == nil || !strings.Contains(err.Error(), "tidefox-blue") {
+		t.Errorf("an unknown name: %v, want an error that lists the names", err)
 	}
 }
 

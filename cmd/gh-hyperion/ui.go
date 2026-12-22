@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 
 	"github.com/mattn/go-isatty"
 
@@ -15,7 +16,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
-const uiUsage = `  gh-hyperion ui [-C dir] [--plain]
+const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       Opens the terminal UI (docs/adr/0027-terminal-ui.md): the project's items grouped by stage,
       read from the state directory the foreman writes, with a sidebar for the one selected.
       Up and down (or k and j) or a click select, Enter or a click on a group folds it, Tab shows
@@ -28,19 +29,33 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain]
       opens the conductor (claude running /hyp) in a pane beside the UI, or focuses it, and a
       also types the selected item into it without submitting. The UI makes no GitHub call and
       changes nothing in the project itself. The marks are Nerd Font glyphs; --plain, HYP_UI_GLYPHS=plain, or a
-      terminal that has no such font (TERM=linux or dumb) uses ASCII. Exit 0 on quit, 1 on an
-      error, 2 on bad usage.`
+      terminal that has no such font (TERM=linux or dumb) uses ASCII. The colours are mixed from
+      the ones the terminal reports when asked at start (docs/ui-design.md), or are the 16 ANSI
+      ones when it does not answer; --theme tidefox-blue uses that theme instead, and NO_COLOR
+      draws marks and bold only. Exit 0 on quit, 1 on an error, 2 on bad usage.`
 
 func uiCmd(args []string, stdout, stderr io.Writer) int {
-	var dir string
+	var dir, theme string
 	var plain bool
 	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
 	fs.BoolVar(&plain, "plain", false, "draw with ASCII marks, not Nerd Font glyphs")
+	fs.StringVar(&theme, "theme", "", "a built-in theme ("+strings.Join(tui.ThemeNames(), ", ")+"), not the terminal's colours")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage:\n"+uiUsage)
 		return 2
+	}
+	glyphs := tui.GlyphsFor(plain, nil)
+	th := tui.NewTheme(glyphs)
+	th.Auto = true
+	if theme != "" {
+		named, err := tui.NamedTheme(theme, glyphs)
+		if err != nil {
+			fmt.Fprintln(stderr, "ui:", err)
+			return 2
+		}
+		th = named
 	}
 	if !isatty.IsTerminal(os.Stdout.Fd()) || !isatty.IsTerminal(os.Stdin.Fd()) {
 		fmt.Fprintln(stderr, "ui: needs a terminal (hyp brief and hyp status print for a pipe)")
@@ -60,7 +75,7 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: tui.NewTheme(tui.GlyphsFor(plain, nil)), Pace: tui.PaceReader(vo.Root, cfgDir)}
+	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, Pace: tui.PaceReader(vo.Root, cfgDir)}
 	if err := tui.Run(ctx, o, os.Stdin, stdout); err != nil {
 		fmt.Fprintln(stderr, "ui:", err)
 		return 1

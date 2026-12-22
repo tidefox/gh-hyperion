@@ -662,7 +662,7 @@ func (m Model) row(i, w int) string {
 		}
 		markStyled := mark
 		if g.Name == view.GroupNeedsYou && len(g.Items) > 0 {
-			markStyled = t.Alarm.Render(mark)
+			markStyled = t.NeedsYou.Render(mark)
 		}
 		return padTo(cur+t.Group.Render(chev+" ")+markStyled+" "+t.Group.Render(g.Name)+"  "+t.Muted.Render(count), w, t.Glyphs.Ellipsis)
 	}
