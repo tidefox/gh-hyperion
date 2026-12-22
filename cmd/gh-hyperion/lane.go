@@ -781,6 +781,7 @@ func recordCloseUsage(ctx context.Context, stateRoot string, claim journal.Entry
 	}
 	outcome := quota.LaneOutcomeFromJournal(entries, merged)
 	if cost, ok := quota.MeasureLaneCost(startSnap, endSnap, harness, model, size, outcome); ok {
+		cost.Effort, _ = claim.Fields["effort"].(string)
 		closeFields["cost"] = cost
 		res.Cost = &cost
 	}
@@ -800,7 +801,9 @@ func recordTurnCost(claim journal.Entry, entries []journal.Entry, itemSize strin
 		if strings.TrimSpace(size) == "" {
 			size = itemSize
 		}
+		effort, _ := claim.Fields["effort"].(string)
 		res.Cost = &quota.LaneCost{
+			Effort:  effort,
 			Harness: harness, Model: model, ModelClass: quota.ModelClass(model), Size: size,
 			Outcome: quota.LaneOutcomeFromJournal(entries, merged),
 		}

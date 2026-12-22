@@ -832,7 +832,7 @@ leaves the item in Inbox.
 
 ## Claiming a lane
 
-`hyp claim [--attended] [--self] [--model m] [--harness h] [--max-lanes n] [--repo owner/name] [<item>]` does these, in this order.
+`hyp claim [--attended] [--self] [--model m] [--effort level] [--harness h] [--max-lanes n] [--repo owner/name] [<item>]` does these, in this order.
 Everything that can refuse comes first, before anything changes on GitHub; the one change
 that comes before the board's is the claim lock (step 5).
 
@@ -923,7 +923,19 @@ the session's commits need, for the attribution hook. The harness is `--harness`
 `$HYPERION_HARNESS`, spelled as the trailer does (`claude-code` or `agy`); none, or any other
 name, refuses the claim, since a guess would put the wrong harness in every trailer. No harness
 binary has to be installed. `rex/lane.lua` refuses to
-open or reopen it. The brief says the lane is operator-run: the session verifies, pushes with
+open or reopen it.
+
+A Claude Code lane also records the effort level its session ran at, as `effort` in the lane's
+record and the `claim` journal line: `--effort`, else `$CLAUDE_EFFORT`, which Claude Code sets
+for the commands a session runs. It is the level **at claim time**: a later change of level is
+not seen. Nothing is launched, so it is a fact about the lane and never a setting.
+`$HYPERION_EFFORT` is for lanes Hyperion launches, and a `--self` claim neither records it nor
+refuses because of it. An unknown `$CLAUDE_EFFORT` warns, records no level and lets the claim
+go on; an unknown `--effort` is refused. With any other harness `--effort` is refused and
+`$CLAUDE_EFFORT` ignored. The `cost` in the `close` line, when there is one, carries the
+claim's `effort`.
+
+The brief says the lane is operator-run: the session verifies, pushes with
 `hyp push` and rebases with `hyp rebase` itself, and reads CI from `hyp status` or `hyp next`.
 
 The lane still holds its slot and its place on the board, and the foreman still watches it, but
