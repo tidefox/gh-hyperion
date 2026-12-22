@@ -168,10 +168,10 @@ func TestClickOpensTheCard(t *testing.T) {
 	v.Columns = []view.Column{{Status: "Needs you", Items: v.Groups[0].Items}}
 	m = press(send(press(m, "esc"), viewMsg{v: v, changed: true}), "b")
 	m.View()
-	for n := 0; n < 200 && m.zone.Get(cardID(0, 0, 0)) == nil; n++ {
+	for n := 0; n < 200 && m.zone.Get(cardID(2, 0, 0)) == nil; n++ {
 		time.Sleep(time.Millisecond)
 	}
-	z := m.zone.Get(cardID(0, 0, 0))
+	z := m.zone.Get(cardID(2, 0, 0))
 	if z == nil {
 		t.Fatalf("no card on the board:\n%s", plain(m))
 	}

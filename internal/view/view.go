@@ -147,7 +147,15 @@ type Item struct {
 	Status     string `json:"status"`
 	Lane       string `json:"lane,omitempty"`
 	Tier       string `json:"tier,omitempty"`
+	Priority   string `json:"priority,omitempty"`
+	Size       string `json:"size,omitempty"`
 	AgeSeconds *int   `json:"age_seconds,omitempty"` // as of the snapshot's Taken
+	// From and Waits are of an item in Needs you: the status it came from and why it waits, as
+	// its journal's needs_you entry says; both empty when it has none.
+	From  string `json:"from,omitempty"`
+	Waits string `json:"waits,omitempty"`
+	// DoneAt is when the lane of a Done item was closed; zero if no journal here says.
+	DoneAt time.Time `json:"done_at,omitzero"`
 	// PR is the item's open pull request as its lane's tick last saw it; nil if none.
 	PR *foreman.SnapshotPR `json:"pr,omitempty"`
 	// Contract is the snapshot's; nil if the item has none.
@@ -313,7 +321,7 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 	for _, si := range snap.Items {
 		it := Item{
 			ID: si.ID, Ref: si.Ref, Kind: si.Kind, Title: si.Title, Status: si.Status, Lane: si.Lane,
-			Tier: si.Tier, AgeSeconds: si.AgeSeconds, Contract: si.Contract,
+			Tier: si.Tier, Priority: si.Priority, Size: si.Size, AgeSeconds: si.AgeSeconds, Contract: si.Contract,
 		}
 		if p, has := prs[si.ID]; has {
 			p := p
@@ -324,6 +332,7 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 			continue
 		}
 		it.Proof = b.proof(v, si)
+		b.history(&it)
 		it.Telemetry = b.telemetry(v, si.ID)
 		byStatus[si.Status] = append(byStatus[si.Status], it)
 		if si.Lane != "" {
@@ -341,6 +350,39 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 	}
 	for _, it := range laneItems {
 		v.Lanes = append(v.Lanes, b.lane(v, it))
+	}
+}
+
+// history fills From, Waits and DoneAt from the item's journal. A journal that cannot be read
+// leaves them empty: proof, lane or events report it.
+func (b builder) history(it *Item) {
+	if it.Status != board.NeedsYou && it.Status != board.Done {
+		return
+	}
+	entries, err := b.jr.Read(b.o.Project, it.ID)
+	if err != nil {
+		return
+	}
+	str := func(e journal.Entry, k string) string { s, _ := e.Fields[k].(string); return s }
+	for i := len(entries) - 1; i >= 0; i-- {
+		e := entries[i]
+		if it.Status == board.Done {
+			if e.Kind == lanerec.KindClose {
+				it.DoneAt = e.Time
+				return
+			}
+			continue
+		}
+		switch e.Kind {
+		case lanerec.KindNeedsYou:
+			it.From, it.Waits = str(e, "previous_status"), str(e, "reason")
+			if k := str(e, "failure_kind"); k != "" && it.Waits != "" {
+				it.Waits = k + ": " + it.Waits
+			}
+			return
+		case lanerec.KindClaim, lanerec.KindOverride, lanerec.KindRuling:
+			return // that wait is over
+		}
 	}
 }
 

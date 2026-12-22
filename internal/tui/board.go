@@ -7,20 +7,32 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
-// The board view draws the View's columns side by side, one card per item (ADR 0027, "Board
-// view"). It is read-only: a card is selected and opened, never dragged, because a move is a
-// `hyp` act with its checks. `b` switches to it from the grouped list and back.
+// The board view draws the columns of docs/ui-design.md side by side, one card per item. A card
+// is selected and opened, never dragged: an item moves only by a `hyp` act, which the palette
+// shows first (promote is `hyp board apply`). `b` switches to it from the lanes and back.
 
 // minColWidth is the narrowest a column is drawn; a terminal that cannot fit more columns than
 // that shows fewer of them and scrolls across the rest.
-const minColWidth = 24
+const minColWidth = 23
 
-// cardLines is how many lines a card takes: its title line and its facts line.
-const cardLines = 2
+// cardLines is the most lines a card takes: its number line, two of title and its live step.
+const cardLines = 4
+
+// The board's statuses, as the snapshot spells them (this package does not import the board
+// client).
+const (
+	statusInbox    = "Inbox"
+	statusReady    = "Ready"
+	statusWorking  = "In progress"
+	statusInReview = "In review"
+	statusDone     = "Done"
+)
 
 // boardState is where the cursor and the scrolling of the board view are. It is kept whether or
 // not the board is on screen, so switching back finds the same card.
@@ -30,6 +42,12 @@ type boardState struct {
 	top      []int // per column: the first card drawn
 }
 
+// boardColumn is one column as drawn.
+type boardColumn struct {
+	title, status string
+	items         []view.Item
+}
+
 func cardID(col, i, line int) string { return fmt.Sprintf("card-%d-%d-%d", col, i, line) }
 
 func (m *Model) toggleBoard() {
@@ -37,42 +55,145 @@ func (m *Model) toggleBoard() {
 	m.reveal()
 }
 
+// boardColumns is the board's columns from the View's. Done holds only what was closed today,
+// and an item in Needs you heads the column it came from. Without a record of that, one with a
+// pull request is In review, one in a lane Working, and any other Inbox.
+func (m Model) boardColumns() []boardColumn {
+	if len(m.v.Columns) == 0 {
+		return nil
+	}
+	cols := []boardColumn{
+		{title: "Inbox", status: statusInbox},
+		{title: "Ready", status: statusReady},
+		{title: "Working", status: statusWorking},
+		{title: "In review", status: statusInReview},
+		{title: "Done today", status: statusDone},
+	}
+	at := func(status string) int {
+		return slices.IndexFunc(cols, func(c boardColumn) bool { return c.status == status })
+	}
+	now := m.now()
+	year, month, day := now.Date()
+	waiting := make([][]view.Item, len(cols))
+	for _, vc := range m.v.Columns {
+		for _, it := range vc.Items {
+			c := at(vc.Status)
+			switch {
+			case vc.Status == view.GroupNeedsYou:
+				if c = at(it.From); c < 0 || it.From == statusDone {
+					switch {
+					case it.PR != nil:
+						c = at(statusInReview)
+					case it.Lane != "":
+						c = at(statusWorking)
+					default:
+						c = at(statusInbox)
+					}
+				}
+				waiting[c] = append(waiting[c], it)
+				continue
+			case vc.Status == statusDone:
+				y, mo, d := it.DoneAt.In(now.Location()).Date()
+				if it.DoneAt.IsZero() || y != year || mo != month || d != day {
+					continue
+				}
+			}
+			if c >= 0 {
+				cols[c].items = append(cols[c].items, it)
+			}
+		}
+	}
+	for c := range cols {
+		cols[c].items = append(waiting[c], cols[c].items...)
+	}
+	return cols
+}
+
 // boardLayout is how the board is laid out in w cells: the first column drawn, how many, and
 // each one's width.
 func (m Model) boardLayout(w int) (first, n, cw int) {
-	n = max(1, min(len(m.v.Columns), (w+1)/(minColWidth+1)))
+	total := len(m.boardColumns())
+	n = max(1, min(total, (w+1)/(minColWidth+1)))
 	cw = max(1, (w-(n-1))/n)
-	first = max(0, min(m.bd.first, len(m.v.Columns)-n))
+	first = max(0, min(m.bd.first, total-n))
 	return first, n, cw
 }
 
-// cardsShown is how many cards a column has room for under its header.
-func (m Model) cardsShown() int { return max(1, (m.listHeight()-1)/cardLines) }
+// boardFit is how many of a column's cards, w cells wide, are drawn from the card top on. When
+// any card is hidden, the column's last line is kept for the count of them.
+func (m Model) boardFit(items []view.Item, top, w int) int {
+	room := m.listHeight() - 1 // under the header
+	count := func(room int) (n int) {
+		used := 0
+		for i := top; i < len(items); i++ {
+			h := len(m.card(items[i], w, false))
+			if n > 0 {
+				h++ // the blank line between two cards
+			}
+			if used+h > room {
+				break
+			}
+			used += h
+			n++
+		}
+		return n
+	}
+	if n := count(room); top == 0 && n == len(items) {
+		return n
+	}
+	return max(min(1, len(items)-top), count(room-1))
+}
+
+// boardLastTop is the furthest a column scrolls: the first card from which all the rest fit.
+func (m Model) boardLastTop(items []view.Item, w int) int {
+	for top := range items {
+		if top+m.boardFit(items, top, w) >= len(items) {
+			return top
+		}
+	}
+	return 0
+}
+
+// boardTop is the first card drawn of column c.
+func (m Model) boardTop(c int, items []view.Item, w int) int {
+	if c >= len(m.bd.top) || m.bd.top[c] <= 0 {
+		return 0
+	}
+	return min(m.bd.top[c], m.boardLastTop(items, w))
+}
+
+// cardsShown is how many cards of the selected column are on screen.
+func (m Model) cardsShown() int {
+	cols := m.boardColumns()
+	if m.bd.col < 0 || m.bd.col >= len(cols) {
+		return 1
+	}
+	_, _, cw := m.boardLayout(m.mainWidth())
+	items := cols[m.bd.col].items
+	return max(1, m.boardFit(items, m.boardTop(m.bd.col, items, cw), cw))
+}
 
 // boardSelected is the card under the cursor.
 func (m Model) boardSelected() (view.Item, bool) {
-	cols := m.v.Columns
+	cols := m.boardColumns()
 	if m.bd.col < 0 || m.bd.col >= len(cols) {
 		return view.Item{}, false
 	}
-	items := cols[m.bd.col].Items
+	items := cols[m.bd.col].items
 	if m.bd.row < 0 || m.bd.row >= len(items) {
 		return view.Item{}, false
 	}
 	return items[m.bd.row], true
 }
 
-// boardGroup is the activity group of the selected column; Done has none.
+// boardGroup is the selected column as a group.
 func (m Model) boardGroup() (view.Group, bool) {
-	if m.bd.col < 0 || m.bd.col >= len(m.v.Columns) {
+	cols := m.boardColumns()
+	if m.bd.col < 0 || m.bd.col >= len(cols) {
 		return view.Group{}, false
 	}
-	for _, g := range m.v.Groups {
-		if g.Status == m.v.Columns[m.bd.col].Status {
-			return g, true
-		}
-	}
-	return view.Group{}, false
+	c := cols[m.bd.col]
+	return view.Group{Name: c.title, Status: c.status, Items: c.items}, true
 }
 
 // boardCursorID is the ID of the selected card, to find it again in the next View.
@@ -84,13 +205,13 @@ func (m Model) boardCursorID() string {
 // boardSettle fits the board's state to the View just taken: it keeps the cursor on the card
 // with that ID if it is still there, else on its place, cut to what exists.
 func (m *Model) boardSettle(id string) {
-	cols := m.v.Columns
+	cols := m.boardColumns()
 	top := make([]int, len(cols))
 	copy(top, m.bd.top)
 	m.bd.top = top
 	if id != "" {
 		for c, col := range cols {
-			for i, it := range col.Items {
+			for i, it := range col.items {
 				if it.ID == id {
 					m.bd.col, m.bd.row = c, i
 					return
@@ -103,45 +224,42 @@ func (m *Model) boardSettle(id string) {
 
 // clampBoard keeps the cursor on a column, and on a card of it when it has any.
 func (m *Model) clampBoard() {
-	m.bd.col = max(0, min(m.bd.col, len(m.v.Columns)-1))
+	m.bd.col = max(0, min(m.bd.col, len(m.boardColumns())-1))
 	m.bd.row = max(0, min(m.bd.row, m.columnLen(m.bd.col)-1))
 }
 
 func (m Model) columnLen(c int) int {
-	if c < 0 || c >= len(m.v.Columns) {
+	cols := m.boardColumns()
+	if c < 0 || c >= len(cols) {
 		return 0
 	}
-	return len(m.v.Columns[c].Items)
+	return len(cols[c].items)
 }
 
 // revealBoard scrolls the board so the cursor's column and card are on screen, and keeps every
 // column's scroll inside its cards.
 func (m *Model) revealBoard() {
-	if len(m.v.Columns) == 0 {
+	cols := m.boardColumns()
+	if len(cols) == 0 {
 		return
 	}
 	m.clampBoard()
-	_, n, _ := m.boardLayout(m.mainWidth())
+	_, n, cw := m.boardLayout(m.mainWidth())
 	if m.bd.col < m.bd.first {
 		m.bd.first = m.bd.col
 	}
 	if m.bd.col >= m.bd.first+n {
 		m.bd.first = m.bd.col - n + 1
 	}
-	m.bd.first = max(0, min(m.bd.first, len(m.v.Columns)-n))
-	vis := m.cardsShown()
-	top := slices.Clone(m.bd.top)
-	for len(top) < len(m.v.Columns) {
-		top = append(top, 0)
-	}
-	if m.bd.row < top[m.bd.col] {
-		top[m.bd.col] = m.bd.row
-	}
-	if m.bd.row >= top[m.bd.col]+vis {
-		top[m.bd.col] = m.bd.row - vis + 1
-	}
+	m.bd.first = max(0, min(m.bd.first, len(cols)-n))
+	top := make([]int, len(cols))
 	for c := range top {
-		top[c] = max(0, min(top[c], m.columnLen(c)-vis))
+		top[c] = m.boardTop(c, cols[c].items, cw)
+	}
+	items, t := cols[m.bd.col].items, &top[m.bd.col]
+	*t = min(*t, m.bd.row)
+	for *t < m.bd.row && m.bd.row >= *t+m.boardFit(items, *t, cw) {
+		*t++
 	}
 	m.bd.top = top
 }
@@ -233,11 +351,13 @@ func (m *Model) boardMouse(msg tea.MouseMsg) {
 		}
 		m.scrollColumn(msg.X, d)
 	case tea.MouseButtonLeft:
-		first, n, _ := m.boardLayout(m.mainWidth())
-		for c := first; c < first+n && c < len(m.v.Columns); c++ {
-			top := m.bd.top[c]
-			for i := top; i < len(m.v.Columns[c].Items) && i < top+m.cardsShown(); i++ {
-				for line := 0; line < cardLines; line++ {
+		cols := m.boardColumns()
+		first, n, cw := m.boardLayout(m.mainWidth())
+		for c := first; c < first+n && c < len(cols); c++ {
+			items := cols[c].items
+			top := m.boardTop(c, items, cw)
+			for i := top; i < top+m.boardFit(items, top, cw); i++ {
+				for line := range m.card(items[i], cw, false) {
 					z := m.zone.Get(cardID(c, i, line))
 					if z == nil || !z.InBounds(msg) {
 						continue
@@ -254,13 +374,15 @@ func (m *Model) boardMouse(msg tea.MouseMsg) {
 
 // scrollColumn scrolls the column drawn under x by d cards, leaving the cursor where it is.
 func (m *Model) scrollColumn(x, d int) {
+	cols := m.boardColumns()
 	first, n, cw := m.boardLayout(m.mainWidth())
 	c := first + x/(cw+1)
-	if x < 0 || c >= first+n || c >= len(m.v.Columns) || x >= m.mainWidth() {
+	if x < 0 || c >= first+n || c >= len(cols) || x >= m.mainWidth() {
 		return
 	}
-	top := slices.Clone(m.bd.top)
-	top[c] = max(0, min(top[c]+d, m.columnLen(c)-m.cardsShown()))
+	top := make([]int, len(cols))
+	copy(top, m.bd.top)
+	top[c] = max(0, min(m.boardTop(c, cols[c].items, cw)+d, m.boardLastTop(cols[c].items, cw)))
 	m.bd.top = top
 }
 
@@ -268,10 +390,11 @@ func (m *Model) scrollColumn(x, d int) {
 func (m Model) boardLines(w int) []string {
 	t := m.theme
 	h := m.listHeight()
+	all := m.boardColumns()
 	first, n, cw := m.boardLayout(w)
 	var cols [][]string
-	for c := first; c < first+n && c < len(m.v.Columns); c++ {
-		cols = append(cols, m.column(c, cw, c > 0 && c == first, c < len(m.v.Columns)-1 && c == first+n-1))
+	for c := first; c < first+n && c < len(all); c++ {
+		cols = append(cols, m.column(c, all[c], cw, c > 0 && c == first, c < len(all)-1 && c == first+n-1))
 	}
 	sep := t.Rule.Render(t.Glyphs.Rule)
 	lines := make([]string, 0, h)
@@ -288,50 +411,137 @@ func (m Model) boardLines(w int) []string {
 	return lines
 }
 
-// column draws one column to h lines of cw cells: its header, then the cards from its scroll
-// position. moreL and moreR say there are columns off screen on that side.
-func (m Model) column(c, cw int, moreL, moreR bool) []string {
+// column draws one column in lines of cw cells: its header, the cards from its scroll position
+// and, when some are hidden, how many. moreL and moreR say there are columns off screen on that
+// side.
+func (m Model) column(c int, col boardColumn, cw int, moreL, moreR bool) []string {
 	t := m.theme
-	col := m.v.Columns[c]
-	head := col.Status + "  " + fmt.Sprint(len(col.Items))
+	head := col.title + "  " + fmt.Sprint(len(col.items))
 	if moreL {
 		head = "<" + head
 	}
 	if moreR {
 		head = padTo(head, cw-1, t.Glyphs.Ellipsis) + ">"
 	}
-	style := t.Group
-	if col.Status == view.GroupNeedsYou && len(col.Items) > 0 {
-		style = t.NeedsYou
-	}
-	out := []string{style.Render(padTo(head, cw, t.Glyphs.Ellipsis))}
-	top := 0
-	if c < len(m.bd.top) {
-		top = m.bd.top[c]
-	}
-	for i := top; i < len(col.Items) && len(out)+cardLines <= m.listHeight(); i++ {
+	out := []string{t.Group.Render(padTo(head, cw, t.Glyphs.Ellipsis))}
+	top := m.boardTop(c, col.items, cw)
+	end := top + m.boardFit(col.items, top, cw)
+	for i := top; i < end; i++ {
+		if i > top {
+			out = append(out, strings.Repeat(" ", cw))
+		}
 		sel := c == m.bd.col && i == m.bd.row
-		for line, s := range m.card(col.Items[i], cw, sel) {
+		for line, s := range m.card(col.items[i], cw, sel) {
 			out = append(out, m.zone.Mark(cardID(c, i, line), s))
 		}
+	}
+	var hidden []string
+	if top > 0 {
+		hidden = append(hidden, fmt.Sprintf("%d above", top))
+	}
+	if below := len(col.items) - end; below > 0 {
+		hidden = append(hidden, fmt.Sprintf("%d more", below))
+	}
+	if len(hidden) > 0 {
+		out = append(out, t.Muted.Render(padTo(" "+strings.Join(hidden, ", "), cw, t.Glyphs.Ellipsis)))
 	}
 	return out
 }
 
-// card is one item as cardLines lines of w cells: its short ID and title, then its lane, tier
-// and age. The selected card is drawn in the selection's style.
+// card is one item as lines of w cells: its number, priority and size with its cost and age,
+// its title on up to two lines, and its live step or what it waits on. What is not known is
+// left out, except that a card with no issue number says draft. The selected card is drawn in
+// the selection's style.
 func (m Model) card(it view.Item, w int, sel bool) []string {
 	t := m.theme
 	cur := " "
 	if sel {
 		cur = t.Glyphs.Cursor
 	}
-	title := padTo(cur+shortRef(it)+" "+it.Title, w, t.Glyphs.Ellipsis)
-	facts := padTo("  "+cardFacts(it), w, t.Glyphs.Ellipsis)
-	if sel {
-		return []string{t.Selected.Render(title), t.Selected.Render(facts)}
+	var id, facts []string
+	add := func(to *[]string, s string) {
+		if s = clean(s); s != "" {
+			*to = append(*to, s)
+		}
 	}
-	return []string{title, t.Muted.Render(facts)}
+	if i := strings.LastIndex(it.Ref, "#"); i >= 0 {
+		add(&id, it.Ref[i:])
+	} else {
+		add(&id, "draft") // no issue number yet
+	}
+	add(&id, it.Priority)
+	add(&id, it.Size)
+	if it.Telemetry != nil && it.Telemetry.CostUSD > 0 {
+		add(&facts, fmt.Sprintf("$%.2f", it.Telemetry.CostUSD))
+	}
+	if it.AgeSeconds != nil {
+		add(&facts, formatAge(time.Duration(*it.AgeSeconds)*time.Second))
+	}
+	var lines []string
+	left, right := cur+strings.Join(id, " "), strings.Join(facts, " ")
+	gap := max(1, w-ansi.StringWidth(left)-ansi.StringWidth(right))
+	lines = append(lines, left+strings.Repeat(" ", gap)+right)
+	cur = " "
+	room := max(1, w-1)
+	title := strings.Split(ansi.Wrap(clean(it.Title), room, ""), "\n")
+	if len(title) > 2 {
+		title = []string{title[0], ansi.Truncate(strings.Join(title[1:], " "), room, t.Glyphs.Ellipsis)}
+	}
+	for _, l := range title {
+		lines = append(lines, cur+strings.TrimRight(l, " "))
+		cur = " "
+	}
+	for i := range lines {
+		lines[i] = padTo(lines[i], w, t.Glyphs.Ellipsis)
+	}
+	if mark, step, style := m.liveStep(it); mark != "" {
+		step = padTo(" "+mark+" "+clean(step), w, t.Glyphs.Ellipsis)
+		if !sel {
+			step = style.Render(step)
+		}
+		lines = append(lines, step)
+	}
+	if sel {
+		for i := range lines {
+			lines[i] = t.Selected.Render(lines[i])
+		}
+	}
+	return lines
+}
+
+// liveStep is what an item is doing or waits on, with the mark and style that say which; no
+// mark when nothing is known.
+func (m Model) liveStep(it view.Item) (mark, step string, style lipgloss.Style) {
+	t, g := m.theme, m.theme.Glyphs
+	switch it.Status {
+	case view.GroupNeedsYou:
+		return g.NeedsYou, orElse(it.Waits, "needs you"), t.NeedsYou
+	case statusDone:
+		return "", "", style
+	}
+	var l view.Lane
+	if i := slices.IndexFunc(m.v.Lanes, func(l view.Lane) bool { return l.Item == it.ID }); i >= 0 {
+		l = m.v.Lanes[i]
+	}
+	ago := func(at time.Time) string { return " " + formatAge(m.now().Sub(at)) + " ago" }
+	switch p := it.PR; {
+	case l.Parked != nil:
+		return g.Stale, "parked: usage limit", t.Warn
+	case p != nil && (it.Status == statusInReview || l.Heartbeat == nil):
+		step = orElse(p.Reason, orElse(p.Verdict, fmt.Sprintf("pull request #%d", p.PR)))
+		switch {
+		case len(p.Checks.Failing) > 0:
+			return g.Fail, step, t.Alarm
+		case p.Checks.Counted > 0 && p.Checks.Passed >= p.Checks.Counted:
+			return g.Pass, step, t.Good
+		}
+		return g.Pending, step, t.Muted
+	case l.Heartbeat != nil:
+		return g.Pending, orElse(l.Heartbeat.Tool, l.Heartbeat.Event) + ago(l.Heartbeat.Time), t.Title
+	case l.Last != nil:
+		return g.Pending, l.Last.Kind + ago(l.Last.Time), t.Title
+	}
+	return "", "", style
 }
 
 // shortRef is an item's number without its repository, as `#12`; an item with no reference is
@@ -341,19 +551,4 @@ func shortRef(it view.Item) string {
 		return it.Ref[i:]
 	}
 	return orElse(it.Ref, it.ID)
-}
-
-// cardFacts is the second line of a card: its lane, tier and age.
-func cardFacts(it view.Item) string {
-	var p []string
-	if it.Lane != "" {
-		p = append(p, "lane "+it.Lane)
-	}
-	if it.Tier != "" {
-		p = append(p, it.Tier)
-	}
-	if it.AgeSeconds != nil {
-		p = append(p, formatAge(time.Duration(*it.AgeSeconds)*time.Second))
-	}
-	return strings.Join(p, "  ")
 }
