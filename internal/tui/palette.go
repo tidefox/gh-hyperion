@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"unicode"
 
@@ -36,6 +39,8 @@ type palette struct {
 	act        act
 	text       string // the answer to the act's question
 	args       []string
+	file       string // the change set of an act with one, removed when the act is over
+	diff       string // what that set would change, once read
 	note       string // why the last key did nothing
 	out        string
 	err        error
@@ -111,6 +116,7 @@ func typed(s string, msg tea.KeyMsg) string {
 func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	if key == "ctrl+c" {
+		m.palette.dropFile()
 		return m, tea.Quit
 	}
 	p := &m.palette
@@ -118,6 +124,7 @@ func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil // one act at a time, and its answer is not thrown away
 	}
 	if key == "esc" || p.step == paletteDone && (key == "enter" || key == "q") {
+		p.dropFile()
 		m.palette = palette{}
 		return m, nil
 	}
@@ -141,7 +148,8 @@ func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			case p.act.ask != "":
 				p.step = paletteAsk
 			default:
-				m.confirm()
+				cmd := m.confirm()
+				return m, cmd
 			}
 		default:
 			if f := typed(p.filter, msg); f != p.filter {
@@ -158,7 +166,8 @@ func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			p.note = p.act.name + " needs an answer"
 			return m, nil
 		}
-		m.confirm()
+		cmd := m.confirm()
+		return m, cmd
 	case paletteConfirm:
 		// Only y runs: an enter typed twice must not.
 		switch key {
@@ -169,26 +178,75 @@ func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			p.step = paletteRunning
-			run, args := m.exec, p.args
-			return m, func() tea.Msg {
-				out, err := run(args)
-				return actMsg{out: out, err: err}
-			}
+			cmd := m.runPalette()
+			return m, cmd
 		case "n":
+			p.dropFile()
 			m.palette = palette{}
 		}
 	}
 	return m, nil
 }
 
-func (m *Model) confirm() {
+// confirm shows the act's command for a yes. An act with a change set first reads its diff,
+// and the command returned does that.
+func (m *Model) confirm() tea.Cmd {
 	p := &m.palette
-	p.args = p.act.args(m.dir, p.item, p.text)
-	p.step = paletteConfirm
+	if p.act.change == nil {
+		p.args = p.act.args(m.dir, p.item, p.text)
+		p.step = paletteConfirm
+		return nil
+	}
+	file, err := writeChange(p.act.change(p.item, p.text))
+	if err != nil {
+		p.step, p.err = paletteDone, err
+		return nil
+	}
+	p.file, p.diff = file, ""
+	p.args = []string{"board", "apply", "-C", m.dir, file}
+	p.step = paletteRunning
+	return m.runPalette()
+}
+
+func (m Model) runPalette() tea.Cmd {
+	run, args := m.exec, m.palette.args
+	return func() tea.Msg {
+		out, err := run(args)
+		return actMsg{out: out, err: err}
+	}
+}
+
+// writeChange puts a change set in a private temporary file, which `hyp board apply` reads.
+func writeChange(set any) (string, error) {
+	f, err := os.CreateTemp("", "hyp-change-*.json")
+	if err != nil {
+		return "", err
+	}
+	err = errors.Join(json.NewEncoder(f).Encode(set), f.Close())
+	if err != nil {
+		os.Remove(f.Name())
+		return "", err
+	}
+	return f.Name(), nil
+}
+
+func (p *palette) dropFile() {
+	if p.file != "" {
+		os.Remove(p.file) // a leftover in the temporary directory does no harm
+		p.file = ""
+	}
 }
 
 // takeAct shows an act's answer and reads the state again, since the act may have changed it.
+// The diff of a change set, read without a refusal, goes to the yes instead.
 func (m *Model) takeAct(msg actMsg) tea.Cmd {
+	if p := &m.palette; p.file != "" && p.diff == "" && msg.err == nil {
+		p.diff = orElse(msg.out, "(no diff)")
+		p.args = []string{"board", "apply", "--yes", "-C", m.dir, p.file}
+		p.step = paletteConfirm
+		return nil
+	}
+	m.palette.dropFile()
 	m.palette.step, m.palette.out, m.palette.err = paletteDone, msg.out, msg.err
 	if m.loading { // that read may have begun before the act: read once more after it
 		m.stale = true
@@ -242,6 +300,17 @@ func (m Model) paletteLines() []string {
 		add("> " + p.text + t.Glyphs.Cursor)
 	case paletteConfirm, paletteRunning:
 		add(t.Group.Render(label(p.act)))
+		if p.diff != "" {
+			// The diff's indent is kept; the titles in it are other people's text.
+			for _, l := range strings.Split(strings.TrimRight(p.diff, "\n"), "\n") {
+				add(strings.Map(func(r rune) rune {
+					if unicode.IsControl(r) {
+						return ' '
+					}
+					return r
+				}, ansi.Strip(l)))
+			}
+		}
 		add(commandLine(p.args))
 		if p.step == paletteRunning {
 			add(t.Muted.Render("running" + t.Glyphs.Ellipsis))

@@ -29,6 +29,9 @@ type act struct {
 	needed bool   // an empty answer is not accepted
 	// args is the command for the project directory, the item's ID and the answer.
 	args func(dir, item, text string) []string
+	// change, in place of args, makes the act a `hyp board apply` of that change set: its diff
+	// is read first (which writes nothing) and shown, and a yes applies it.
+	change func(item, text string) any
 }
 
 // laneArgs is a `hyp lane` command on an item alone.
@@ -55,7 +58,11 @@ var acts = []act{
 	{name: "override", item: true, ask: "why the gate is lifted", needed: true, args: func(dir, item, text string) []string {
 		return []string{"lane", "override", "-C", dir, "--reason", text, item}
 	}},
-	// pace is the host's, not the project's: it takes no -C and no item. Its answer is the
+	// The answer is the `said` of the promotion: the operator's own words.
+	{name: "promote", item: true, ask: "why it is ready, in your words", needed: true, change: func(item, text string) any {
+		return map[string]any{"changes": []map[string]string{{"op": "promote", "item": item, "said": text}}}
+	}},
+	// pace is the host's,not the project's: it takes no -C and no item. Its answer is the
 	// command's own arguments.
 	{name: "pace", ask: "POOL MODE [--to PCT] [--window W] [--for D], or POOL --clear", needed: true, args: func(_, _, text string) []string {
 		return append([]string{"pace"}, strings.Fields(text)...)
