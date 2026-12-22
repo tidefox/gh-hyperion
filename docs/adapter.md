@@ -1139,8 +1139,11 @@ lane's session is ever killed to enforce either):
   `claim_next` (setting `claim_blocked: "paused"`), and `rex/foreman.lua` claims nothing;
   running lanes go on, and once the pause is cleared the foreman claims again.
 - `max_claims=N` (at most `N` successful claims in one foreman run) and `until=TIME` (RFC 3339,
-  `YYYY-MM-DDTHH:MM`, or local `HH:MM`) or `hours=H` (resolved once at startup to an RFC 3339
-  end time) cap a run. Past either, `hyp foreman can-claim` and `hyp tick` withhold claiming
+  `YYYY-MM-DDTHH:MM`, or `HH:MM`) or `hours=H` (resolved once at startup to an RFC 3339
+  end time) cap a run. A form without an offset is read in the host's zone, and the start line
+  prints the end time in UTC and in that zone (`can-claim --json` gives `until` and
+  `until_local`). An `HH:MM` that has already passed today is refused with both readings,
+  not moved to tomorrow. Past either, `hyp foreman can-claim` and `hyp tick` withhold claiming
   (`max_claims` or `until`), and the foreman logs that it will claim nothing more in this run
   while continuing to watch running lanes. `hyp foreman can-claim [-C dir] [--claims n]
   [--max-claims n] [--until time | --for dur] [--json]` runs the same decision from the

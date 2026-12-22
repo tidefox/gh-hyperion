@@ -58,6 +58,8 @@ type ClaimDecision struct {
 	MaxClaims int       `json:"max_claims,omitempty"`
 	Remaining int       `json:"remaining_claims,omitempty"`
 	Until     time.Time `json:"until,omitempty"`
+	// UntilLocal is Until in the host's zone, for a person to read next to the UTC time.
+	UntilLocal string `json:"until_local,omitempty"`
 }
 
 func pausePathReadOnly(jr *journal.Journal, project, ext string) (string, error) {
@@ -190,6 +192,7 @@ func CheckClaim(in ClaimGateInput) ClaimDecision {
 	}
 	if !in.Until.IsZero() {
 		d.Until = in.Until.UTC()
+		d.UntilLocal = formatLocal(in.Until, in.Now.Location())
 	}
 	if in.Halted != nil {
 		d.Allow = false
@@ -227,38 +230,6 @@ func CheckClaim(in ClaimGateInput) ClaimDecision {
 	}
 	d.Reason = "ok"
 	return d
-}
-
-// ParseUntil parses an end time into UTC. Accepted forms: RFC 3339, local date and time
-// ("2006-01-02T15:04", "2006-01-02 15:04", with optional ":05"), or local time of day
-// ("15:04", "15:04:05", taken as the next occurrence after now).
-func ParseUntil(spec string, now time.Time) (time.Time, error) {
-	s := strings.TrimSpace(spec)
-	if s == "" {
-		return time.Time{}, errors.New("end time is empty")
-	}
-	if t, err := time.Parse(time.RFC3339, s); err == nil {
-		return t.UTC(), nil
-	}
-	loc := now.Location()
-	if loc == nil {
-		loc = time.Local
-	}
-	for _, layout := range []string{"2006-01-02T15:04:05", "2006-01-02T15:04", "2006-01-02 15:04:05", "2006-01-02 15:04"} {
-		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
-			return t.UTC(), nil
-		}
-	}
-	for _, layout := range []string{"15:04:05", "15:04"} {
-		if tod, err := time.ParseInLocation(layout, s, loc); err == nil {
-			t := time.Date(now.Year(), now.Month(), now.Day(), tod.Hour(), tod.Minute(), tod.Second(), 0, loc)
-			if !t.After(now) {
-				t = t.AddDate(0, 0, 1)
-			}
-			return t.UTC(), nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("cannot parse end time %q (use RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM)", spec)
 }
 
 // ParseFor parses a positive Go duration (such as "4h" or "90m") and returns now+d in UTC.
