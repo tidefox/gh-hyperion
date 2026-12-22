@@ -62,7 +62,7 @@ var acts = []act{
 	{name: "promote", item: true, ask: "why it is ready, in your words", needed: true, change: func(item, text string) any {
 		return map[string]any{"changes": []map[string]string{{"op": "promote", "item": item, "said": text}}}
 	}},
-	// pace is the host's,not the project's: it takes no -C and no item. Its answer is the
+	// pace is the host's, not the project's: it takes no -C and no item. Its answer is the
 	// command's own arguments.
 	{name: "pace", ask: "POOL MODE [--to PCT] [--window W] [--for D], or POOL --clear", needed: true, args: func(_, _, text string) []string {
 		return append([]string{"pace"}, strings.Fields(text)...)

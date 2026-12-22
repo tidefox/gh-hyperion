@@ -450,7 +450,8 @@ func (m Model) column(c int, col boardColumn, cw int, moreL, moreR bool) []strin
 
 // card is one item as lines of w cells: its number, priority and size with its cost and age,
 // its title on up to two lines, and its live step or what it waits on. What is not known is
-// left out. The selected card is drawn in the selection's style.
+// left out, except that a card with no issue number says draft. The selected card is drawn in
+// the selection's style.
 func (m Model) card(it view.Item, w int, sel bool) []string {
 	t := m.theme
 	cur := " "
@@ -465,22 +466,22 @@ func (m Model) card(it view.Item, w int, sel bool) []string {
 	}
 	if i := strings.LastIndex(it.Ref, "#"); i >= 0 {
 		add(&id, it.Ref[i:])
+	} else {
+		add(&id, "draft") // no issue number yet
 	}
 	add(&id, it.Priority)
 	add(&id, it.Size)
-	if it.Usage != nil && it.Usage.CostUSD > 0 {
-		add(&facts, fmt.Sprintf("$%.2f", it.Usage.CostUSD))
+	if it.Telemetry != nil && it.Telemetry.CostUSD > 0 {
+		add(&facts, fmt.Sprintf("$%.2f", it.Telemetry.CostUSD))
 	}
 	if it.AgeSeconds != nil {
 		add(&facts, formatAge(time.Duration(*it.AgeSeconds)*time.Second))
 	}
 	var lines []string
-	if len(id)+len(facts) > 0 {
-		left, right := cur+strings.Join(id, " "), strings.Join(facts, " ")
-		gap := max(1, w-ansi.StringWidth(left)-ansi.StringWidth(right))
-		lines = append(lines, left+strings.Repeat(" ", gap)+right)
-		cur = " "
-	}
+	left, right := cur+strings.Join(id, " "), strings.Join(facts, " ")
+	gap := max(1, w-ansi.StringWidth(left)-ansi.StringWidth(right))
+	lines = append(lines, left+strings.Repeat(" ", gap)+right)
+	cur = " "
 	room := max(1, w-1)
 	title := strings.Split(ansi.Wrap(clean(it.Title), room, ""), "\n")
 	if len(title) > 2 {

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -379,18 +380,18 @@ func TestPromoteShowsTheDiffAndAppliesOnlyOnYes(t *testing.T) {
 // widgetBoard is a made-up acme-widgets board with something in every column.
 func widgetBoard() view.View {
 	v := boardView()
-	cost := func(c float64) *view.Usage { return &view.Usage{CostUSD: c} }
+	cost := func(c float64) *view.Telemetry { return &view.Telemetry{CostUSD: c} }
 	item := func(n int, status, prio, size, title string, age int) view.Item {
 		return view.Item{ID: fmt.Sprintf("PVTI_%d", n), Ref: fmt.Sprintf("acme/widgets#%d", n), Title: title, Status: status, Priority: prio, Size: size, AgeSeconds: sec(age)}
 	}
 	sizes := item(13, "In progress", "P1", "M", "feat: let a widget list be sorted by size and by colour at once", 5400)
-	sizes.Lane, sizes.Usage = "2", cost(1.24)
+	sizes.Lane, sizes.Telemetry = "2", cost(1.24)
 	cache := item(12, "Needs you", "P0", "S", "fix: widget cache", 7200)
-	cache.From, cache.Waits, cache.Lane, cache.Usage = "In progress", "ruling: keep the old cache key?", "1", cost(0.8)
+	cache.From, cache.Waits, cache.Lane, cache.Telemetry = "In progress", "ruling: keep the old cache key?", "1", cost(0.8)
 	review := item(11, "In review", "P2", "S", "docs: widget guide", 93000)
 	review.Lane, review.PR = "3", &foreman.SnapshotPR{PR: 21, Reason: "waits for approval", Checks: foreman.SnapshotChecks{Counted: 4, Passed: 4}}
 	done := item(9, "Done", "P2", "XS", "fix: widget crash", 172800)
-	done.DoneAt, done.Usage = testNow.Add(-time.Hour), cost(0.31)
+	done.DoneAt, done.Telemetry = testNow.Add(-time.Hour), cost(0.31)
 	var inbox []view.Item
 	for n := range 9 {
 		inbox = append(inbox, item(30+n, "Inbox", "", "", fmt.Sprintf("idea: widget export %d", n+1), 3600*(n+1)))
@@ -402,7 +403,16 @@ func widgetBoard() view.View {
 	return v
 }
 
+func TestCardWithoutAnIssueNumberSaysDraft(t *testing.T) {
+	m := start(t, 160, 24, boardView())
+	got := ansi.Strip(m.card(view.Item{ID: "PVTI_x", Title: "idea: widget export", Status: "Inbox"}, 30, false)[0])
+	if strings.TrimSpace(got) != "draft" {
+		t.Errorf("first line = %q", got)
+	}
+}
+
 func TestGoldenBoard(t *testing.T) {
+	t.Setenv("REX_BLOCK", "") // CI has none, and the conductor hints show only with one
 	for _, w := range []int{160, 80} {
 		var got strings.Builder
 		for _, l := range strings.Split(plain(press(start(t, w, 24, widgetBoard()), "b", "right", "right")), "\n") {
