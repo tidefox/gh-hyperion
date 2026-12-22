@@ -167,6 +167,7 @@ type Turn struct {
 // Result is what a turn did. It is filled as far as the turn got, whatever the error.
 type Result struct {
 	Session string
+	Model   string // the one that answered, as the harness names it; "" when it did not say
 	Events  []driver.StreamEvent
 	// CostUSD is the conversation's cost so far, the CLI's own estimate.
 	CostUSD float64
@@ -362,6 +363,7 @@ func (s *stream) line(line []byte) {
 	for _, e := range evs {
 		switch e.Kind {
 		case driver.StreamSession:
+			s.res.Model = e.Model
 			s.started()
 		case driver.StreamUsage:
 			if e.CostUSD > 0 {
