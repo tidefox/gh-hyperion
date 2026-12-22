@@ -51,6 +51,23 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
   and refused ones. Normal is the table above. Verbose folds nothing and opens commands.
   `↑` `↓` go to the next line that opens, and scroll where there is none; `enter` or a click
   opens it. Scrolled up, the view stays put; at the bottom, or on `G`, it follows again.
+- **Note box.** Only with `[lab] conversation = true`, at the foot of the conversation of an
+  item that holds a lane. `m` or a click gives it the keys, `esc` takes them back; it takes
+  several lines, sent as one. `enter` shows the `hyp lane say` command, `y` runs it and `n` goes
+  back to the text; leaving the box drops a waiting yes. A refusal is shown above the box, and
+  the text is kept. Each note of the lane's run stands in the conversation where it was said,
+  marked `sent`, then `seen` once the journal says a brief carried it to the lane.
+
+  ```text
+   before the note
+
+   note: mind the cache  (sent)
+
+  ---------------------------------------------------------------
+   > start with the CSV writer
+   hyp lane say -C /work/acme-widgets -- PVTI_w1 'start with the CSV writer'
+   run it? y/n
+  ```
 - **Diffs.** An edit shows the first ten lines of its diff and opens to the rest, up to 2,000.
   The diff is the stream's own patch: an edit without one is its file name alone. `d` shows the
   lane's commits against its base, read-only, until `d` or `esc`; uncommitted changes are not
@@ -129,6 +146,7 @@ Everything a click does has a key.
 | `d` | Diff | `o` | Open in the full harness (conductor) |
 | `?` | All keys here | `q` | Quit |
 | `p` | Pacing | `T` | The Telemetry view, and back |
+| `m` | Write the lane a note (conversation) | | |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp`
 command first and runs on a yes. Approving and merging stay on GitHub; the UI links there.

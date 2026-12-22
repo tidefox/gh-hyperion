@@ -40,6 +40,8 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       command: with the card focused (Enter on an empty box, or a click) y runs it, e asks for
       another and n drops it. o opens the conversation in Claude Code itself: in Rex beside the
       UI, else in place of the UI until you close it.
+      A lane's conversation then has a text box: m or a click writes a note, Enter shows its
+      hyp lane say command and y runs it.
       The UI makes no GitHub call and changes nothing in the project itself. The marks are Nerd
       Font glyphs; --plain, HYP_UI_GLYPHS=plain, or a
       terminal that has no such font (TERM=linux or dumb) uses ASCII. The colours are mixed from

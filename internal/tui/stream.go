@@ -67,7 +67,17 @@ type LaneBlock struct {
 	// Started and Ended are the harness's own times, zero where the stream gave none.
 	Started, Ended time.Time // BlockTool, BlockThink
 
-	id string // BlockTool: the call's id
+	id string    // BlockTool: the call's id
+	at time.Time // the latest time the stream had given when the block was added
+}
+
+// LaneNote is one note of `hyp lane say` to this run of the lane.
+type LaneNote struct {
+	Text string
+	Seen bool // a brief has carried it to the lane
+	// Block is where it was said: before Blocks[Block]. With no stream that block is the
+	// journal's own line of the note.
+	Block int
 }
 
 // Plain is the block as lines of plain text.
@@ -103,6 +113,8 @@ type LaneOutput struct {
 	Gen int
 	// Journal is the item's journal, for the path line.
 	Journal []journal.Entry
+	// Notes are kept apart from Blocks, which stay as the stream or the journal has them.
+	Notes []LaneNote
 }
 
 // LaneLog reads one lane's output, each Poll taking only what the stream has gained. It is not
@@ -169,12 +181,19 @@ func (l *LaneLog) Poll() (LaneOutput, error) {
 			o.Blocks = append(o.Blocks, eventBlock(e))
 		}
 		o.Settled = len(o.Blocks)
+		o.Notes = notes(entries, func(i int, _ time.Time) int { return i })
 		return o, nil
 	}
 	if err := l.read(path, rec.Harness); err != nil {
 		return o, err
 	}
 	o.Blocks, o.Gen = slices.Clone(l.blocks), l.gen
+	o.Notes = notes(entries, func(_ int, said time.Time) int {
+		if i := slices.IndexFunc(o.Blocks, func(b LaneBlock) bool { return b.at.After(said) }); i >= 0 {
+			return i
+		}
+		return len(o.Blocks)
+	})
 	o.Settled = len(o.Blocks)
 	for i, b := range o.Blocks {
 		if b.Kind == BlockTool && b.Status == ToolRunning {
@@ -183,6 +202,22 @@ func (l *LaneLog) Poll() (LaneOutput, error) {
 		}
 	}
 	return o, nil
+}
+
+// notes is the notes of the lane's latest run, oldest first, each placed by where.
+func notes(entries []journal.Entry, where func(i int, said time.Time) int) []LaneNote {
+	// The count of notes a brief has carried is internal/lane's to say.
+	seen := lane.SaysCount(entries) - len(lane.PendingSays(entries))
+	var out []LaneNote
+	for i, e := range entries {
+		switch msg, _ := e.Fields["msg"].(string); {
+		case e.Kind == lanerec.KindClaim:
+			out = nil
+		case e.Kind == lane.KindSay && strings.TrimSpace(msg) != "":
+			out = append(out, LaneNote{Text: oneLineText(msg), Seen: len(out) < seen, Block: where(i, e.Time)})
+		}
+	}
+	return out
 }
 
 // read takes the whole lines the stream has gained. A line still being written is left for the
@@ -250,7 +285,13 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 		}
 		return
 	}
-	before := l.at
+	before, had := l.at, len(l.blocks)
+	// What this line adds was said at the latest time the stream has given.
+	defer func() {
+		for i := had; i < len(l.blocks); i++ {
+			l.blocks[i].at = l.at
+		}
+	}()
 	at, err := time.Parse(time.RFC3339Nano, head.Timestamp)
 	if err == nil {
 		l.at = at

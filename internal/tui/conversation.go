@@ -141,6 +141,7 @@ func (conversationView) lines(m Model, w int) []string {
 
 func (conversationView) own(Model) []binding {
 	return []binding{
+		{actNote, []string{"m"}, "m"},
 		{actDetail, []string{"v"}, "v"},
 		{actBottom, []string{"end", "G"}, "G"},
 		{actBack, []string{"esc"}, "esc"},
@@ -162,6 +163,10 @@ func (conversationView) does(m Model, a action) string {
 		return "back"
 	case actDetail:
 		return "detail"
+	case actNote:
+		if m.noteable() {
+			return "note"
+		}
 	case actOpen:
 		it, ok := m.Selected()
 		card := ok && m.opens(it) == "card"
@@ -196,6 +201,8 @@ func (conversationView) run(m *Model, a action, key string) tea.Cmd {
 		m.regroup()
 	case actBack:
 		m.leaveStream()
+	case actNote:
+		m.enterNote()
 	case actOpen:
 		it, ok := m.Selected()
 		switch sel := m.selected(); {
@@ -220,7 +227,9 @@ func (conversationView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
 	case tea.MouseButtonWheelDown:
 		m.scrollStream(-1)
 	case tea.MouseButtonLeft:
-		m.clickStream(msg.Y)
+		if !m.clickNote(msg.Y) {
+			m.clickStream(msg.Y)
+		}
 	}
 	return nil
 }
@@ -246,6 +255,13 @@ func (m Model) streamView(w int) []string {
 	}
 	for _, r := range m.visible(w) {
 		out = append(out, r.text)
+	}
+	if box, _ := m.noteRows(w); box != nil {
+		// The box stays at the foot of the pane.
+		for len(out) < m.listHeight()-len(box) {
+			out = append(out, "")
+		}
+		out = append(out, box...)
 	}
 	return out
 }
