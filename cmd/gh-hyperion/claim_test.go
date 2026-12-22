@@ -1024,7 +1024,7 @@ func TestClaimSelfMakesAnOperatorLane(t *testing.T) {
 		t.Fatalf("brief = %q, %v", brief, err)
 	}
 	// The brief must not promise what an operator lane does not get.
-	for _, bad := range []string{"Hyperion pushes this branch", "The foreman watches CI and wakes you", "A hook runs it again"} {
+	for _, bad := range []string{"Hyperion pushes this branch", "The foreman watches CI and wakes you", "a hook will run"} {
 		if strings.Contains(string(brief), bad) {
 			t.Errorf("brief says %q of an operator lane", bad)
 		}
