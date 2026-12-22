@@ -198,7 +198,7 @@ func TestSelectingAHeadlessLaneShowsItsStream(t *testing.T) {
 	appendStream(t, jr, lines(lineTurn, lineText, lineCall, lineOK, lineResult))
 	m := openStream(t, 120, jr)
 	got := plain(m)
-	for _, want := range []string{"Plan", "read the parser", "go test", "[ok]", "turn ended: end_turn"} {
+	for _, want := range []string{"Plan", "read the parser", "ok go test", "turn ended: end_turn"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("lacks %q:\n%s", want, got)
 		}

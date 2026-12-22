@@ -496,8 +496,9 @@ claude -p --output-format stream-json --verbose --include-partial-messages --inc
   It is for viewers: nothing judges a lane from it. It stays after `hyp lane done`, as the
   journal does. The pane shows the model's text, each tool call and a line every 10 seconds.
 - **Watching.** `hyp lane tail <item> [--follow]` prints the stream in plain text, and `hyp ui`
-  shows it for the selected item on Enter: the text, one line per tool call with its status, and
-  a card when a turn ends. For a pane lane both show the journal events and heartbeat instead.
+  shows it for the selected item on Enter as a conversation (docs/ui-design.md): the text,
+  reading and searching folded to counts, a line per command or edit, and a line when a turn
+  ends. For a pane lane both show the journal events and heartbeat instead.
 - **Sessions.** A failure wake runs its turn in a new session (`--session-id`,
   ADR 0028): the prompt names the brief and carries the failure note. A turn cut off, by a usage
   limit once it resets or by a dead pane, is resumed (`--resume`). The limit is found in the

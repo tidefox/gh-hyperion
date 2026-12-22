@@ -13,6 +13,10 @@ import (
 	"github.com/muesli/termenv"
 )
 
+// maxFPS bounds how often the screen is redrawn: a busy lane's stream gains lines faster than
+// anyone reads them.
+const maxFPS = 10
+
 // Run opens the UI on in and out (a terminal) and returns when the operator quits or ctx is
 // done. It uses the alternate screen and cell-motion mouse reporting, and writes nothing to
 // disk but what the operator has opened (seen.go). The only commands it runs are the acts the
@@ -42,7 +46,7 @@ func Run(ctx context.Context, o Options, in io.Reader, out io.Writer) error {
 	}
 	p := tea.NewProgram(model,
 		tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(out),
-		tea.WithAltScreen(), tea.WithMouseCellMotion())
+		tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithFPS(maxFPS))
 	_, err := p.Run()
 	if err != nil && ctx.Err() != nil {
 		return nil // an interrupt is a way to quit

@@ -43,7 +43,10 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
   | Running now | Live line with elapsed time, and a bar only where the total is known |
   | Question for you | A card with lettered answers |
 
-  `v` sets the detail: Summary, Normal or Verbose.
+  `v` sets the detail, the same for every lane. Summary folds every call but the running, failed
+  and refused ones. Normal is the table above. Verbose folds nothing and opens commands.
+  `↑` `↓` go to the next line that opens, and scroll where there is none; `enter` or a click
+  opens it. Scrolled up, the view stays put; at the bottom, or on `G`, it follows again.
 - **Telemetry.** This lane's cost, time, tokens, context, activity, done-when list, files,
   model, effort, refused commands and wakes.
 
