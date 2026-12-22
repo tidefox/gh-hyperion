@@ -44,6 +44,13 @@ func moveV5ToInbox(t *testing.T, root string) {
 	if err := os.Rename(tmp, p); err != nil {
 		t.Fatal(err)
 	}
+	// The edit keeps the file's size ("Ready" and "Inbox" are both five bytes), so the loader
+	// can only see it by the modification time, and a filesystem with a coarse clock may give
+	// both writes the same one. Move the time on.
+	later := time.Now().Add(2 * time.Second)
+	if err := os.Chtimes(p, later, later); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestReloadSeesAReplacedSnapshot(t *testing.T) {

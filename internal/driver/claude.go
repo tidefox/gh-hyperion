@@ -20,9 +20,10 @@ func (Claude) Name() string        { return "claude" }
 func (Claude) Binary() string      { return "claude" }
 func (Claude) Attribution() string { return "claude-code" }
 
-// Caps: Claude Code has a Stop hook, a settings file and the owner's token.
+// Caps: Claude Code has a Stop hook, a settings file and the owner's token, and it runs
+// headless with `claude -p --output-format stream-json` (ParseStream reads that stream).
 func (Claude) Caps() Caps {
-	return Caps{StopHook: true, Settings: true, Token: true, Reviewer: true, Peer: "agy"}
+	return Caps{StopHook: true, Settings: true, Token: true, Reviewer: true, Headless: true, Peer: "agy"}
 }
 
 func (Claude) IdleMarker() string { return "" }
