@@ -64,6 +64,10 @@ func (m Model) columns() []column {
 	case m.board:
 		main = kanbanView{}
 	}
+	var side pane = telemetryView{}
+	if m.onTalk() {
+		main, side = talkView{}, talkSide{}
+	}
 	var out []column
 	x := 0
 	add := func(p pane, w int) {
@@ -72,7 +76,7 @@ func (m Model) columns() []column {
 	}
 	if m.sideBySide() {
 		add(laneListView{}, listCols)
-		if !m.swapped() {
+		if !m.swapped() && !m.onTalk() {
 			main = conversationView{}
 		}
 	}
@@ -82,7 +86,7 @@ func (m Model) columns() []column {
 	}
 	add(main, w)
 	if m.teleBeside() {
-		add(telemetryView{}, teleCols)
+		add(side, teleCols)
 	}
 	return out
 }
@@ -141,9 +145,13 @@ func (m Model) footer() string {
 		for _, h := range m.paletteHints() {
 			hints = append(hints, hint{h[0], h[1]})
 		}
+	} else if m.typing() {
+		for _, h := range m.talkHints() {
+			hints = append(hints, hint{h[0], h[1]})
+		}
 	} else {
 		for _, b := range m.bindings() {
-			if b.label != "" && !m.quiet(b.act) {
+			if b.label != "" {
 				what := b.what
 				if b.act == actNext {
 					what = "next"
@@ -196,6 +204,7 @@ func (m *Model) nextNeedsYou() {
 	id := items[(at+1)%len(items)].ID
 	m.help, m.choice, m.pace.open, m.whole = helpState{}, choiceCard{}, false, wholeDiff{}
 	m.pane, m.detail, m.trends.open = streamPane{}, false, false
+	m.leaveTalk()
 	if !m.board || !m.boardSelect(id) {
 		m.board = false
 		m.listSelect(id)
