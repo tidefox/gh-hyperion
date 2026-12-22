@@ -3,6 +3,8 @@ package lane
 import (
 	"errors"
 	"fmt"
+	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -278,6 +280,10 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 			return Spec{}, reason
 		}
 	}
+	// Before anything about its block or size: nothing makes a split parent claimable.
+	if len(splitParts(it.Body)) > 0 {
+		return Spec{}, splitParentReason
+	}
 	spec, _, err := ParseSpec(it.Body)
 	if err != nil {
 		return Spec{}, err.Error()
@@ -323,6 +329,96 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 		}
 	}
 	return spec, ""
+}
+
+// splitParentReason says why an item that was split is not claimed. `hyp brief --me` clips
+// the reason at 100 bytes, so it stays shorter than that.
+const splitParentReason = "it was split into parts, which carry the work"
+
+// splitEntry is one part on a "Split into:" line, as internal/changes writes it: the part's
+// item ID, then its title in parentheses, the entries separated by ", ". Asking for an item ID
+// keeps a sentence that merely starts with those words from reading as a split.
+var splitEntry = regexp.MustCompile(`(?:^|, )(PVTI_[A-Za-z0-9_-]+)(?: \(|,|$)`)
+
+// splitParts returns the IDs of the parts a body says its item was split into, or nil if it
+// was not split. A line inside a code fence is a quotation, not a link.
+func splitParts(body string) []string {
+	var parts []string
+	fence := ""
+	for _, line := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(line)
+		if fence != "" {
+			if strings.HasPrefix(trimmed, fence) && strings.Trim(trimmed, fence[:1]) == "" {
+				fence = ""
+			}
+			continue
+		}
+		if f := fenceOpen.FindString(trimmed); f != "" {
+			fence = f
+			continue
+		}
+		if rest, ok := strings.CutPrefix(trimmed, "Split into: "); ok {
+			for _, m := range splitEntry.FindAllStringSubmatch(rest, -1) {
+				parts = append(parts, m[1])
+			}
+		}
+	}
+	return parts
+}
+
+var fenceOpen = regexp.MustCompile("^(`{3,}|~{3,})")
+
+// FinishedSplitParents returns the split parents that the merge of item part completes, a
+// parent's own parent after it: each has every part finished and is not Done yet. A part is
+// finished when it is Done and so are the parts it was split into itself (a split may close
+// its original at once, before the work is done). As for depends_on, a part that is no longer
+// on the board (archived once done) is not waited for.
+func FinishedSplitParents(items []board.Item, part string) []board.Item {
+	byID := make(map[string]board.Item, len(items))
+	for _, it := range items {
+		byID[it.ID] = it
+	}
+	// done holds what counts as Done although the listing, which can lag a write, may not say
+	// so: the merged part, and each parent this call returns.
+	done := map[string]bool{part: true}
+	seen := map[string]bool{}
+	var finished func(id string) bool
+	finished = func(id string) bool {
+		it, ok := byID[id]
+		if !ok {
+			return true
+		}
+		if seen[id] || (it.Status != board.Done && !done[id]) {
+			return false
+		}
+		seen[id] = true // a cycle of hand-written links finishes nothing
+		defer delete(seen, id)
+		for _, p := range splitParts(it.Body) {
+			if !finished(p) {
+				return false
+			}
+		}
+		return true
+	}
+
+	var out []board.Item
+	visited := map[string]bool{part: true}
+	for queue := []string{part}; len(queue) > 0; queue = queue[1:] {
+		for _, parent := range items {
+			parts := splitParts(parent.Body)
+			if visited[parent.ID] || !slices.Contains(parts, queue[0]) ||
+				slices.ContainsFunc(parts, func(p string) bool { return !finished(p) }) {
+				continue
+			}
+			visited[parent.ID] = true
+			if parent.Status != board.Done {
+				done[parent.ID] = true
+				out = append(out, parent)
+			}
+			queue = append(queue, parent.ID)
+		}
+	}
+	return out
 }
 
 // sizeCapReason says why the foreman may not claim an item of this Size, or "" if it may: M

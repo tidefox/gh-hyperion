@@ -667,6 +667,9 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 	}
 	if merged && !force {
 		finishItem(ctx, t, item, closeFields, step)
+		if closeFields["status"] == board.Done {
+			finishSplitParents(ctx, t, item.ID, closeFields, step)
+		}
 	}
 	if open {
 		lanerec.SummarizeRun(entries).ApplyFields(closeFields)
@@ -822,6 +825,36 @@ func finishItem(ctx context.Context, t board.Tracker, item board.Item, fields ma
 	}
 	step("status %s", board.Done)
 	fields["status"] = board.Done
+}
+
+// finishSplitParents moves to Done each split parent whose last part has just merged, so what
+// depends on it can be claimed. A parent that holds a lane is left to that lane. Like
+// finishItem, a board call that fails is reported and journaled, and does not undo the close.
+func finishSplitParents(ctx context.Context, t board.Tracker, part string, fields map[string]any, step func(string, ...any)) {
+	items, err := t.List(ctx, "")
+	if err != nil {
+		step("split parents not checked: %v", err)
+		fields["parents_error"] = err.Error()
+		return
+	}
+	var moved []string
+	for _, p := range lane.FinishedSplitParents(items, part) {
+		if p.Lane != "" {
+			step("split parent %s left as it is: it holds lane %s", lane.Describe(p), p.Lane)
+			// Its own parents wait for it.
+			break
+		}
+		if _, err := t.Move(ctx, p.ID, board.Done); err != nil {
+			step("split parent %s not moved: %v", lane.Describe(p), err)
+			fields["parents_error"] = err.Error()
+			break
+		}
+		step("split parent %s: status %s, its parts are done", lane.Describe(p), board.Done)
+		moved = append(moved, p.ID)
+	}
+	if len(moved) > 0 {
+		fields["parents_done"] = moved
+	}
 }
 
 // finishWorktree runs the project's cleanup in a lane's worktree and removes it. A worktree

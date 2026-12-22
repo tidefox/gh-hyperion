@@ -614,7 +614,7 @@ of a split to Done when the act says `close`.
 |---|---|---|
 | `add` | `title`, `key`?, `body`?, `priority`?, `size`? | A new draft, in Inbox. `key` names it so a later act of the set can refer to it |
 | `edit` | `item`, and at least one of `title`, `body`, `priority`, `size` | Changes an Inbox or Ready draft or issue. A body that has no `hyperion` block keeps the block the item had |
-| `split` | `item`, `parts` (2 to 8 of `title`, `body`?, `priority`?, `size`?, `key`?), `close`? | New drafts in Inbox. The original stays as the parent: it waits for its parts (its `depends_on`) and its body names them; each part's body names the parent. A part takes the parent's Priority unless it says its own. With `close` the original goes to Done instead and waits for nothing |
+| `split` | `item`, `parts` (2 to 8 of `title`, `body`?, `priority`?, `size`?, `key`?), `close`? | New drafts in Inbox. The original stays as the parent: it waits for its parts (its `depends_on`), its body names them and it is never claimed ("Split parents", under Claim order); each part's body names the parent. A part takes the parent's Priority unless it says its own. With `close` the original goes to Done instead and waits for nothing |
 | `block` | `item`, `by` | `item` waits on `by`: an entry in `depends_on` of its `hyperion` block, which a claim honours (see "Claim order") |
 | `unblock` | `item`, `by` | Removes that entry |
 | `promote` | `item`, `said` | Inbox to Ready. `said` is the operator's own words, shown in the diff; the code cannot check that they were said, so a skill that writes one must quote the session |
@@ -729,6 +729,9 @@ the order its items were added. It passes over, and says why for each:
   `claim.trusted_authors` (checked before the body is read; `--attended` does not bypass it);
 - an item gated by a `gates.human` label (compared without regard to case), unless
   `--attended`;
+- an item that was split into parts ("Split parents", below), before its block or Size is
+  looked at; neither `--attended` nor `--self` bypasses it, and a named claim refuses with the
+  same message;
 - an item whose `hyperion` block cannot be read;
 - an item with a non-empty `ruling` field in its `hyperion` block (an open question awaiting `hyp ruling`; `--attended` does not bypass it);
 - an item missing any Ready contract field (`acceptance`, `paths`, `done_when` or `class` in
@@ -743,6 +746,17 @@ the order its items were added. It passes over, and says why for each:
   lane's item in `conflicts_with`;
 - an item that `depends_on` an item that is not Done;
 - anything that is not a draft or issue.
+
+**Split parents.** `hyp board split` without `close` keeps the original as a parent. Its body
+carries a `Split into:` line naming the parts, and that line, not its `depends_on`, is what
+makes it a parent: the parts carry the work and no claim takes it, while an item that only
+depends on others is claimed once they are Done. When `hyp lane done` (or the sweep or the
+foreman, which close lanes the same way) closes a part's lane as merged and every part is then
+finished, the parent moves to Done, so the items that depend on it can be claimed, and so in
+turn does its own parent. A part is finished when it is Done and so are its own parts; a part
+no longer on the board is not waited for. A parent that holds a lane is left alone. A part
+that reaches Done any other way (moved by hand, say), or a board write that fails, leaves the
+parent where it is: `hyp brief --me` lists it, with the command that closes it.
 
 It refuses outright when the effective lane width is full: `--max-lanes`, else
 `$HYPERION_MAX_LANES`, else `[host] lanes` of the host overlay, else `project.max_lanes`. The floor is `1` (pausing claims is
