@@ -194,7 +194,7 @@ func (m *Model) nextNeedsYou() {
 	}
 	at := slices.IndexFunc(items, func(it view.Item) bool { return it.ID == cur })
 	id := items[(at+1)%len(items)].ID
-	m.help, m.choice, m.pace.open = helpState{}, choiceCard{}, false
+	m.help, m.choice, m.pace.open, m.whole = helpState{}, choiceCard{}, false, wholeDiff{}
 	m.pane, m.detail, m.trends.open = streamPane{}, false, false
 	if !m.board || !m.boardSelect(id) {
 		m.board = false

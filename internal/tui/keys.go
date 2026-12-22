@@ -107,6 +107,8 @@ func (m Model) overlay() pane {
 		return helpView{}
 	case m.pace.open:
 		return paceView{}
+	case m.whole.open:
+		return diffView{}
 	}
 	return nil
 }
@@ -235,6 +237,10 @@ func (window) does(m Model, a action) string {
 		if !over {
 			return "pacing"
 		}
+	case actDiff:
+		if _, _, _, ok := m.diffLane(); ok && !over {
+			return "diff"
+		}
 	case actConductor:
 		if !over {
 			return "conductor"
@@ -276,6 +282,8 @@ func (window) run(m *Model, a action, _ string) tea.Cmd {
 		}
 	case actPace:
 		return m.openPace()
+	case actDiff:
+		return m.openDiff()
 	case actConductor:
 		return m.openConductor(false)
 	case actAsk:

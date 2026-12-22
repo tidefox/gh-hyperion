@@ -21,7 +21,7 @@ const maxFPS = 10
 // done. It uses the alternate screen and cell-motion mouse reporting, and writes nothing to
 // disk but what the operator has opened (seen.go). The only commands it runs are the acts the
 // operator confirms (palette.go), the rex commands that reach the conductor (conductor.go) and
-// a read-only git diff of each lane (lanelist.go).
+// read-only git diffs of each lane (diff.go).
 func Run(ctx context.Context, o Options, in io.Reader, out io.Writer) error {
 	// On Windows Bubbletea reads the console through the file itself, so there the terminal is
 	// not asked for its colours.

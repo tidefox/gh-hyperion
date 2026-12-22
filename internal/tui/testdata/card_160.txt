@@ -7,18 +7,18 @@ acme-widgets  [Lanes] Board Telemetry  1 lane  snapshot 0s old                  
                                         |                                                                                |
  v Up next  1                           | > thought, read 2 files, searched once                                     24s | item
    #15 docs: widget guide               |   ok edit widgets/list.go +2 -1                                             1s | status Needs you
-                                        |                                                                                | lane 2
-                                        |>! Question for you                                                             | issue acme/widgets#13
+                                        |     12   a                                                                     | lane 2
+                                        |     13 - b                                                                     | issue acme/widgets#13
+                                        |     13 + B                                                                     |
+                                        |     14 + B2                                                                    | lane 2
+                                        |     15   c                                                                     | state working
+                                        |                                                                                | harness claude
+                                        |>! Question for you                                                             |
                                         |   Which cache should widgets use?                                              |
-                                        |   a) an LRU of 100 entries                                                     | lane 2
-                                        |   b) a TTL of one minute  (recommended)                                        | state working
-                                        |   c) none                                                                      | harness claude
+                                        |   a) an LRU of 100 entries                                                     |
+                                        |   b) a TTL of one minute  (recommended)                                        |
+                                        |   c) none                                                                      |
                                         |   d) something else: type your own answer                                      |
                                         |   a letter shows the hyp command, which runs on a yes                          |
-                                        |                                                                                |
-                                        |                                                                                |
-                                        |                                                                                |
-                                        |                                                                                |
-                                        |                                                                                |
                                         |                                                                                |
 letter choose  v detail  G follow  esc back  up/down scroll  n next  ? keys  q quit  t telemetry  T overview  ctrl+p acts  p pacing

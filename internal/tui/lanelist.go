@@ -3,8 +3,6 @@ package tui
 import (
 	"context"
 	"fmt"
-	"os"
-	"os/exec"
 	"slices"
 	"strconv"
 	"strings"
@@ -730,22 +728,15 @@ func blockLines(b LaneBlock) []string {
 }
 
 // countDiff counts the lines the lane's commits change against the base branch; nil when git
-// cannot say. It is the lane's own diff, read only (ADR 0027, rule 6): between commits, so no
-// filter of the worktree runs, and with external diff and textconv commands off. Lines not
-// yet committed are not counted.
+// cannot say. It is the lane's own diff, read only (laneGit). Lines not yet committed are not
+// counted.
 func countDiff(worktree, base string) *diffStat {
 	if base == "" {
 		base = "HEAD" // origin/HEAD: the default branch
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", "-C", worktree, "-c", "core.fsmonitor=false",
-		"diff", "--numstat", "--no-ext-diff", "--no-textconv", "refs/remotes/origin/"+base+"...HEAD", "--")
-	cmd.Env = slices.DeleteFunc(os.Environ(), func(v string) bool {
-		return strings.HasPrefix(v, "GIT_DIR=") || strings.HasPrefix(v, "GIT_WORK_TREE=")
-	})
-	cmd.Env = append(cmd.Env, "GIT_NO_LAZY_FETCH=1", "GIT_OPTIONAL_LOCKS=0")
-	out, err := cmd.Output()
+	out, _, err := laneGit(ctx, worktree, wholeBytes, diffArgs("--numstat", "refs/remotes/origin/"+base+"...HEAD", "--")...)
 	if err != nil {
 		return nil
 	}

@@ -132,8 +132,8 @@ func (p streamPane) key(e entry) string {
 		return ""
 	case b.Status == ToolRunning || len(b.Output) == 0 && b.Status != ToolOK && b.Status != ToolError:
 		return ""
-	case b.Status == ToolOK && toolClass(b.Tool) == classEdit:
-		return "" // it would open to the diff, which is not drawn yet
+	case b.Status == ToolOK && toolClass(b.Tool) == classEdit && len(b.Diff) <= editPreview:
+		return "" // all of its diff, if it has one, is already on screen
 	}
 	if b.id != "" {
 		return b.id
@@ -234,7 +234,10 @@ func (m Model) drawEntry(e entry, w int, open bool) []string {
 		}
 	case b.Kind == BlockTool:
 		out = append(out, m.toolLine(b, w, " "+m.openMark(e, open)+" "))
-		if open {
+		switch {
+		case b.Status == ToolOK && toolClass(b.Tool) == classEdit:
+			out = append(out, editLines(t, b, w, open)...)
+		case open:
 			limit := openNormal
 			if m.level == detailVerbose {
 				limit = openVerbose
@@ -433,8 +436,16 @@ func (p streamPane) at(block int) int {
 	return max(0, i)
 }
 
-// bodyHeight is the lines under the pane's title.
-func (m Model) bodyHeight() int { return max(1, m.listHeight()-1) }
+// headRows is the pane's lines above the conversation: its title, and the path when known.
+func (m Model) headRows() int {
+	if m.pathLine(m.mainWidth()) == "" {
+		return 1
+	}
+	return 2
+}
+
+// bodyHeight is the lines under them.
+func (m Model) bodyHeight() int { return max(1, m.listHeight()-m.headRows()) }
 
 // tail is the entry and line at which the last screenful starts.
 func (m Model) tail(w int) (int, int) {
@@ -606,12 +617,12 @@ func (m *Model) toggle(key string) {
 	m.hold(m.first(w))
 }
 
-// clickStream takes a click at row y of the screen, under the top line and the pane's title: on
+// clickStream takes a click at row y of the screen, under the top line and the pane's head: on
 // the card it gives it the focus and picks what is there, and elsewhere takes the focus from
 // it, opening or closing the line clicked.
 func (m *Model) clickStream(y int) {
 	rows := m.visible(m.mainWidth())
-	i := y - 2
+	i := y - 1 - m.headRows()
 	if i >= 0 && i < len(rows) && rows[i].card {
 		m.pane.focus, m.choice.focus = true, true
 		m.pick(rows[i].pick)

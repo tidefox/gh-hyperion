@@ -56,7 +56,7 @@ func recorded() []string {
 		callLine(284, "s1", "Grep", map[string]any{"pattern": "func List"}),
 		answerLine(276, "s1", "widgets/list.go", false),
 		callLine(270, "e1", "Edit", map[string]any{"file_path": "/w/widgets/list.go", "old_string": "a\nb\nc", "new_string": "a\nB\nB2\nc"}),
-		answerLine(269, "e1", "updated", false),
+		patchLine(269, "e1", map[string]any{"filePath": "/w/widgets/list.go", "structuredPatch": []any{hunk(12, 12, " a", "-b", "+B", "+B2", " c")}}),
 		callLine(260, "c1", "Bash", map[string]any{"command": "go test ./widgets"}),
 		answerLine(248, "c1", "--- FAIL: TestList\n    list_test.go:9: want 3 sizes, got 2\nFAIL\tacme/widgets\t0.4s", true),
 		callLine(240, "c2", "Bash", map[string]any{"command": "go vet ./..."}),
@@ -288,7 +288,7 @@ func TestEnterSkipsASelectionScrolledOffTheScreen(t *testing.T) {
 func TestGoldenConversation(t *testing.T) {
 	for _, w := range []int{160, 80} {
 		var got strings.Builder
-		for _, l := range strings.Split(plain(conversationOn(t, w, 24, recorded()...)), "\n") {
+		for _, l := range strings.Split(plain(pathOn(t, w, 32, recorded()...)), "\n") {
 			got.WriteString(strings.TrimRight(l, " ") + "\n")
 		}
 		path := filepath.Join("testdata", fmt.Sprintf("conversation_%d.txt", w))

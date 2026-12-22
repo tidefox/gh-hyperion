@@ -241,6 +241,9 @@ func (m Model) streamView(w int) []string {
 		title = t.Alarm.Render("cannot read the lane: " + clean(m.pane.err.Error()))
 	}
 	out := []string{title}
+	if p := m.pathLine(w); p != "" {
+		out = append(out, p)
+	}
 	for _, r := range m.visible(w) {
 		out = append(out, r.text)
 	}
