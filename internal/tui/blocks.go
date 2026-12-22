@@ -56,9 +56,6 @@ const (
 	openVerbose = outputLines
 )
 
-// proseCells is the widest that text is set: a longer line is hard to read.
-const proseCells = 72
-
 // entry is one thing drawn: a block, or a run of blocks folded into one line. It covers the
 // blocks from..to-1; the first line of them all has from -1, and the end of them all, which is the
 // card and what an idle lane waits for (cards.go), has from and to past the last.
@@ -380,7 +377,7 @@ func (m Model) drawEntry(e entry, w int, open, sel bool) []string {
 			}
 		}
 	case b.Kind == BlockText:
-		out = append(out, markdown(t, b.Text, min(w, proseCells))...)
+		out = append(out, markdown(t, b.Text, w)...)
 	case b.Kind == BlockTurn:
 		add("", wokenText(b.Text), t.dim)
 	case b.Kind == BlockCard:

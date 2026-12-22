@@ -28,9 +28,16 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
 
 ## Lanes (home)
 
-- **List.** Conductor first, then Needs you, Working, Up next. Two lines a lane: state, title
-  and age, then the latest line, lines changed. Opens on the first item that needs you. A lane
-  that finished since you last looked says `new`.
+- **List.** Conductor first, then Needs you, Working, Up next, each with its count; a folded
+  group has a mark. Two lines an item and an empty one: state, title and age, then what it does
+  now and the lines changed (`+35 −10`). Opens on the first item that needs you.
+  - The second line, by the first that holds: `Asks: <question>`; `Ready for your approval`;
+    any other wait's reason; `Running the full verify`; `Reading …`, `Editing …` or
+    `Running …` for the call still running; the last thing said. A Ready item says
+    `Waits on #41` or `Ready for a free lane`.
+  - The age counts from the question or wait, else from the claim. A lane that finished or
+    asked since you last looked says `new` in its place.
+  - `v` and `d` work from the list on the conversation beside it.
 - **Conversation.** Above it: the item and the detail level, what the operator must know (it
   cannot be read, it is scrolled up, the lane has given no sign of life), and the path (Claimed,
   Building, Verify, Push, CI, Approval, Merged). Where the path does not fit, only the step the
@@ -83,12 +90,24 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
   The diff is the stream's own patch: an edit without one is its file name alone. `d` shows the
   lane's commits against its base, read-only, until `d` or `esc`; uncommitted changes are not
   in it, since comparing them could run the worktree's filters.
-- **Telemetry.** This lane's cost, time, tokens, context, activity, done-when list, files,
-  model, effort, refused commands and wakes.
+- **Telemetry.** For the selected item, in sections; one with nothing known is left out.
+  - This lane: cost, time, tokens out, context. The context has a meter while it can still
+    fill, so not while the lane waits or is closed. An old figure shows its age.
+  - Activity: tool calls from the first to now, and what each third of that time was mostly
+    spent on.
+  - Done when, Files (`none yet` for a headless lane that changed none), Setup (model, effort,
+    refused commands, wakes).
+  - Below these, when there is something to say: the pull request with its checks and the
+    issue's link, proof, paths, and More (tier, a harness other than claude, parked, a quiet
+    heartbeat, the last journal entry, time in turns, tokens in and cached). The heading This
+    lane links to the issue too.
+  - Where neither the list nor the conversation is beside it, the item's title heads it.
 
 ## Conductor: where the plan is discussed
 
-One conversation per goal, listed under the Conductor row; an old one can be reopened.
+One conversation per goal. The Conductor row says when a proposal waits for your yes. The
+conversations are listed under it, to reopen an old one, only while the cursor or the keys are
+the conductor's, and not while the one on screen is the only one.
 
 1. **Discuss.** Say what you want. It reads the board and the code, asks, and argues trade-offs.
    This can take as many turns as it needs, and no card appears until it has a proposal.

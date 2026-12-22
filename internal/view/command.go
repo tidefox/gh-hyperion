@@ -15,4 +15,4 @@ func ParseCommand(line string) Command {
 }
 
 // Verifies says whether the command runs the whole of the project's verify command.
-func (c Command) Verifies(verify string) bool { return runsVerify(c.line, verify) }
+func (c Command) Verifies(verify string) bool { return RunsVerify(c.line, verify) }

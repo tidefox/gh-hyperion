@@ -1,24 +1,24 @@
-acme-widgets  Lanes [Board] Telemetry  1 lane  snapshot 30s old    ! 1 needs you
-Inbox  9                  |Ready  1                  |Working  2               >
- #30                    1h| #15 P1 L              10m|>#12 P0 S         $0.80 2h
- idea: widget export 1    | feat: widget colours     | fix: widget cache
-                          |                          | ! ruling: keep the old c~
- #31                    2h|                          |
- idea: widget export 2    |                          | #13 P1 M         $1.24 1h
-                          |                          | feat: let a widget list
- #32                    3h|                          | be sorted by size and by~
- idea: widget export 3    |                          | running Bash 40s ago
-                          |                          |
- #33                    4h|                          |
- idea: widget export 4    |                          |
-                          |                          |
- #34                    5h|                          |
- idea: widget export 5    |                          |
-                          |                          |
- #35                    6h|                          |
- idea: widget export 6    |                          |
-                          |                          |
- #36                    7h|                          |
- idea: widget export 7    |                          |
- 2 more                   |                          |
-left/right column  up/down select  enter open  esc lanes  n next  ? keys  q quit
+ hyperion  acme-widgets     Lanes  [Board]  Telemetry   1 lane  [! 1 needs you]
+
+  Inbox 9                   Ready 1                   Working 2              >
+   #30                       #15             P1  L   > #12             P0  S
+   idea: widget export 1     feat: widget colours    > fix: widget cache
+   idea                      next free lane          > ! Needs your answer
+                                                     > lane 1   $0.80
+   #31
+   idea: widget export 2                               #13             P1  M
+   idea                                                feat: let a widget l~
+   7 more                                              * Working
+                                                       lane 2   $1.24
+
+
+
+
+
+
+
+
+
+
+
+ arrows move   enter open   p promote   e edit   / filter   b back to lanes

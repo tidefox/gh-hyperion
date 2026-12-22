@@ -1,40 +1,40 @@
-acme-widgets  [Lanes] Board Telemetry  1 lane  snapshot 30s old    ! 1 needs you
+ hyperion  acme-widgets    [Lanes]  Board   Telemetry   1 lane  [! 1 needs you]
 
- acme/widgets#13
- feat: widget sizes
 
- time 43m since claim
- in turns 11m
- cost $0.84 estimate
- tokens 31k in, 18k out, 1.2M cached
- context 62k of 200k (31%)
- activity #........=.....= 30m
- model claude-sonnet-5-5
- effort high
- refused commands 2
- wakes 1
+  feat: widget sizes
+  acme/widgets#13
 
- pull request #21
- verdict wait
- reason checks pending
- checks 1 of 4 passed
- failing lint
- pending test
- not started attribution
- advisory cover
- seen 1m ago
+  This lane                                                             lane 2
+  Cost                                                                   $0.84
+  Time                                                                 43m 00s
+  Tokens out                                                             18.4k
+  Context                                                          62k of 200k
+  ########################....................................................
 
- done when
- tests pass
- - one row per widget, with a header line that names every column zebra
- - bad text here
+  Activity                                                         last 31 min
+  #_#_________________________________________#____________________________#__
 
- files edited
- internal/widgets/size.go                                                +84 -12
- internal/widgets/a/very/deeply/nested/package/size_test.go               +40 -0
+  Done when                                                             1 of 3
+  o one row per widget, with a header line that names every column zebra
+  o bad text here
+  + tests pass
 
- proof
- - tier S, verify pass at abc123, paths in scope
+  Files                                                               +124 -12
+  internal/widgets/size.go                                             +84 -12
+  internal/widgets/a/very/deeply/nested/package/size_test.go            +40 -0
 
- item
-up/down select  esc back  n next  ? keys  q quit  b board  t telemetry
+  Setup
+  Model                                                             Sonnet 5.5
+  Effort                                                                  high
+  Refused commands                                                           2
+  Wakes                                                                      1
+
+  Pull request                                                             #21
+  Verdict                                                                 wait
+  Reason                                                        checks pending
+  Checks                                                         1 of 4 passed
+  Failing                                                                 lint
+  Pending                                                                 test
+  Not started                                                      attribution
+  Advisory                                                               cover
+ up/down lane   esc back   n next   ctrl+p commands   t telemetry

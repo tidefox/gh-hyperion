@@ -1,34 +1,34 @@
-acme-widgets  Lanes Board [Telemetry]  1 lane  snapshot 30s old    ◆ 1 needs you
+ hyperion  acme-widgets     Lanes   Board  [Telemetry]  1 lane  [◆ 1 needs you]
 
- weekly quota against even pace
- 71% used, even pace 64%, resets in 2d  read 2h ago
- 100%                                               ──────────
-                                        ▁▂ ─────────
-                                ▁──────────
-                        ─────────█████████
-               ─────────        ██████████
-   0% ─────────████             ██████████
-      Dec 16                                            Dec 23
 
- lanes over time
- at most 3 at once
-    3                                           ██
-              ██████████                  ██████████
-      ▁▁▁▁████████████████▁▁▁▁▁▁▁▁▁▁██████████████████
-      24h ago                                      now
 
- today (UTC), trend over 7 days
- merged by lanes   2               ▃█▁▅▅
- first push green  67% (2/3)       █▅ ▄▅
- wakes             1               ▁█▁▄▄
- cost              $2.40 est       ▃█ ▅▆
+  Weekly quota                                           71% used  read 2h ago
+  100%
+                                                                        · · ·
+   80%                                                          · · · ·
+                                                    ▁▁    · · ·
+   60%                                       ▁▁▂▄▅▇▇·█· ·
+                                        ▂▂▄▅▇█·█·█████
+   40%                              · · ·█·███████████
+                              · · ·     ██████████████
+   20%              ▁▁▂▄▄ · ·           ██████████████
+              ▁▂▂▄▅▇·████               ██████████████
+    0%  ▁▂▄▄▅▇·██████████               ██████████████
 
- cost by lane, last 7 days, estimate
- #13 feat: widget sizes                            ████████████████████    $4.10
- PVTI_gone                                         █▊                      $0.35
+        Wed                                        now        resets Wed 00:00
+        ▄ used    · even pace
 
- recent events
-   4m in review #13 PR 21
-   3h failed #13: lint failed
 
-↑↓ scroll  esc lanes  n next  ? keys  q quit  b board  T lanes  ctrl+p acts
+
+
+  Lanes, last hour                                                    1 merged
+
+  lane 1              ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄          ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                      #11                           #12
+
+  lane 2                                       ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
+                                               #13
+
+            11:00          11:15          11:30          11:45        now
+
+ 1-7 days   p change pace   enter open lane   ctrl+p commands

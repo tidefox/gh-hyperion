@@ -176,7 +176,7 @@ func TestAModelIsCalledByItsName(t *testing.T) {
 		"claude-opus-5-6": "Opus 5.6", "claude-sonnet-5-5-20260929": "Sonnet 5.5", "claude-opus-5-6[1m]": "Opus 5.6",
 		"claude-haiku-5": "Haiku 5", "gemini-4-neon": "gemini-4-neon", "\x1b[31mx": "x", "": "",
 	} {
-		if got := talkModelName(id); got != want {
+		if got := shortModel(clean(id)); got != want {
 			t.Errorf("%q is called %q, want %q", id, got, want)
 		}
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -56,31 +57,41 @@ func selectItem(t *testing.T, m Model, id string) Model {
 	return m
 }
 
+// says matches a fact of the side panel: its name and, at the other end of the line, its value.
+func says(screen, name, value string) bool {
+	return regexp.MustCompile(regexp.QuoteMeta(name) + ` +` + regexp.QuoteMeta(value)).MatchString(screen)
+}
+
 func TestSidebarShowsTheSelectedItemsFacts(t *testing.T) {
-	m := selectItem(t, start(t, 160, 30, sidebarView()), "PVTI_w1")
+	m := selectItem(t, start(t, 160, 40, sidebarView()), "PVTI_w1")
 	got := plain(m)
-	for _, want := range []string{
-		"acme/widgets#13", "feat: widget sizes", "tier T1", "lane 2",
-		"issue acme/widgets#13", "pull request #21",
-		"verdict wait", "reason checks pending", "checks 1 of 4 passed",
-		"failing lint", "pending test", "not started attribution", "advisory cover",
-		"state working", "harness claude", "last push 5m ago",
+	for name, value := range map[string]string{
+		"This lane": "lane 2", "Tier": "T1", "Issue": "acme/widgets#13", "Pull request": "#21",
+		"Verdict": "wait", "Reason": "checks pending", "Checks": "1 of 4 passed",
+		"Failing": "lint", "Pending": "test", "Not started": "attribution", "Advisory": "cover",
+		"Seen": "1m ago", "Last entry": "push 5m ago",
 	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("sidebar lacks %q:\n%s", want, got)
+		if !says(got, name, value) {
+			t.Errorf("sidebar lacks %s %q:\n%s", name, value, got)
 		}
+	}
+	if !strings.Contains(got, "feat: widget sizes") {
+		t.Errorf("the item's title is nowhere:\n%s", got)
 	}
 }
 
 func TestSidebarLinksAreOSC8Hyperlinks(t *testing.T) {
 	m := selectItem(t, start(t, 160, 30, sidebarView()), "PVTI_w1")
 	raw := m.View().Content
-	for _, want := range []string{
-		ansi.SetHyperlink(sidebarPRURL) + "#21" + ansi.ResetHyperlink(),
-		ansi.SetHyperlink("https://github.com/acme/widgets/issues/13") + "acme/widgets#13" + ansi.ResetHyperlink(),
+	for _, link := range [][2]string{
+		{sidebarPRURL, "#21"},
+		{"https://github.com/acme/widgets/issues/13", "acme/widgets#13"},
 	} {
-		if !strings.Contains(raw, want) {
-			t.Errorf("no hyperlink %q in the screen", want)
+		// The link's text is styled inside it.
+		want := regexp.MustCompile(regexp.QuoteMeta(ansi.SetHyperlink(link[0])) + `(\x1b\[[0-9;]*m)*` +
+			regexp.QuoteMeta(link[1]) + `(\x1b\[[0-9;]*m)*` + regexp.QuoteMeta(ansi.ResetHyperlink()))
+		if !want.MatchString(raw) {
+			t.Errorf("no hyperlink %q to %q in the screen", link[1], link[0])
 		}
 	}
 }
@@ -125,11 +136,11 @@ func TestIssueURL(t *testing.T) {
 
 func TestSidebarToggleOnAWideTerminal(t *testing.T) {
 	m := selectItem(t, start(t, 160, 30, sidebarView()), "PVTI_w1")
-	if !m.SidebarVisible() || !strings.Contains(plain(m), "pull request #21") {
+	if !m.SidebarVisible() || !strings.Contains(plain(m), "Pull request") {
 		t.Fatalf("a wide terminal opens with no sidebar:\n%s", plain(m))
 	}
 	m = press(m, "s")
-	if m.SidebarVisible() || strings.Contains(plain(m), "pull request #21") {
+	if m.SidebarVisible() || strings.Contains(plain(m), "Pull request") {
 		t.Errorf("s did not hide the sidebar:\n%s", plain(m))
 	}
 	// The list keeps its 40 and the margins six; the conversation takes the telemetry's room.
@@ -145,7 +156,7 @@ func TestSidebarToggleOnAWideTerminal(t *testing.T) {
 		t.Errorf("the list is gone with the sidebar:\n%s", plain(m))
 	}
 	m = press(m, "s")
-	if !m.SidebarVisible() || !strings.Contains(plain(m), "pull request #21") {
+	if !m.SidebarVisible() || !strings.Contains(plain(m), "Pull request") {
 		t.Errorf("a second s did not show the sidebar:\n%s", plain(m))
 	}
 	if m.mainWidth() >= 160 {
@@ -174,11 +185,11 @@ func TestSidebarToggleOnTheBoard(t *testing.T) {
 
 func TestSidebarToggleOnANarrowTerminal(t *testing.T) {
 	m := selectItem(t, start(t, 70, 30, sidebarView()), "PVTI_w1")
-	if m.SidebarVisible() || strings.Contains(plain(m), "pull request #21") {
+	if m.SidebarVisible() || strings.Contains(plain(m), "Pull request") {
 		t.Fatalf("a narrow terminal opens with the sidebar:\n%s", plain(m))
 	}
 	m = press(m, "s")
-	if !m.SidebarVisible() || !strings.Contains(plain(m), "pull request #21") {
+	if !m.SidebarVisible() || !strings.Contains(plain(m), "Pull request") {
 		t.Errorf("s did not show the sidebar on a narrow terminal:\n%s", plain(m))
 	}
 	m = press(m, "s")
@@ -194,8 +205,12 @@ func TestSidebarToggleOnANarrowTerminal(t *testing.T) {
 
 func TestSidebarHintIsOnTheWideHintLine(t *testing.T) {
 	wide := strings.Split(plain(start(t, 160, 30, sidebarView())), "\n")
-	if last := wide[len(wide)-1]; !strings.Contains(last, "t telemetry") {
-		t.Errorf("wide hint line %q lacks the telemetry key", last)
+	// The telemetry is on screen there, so its key is in ? only.
+	if last := wide[len(wide)-1]; !strings.Contains(last, "ctrl+p all commands") {
+		t.Errorf("wide hint line %q", last)
+	}
+	if help := plain(press(start(t, 160, 30, sidebarView()), "?")); !regexp.MustCompile(`t tab s +telemetry`).MatchString(help) {
+		t.Errorf("? lacks the telemetry key:\n%s", help)
 	}
 }
 
@@ -210,6 +225,10 @@ func factsView() view.View {
 					Paths:      []string{"internal/export"},
 					DoneWhen:   "tests pass",
 				}
+				for _, text := range it.Contract.Acceptance {
+					it.Checks = append(it.Checks, view.Check{Text: text, State: view.CheckOpen})
+				}
+				it.Checks = append(it.Checks, view.Check{Text: it.Contract.DoneWhen, State: view.CheckMet})
 				it.Proof = []string{"hyperion: proof: tier S, verify pass at abc123, paths in scope"}
 				it.Telemetry = &view.Telemetry{
 					Claimed: testNow.Add(-20 * time.Minute), Turns: 1, Measured: 1, MeasuredAt: testNow.Add(-time.Minute),
@@ -226,12 +245,16 @@ func TestSidebarShowsContractProofAndUsage(t *testing.T) {
 	got := plain(m)
 	for _, want := range []string{
 		"one row per widget", "zebra", "bad text here",
-		"paths", "internal/export", "done when", "tests pass",
-		"proof", "tier S, verify pass",
-		"tokens 1.5k in, 12k out, 2.5M cached", "cost $1.23",
+		"Paths", "internal/export", "Done when", "1 of 3", "+ tests pass",
+		"Proof", "tier S, verify pass",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("sidebar lacks %q:\n%s", want, got)
+		}
+	}
+	for name, value := range map[string]string{"Tokens in": "1.5k", "Tokens out": "12.3k", "Tokens cached": "2.5M", "Cost": "$1.23"} {
+		if !says(got, name, value) {
+			t.Errorf("sidebar lacks %s %q:\n%s", name, value, got)
 		}
 	}
 	if raw := m.View().Content; strings.Contains(raw, "\x1b[2J") || strings.Contains(raw, "\x07\n") {
@@ -247,7 +270,7 @@ func TestSidebarShowsContractProofAndUsage(t *testing.T) {
 func TestSidebarLeavesOutUnknownFacts(t *testing.T) {
 	m := selectItem(t, start(t, 160, 60, sidebarView()), "PVTI_w1")
 	got := plain(m)
-	for _, not := range []string{"contract", "acceptance", "done when", "proof", "tokens", "cost $"} {
+	for _, not := range []string{"Done when", "Proof", "Paths", "Tokens", "Cost", "Files", "Activity"} {
 		if strings.Contains(got, not) {
 			t.Errorf("sidebar shows %q with nothing known:\n%s", not, got)
 		}
@@ -287,28 +310,33 @@ func fullTelemetry(old time.Duration) *view.Telemetry {
 
 func TestTelemetryShowsEveryFigure(t *testing.T) {
 	got := plain(selectItem(t, start(t, 160, 60, telemetryOf(fullTelemetry(time.Minute))), "PVTI_w1"))
-	for _, want := range []string{
-		"time 43m since claim", "in turns 11m", "cost $0.84 estimate", "tokens 31k in, 18k out, 1.2M cached",
-		"context 62k of 200k (31%)", "activity #", "= 30m", "model claude-sonnet-5-5", "effort high",
-		"refused commands 2", "wakes 1", "done when", "tests pass", "files edited", "+84 -12", "size_test.go +40 -0",
+	for name, value := range map[string]string{
+		"Time": "43m 00s", "In turns": "11m 00s", "Cost": "$0.84", "Tokens in": "31k", "Tokens out": "18.4k",
+		"Tokens cached": "1.2M", "Context": "62k of 200k", "Activity": "last 31 min", "Model": "Sonnet 5.5",
+		"Effort": "high", "Refused commands": "2", "Wakes": "1", "Files": "+124 -12",
 	} {
+		if !says(got, name, value) {
+			t.Errorf("telemetry lacks %s %q:\n%s", name, value, got)
+		}
+	}
+	for _, want := range []string{"Done when", "tests pass", "+84 -12", "size_test.go", "+40 -0", "#"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("telemetry lacks %q:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "m old  ") || strings.Contains(got, "h old") {
+	if strings.Contains(got, "m old") || strings.Contains(got, "h old") {
 		t.Errorf("a fresh figure shows an age:\n%s", got)
 	}
 }
 
 func TestTelemetryShowsTheAgeOfAnOldFigure(t *testing.T) {
 	got := plain(selectItem(t, start(t, 160, 60, telemetryOf(fullTelemetry(3*time.Hour))), "PVTI_w1"))
-	for _, want := range []string{"cost $0.84 estimate  3h old", "context 62k of 200k (31%)", "30m  3h old"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("telemetry lacks %q:\n%s", want, got)
+	for name, value := range map[string]string{"Cost": "3h old", "Tokens out": "3h old", "Context": "3h old", "Activity": "3h old"} {
+		if !says(got, name, value) {
+			t.Errorf("%s shows no age:\n%s", name, got)
 		}
 	}
-	// Cost, tokens, context and activity: four ages, wherever each one fits.
+	// Cost, tokens, context and activity: four ages.
 	if n := strings.Count(got, "3h old"); n != 4 {
 		t.Errorf("%d ages, want 4:\n%s", n, got)
 	}
@@ -318,12 +346,12 @@ func TestTelemetryShowsTheAgeOfAnOldFigure(t *testing.T) {
 func TestTelemetryLeavesOutWhatWasNotMeasured(t *testing.T) {
 	r := &view.Telemetry{Claimed: testNow.Add(-time.Hour)}
 	got := plain(selectItem(t, start(t, 160, 60, telemetryOf(r)), "PVTI_w1"))
-	for _, want := range []string{"time 1h since claim", "wakes 0"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("telemetry lacks %q:\n%s", want, got)
+	for name, value := range map[string]string{"Time": "1h 00m", "Wakes": "0"} {
+		if !says(got, name, value) {
+			t.Errorf("telemetry lacks %s %q:\n%s", name, value, got)
 		}
 	}
-	for _, not := range []string{"in turns", "cost $", "tokens", "context", "activity", "effort", "refused", "files edited"} {
+	for _, not := range []string{"In turns", "Cost", "Tokens", "Context", "Activity", "Effort", "Refused", "Files"} {
 		if strings.Contains(got, not) {
 			t.Errorf("telemetry shows %q with nothing measured:\n%s", not, got)
 		}
@@ -331,14 +359,14 @@ func TestTelemetryLeavesOutWhatWasNotMeasured(t *testing.T) {
 }
 
 func TestTelemetryFollowsTheSelectionAndTShowsItWhenNarrow(t *testing.T) {
-	m := selectItem(t, start(t, 80, 40, telemetryOf(fullTelemetry(time.Minute))), "PVTI_w1")
-	if strings.Contains(plain(m), "cost $0.84") {
+	m := selectItem(t, start(t, 80, 60, telemetryOf(fullTelemetry(time.Minute))), "PVTI_w1")
+	if strings.Contains(plain(m), "$0.84") {
 		t.Fatalf("a narrow terminal opens with the telemetry:\n%s", plain(m))
 	}
-	if m = press(m, "t"); !strings.Contains(plain(m), "cost $0.84 estimate") {
+	if m = press(m, "t"); !says(plain(m), "Cost", "$0.84") {
 		t.Fatalf("t did not show it:\n%s", plain(m))
 	}
-	if m = press(m, "t", "down", "t"); strings.Contains(plain(m), "cost $0.84") {
+	if m = press(m, "t", "down", "t"); strings.Contains(plain(m), "$0.84") {
 		t.Errorf("another item shows the first one's numbers:\n%s", plain(m))
 	}
 }

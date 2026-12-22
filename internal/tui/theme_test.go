@@ -154,7 +154,11 @@ func TestNerdGlyphsDrawInTheList(t *testing.T) {
 	defer m.Close()
 	m = send(m, viewMsg{v: testView(), changed: true})
 	out := plain(m)
-	if !strings.Contains(out, NerdGlyphs().NeedsYou+" Needs you") || !strings.Contains(out, NerdGlyphs().Expanded) {
+	g := NerdGlyphs()
+	if !strings.Contains(out, g.NeedsYou+" fix: widget cache") || !strings.Contains(out, g.Open+" docs: widget guide") {
 		t.Errorf("the nerd set is not drawn:\n%s", out)
+	}
+	if strings.Contains(out, g.Expanded) || !strings.Contains(plain(press(m, "g", "enter")), g.Collapsed+" Needs you") {
+		t.Errorf("only a folded group has a mark:\n%s", out)
 	}
 }

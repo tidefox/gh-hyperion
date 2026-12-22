@@ -179,7 +179,8 @@ func draftCells(t *testing.T, name string, w int) [][]cell {
 }
 
 // draftChange is a place where the screen rightly differs from its drawing: the text at line
-// row (from 1) that says was, is said as now, which takes the same cells.
+// row (from 1) that says was, is said as now, which takes the same cells. With no now it is left
+// out, and what follows it moves up.
 type draftChange struct {
 	row      int
 	was, now string
@@ -190,7 +191,7 @@ func (c draftChange) apply(t *testing.T, name string, cells [][]cell) {
 	t.Helper()
 	row := cells[c.row-1]
 	was, now := []rune(c.was), []rune(c.now)
-	if len(was) != len(now) {
+	if c.now != "" && len(was) != len(now) {
 		t.Fatalf("%s line %d: %q and %q are not as long", name, c.row, c.was, c.now)
 	}
 	for x := 0; x+len(was) <= len(row); x++ {
@@ -200,6 +201,14 @@ func (c draftChange) apply(t *testing.T, name string, cells [][]cell) {
 		}
 		if !same {
 			continue
+		}
+		if c.now == "" {
+			end := row[len(row)-1]
+			copy(row[x:], row[x+len(was):])
+			for i := len(row) - len(was); i < len(row); i++ {
+				row[i] = end
+			}
+			return
 		}
 		ink := row[x]
 		for i, r := range now {

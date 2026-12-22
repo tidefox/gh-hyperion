@@ -2,7 +2,6 @@ package tui
 
 import (
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -763,21 +761,6 @@ func (t *talk) spent() (cost, context string) {
 	return cost, context
 }
 
-var claudeModel = regexp.MustCompile(`^claude-([a-z]+)-(\d{1,2})(?:-(\d{1,2}))?(?:-\d{8})?(?:\[1m\])?$`)
-
-// talkModelName is a model as it is called: Opus 5.6 for claude-opus-5-6, any other as it is.
-func talkModelName(id string) string {
-	g := claudeModel.FindStringSubmatch(id)
-	if g == nil {
-		return clean(id)
-	}
-	name := strings.ToUpper(g[1][:1]) + g[1][1:] + " " + g[2]
-	if g[3] != "" {
-		name += "." + g[3]
-	}
-	return name
-}
-
 type talkView struct{}
 
 // talkTop is the head of the conversation: what it is, the model that answers and, where the
@@ -813,7 +796,7 @@ func (m Model) talkTop(w int) string {
 	if cost, _ := c.spent(); !m.teleBeside() {
 		add(t.second(cost))
 	}
-	add(t.second(talkModelName(c.model)))
+	add(t.second(shortModel(clean(c.model))))
 	return t.line(w, t.Colours.Background, left, right)
 }
 
@@ -1268,7 +1251,7 @@ func (m *Model) talkClick(msg tea.MouseMsg) tea.Cmd {
 			return nil
 		}
 	}
-	card, onCard := m.cardAt(msg.Mouse().Y)
+	card, onCard := m.proposalAt(msg.Mouse().Y)
 	switch {
 	case !onCard:
 	case card == m.talk.cur.open() && m.talk.card:
@@ -1292,8 +1275,8 @@ func (m *Model) talkClick(msg tea.MouseMsg) tea.Cmd {
 	return nil
 }
 
-// cardAt is the card drawn at line y of the screen.
-func (m Model) cardAt(y int) (*proposal, bool) {
+// proposalAt is the card drawn at line y of the screen.
+func (m Model) proposalAt(y int) (*proposal, bool) {
 	w := m.mainWidth()
 	tm, _ := m.talkModel(w)
 	rows := tm.visible(w)
@@ -1302,7 +1285,7 @@ func (m Model) cardAt(y int) (*proposal, bool) {
 		return nil, false
 	}
 	from := tm.pane.entries[rows[i].entry].from
-	if from >= len(m.talk.cur.blocks) {
+	if from < 0 || from >= len(m.talk.cur.blocks) {
 		return nil, false
 	}
 	n, ok := strings.CutPrefix(m.talk.cur.blocks[from].id, cardBlock)
@@ -1375,38 +1358,45 @@ func (talkSide) lines(m Model, w int) []string {
 	return out
 }
 
-// talkListRow is one of the conductor's rows of the list, at w cells.
-func (m Model) talkListRow(i, w int) string {
+// talkListRow is one of the conductor's rows of the list, at w cells: the Conductor's two
+// lines, or one of its conversations.
+func (m Model) talkListRow(i, w int) []string {
 	t, r := m.theme, m.rows[i]
-	cur := " "
-	if i == m.cursor {
-		cur = t.Glyphs.Cursor
-	}
-	var left, right string
-	style := t.Item
+	sel := i == m.cursor
 	switch r.talk {
 	case rowConductor:
-		left, style = cur+m.talkMark()+" Conductor", t.Title
-	case rowMore:
-		left, style = cur+"    "+fmt.Sprintf("%d more", len(m.talk.list)-talksShown), t.Muted
-	default:
-		ref := m.talk.list[r.conv]
-		mark := " "
-		if c := m.talk.byID[ref.ID]; c != nil {
-			switch {
-			case m.talk.running == c:
-				mark = m.workingMark()
-			case c.open() != nil:
-				mark = t.Glyphs.NeedsYou
+		state := t.second("Ask, plan, or hand over work")
+		waiting, changes := 0, 0
+		for _, c := range m.talk.byID {
+			if p := c.open(); p != nil {
+				waiting, changes = waiting+1, changes+len(p.slices)
 			}
 		}
-		left = cur + "  " + mark + " " + clean(ref.Title)
-		right = " " + formatAge(m.now().Sub(ref.Updated))
+		switch {
+		case changes > 0:
+			state = t.orange(plural(changes, "change waits", "changes wait") + " for your yes")
+		case waiting > 0:
+			state = t.orange("A card waits for your yes")
+		case m.talk.running != nil:
+			state = t.second("Working on your message")
+		}
+		return []string{
+			m.listLine(w, sel, []seg{t.blue(m.talkMark()).strong(), t.text(" "), t.bold("Conductor")}, []seg{t.dim("c")}),
+			m.listLine(w, sel, []seg{t.text("  "), state}, nil),
+		}
+	case rowMore:
+		return []string{m.listLine(w, sel, []seg{t.dim(fmt.Sprintf("    %d more", len(m.talk.list)-talksShown))}, nil)}
 	}
-	room := max(0, w-ansi.StringWidth(right))
-	line := padTo(ansi.Truncate(left, room, t.Glyphs.Ellipsis), room, "")
-	if i == m.cursor {
-		return t.Selected.Render(padTo(line+right, w, ""))
+	ref := m.talk.list[r.conv]
+	mark := t.text(" ")
+	if c := m.talk.byID[ref.ID]; c != nil {
+		switch {
+		case m.talk.running == c:
+			mark = t.blue(m.workingMark())
+		case c.open() != nil:
+			mark = t.orange(t.Glyphs.NeedsYou)
+		}
 	}
-	return padTo(style.Render(line)+t.Muted.Render(right), w, t.Glyphs.Ellipsis)
+	return []string{m.listLine(w, sel, []seg{t.text("  "), mark, t.text(" "), t.second(clean(ref.Title))},
+		[]seg{t.dim(formatAge(m.now().Sub(ref.Updated)))})}
 }

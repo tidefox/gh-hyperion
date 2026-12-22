@@ -3,6 +3,7 @@ package tui
 import (
 	"errors"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -273,16 +274,19 @@ func TestTheConductorRowIsFirstAndCOpensIt(t *testing.T) {
 	f := &fakeTalker{list: []TalkRef{{ID: "s-old", Title: "widget colours", Updated: testNow.Add(-3 * time.Hour)}}}
 	m := talking(t, 100, 30, f, nil, Options{})
 	out := plain(m)
-	at := func(s string) int { return strings.Index(out, s) }
-	if at("Conductor") < 0 || !(at("Conductor") < at("widget colours") && at("widget colours") < at("Needs you  1")) {
-		t.Fatalf("order:\n%s", out)
-	}
+	// The conversations are listed only while the cursor is the conductor's.
+	has(t, out, []string{"Conductor", "Ask, plan, or hand over work"}, []string{"widget colours 3h"})
 	if selectedID(t, m) != "PVTI_n1" {
 		t.Errorf("did not open on what needs you")
 	}
-	// The bottom line holds what fits whole; ? names every key.
-	if !slices.ContainsFunc(m.bindings(), func(b bound) bool { return b.act == actConductor && b.what == "conductor" }) {
-		t.Error("c is not among the keys here")
+	out = plain(do(m, "g"))
+	at := func(s string) int { return strings.Index(out, s) }
+	if at("Conductor") < 0 || !(at("Conductor") < at("widget colours") && at("widget colours") < at("Needs you")) {
+		t.Fatalf("order:\n%s", out)
+	}
+	// The row says its key.
+	if !regexp.MustCompile(`Conductor +c\b`).MatchString(out) {
+		t.Errorf("the Conductor row does not say c:\n%s", out)
 	}
 
 	got := do(m, "c")

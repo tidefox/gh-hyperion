@@ -181,6 +181,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.follow()
 	m.syncCard()
 	m.syncNote()
+	m.syncTalkRows()
 	m.followTalk()
 	var read tea.Cmd
 	// One just shown is read at once. A read that failed waits for the clock.

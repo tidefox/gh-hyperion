@@ -49,10 +49,14 @@ func (r verifyRun) since() time.Time {
 	return out
 }
 
-// runsVerify says whether a command line runs the whole verify command: as written, alone or
+// Verifying says whether the stream shows a full verify that has started and not ended: a call
+// of the verify command, or the lane's Stop hook.
+func (f StreamFacts) Verifying() bool { return !f.verify.since().IsZero() }
+
+// RunsVerify says whether a command line runs the whole verify command: as written, alone or
 // between other commands, its output piped or redirected. One with more arguments is another
 // command.
-func runsVerify(command, verify string) bool {
+func RunsVerify(command, verify string) bool {
 	verify = strings.TrimSpace(verify)
 	if verify == "" {
 		return false

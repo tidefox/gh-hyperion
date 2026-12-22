@@ -32,15 +32,16 @@ func TestDraftNarrow(t *testing.T) {
 func TestDraftQuestion(t *testing.T) {
 	m := draftOpen(t, draftModel(t, 160, 44, draftView(), draftOptions(t)), "PVTI_42")
 	m = do(m, "enter")
-	matchesDraft(t, "question", m, 160, 44, askChange(9))
+	matchesDraft(t, "question", m, 160, 44, askChange(9),
+		draftChange{row: 44, was: "c conductor   ", why: "c is the third answer while the question has the keys"})
 }
 
 func TestDraftConductor(t *testing.T) {
 	v := draftView()
-	// The drawing counts 15 open items, one more than the board's.
+	// The drawing counts 15 open items, the board's and one more; the list draws two of its three Ready.
 	for i, g := range v.Groups {
 		if g.Name == view.GroupInbox {
-			v.Groups[i].Items = append(g.Items, draftItem(0, "One more idea", "Inbox", "P3", "S"))
+			v.Groups[i].Items = append(g.Items, draftItem(47, "Shorter order numbers", "Ready", "P2", "S"), draftItem(0, "One more idea", "Inbox", "P3", "S"))
 		}
 	}
 	m := draftModel(t, 160, 44, v, draftOptions(t))

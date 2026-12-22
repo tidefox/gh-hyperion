@@ -46,6 +46,11 @@ func workOf(tool, command string, verify bool) string {
 	return WorkRead
 }
 
+// TestCommand says whether a command line runs a test, a build or a lint.
+func TestCommand(command string) bool {
+	return slices.ContainsFunc(commandParts(command), testCommand.MatchString)
+}
+
 // runsCommit says whether a command line runs git commit.
 func runsCommit(command string) bool {
 	return strings.Contains(command, "commit") && slices.ContainsFunc(commandParts(command), commitCommand.MatchString)

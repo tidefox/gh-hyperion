@@ -155,11 +155,11 @@ func TestRunsVerify(t *testing.T) {
 		"echo " + verifyCmd:                           false,
 		"cat > check.sh <<'EOF'\n" + verifyCmd + "\n": false,
 	} {
-		if got := runsVerify(command, verifyCmd); got != want {
-			t.Errorf("runsVerify(%q) = %v", command, got)
+		if got := RunsVerify(command, verifyCmd); got != want {
+			t.Errorf("RunsVerify(%q) = %v", command, got)
 		}
 	}
-	if runsVerify("ls", "") {
+	if RunsVerify("ls", "") {
 		t.Error("no verify command matches a call")
 	}
 }

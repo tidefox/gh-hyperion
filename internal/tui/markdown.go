@@ -584,3 +584,32 @@ func longestPiece(segs []seg) int {
 	}
 	return most
 }
+
+// proseLine is the first words a text says, on one line and without its marks: its first
+// paragraph or list item, else its heading.
+func proseLine(s string) string {
+	src := []byte(cleanOutput(s))
+	d := mdDrawer{src: src}
+	d.t.Colours.Raised = "none" // code stands on no surface here, and needs no marks for that
+	heading, prose := "", ""
+	_ = ast.Walk(mdParser.Parse(text.NewReader(src)), func(n ast.Node, in bool) (ast.WalkStatus, error) {
+		kind := n.Kind()
+		if !in || kind != ast.KindHeading && kind != ast.KindParagraph && kind != ast.KindTextBlock {
+			return ast.WalkContinue, nil
+		}
+		var b strings.Builder
+		for _, sg := range d.inline(n, seg{}) {
+			b.WriteString(sg.s)
+		}
+		words := oneLineText(b.String())
+		if kind == ast.KindHeading {
+			heading = orElse(heading, words)
+			return ast.WalkSkipChildren, nil
+		}
+		if prose = words; prose != "" {
+			return ast.WalkStop, nil
+		}
+		return ast.WalkSkipChildren, nil
+	})
+	return orElse(prose, orElse(heading, oneLineText(s)))
+}

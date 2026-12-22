@@ -296,7 +296,7 @@ func draftView() view.View {
 		return it
 	}
 	dones := []view.Item{done(38, "Send receipts by email", "P1", "M", 0.42, 18), done(37, "Trim spaces in names", "P2", "XS", 0.09, 5),
-		done(36, "Keep the cart after login", "P1", "S", 0.27, 11), done(35, "Show stock on the list", "P2", "S", 0.22, 9)}
+		done(36, "Keep the cart after login", "P1", "S", 0.266, 11), done(35, "Show stock on the list", "P2", "S", 0.22, 9)}
 	for n := 34; n > 29; n-- {
 		dones = append(dones, done(n, fmt.Sprintf("Older work %d", n), "P2", "S", 0.2, 10))
 	}
@@ -453,7 +453,7 @@ func draftTrends(v *view.View) {
 		n     int
 		title string
 		usd   float64
-	}{{38, "Receipts by email", .42}, {41, "Cart total", .31}, {36, "Keep the cart", .27}, {35, "Show stock", .22}, {39, "Empty cart", .18},
+	}{{38, "Receipts by email", .42}, {41, "Cart total", .31}, {36, "Keep the cart", .266}, {35, "Show stock", .22}, {39, "Empty cart", .18},
 		{42, "Rounding rule", .12}, {37, "Trim spaces", .09}, {44, "Search by colour", .06}} {
 		v.Trends.Cost = append(v.Trends.Cost, view.ItemCost{Item: fmt.Sprintf("PVTI_%d", c.n), Ref: fmt.Sprintf("acme/widgets#%d", c.n),
 			Title: c.title, CostUSD: c.usd, Last: draftNow})
