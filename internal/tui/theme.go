@@ -1,39 +1,100 @@
 package tui
 
 import (
+	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
 )
 
-// The theme draws with the terminal's own sixteen ANSI colours, so it follows whatever palette
-// the operator's terminal is set to, plus one accent that marks the selection and the title.
-// Nothing else is coloured: no truecolor, no per-state rainbow.
-const (
-	ansiRed    = lipgloss.Color("1")
-	ansiGreen  = lipgloss.Color("2")
-	ansiYellow = lipgloss.Color("3")
-	ansiGrey   = lipgloss.Color("8") // bright black: secondary text
-)
+// Palette is the design's named colours (docs/ui-design.md, "Colour"). A colour has one
+// meaning. An empty one is not drawn.
+type Palette struct {
+	// Surfaces, and the border.
+	Background, Panel, Raised, Selected, NeedsYouSurface, Added, Removed, Border lipgloss.Color
+	// Text.
+	Text, Secondary, Dim lipgloss.Color
+	// Blue is Hyperion's own, Orange is what needs the operator and nothing else, Green passed
+	// or added, Red failed or removed.
+	Blue, Orange, Green, Red lipgloss.Color
+}
 
-// accentColor is the one colour that is not one of the sixteen: a soft blue that terminals
-// with fewer colours map to their nearest.
-const accentColor = lipgloss.Color("#5f87ff")
+// drawnOn pairs each text colour with the surfaces it is drawn on, where it reaches
+// minContrast. A view that draws one on another surface adds the pair here and in derive.
+func (p Palette) drawnOn() map[lipgloss.Color][]lipgloss.Color {
+	plain := []lipgloss.Color{p.Background, p.Panel, p.Raised, p.Selected}
+	on := map[lipgloss.Color][]lipgloss.Color{}
+	add := func(text lipgloss.Color, extra ...lipgloss.Color) {
+		on[text] = append(append(on[text], plain...), extra...)
+	}
+	add(p.Text, p.NeedsYouSurface, p.Added, p.Removed)
+	add(p.Secondary, p.NeedsYouSurface, p.Added, p.Removed)
+	add(p.Dim, p.NeedsYouSurface)
+	add(p.Blue)
+	add(p.Orange, p.NeedsYouSurface)
+	add(p.Green, p.Added)
+	add(p.Red, p.Removed)
+	return on
+}
+
+// ansiPalette is the colours used when the terminal does not say what its own are: the 16
+// ANSI colours, yellow for needs you, and no filled surfaces.
+func ansiPalette() Palette {
+	return Palette{
+		Border: "8", Dim: "8",
+		Blue: "4", Orange: "3", Green: "2", Red: "1",
+	}
+}
+
+// tidefoxBlue is the built-in theme, exactly as docs/ui-design.md gives it.
+func tidefoxBlue() Palette {
+	return Palette{
+		Background: "#141414", Panel: "#1b1b1b", Raised: "#232323", Selected: "#252d3c",
+		NeedsYouSurface: "#3a2d25", Added: "#2d3725", Removed: "#3a2524", Border: "#3b3b3b",
+		Text: "#f2f2f2", Secondary: "#d9d9d9", Dim: "#979797",
+		Blue: "#73a2ff", Orange: "#f2a56d", Green: "#a5e366", Red: "#ed6b6b",
+	}
+}
+
+// namedThemes are the themes --theme takes.
+var namedThemes = map[string]func() Palette{"tidefox-blue": tidefoxBlue}
+
+// ThemeNames lists the built-in themes.
+func ThemeNames() []string { return slices.Sorted(maps.Keys(namedThemes)) }
+
+// NamedTheme is a built-in theme around a glyph set.
+func NamedTheme(name string, g Glyphs) (Theme, error) {
+	p, ok := namedThemes[name]
+	if !ok {
+		return Theme{}, fmt.Errorf("unknown theme %q: the themes are %s", name, strings.Join(ThemeNames(), ", "))
+	}
+	t := themeFrom(p(), g)
+	t.Paint = true
+	return t, nil
+}
 
 // Theme is every style the UI draws with.
 type Theme struct {
-	Accent lipgloss.Color
-	Glyphs Glyphs
+	Colours Palette
+	Glyphs  Glyphs
+	// Auto has Run ask the terminal for its colours and derive the theme from the answer.
+	Auto bool
+	// Paint has Run fill the screen with Background and Text: a named theme's text is made
+	// for its own background, not the terminal's.
+	Paint bool
 
 	Title    lipgloss.Style // the header's name
 	Muted    lipgloss.Style // secondary text: ages, counts, hints
 	Group    lipgloss.Style // a group header row
 	Item     lipgloss.Style // an item row
 	Selected lipgloss.Style // the row under the cursor
-	Alarm    lipgloss.Style // something that needs the operator
+	NeedsYou lipgloss.Style // something that needs the operator
+	Alarm    lipgloss.Style // something that failed
 	Good     lipgloss.Style
-	Warn     lipgloss.Style
+	Warn     lipgloss.Style // worth a look; no colour, since orange means needs you
 	Rule     lipgloss.Style // the line between the list and the sidebar
 	Key      lipgloss.Style // a key in the hint line
 }
@@ -126,20 +187,34 @@ func GlyphsFor(plain bool, getenv func(string) string) Glyphs {
 	return NerdGlyphs()
 }
 
-// NewTheme builds the theme around a glyph set.
-func NewTheme(g Glyphs) Theme {
+// NewTheme builds the theme of the 16 ANSI colours around a glyph set.
+func NewTheme(g Glyphs) Theme { return themeFrom(ansiPalette(), g) }
+
+// themeFrom builds the styles from a palette. An empty palette leaves marks and bold only.
+func themeFrom(p Palette, g Glyphs) Theme {
+	fg := func(c lipgloss.Color) lipgloss.Style {
+		if c == "" {
+			return lipgloss.NewStyle()
+		}
+		return lipgloss.NewStyle().Foreground(c)
+	}
+	selected := fg(p.Blue).Bold(true)
+	if p.Selected != "" {
+		selected = selected.Background(p.Selected)
+	}
 	return Theme{
-		Accent:   accentColor,
+		Colours:  p,
 		Glyphs:   g,
-		Title:    lipgloss.NewStyle().Bold(true).Foreground(accentColor),
-		Muted:    lipgloss.NewStyle().Foreground(ansiGrey),
+		Title:    fg(p.Blue).Bold(true),
+		Muted:    fg(p.Dim),
 		Group:    lipgloss.NewStyle().Bold(true),
 		Item:     lipgloss.NewStyle(),
-		Selected: lipgloss.NewStyle().Bold(true).Foreground(accentColor),
-		Alarm:    lipgloss.NewStyle().Foreground(ansiRed),
-		Good:     lipgloss.NewStyle().Foreground(ansiGreen),
-		Warn:     lipgloss.NewStyle().Foreground(ansiYellow),
-		Rule:     lipgloss.NewStyle().Foreground(ansiGrey),
+		Selected: selected,
+		NeedsYou: fg(p.Orange).Bold(true),
+		Alarm:    fg(p.Red),
+		Good:     fg(p.Green),
+		Warn:     lipgloss.NewStyle().Bold(true),
+		Rule:     fg(p.Border),
 		Key:      lipgloss.NewStyle().Bold(true),
 	}
 }

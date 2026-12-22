@@ -291,7 +291,7 @@ func (m Model) column(c, cw int, moreL, moreR bool) []string {
 	}
 	style := t.Group
 	if col.Status == view.GroupNeedsYou && len(col.Items) > 0 {
-		style = t.Alarm
+		style = t.NeedsYou
 	}
 	out := []string{style.Render(padTo(head, cw, t.Glyphs.Ellipsis))}
 	top := 0
