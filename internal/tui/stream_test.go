@@ -180,7 +180,9 @@ func TestLaneLogKeepsTheStreamOfAClosedLane(t *testing.T) {
 // openStream selects the lane's item, presses enter and delivers what the UI then reads.
 func openStream(t *testing.T, w int, jr *journal.Journal) Model {
 	t.Helper()
-	m := New(Options{Theme: NewTheme(PlainGlyphs()), Now: func() time.Time { return testNow }, Lanes: LaneLogs(jr.Root, "acme-widgets")})
+	// Outside a Rex block, so the hint line is the same wherever the test runs.
+	m := New(Options{Theme: NewTheme(PlainGlyphs()), Now: func() time.Time { return testNow }, Lanes: LaneLogs(jr.Root, "acme-widgets"),
+		Getenv: func(string) string { return "" }})
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: w, Height: 30})
 	m = send(m, viewMsg{v: testView(), changed: true})

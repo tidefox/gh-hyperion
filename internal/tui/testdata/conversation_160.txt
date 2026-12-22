@@ -21,4 +21,4 @@ acme-widgets  [Lanes] Board  1 lane  snapshot 30s old                           
                                         |                                                                                |
                                         |                                                                                |
                                         |                                                                                |
-v detail  G follow  esc back  up/down scroll  enter open  n next  ? keys  q quit  b board  t telemetry  ctrl+p acts  p pacing  c conductor  a ask the conductor
+v detail  G follow  esc back  up/down scroll  enter open  n next  ? keys  q quit  b board  t telemetry  ctrl+p acts  p pacing
