@@ -2,12 +2,16 @@ package tui
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
@@ -18,7 +22,7 @@ func boardView() view.View {
 	for _, g := range v.Groups {
 		byStatus[g.Status] = append(byStatus[g.Status], g.Items...)
 	}
-	byStatus["Done"] = []view.Item{{ID: "PVTI_d1", Ref: "acme/widgets#9", Title: "fix: widget crash", Status: "Done", Tier: "T1", AgeSeconds: sec(172800)}}
+	byStatus["Done"] = []view.Item{{ID: "PVTI_d1", Ref: "acme/widgets#9", Title: "fix: widget crash", Status: "Done", Size: "S", AgeSeconds: sec(172800), DoneAt: testNow.Add(-time.Minute)}}
 	for _, st := range []string{"Inbox", "Ready", "In progress", "In review", "Needs you", "Done"} {
 		items := byStatus[st]
 		if items == nil {
@@ -46,28 +50,31 @@ func wheel(m Model, x int, b tea.MouseButton) Model {
 
 func TestBKeySwitchesBetweenListAndBoard(t *testing.T) {
 	m := start(t, 200, 24, boardView())
-	if strings.Contains(plain(m), "In progress  2") {
+	if strings.Contains(plain(m), "Done today") {
 		t.Fatalf("the list showed a board column:\n%s", plain(m))
 	}
 	m = press(m, "b")
-	for _, want := range []string{"Inbox  0", "Ready  1", "In progress  2", "In review  0", "Needs you  1", "Done  1"} {
+	for _, want := range []string{"Inbox  0", "Ready  1", "Working  3", "In review  0", "Done today  1"} {
 		if !strings.Contains(plain(m), want) {
 			t.Errorf("board lacks the column header %q:\n%s", want, plain(m))
 		}
 	}
 	m = press(m, "b")
-	if strings.Contains(plain(m), "In progress  2") || !strings.Contains(plain(m), "Working") {
+	if strings.Contains(plain(m), "Done today") || !strings.Contains(plain(m), "Working") {
 		t.Errorf("b did not go back to the list:\n%s", plain(m))
 	}
 }
 
-func TestCardShowsIDTitleLaneTierAndAge(t *testing.T) {
+func TestCardShowsWhatIsKnown(t *testing.T) {
 	m := press(start(t, 200, 24, boardView()), "b")
 	s := plain(m)
-	for _, want := range []string{"#12 fix: widget cache", "lane 1  T2  2h", "#9 fix: widget crash", "T1  2d"} {
+	for _, want := range []string{"#12 ", "2h", "fix: widget cache", "! needs you", "#9 S", "2d", "fix: widget crash"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board lacks %q:\n%s", want, s)
 		}
+	}
+	if strings.Contains(s, "$") {
+		t.Errorf("a cost nothing reported is drawn:\n%s", s)
 	}
 }
 
@@ -83,14 +90,14 @@ func TestBoardKeysMoveAcrossColumnsAndCards(t *testing.T) {
 	}
 	m = press(m, "l", "down", "j")
 	if id := selectedID(t, m); id != "PVTI_w2" {
-		t.Errorf("In progress, second card: selected %q", id)
+		t.Errorf("Working, third card: selected %q", id)
 	}
 	m = press(m, "down")
 	if id := selectedID(t, m); id != "PVTI_w2" {
 		t.Errorf("down past the last card moved to %q", id)
 	}
 	m = press(m, "up", "g")
-	if id := selectedID(t, m); id != "PVTI_w1" {
+	if id := selectedID(t, m); id != "PVTI_n1" {
 		t.Errorf("home: selected %q", id)
 	}
 	m = press(m, "G")
@@ -124,7 +131,7 @@ func TestEnterOpensTheSelectedCardAndEscCloses(t *testing.T) {
 }
 
 func TestSidebarFollowsTheBoardSelection(t *testing.T) {
-	m := press(start(t, 200, 24, boardView()), "b", "right", "right", "down")
+	m := press(start(t, 200, 24, boardView()), "b", "right", "right", "down", "down")
 	if !strings.Contains(plain(m), "acme/widgets#14") {
 		t.Errorf("sidebar does not show the selected card:\n%s", plain(m))
 	}
@@ -152,19 +159,19 @@ func TestNarrowTerminalsShowFewerColumns(t *testing.T) {
 	narrow := press(start(t, 60, 24, boardView()), "b")
 	count := func(m Model) int {
 		n := 0
-		for _, st := range []string{"Inbox", "Ready", "In progress", "In review", "Needs you", "Done"} {
+		for _, st := range []string{"Inbox", "Ready", "Working", "In review", "Done today"} {
 			if strings.Contains(plain(m), st+"  ") {
 				n++
 			}
 		}
 		return n
 	}
-	if got := count(wide); got != 6 {
-		t.Errorf("wide terminal shows %d columns, want 6:\n%s", got, plain(wide))
+	if got := count(wide); got != 5 {
+		t.Errorf("wide terminal shows %d columns, want 5:\n%s", got, plain(wide))
 	}
 	got := count(narrow)
-	if got < 1 || got >= 6 {
-		t.Errorf("narrow terminal shows %d columns, want fewer than 6 and at least 1:\n%s", got, plain(narrow))
+	if got < 1 || got >= 5 {
+		t.Errorf("narrow terminal shows %d columns, want fewer than 5 and at least 1:\n%s", got, plain(narrow))
 	}
 	for i, l := range strings.Split(plain(narrow), "\n") {
 		if w := len([]rune(l)); w > 60 {
@@ -175,14 +182,14 @@ func TestNarrowTerminalsShowFewerColumns(t *testing.T) {
 
 func TestBoardScrollsAcrossColumnsToKeepTheCursorOnScreen(t *testing.T) {
 	m := press(start(t, 60, 24, boardView()), "b")
-	m = press(m, "right", "right", "right", "right", "right")
-	if m.bd.col != 5 || !strings.Contains(plain(m), "Done  1") || !strings.Contains(plain(m), "#9 fix: widget crash") {
+	m = press(m, "right", "right", "right", "right")
+	if m.bd.col != 4 || !strings.Contains(plain(m), "Done today  1") || !strings.Contains(plain(m), "fix: widget crash") {
 		t.Errorf("the last column is not on screen:\n%s", plain(m))
 	}
 	if !strings.Contains(plain(m), "<") {
 		t.Errorf("no sign of the columns scrolled off to the left:\n%s", plain(m))
 	}
-	m = press(m, "h", "h", "h", "h", "h")
+	m = press(m, "h", "h", "h", "h")
 	if !strings.Contains(plain(m), "Inbox  0") || !strings.Contains(plain(m), ">") {
 		t.Errorf("back on the first column:\n%s", plain(m))
 	}
@@ -202,7 +209,7 @@ func TestWheelScrollsTheColumnUnderThePointer(t *testing.T) {
 	if strings.Contains(s, "card 0 ") || !strings.Contains(s, "card 20") {
 		t.Errorf("the wheel did not scroll Ready:\n%s", s)
 	}
-	if !strings.Contains(s, "#12 fix: widget cache") {
+	if !strings.Contains(s, "fix: widget cache") {
 		t.Errorf("the wheel scrolled another column:\n%s", s)
 	}
 	for i := 0; i < 100; i++ {
@@ -237,8 +244,18 @@ func TestKeysScrollALongColumn(t *testing.T) {
 	}
 }
 
+func TestLongColumnCountsWhatIsHidden(t *testing.T) {
+	m := press(start(t, 160, 12, manyCards(30)), "b", "right")
+	if s := plain(m); !strings.Contains(s, "27 more") || strings.Contains(s, "above") {
+		t.Errorf("at the top:\n%s", s)
+	}
+	if s := plain(press(m, "G")); !strings.Contains(s, "27 above") || strings.Contains(s, "more") || !strings.Contains(s, "card 29") {
+		t.Errorf("at the end:\n%s", s)
+	}
+}
+
 func TestBoardKeepsTheCardUnderTheCursorAcrossReloads(t *testing.T) {
-	m := press(start(t, 200, 24, boardView()), "b", "right", "right", "down")
+	m := press(start(t, 200, 24, boardView()), "b", "right", "right", "down", "down")
 	v := boardView()
 	v.Columns[2].Items = append([]view.Item{{ID: "PVTI_new", Ref: "acme/widgets#99", Title: "feat: new", Status: "In progress"}}, v.Columns[2].Items...)
 	m = send(m, viewMsg{v: v, changed: true})
@@ -278,5 +295,131 @@ func TestBoardQuitsAndHintsItsKeys(t *testing.T) {
 	}
 	if !strings.Contains(plain(press(m, "b")), "b board") {
 		t.Error("the list has no hint for the board")
+	}
+}
+
+// The risk: a card drawn in the wrong column, or old work counted as today's.
+func TestNeedsYouSitsWhereItCameFromAndDoneIsTodayOnly(t *testing.T) {
+	v := boardView()
+	ask := func(id, from string, pr *foreman.SnapshotPR, lane string) view.Item {
+		return view.Item{ID: id, Title: id, Status: "Needs you", From: from, PR: pr, Lane: lane}
+	}
+	v.Columns[4].Items = []view.Item{
+		ask("from-ready", "Ready", nil, "1"), ask("with-pr", "", &foreman.SnapshotPR{}, "1"),
+		ask("with-lane", "", nil, "1"), ask("bare", "", nil, ""),
+	}
+	v.Columns[5].Items = []view.Item{
+		{ID: "today", Status: "Done", DoneAt: testNow.Add(-time.Hour)},
+		{ID: "yesterday", Status: "Done", DoneAt: testNow.Add(-24 * time.Hour)},
+		{ID: "no-record", Status: "Done"},
+	}
+	got := map[string][]string{}
+	for _, c := range start(t, 160, 24, v).boardColumns() {
+		for _, it := range c.items {
+			got[c.title] = append(got[c.title], it.ID)
+		}
+	}
+	for title, want := range map[string][]string{
+		"Inbox": {"bare"}, "Ready": {"from-ready", "PVTI_r1"}, "Working": {"with-lane", "PVTI_w1", "PVTI_w2"},
+		"In review": {"with-pr"}, "Done today": {"today"},
+	} {
+		if !slices.Equal(got[title], want) {
+			t.Errorf("%s holds %v, want %v", title, got[title], want)
+		}
+	}
+}
+
+// The risk: a card moved without the diff on screen and a yes to it.
+func TestPromoteShowsTheDiffAndAppliesOnlyOnYes(t *testing.T) {
+	for _, answer := range []string{"y", "n", "refused"} {
+		f := &fakeHyp{}
+		var file, set string
+		m := paletteOn(t, f, nil)
+		m.exec = func(args []string) (string, error) {
+			f.calls = append(f.calls, args)
+			file = args[len(args)-1]
+			b, err := os.ReadFile(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			set = string(b)
+			out := "promote PVTI_n1\n    status: Inbox -> Ready\n"
+			if answer == "refused" {
+				return out, fmt.Errorf("exit status 1")
+			}
+			return out, nil
+		}
+		m = press(m, "p", "r", "o", "m", "enter", "s", "h", "i", "p")
+		m = deliver(m, enterKey())
+		if len(f.calls) != 1 || slices.Contains(f.calls[0], "--yes") || !strings.Contains(set, `"op":"promote"`) || !strings.Contains(set, `"said":"ship"`) {
+			t.Fatalf("before the yes: %q, set %s", f.calls, set)
+		}
+		switch answer {
+		case "y":
+			if s := plain(m); !strings.Contains(s, "    status: Inbox -> Ready") || !strings.Contains(s, "board apply --yes") {
+				t.Fatalf("the diff and command are not shown:\n%s", s)
+			}
+			m = deliver(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+			if len(f.calls) != 2 || !slices.Equal(f.calls[1], []string{"board", "apply", "--yes", "-C", "/w", f.calls[0][4]}) {
+				t.Errorf("after the yes: %q", f.calls)
+			}
+		case "n":
+			m = press(m, "n")
+		case "refused":
+			if s := plain(m); !strings.Contains(s, "refused or failed") || strings.Contains(s, "y/n") {
+				t.Errorf("a refused set is offered:\n%s", s)
+			}
+		}
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Errorf("%s: the change set was left behind", answer)
+		}
+	}
+}
+
+// widgetBoard is a made-up acme-widgets board with something in every column.
+func widgetBoard() view.View {
+	v := boardView()
+	cost := func(c float64) *view.Usage { return &view.Usage{CostUSD: c} }
+	item := func(n int, status, prio, size, title string, age int) view.Item {
+		return view.Item{ID: fmt.Sprintf("PVTI_%d", n), Ref: fmt.Sprintf("acme/widgets#%d", n), Title: title, Status: status, Priority: prio, Size: size, AgeSeconds: sec(age)}
+	}
+	sizes := item(13, "In progress", "P1", "M", "feat: let a widget list be sorted by size and by colour at once", 5400)
+	sizes.Lane, sizes.Usage = "2", cost(1.24)
+	cache := item(12, "Needs you", "P0", "S", "fix: widget cache", 7200)
+	cache.From, cache.Waits, cache.Lane, cache.Usage = "In progress", "ruling: keep the old cache key?", "1", cost(0.8)
+	review := item(11, "In review", "P2", "S", "docs: widget guide", 93000)
+	review.Lane, review.PR = "3", &foreman.SnapshotPR{PR: 21, Reason: "waits for approval", Checks: foreman.SnapshotChecks{Counted: 4, Passed: 4}}
+	done := item(9, "Done", "P2", "XS", "fix: widget crash", 172800)
+	done.DoneAt, done.Usage = testNow.Add(-time.Hour), cost(0.31)
+	var inbox []view.Item
+	for n := range 9 {
+		inbox = append(inbox, item(30+n, "Inbox", "", "", fmt.Sprintf("idea: widget export %d", n+1), 3600*(n+1)))
+	}
+	for i, items := range [][]view.Item{inbox, {item(15, "Ready", "P1", "L", "feat: widget colours", 600)}, {sizes}, {review}, {cache}, {done}} {
+		v.Columns[i].Items = items
+	}
+	v.Lanes = []view.Lane{{Slot: "2", Item: "PVTI_13", Heartbeat: &view.Beat{Time: testNow.Add(-40 * time.Second), Tool: "Bash"}}}
+	return v
+}
+
+func TestGoldenBoard(t *testing.T) {
+	for _, w := range []int{160, 80} {
+		var got strings.Builder
+		for _, l := range strings.Split(plain(press(start(t, w, 24, widgetBoard()), "b", "right", "right")), "\n") {
+			got.WriteString(strings.TrimRight(l, " ") + "\n")
+		}
+		path := filepath.Join("testdata", fmt.Sprintf("board_%d.txt", w))
+		if *update {
+			if err := os.WriteFile(path, []byte(got.String()), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Error(err)
+		}
+		if got.String() != string(want) {
+			t.Errorf("%d columns differ from %s:\n%s", w, path, got.String())
+		}
 	}
 }

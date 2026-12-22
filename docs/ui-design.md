@@ -65,7 +65,8 @@ the UI does not draw.
 
 - **Board.** Columns Inbox, Ready, Working, In review and Done today; items in Needs you sit in
   the column they came from, marked. A card has its number, priority, size, title, live step or
-  what it waits on, cost and age. Long columns end in "5 more".
+  what it waits on, cost and age. Long columns end in "5 more". A card moves only by an act:
+  `ctrl+p`, promote, shows the `hyp board apply` diff and applies it on a yes.
 - **Telemetry.** Weekly quota against even pace, lanes over time, today's numbers with a
   seven-day trend, cost by lane, and recent events. A number that was not measured is left out,
   never guessed; an old one shows its age.
