@@ -67,6 +67,10 @@ type LaneBlock struct {
 	// Started and Ended are the harness's own times, zero where the stream gave none.
 	Started, Ended time.Time // BlockTool, BlockThink
 
+	// drawn, when set, is the block's own lines at a width: the conductor's messages and cards
+	// (talk.go), which are drawn every time.
+	drawn func(w int) []string
+
 	id string    // BlockTool: the call's id
 	at time.Time // the latest time the stream had given when the block was added
 }

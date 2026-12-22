@@ -42,7 +42,7 @@ func (p Palette) drawnOn() map[Colour][]Colour {
 	add(p.Dim, p.NeedsYouSurface)
 	add(p.Blue)
 	add(p.Orange, p.NeedsYouSurface)
-	add(p.Green, p.Added)
+	add(p.Green, p.NeedsYouSurface, p.Added)
 	add(p.Red, p.Removed)
 	return on
 }

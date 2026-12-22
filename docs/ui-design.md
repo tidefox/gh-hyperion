@@ -92,12 +92,30 @@ conversation nothing until that pane is closed. In any other terminal it takes t
 and the UI returns when it closes. What was said there is not drawn in the UI. `o` is hinted
 only on a conversation that has started.
 
+- **Head.** What it is, or the title of a conversation that was reopened, and the model that
+  answers. Without the side panel it has the cost too.
 - **Box.** Takes several lines and pasted text. `enter` sends, `ctrl+j` or `alt+enter` starts a
-  line, `esc` leaves the box to scroll, `ctrl+x` stops a running turn.
-- **Card.** It has the focus after `enter` on an empty box, or a click. Then `y` runs its
-  command, `e` goes back to the box for a new card, `n` drops it, and a digit opens that
-  slice's lane. `y` counts only while the command is on screen. Sending a message retires the
-  card.
+  line, `esc` leaves the box to scroll. A running turn is the conversation's last line, with its
+  time; `ctrl+x` stops it, in the box or out of it.
+- **Card.** On the needs-you surface while it waits: what the set adds, splits, changes and
+  promotes, counted at the end of its first line, then each item with its priority, size and
+  class, a warning of `hyp board apply`'s, the exact command, and the answers. Verbose shows the
+  whole diff. Answered, it is on the raised surface: applied, with its slices linked to their
+  lanes, failed, with what the command said, or in two lines when dropped or set aside.
+- **Answering it.** `y` runs the command, `e` asks for what to change, `n` drops the card.
+  - In the empty box the letter only lights its answer, and `enter` gives it. Any other key makes
+    the letter the first of a message, and `esc` takes it back. One key cannot be enough here: a
+    message may start with y, e or n, and a yes must be to that card and that exact command
+    (ADR 0031, point 4). Once the box holds text, the letters are letters. `o` works the same way.
+  - With the focus on the card, which `enter` on an empty box or a click gives it, one key or one
+    click answers, and a digit opens that slice's lane.
+  - A yes counts only while the command is on screen. Sending a message sets the card aside.
+- **Side panel.** What it can see, what the conversation has cost and holds, and what it may do,
+  only after your yes, and never. Under 160 columns `t` swaps it in, out of the box.
+
+What a model writes is markdown: prose in lines of at most 72 cells, tables in columns with their
+cells wrapped (as a list of each row where even the words do not fit), code on the raised surface.
+A link shows where it goes unless its words do.
 
 ## Board and Telemetry
 

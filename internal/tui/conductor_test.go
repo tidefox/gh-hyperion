@@ -86,9 +86,10 @@ func TestOutsideRexOTakesTheUIsPlaceAndReturns(t *testing.T) {
 		ran, closed = c.(harnessExec).Cmd, done
 		return nil
 	}
-	m = do(m, "g", "down", "enter", "o") // in the box, o is text
-	if ran != nil {
-		t.Fatal("o in the box opened the harness")
+	// In the box, o may be the start of a message: it opens nothing by itself.
+	m = do(m, "g", "down", "enter", "o", "k")
+	if ran != nil || m.talk.cur.box.String() != "ok" {
+		t.Fatalf("o in the box opened the harness, or was lost: %q", m.talk.cur.box.String())
 	}
 	m.talk.cur.box = textBox{}
 	m = do(m, "esc", "o")

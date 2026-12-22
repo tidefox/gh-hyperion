@@ -181,6 +181,9 @@ func (m Model) entryLines(i, w int) []string {
 	if e.note > 0 {
 		return m.noteLines(m.pane.out.Notes[e.note-1], w)
 	}
+	if e.from >= 0 && m.pane.out.Blocks[e.from].drawn != nil {
+		return m.pane.out.Blocks[e.from].drawn(w)
+	}
 	open := m.showsInside(e)
 	var statuses []byte
 	live := e.from < 0

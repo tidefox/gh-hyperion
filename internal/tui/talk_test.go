@@ -158,27 +158,30 @@ func TestDiscussProposeYesFollow(t *testing.T) {
 	}}
 	m := talking(t, 160, 44, f, r, Options{})
 	m = do(m, "c", "I want widget sizes", "enter")
-	has(t, plain(m), []string{"you: I want widget sizes", "read 1 file", "Which unit?", "$0.12 estimate"}, []string{"Proposal"})
+	has(t, plain(m), []string{"> I want widget sizes", "read 1 file", "Which unit?", "$0.12"}, []string{"Change the board"})
 
 	m = do(m, "millimetres", "enter")
 	if f.sent[1] != [2]string{"s-1", "millimetres"} {
 		t.Fatalf("sent %q", f.sent)
 	}
 	has(t, plain(m), []string{
-		"Proposal: 2 slices",
-		"1. feat(widgets): store sizes (size M)", "files: internal/widget/store.go", "done when: go test ./internal/widget",
-		"2. feat(widgets): show sizes (size S)", "after: 1",
+		"! Change the board", "2 to add",
+		"+ feat(widgets): store sizes", "Files       internal/widget/store.go", "Done when   go test ./internal/widget",
+		"+ feat(widgets): show sizes", "Waits on    slice 1",
 		"/bin/hyp board apply -C /work/acme-widgets --yes /state/aaaa.json",
 	}, []string{`"changes"`})
+	if out := plain(m); strings.Index(out, "store sizes") > strings.Index(out, "show sizes") {
+		t.Errorf("the slice that waits is not after the one it waits on:\n%s", out)
+	}
 
 	m = do(m, "enter")
-	has(t, plain(m), []string{"y run it", "e edit", "n drop"}, nil)
+	has(t, plain(m), []string{"[Y  Add]", "[E  Edit]", "[N  Drop it]", "y accept   e edit   n drop"}, nil)
 	m = do(m, "y")
 	want := []string{"board", "apply", "-C", "/work/acme-widgets", "--yes", "/state/aaaa.json"}
 	if len(r.calls) != 1 || !slices.Equal(r.calls[0], want) {
 		t.Fatalf("ran %q", r.calls)
 	}
-	has(t, plain(m), []string{"ok applied"}, []string{"y run it"})
+	has(t, plain(m), []string{"+ Changed the board", "2 added", "Applied."}, []string{"[Y  Add]", "y accept"})
 
 	// The foreman's next tick shows the items, one of them claimed.
 	v := testView()
@@ -186,7 +189,7 @@ func TestDiscussProposeYesFollow(t *testing.T) {
 		Title: "feat(widgets): store sizes", Status: "In progress", Lane: "4"})
 	m.lanes = LaneLogs(t.TempDir(), "acme-widgets")
 	m = send(m, viewMsg{v: v, changed: true})
-	has(t, plain(m), []string{"-> acme/widgets#21 lane 4, In progress  (1 opens)"}, nil)
+	has(t, plain(m), []string{"> #21  lane 4, In progress", "1 opens it"}, nil)
 
 	// Leaving the card and coming back gives it the keys again, for its links.
 	m = do(m, "esc", "enter", "1")
@@ -200,10 +203,10 @@ func TestNothingIsWrittenWithoutAYesToTheCardOnScreen(t *testing.T) {
 	r := &ran{}
 	m, f := proposed(t, 100, 40, r)
 
-	// In the box every letter is text.
-	m = do(m, "y")
-	if m.talk.cur.box.String() != "y" || len(r.calls) != 0 {
-		t.Fatalf("y in the box: %q, ran %q", m.talk.cur.box.String(), r.calls)
+	// In the box a letter is text; a first y waits for enter to be a yes (talk_keys_test.go).
+	m = do(m, "y", "e")
+	if m.talk.cur.box.String() != "ye" || len(r.calls) != 0 {
+		t.Fatalf("ye in the box: %q, ran %q", m.talk.cur.box.String(), r.calls)
 	}
 	m.talk.cur.box = textBox{}
 	// Out of the box, the card does not have the focus yet.
@@ -277,11 +280,13 @@ func TestTheConductorRowIsFirstAndCOpensIt(t *testing.T) {
 	if selectedID(t, m) != "PVTI_n1" {
 		t.Errorf("did not open on what needs you")
 	}
-	// The bottom line holds what fits whole: the hint needs more than 100 cells.
-	has(t, plain(send(m, tea.WindowSizeMsg{Width: 120, Height: 30})), []string{"c conductor"}, nil)
+	// The bottom line holds what fits whole; ? names every key.
+	if !slices.ContainsFunc(m.bindings(), func(b bound) bool { return b.act == actConductor && b.what == "conductor" }) {
+		t.Error("c is not among the keys here")
+	}
 
 	got := do(m, "c")
-	has(t, plain(got), []string{"new conversation", "say what you want; enter sends"}, []string{"Needs you  1"})
+	has(t, plain(got), []string{"your own Claude Code session", "What should we work on?", "Ask the conductor", "enter send"}, []string{"Needs you  1"})
 
 	// An old one is reopened from its row, and what is sent resumes it.
 	f.results = []TalkResult{{Session: "s-old"}}
@@ -352,8 +357,8 @@ func TestAClickDoesWhatItsKeyDoes(t *testing.T) {
 		t.Fatalf("%s is not on screen:\n%s", id, plain(m))
 		return m
 	}
-	if m = on(m, "talk-card"); !m.talk.card {
-		t.Fatalf("a click did not focus the card:\n%s", plain(m))
+	if m = on(m, "talk-y"); !m.talk.card || len(r.calls) != 0 {
+		t.Fatalf("the first click on the card focuses it and runs nothing: ran %q\n%s", r.calls, plain(m))
 	}
 	if m = on(m, "talk-y"); len(r.calls) != 1 {
 		t.Fatalf("a click on y ran %q:\n%s", r.calls, plain(m))
@@ -369,7 +374,7 @@ func TestScreensAt160And80(t *testing.T) {
 		m, _ := proposed(t, w, 36, &ran{})
 		m = do(m, "enter")
 		out := plain(m)
-		has(t, out, []string{"Proposal: 2 slices", "y run it", "acme-widgets"}, nil)
+		has(t, out, []string{"Change the board", "[Y  Add]", "acme-widgets"}, nil)
 		for _, l := range strings.Split(out, "\n") {
 			if n := ansi.StringWidth(l); n > w {
 				t.Errorf("at %s a line is %d cells: %q", strconv.Itoa(w), n, l)
@@ -385,8 +390,8 @@ func TestTelemetryAndTheConductorReplaceEachOther(t *testing.T) {
 	m := talking(t, 160, 30, &fakeTalker{}, nil, Options{})
 
 	got := do(m, "T", "c", "hello")
-	has(t, plain(got), []string{"[Lanes]", "new conversation", "hello"}, []string{"[Telemetry]"})
+	has(t, plain(got), []string{"[Lanes]", "your own Claude Code session", "hello"}, []string{"[Telemetry]"})
 
 	got = do(got, "esc", "T") // out of the box, still in the conversation
-	has(t, plain(got), []string{"[Telemetry]"}, []string{"new conversation"})
+	has(t, plain(got), []string{"[Telemetry]"}, []string{"your own Claude Code session"})
 }

@@ -41,6 +41,7 @@ const (
 	actClear
 	actReload
 	actNote // a note to the lane whose conversation is read
+	actStop // the conductor's running turn
 )
 
 // binding is one row of a key table. label is how the bottom line names the key; a row with
