@@ -1,18 +1,18 @@
 acme-widgets  [Lanes] Board  5h ###...|... 34%  wk #####|#... 71%  3 lanes  main ok  snapshot 30s old                                              ! 1 needs you
- v ! Needs you  1                       |acme/widgets#13  no heartbeat yet                                               |
+ v ! Needs you  1                       |acme/widgets#13  Normal  no heartbeat yet                                       |
  ! #12 fix: widget cache              2h|                                                                                | acme/widgets#13
-                                        | --- turn: claim ---                                                            | feat: widget sizes
+                                        | turn: claim                                                                    | feat: widget sizes
  v * Working  2                         |                                                                                |
 >x #13 feat: widget sizes               | Plan                                                                           | model sonnet
 >  turn ended: end_turn                 |                                                                                |
  * #14 feat: widget colours             | - add the sizes to the widget list                                             | pull request #21
                                         | - run the tests                                                                | verdict wait
- v Up next  1                           | > Bash go test ./... echo done [ok]                                            | reason checks pending
-   #15 docs: widget guide               |                                                                                | checks 1 of 4 passed
-                                        | +-- turn ended: end_turn                                                       | failing lint
-                                        | |   tokens 2 in, 30 cache write, 40 cache read, 5 out                          | pending test
-                                        | |   cost $0.50                                                                 | not started attribution
-                                        | +--                                                                            | advisory cover
+ v Up next  1                           |                                                                                | reason checks pending
+   #15 docs: widget guide               | > ok go test ./... echo done  ok                                               | checks 1 of 4 passed
+                                        | turn ended: end_turn, tokens 2 in, 30 cache write, 40 cache read, 5 out, cost  | failing lint
+                                        | $0.50                                                                          | pending test
+                                        |                                                                                | not started attribution
+                                        |                                                                                | advisory cover
                                         |                                                                                | seen 1m ago
                                         |                                                                                |
                                         |                                                                                | item

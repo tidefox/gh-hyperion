@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
@@ -22,8 +21,14 @@ type streamPane struct {
 	err     error
 	read    bool // out has been read at least once
 	loading bool // a Poll is running: the log takes one at a time
-	back    int  // lines scrolled up from the end; 0 follows the stream
 	focus   bool // the operator entered it: the keys scroll it
+
+	entries []entry         // out's blocks as they are drawn at the detail level (blocks.go)
+	held    bool            // scrolled up: top stays on screen; else the end is followed
+	top     spot            // the first line on screen, while held
+	sel     string          // the key of the selected line that opens, "" for none
+	toggled map[string]bool // the lines the operator opened or closed, against the level's own
+	cache   *lineCache
 }
 
 type laneMsg struct {
@@ -51,7 +56,8 @@ func (m *Model) openStream() (tea.Cmd, bool) {
 		m.err = err
 		return nil, true
 	}
-	m.pane = streamPane{log: log, name: orElse(it.Ref, it.ID), focus: true}
+	m.pane = newStreamPane(log, it)
+	m.pane.focus = true
 	return m.pollStream(), true
 }
 
@@ -74,13 +80,13 @@ func (m *Model) follow() tea.Cmd {
 		m.pane, m.err = streamPane{}, err
 		return nil
 	}
-	m.pane = streamPane{log: log, name: orElse(it.Ref, it.ID)}
+	m.pane = newStreamPane(log, it)
 	return m.pollStream()
 }
 
 // leaveStream gives the keys back to the view the conversation was entered from.
 func (m *Model) leaveStream() {
-	m.pane.focus, m.pane.back, m.detail = false, 0, false
+	m.pane.focus, m.pane.held, m.pane.sel, m.detail = false, false, "", false
 	if !m.sideBySide() {
 		m.pane = streamPane{}
 	}
@@ -105,23 +111,16 @@ func (m *Model) takeStream(msg laneMsg) {
 	if msg.log != m.pane.log {
 		return // a pane since closed
 	}
-	before := 0
-	if m.pane.back > 0 {
-		before = len(m.streamLines(m.mainWidth()))
-	}
 	m.pane.loading, m.pane.err = false, msg.err
-	if msg.err == nil {
-		m.pane.out, m.pane.read = msg.out, true
+	if msg.err != nil {
+		return
 	}
-	if m.pane.back > 0 {
-		m.scrollStream(len(m.streamLines(m.mainWidth())) - before)
+	if msg.out.Gen != m.pane.out.Gen { // another stream: what was held is gone
+		m.pane.held, m.pane.sel = false, ""
+		m.pane.toggled, m.pane.cache = map[string]bool{}, &lineCache{}
 	}
-}
-
-// scrollStream moves d lines up from where the pane is (down when d is negative).
-func (m *Model) scrollStream(d int) {
-	top := max(0, len(m.streamLines(m.mainWidth()))-(m.listHeight()-1))
-	m.pane.back = max(0, min(m.pane.back+d, top))
+	m.pane.out, m.pane.read = msg.out, true
+	m.regroup()
 }
 
 type conversationView struct{}
@@ -139,6 +138,7 @@ func (conversationView) lines(m Model, w int) []string {
 
 func (conversationView) own(Model) []binding {
 	return []binding{
+		{actDetail, []string{"v"}, "v"},
 		{actBottom, []string{"end", "G"}, "G"},
 		{actBack, []string{"esc"}, "esc"},
 		{actBack, []string{"left", "h"}, ""},
@@ -157,9 +157,18 @@ func (conversationView) does(m Model, a action) string {
 		return "follow"
 	case actBack:
 		return "back"
+	case actDetail:
+		return "detail"
 	case actOpen:
-		if it, ok := m.Selected(); ok && m.opens(it) == "card" {
+		it, ok := m.Selected()
+		card := ok && m.opens(it) == "card"
+		switch {
+		case m.selected() != "":
+			return "open"
+		case card:
 			return "card"
+		case m.lastOpenable() != "":
+			return "open"
 		}
 	}
 	return ""
@@ -172,17 +181,28 @@ func (conversationView) run(m *Model, a action, key string) tea.Cmd {
 	}
 	switch a {
 	case actMove:
-		m.scrollStream(d)
+		m.moveStream(d)
 	case actPage:
 		m.scrollStream(d * (m.listHeight() - 1))
 	case actTop:
-		m.scrollStream(1 << 30)
+		m.scrollStart()
 	case actBottom:
-		m.pane.back = 0
+		m.pane.held, m.pane.sel = false, ""
+	case actDetail:
+		m.level = (m.level + 1) % detailLevels
+		m.regroup()
 	case actBack:
 		m.leaveStream()
 	case actOpen:
-		m.openChoice()
+		it, ok := m.Selected()
+		switch sel := m.selected(); {
+		case sel != "":
+			m.toggle(sel)
+		case ok && m.opens(it) == "card":
+			m.openChoice()
+		default:
+			m.toggle(m.lastOpenable())
+		}
 	}
 	return nil
 }
@@ -196,6 +216,8 @@ func (conversationView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
 		m.scrollStream(1)
 	case tea.MouseButtonWheelDown:
 		m.scrollStream(-1)
+	case tea.MouseButtonLeft:
+		m.clickStream(msg.Y)
 	}
 	return nil
 }
@@ -204,68 +226,20 @@ func (conversationView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
 // the operator scrolled to.
 func (m Model) streamView(w int) []string {
 	t := m.theme
-	title := t.Group.Render(m.pane.name) + t.Muted.Render("  "+BeatLine(m.pane.out.Beat, m.now()))
+	head := t.Group.Render(clean(m.pane.name)) + t.Muted.Render("  "+m.level.String()+"  ")
+	title := head + t.Muted.Render(BeatLine(m.pane.out.Beat, m.now()))
+	if m.pane.held {
+		title = head + t.Warn.Render("scrolled up, G follows")
+	}
 	if m.pane.focus {
 		title = t.Title.Render(t.Glyphs.Cursor) + title
 	}
 	if m.pane.err != nil {
-		title = t.Alarm.Render("cannot read the lane: " + m.pane.err.Error())
+		title = t.Alarm.Render("cannot read the lane: " + clean(m.pane.err.Error()))
 	}
-	all := m.streamLines(w)
-	h := m.listHeight() - 1
-	end := max(min(h, len(all)), len(all)-m.pane.back)
-	return append([]string{title}, all[max(0, end-h):end]...)
-}
-
-// streamLines is the whole output, wrapped to w cells.
-func (m Model) streamLines(w int) []string {
-	t := m.theme
-	w = max(1, w-1)
-	var out []string
-	add := func(s string) {
-		for _, l := range strings.Split(ansi.Wrap(s, w, ""), "\n") {
-			out = append(out, " "+l)
-		}
-	}
-	switch {
-	case !m.pane.read:
-		add(t.Muted.Render("reading" + t.Glyphs.Ellipsis))
-		return out
-	case !m.pane.out.Headless:
-		add(t.Warn.Render(NoStream))
-	case len(m.pane.out.Blocks) == 0:
-		add(t.Muted.Render("no output yet"))
-	}
-	for _, b := range m.pane.out.Blocks {
-		switch b.Kind {
-		case BlockText:
-			out = append(out, "")
-			for _, l := range markdown(t, b.Text) {
-				add(l)
-			}
-		case BlockTool:
-			status := "[" + b.Status + "]"
-			switch b.Status {
-			case ToolOK:
-				status = t.Good.Render(status)
-			case ToolError, ToolDenied:
-				status = t.Alarm.Render(status)
-			default:
-				status = t.Muted.Render(status)
-			}
-			// Folded: one line, and the status is never what is cut.
-			left := ansi.Truncate("> "+b.Tool+" "+b.Text, max(0, w-ansi.StringWidth(status)-1), t.Glyphs.Ellipsis)
-			out = append(out, " "+ansi.Truncate(left+" "+status, w, ""))
-		case BlockTurn, BlockCard:
-			out = append(out, "")
-			for _, l := range b.Plain() {
-				add(t.Group.Render(l))
-			}
-		default:
-			for _, l := range b.Plain() {
-				add(l)
-			}
-		}
+	out := []string{title}
+	for _, r := range m.visible(w) {
+		out = append(out, r.text)
 	}
 	return out
 }

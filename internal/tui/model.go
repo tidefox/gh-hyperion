@@ -61,7 +61,8 @@ type Model struct {
 	now      func() time.Time
 	zone     *zone.Manager
 	lanes    func(item string) (*LaneLog, error)
-	pane     streamPane // a lane's conversation (conversation.go)
+	pane     streamPane  // a lane's conversation (conversation.go)
+	level    detailLevel // how much of a conversation is drawn, the same for every lane
 
 	w, h    int
 	v       view.View

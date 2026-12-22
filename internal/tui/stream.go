@@ -34,9 +34,10 @@ type BlockKind int
 const (
 	BlockTurn  BlockKind = iota // a headless turn begins
 	BlockText                   // what the model said, as markdown
-	BlockTool                   // one tool call, folded to a line
+	BlockTool                   // one tool call
 	BlockCard                   // a turn ended
 	BlockEvent                  // a journal entry, for a lane with no stream
+	BlockThink                  // the model thought; what it thought is not shown
 )
 
 // The status of a tool call.
@@ -55,6 +56,13 @@ type LaneBlock struct {
 	Tool   string   // BlockTool
 	Status string   // BlockTool
 	Card   []string // BlockCard: its lines, the title first
+	// Output is what a tool answered: its last lines, cleaned. Earlier counts those left out.
+	Output  []string // BlockTool
+	Earlier int      // BlockTool
+	// Added and Removed are the lines an edit's input changes.
+	Added, Removed int // BlockTool
+	// Started and Ended are the harness's own times, zero where the stream gave none.
+	Started, Ended time.Time // BlockTool, BlockThink
 
 	id string // BlockTool: the call's id
 }
@@ -62,6 +70,8 @@ type LaneBlock struct {
 // Plain is the block as lines of plain text.
 func (b LaneBlock) Plain() []string {
 	switch b.Kind {
+	case BlockThink:
+		return nil
 	case BlockTurn:
 		return []string{"--- turn: " + b.Text + " ---"}
 	case BlockTool:
@@ -86,6 +96,8 @@ type LaneOutput struct {
 	// Settled counts the leading blocks that will not change: up to the first running call.
 	Settled int
 	Beat    *hook.Beat // nil if the lane has not beaten
+	// Gen changes when the stream was replaced, so that Blocks are not the earlier ones.
+	Gen int
 }
 
 // LaneLog reads one lane's output, each Poll taking only what the stream has gained. It is not
@@ -97,6 +109,9 @@ type LaneLog struct {
 	offset int64 // the bytes of the stream read: whole lines only
 	blocks []LaneBlock
 	usage  *driver.StreamEvent // the turn's, until its card takes it
+	gen    int
+	at     time.Time     // the latest time a line gave
+	br     *bufio.Reader // reused by line: the parser would make one for each
 }
 
 // NewLaneLog returns the log of an item's lane, under root (journal.DefaultRoot when empty).
@@ -153,7 +168,7 @@ func (l *LaneLog) Poll() (LaneOutput, error) {
 	if err := l.read(path, rec.Harness); err != nil {
 		return o, err
 	}
-	o.Blocks = slices.Clone(l.blocks)
+	o.Blocks, o.Gen = slices.Clone(l.blocks), l.gen
 	o.Settled = len(o.Blocks)
 	for i, b := range o.Blocks {
 		if b.Kind == BlockTool && b.Status == ToolRunning {
@@ -180,7 +195,8 @@ func (l *LaneLog) read(path, harness string) error {
 		return err
 	}
 	if st.Size() < l.offset { // another file in its place: start again
-		l.offset, l.blocks, l.usage = 0, nil, nil
+		l.offset, l.blocks, l.usage, l.at = 0, nil, nil, time.Time{}
+		l.gen++
 	}
 	if _, err := f.Seek(l.offset, io.SeekStart); err != nil {
 		return err
@@ -205,20 +221,42 @@ func (l *LaneLog) read(path, harness string) error {
 	}
 }
 
+// partial is how claude begins the lines of a half-written message, which add nothing and are
+// most of a stream.
+var partial = []byte(`{"type":"stream_event"`)
+
 // line adds what one line of the stream says. A line that is not an event adds nothing.
 func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
-	var marker struct {
-		Type, Subtype, Wake string
+	if bytes.HasPrefix(line, partial) {
+		return
 	}
-	if json.Unmarshal(line, &marker) == nil && marker.Type == "hyperion" {
-		if marker.Subtype == "turn" {
+	var head struct {
+		Type, Subtype, Wake, Timestamp string
+	}
+	// A field of another type leaves the rest of head filled, so the error is not needed: the
+	// parser says what is not an event.
+	_ = json.Unmarshal(line, &head)
+	if head.Type == "hyperion" {
+		if head.Subtype == "turn" {
 			l.unanswered()
 			l.usage = nil
-			l.blocks = append(l.blocks, LaneBlock{Kind: BlockTurn, Text: oneLineText(marker.Wake)})
+			l.blocks = append(l.blocks, LaneBlock{Kind: BlockTurn, Text: oneLineText(head.Wake)})
 		}
 		return
 	}
-	evs, err := parser.ParseStream(bytes.NewReader(line))
+	before := l.at
+	at, err := time.Parse(time.RFC3339Nano, head.Timestamp)
+	if err == nil {
+		l.at = at
+	}
+	if head.Type == "assistant" && thinks(line) {
+		l.blocks = append(l.blocks, LaneBlock{Kind: BlockThink, Started: before, Ended: at})
+	}
+	if l.br == nil {
+		l.br = bufio.NewReaderSize(nil, 64<<10)
+	}
+	l.br.Reset(bytes.NewReader(line))
+	evs, err := parser.ParseStream(l.br)
 	if err != nil {
 		return
 	}
@@ -227,13 +265,22 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 		case driver.StreamText:
 			l.blocks = append(l.blocks, LaneBlock{Kind: BlockText, Text: cleanOutput(e.Text)})
 		case driver.StreamToolCall:
-			l.blocks = append(l.blocks, toolBlock(e, ToolRunning))
+			b := toolBlock(e, ToolRunning)
+			b.Started = at
+			l.blocks = append(l.blocks, b)
 		case driver.StreamToolResult:
+			i := l.call(e.ToolID)
+			if i < 0 {
+				continue
+			}
+			b := &l.blocks[i]
+			b.Ended = at
+			b.Output, b.Earlier = outputTail(e.Text)
 			// A refused call's result is an error too: it stays denied.
-			if i := l.call(e.ToolID); i >= 0 && l.blocks[i].Status != ToolDenied {
-				l.blocks[i].Status = ToolOK
+			if b.Status != ToolDenied {
+				b.Status = ToolOK
 				if e.IsError {
-					l.blocks[i].Status = ToolError
+					b.Status = ToolError
 				}
 			}
 		case driver.StreamPermissionDenied:
@@ -251,6 +298,99 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 			l.usage = nil
 		}
 	}
+}
+
+// thinks says whether an assistant line holds a thinking block, which the parser leaves out.
+func thinks(line []byte) bool {
+	if !bytes.Contains(line, []byte(`"thinking"`)) {
+		return false
+	}
+	var m struct {
+		Message struct {
+			Content []struct{ Type string }
+		}
+	}
+	if json.Unmarshal(line, &m) != nil {
+		return false
+	}
+	return slices.ContainsFunc(m.Message.Content, func(c struct{ Type string }) bool { return c.Type == "thinking" })
+}
+
+// What is kept of a tool's answer: it can be far longer than anyone opens a line to read.
+const (
+	outputLines = 200
+	outputBytes = 32 << 10
+	outputCells = 500 // of one line
+)
+
+// outputTail is the end of a tool's answer as clean lines, and how many came before them. A
+// line cut in two by the byte limit is left out.
+func outputTail(s string) (lines []string, earlier int) {
+	s = strings.TrimRight(s, "\r\n")
+	if s == "" {
+		return nil, 0
+	}
+	if cut := len(s) - outputBytes; cut > 0 {
+		if i := strings.IndexByte(s[cut:], '\n'); i >= 0 {
+			cut += i + 1
+		}
+		earlier = strings.Count(s[:cut], "\n")
+		s = s[cut:]
+	}
+	lines = strings.Split(s, "\n")
+	if n := len(lines) - outputLines; n > 0 {
+		lines, earlier = lines[n:], earlier+n
+	}
+	for i, l := range lines {
+		// A carriage return writes over the line: what stays is what came last.
+		l = strings.TrimRight(l, "\r")
+		l = l[strings.LastIndexByte(l, '\r')+1:]
+		lines[i] = ansi.Truncate(cleanOutput(l), outputCells, "...")
+	}
+	return lines, earlier
+}
+
+// changed counts the lines an edit puts in and takes away, past those both texts share at the
+// start and the end.
+func changed(from, to string) (added, removed int) {
+	split := func(s string) []string {
+		if s == "" {
+			return nil
+		}
+		return strings.Split(strings.TrimSuffix(s, "\n"), "\n")
+	}
+	a, b := split(from), split(to)
+	for len(a) > 0 && len(b) > 0 && a[0] == b[0] {
+		a, b = a[1:], b[1:]
+	}
+	for len(a) > 0 && len(b) > 0 && a[len(a)-1] == b[len(b)-1] {
+		a, b = a[:len(a)-1], b[:len(b)-1]
+	}
+	return len(b), len(a)
+}
+
+// editCounts is the lines a call's input changes: an edit's old and new text, each of a list of
+// them, or a written file's content.
+func editCounts(input json.RawMessage) (added, removed int) {
+	type change struct {
+		Old string `json:"old_string"`
+		New string `json:"new_string"`
+	}
+	var in struct {
+		Old     string   `json:"old_string"`
+		New     string   `json:"new_string"`
+		Edits   []change `json:"edits"`
+		Content string   `json:"content"`
+		Source  string   `json:"new_source"`
+	}
+	if json.Unmarshal(input, &in) != nil {
+		return 0, 0
+	}
+	for _, c := range append(in.Edits, change{in.Old, in.New}, change{New: in.Content}, change{New: in.Source}) {
+		a, r := changed(c.Old, c.New)
+		added, removed = added+a, removed+r
+	}
+	return added, removed
 }
 
 // call is the index of the block of the tool call with this id, or -1.
@@ -272,7 +412,7 @@ func (l *LaneLog) unanswered() {
 }
 
 // inputKeys are the fields of a tool's input that say what a call is about, the best first.
-var inputKeys = []string{"command", "file_path", "path", "pattern", "url", "query", "description"}
+var inputKeys = []string{"command", "file_path", "notebook_path", "path", "pattern", "url", "query", "description"}
 
 // summaryMax bounds a tool call's line.
 const summaryMax = 200
@@ -288,7 +428,11 @@ func toolBlock(e driver.StreamEvent, status string) LaneBlock {
 			}
 		}
 	}
-	return LaneBlock{Kind: BlockTool, Tool: oneLineText(e.Tool), Text: ansi.Truncate(oneLineText(what), summaryMax, "..."), Status: status, id: e.ToolID}
+	b := LaneBlock{Kind: BlockTool, Tool: oneLineText(e.Tool), Text: ansi.Truncate(oneLineText(what), summaryMax, "..."), Status: status, id: e.ToolID}
+	if toolClass(b.Tool) == classEdit {
+		b.Added, b.Removed = editCounts(e.Input)
+	}
+	return b
 }
 
 func card(reason string, u *driver.StreamEvent) LaneBlock {
@@ -312,7 +456,7 @@ func card(reason string, u *driver.StreamEvent) LaneBlock {
 var eventFields = []string{"failure_kind", "reason", "gate", "tool", "command", "msg", "head"}
 
 func eventBlock(e journal.Entry) LaneBlock {
-	s := e.Time.UTC().Format("2006-01-02 15:04:05Z") + " " + e.Kind
+	s := e.Time.UTC().Format("2006-01-02 15:04:05Z") + " " + oneLineText(e.Kind)
 	for _, k := range eventFields {
 		if v, ok := e.Fields[k].(string); ok && v != "" {
 			s += " " + k + "=" + ansi.Truncate(oneLineText(v), summaryMax, "...")
@@ -329,10 +473,10 @@ func BeatLine(b *hook.Beat, now time.Time) string {
 	return "heartbeat " + formatAge(now.Sub(b.Time)) + " ago: " + oneLineText(strings.TrimSpace(b.Event+" "+b.Tool))
 }
 
-// cleanOutput drops the control characters of text a model or a tool wrote, which goes to a
-// terminal, and widens its tabs.
+// cleanOutput drops the escape sequences and control characters of text a model or a tool
+// wrote, which goes to a terminal, and widens its tabs.
 func cleanOutput(s string) string {
-	s = strings.ReplaceAll(s, "\t", "    ")
+	s = strings.ReplaceAll(ansi.Strip(s), "\t", "    ")
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && unicode.IsControl(r) {
 			return -1
