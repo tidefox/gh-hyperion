@@ -90,7 +90,7 @@ type Commands struct {
 	Deliver string `toml:"deliver" json:"deliver"`
 	Cleanup string `toml:"cleanup" json:"cleanup"`
 	// LaneAllow is the command prefixes a headless lane may run beyond its own
-	// (docs/adr/0031-commands-a-headless-lane-may-run.md).
+	// (docs/adr/0032-commands-a-headless-lane-may-run.md).
 	LaneAllow []string `toml:"lane_allow" json:"lane_allow"`
 }
 

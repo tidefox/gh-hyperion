@@ -1,4 +1,4 @@
-# 31. A project may name commands its headless lanes may run
+# 32. A project may name commands its headless lanes may run
 
 - Status: accepted
 - Date: 2026-12-22
