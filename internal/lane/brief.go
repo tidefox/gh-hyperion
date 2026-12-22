@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
@@ -265,16 +266,29 @@ func writeRules(b *strings.Builder, in BriefInput) {
 	if in.Lane.Operator() {
 		b.WriteString("- This lane is operator-run: the session that claimed it works it, and the foreman never wakes, nudges, pushes or rebases it. Push with `hyp push` from this worktree (you hold no GitHub credential), and run `hyp rebase` when the pull request conflicts with its base (or the project requires it up to date): it aborts on a conflict and names the files, which you then resolve here, verify, and push with `hyp push --force`. Check CI with `hyp status` or `hyp next` between steps; do not wait on it in a loop. The foreman closes the lane after its pull request merges.\n")
 		if in.Verify != "" {
-			fmt.Fprintf(b, "- Before you push, run `%s`: no hook runs it for you here.\n", oneLine(in.Verify))
+			fmt.Fprintf(b, "- Before `hyp push`, run the full verify, `%s`, once. While you work, run the tests for what you changed.\n", oneLine(in.Verify))
 		}
 	} else {
 		b.WriteString("- You hold no GitHub credential. Do not push, open or edit a pull request, merge, or call the GitHub API. Hyperion pushes this branch when your turn ends.\n")
 		b.WriteString("- Do not wait. No sleep loops, no `gh run watch` or `gh pr checks --watch`, no scheduled wake-ups; a hook refuses them. The foreman watches CI and wakes you with the result.\n")
 		if in.Verify != "" {
-			fmt.Fprintf(b, "- Before you end your turn, run `%s`. A hook runs it again when you try to stop.\n", oneLine(in.Verify))
+			if stopHook(in) {
+				fmt.Fprintf(b, "- As you work, run the tests for what you changed. When your turn ends, a hook will run `%s`, the full verify, so you need not run it yourself.\n", oneLine(in.Verify))
+			} else {
+				fmt.Fprintf(b, "- As you work, run the tests for what you changed. Before you end your turn, run the full verify, `%s`, once.\n", oneLine(in.Verify))
+			}
 		}
 	}
+	b.WriteString("- Do not rerun a check that passed when nothing has changed since. For a bug that is hard to reproduce, or a risky change, check as much as you need.\n")
+	b.WriteString("- Do what the item asks. List other work worth doing in your last message and leave it alone.\n")
 	b.WriteString("- If you are stuck or the task is unclear, say so in your last message and end your turn. A question costs less than a wrong guess.\n")
+}
+
+// stopHook reports whether the lane's harness runs the verify command from a Stop hook when a
+// turn ends. A harness no driver knows is taken to have one, as Claude Code does.
+func stopHook(in BriefInput) bool {
+	d, err := driver.Get(in.Lane.Harness)
+	return err != nil || d.Caps().StopHook
 }
 
 // writeLimits writes what bounds the lane: what it may not touch, and the deadlines and
@@ -291,10 +305,10 @@ func writeLimits(b *strings.Builder, in BriefInput) {
 		fmt.Fprintf(b, "- After a push, CI has %d minutes to start and %d minutes to finish. Past either, the item goes to the operator.\n", l.CIStartMinutes, l.CIMinutes)
 	}
 	if !in.Lane.Operator() {
-		if l.LaneTurnMinutes > 0 {
+		if stopHook(in) && l.LaneTurnMinutes > 0 {
 			fmt.Fprintf(b, "- The verify command run when you try to stop is cut off after %d minutes.\n", l.LaneTurnMinutes)
 		}
-		if in.Verify != "" {
+		if stopHook(in) && in.Verify != "" {
 			fmt.Fprintf(b, "- You get %d tries at that verify command before the turn ends as failed.\n", MaxVerifyTries)
 		}
 		if l.Wakes > 0 {
@@ -313,7 +327,11 @@ func endOfTurn(in BriefInput) string {
 	}
 	done := "committed your work"
 	if in.Verify != "" {
-		done = "committed your work and the verify command passes"
+		if stopHook(in) {
+			done += " and the tests for what you changed pass"
+		} else {
+			done += " and the full verify passes"
+		}
 	}
 	return "When you have " + done + ", end your turn: Hyperion pushes the branch, watches CI and wakes you with the result. If you are stuck, say so in your last message and end your turn." + blockedText
 }
