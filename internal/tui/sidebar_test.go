@@ -1,6 +1,9 @@
 package tui
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -10,6 +13,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/usage"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
@@ -202,7 +206,10 @@ func factsView() view.View {
 					DoneWhen:   "tests pass",
 				}
 				it.Proof = []string{"hyperion: proof: tier S, verify pass at abc123, paths in scope"}
-				it.Usage = &view.Usage{Input: 500, CacheWrite: 1000, CacheRead: 2_500_000, Output: 12_345, CostUSD: 1.234}
+				it.Telemetry = &view.Telemetry{
+					Claimed: testNow.Add(-20 * time.Minute), Turns: 1, Measured: 1, MeasuredAt: testNow.Add(-time.Minute),
+					Tokens: &usage.Tokens{Input: 500, CacheWrite: 1000, CacheRead: 2_500_000, Output: 12_345}, CostUSD: 1.234,
+				}
 			}
 		}
 	}
@@ -213,7 +220,7 @@ func TestSidebarShowsContractProofAndUsage(t *testing.T) {
 	m := selectItem(t, start(t, 160, 60, factsView()), "PVTI_w1")
 	got := plain(m)
 	for _, want := range []string{
-		"contract", "acceptance", "one row per widget", "zebra", "bad text here",
+		"one row per widget", "zebra", "bad text here",
 		"paths", "internal/export", "done when", "tests pass",
 		"proof", "tier S, verify pass",
 		"tokens 1.5k in, 12k out, 2.5M cached", "cost $1.23",
@@ -238,6 +245,123 @@ func TestSidebarLeavesOutUnknownFacts(t *testing.T) {
 	for _, not := range []string{"contract", "acceptance", "done when", "proof", "tokens", "cost $"} {
 		if strings.Contains(got, not) {
 			t.Errorf("sidebar shows %q with nothing known:\n%s", not, got)
+		}
+	}
+}
+
+// telemetryOf is factsView with item PVTI_w1's telemetry replaced.
+func telemetryOf(r *view.Telemetry) view.View {
+	v := factsView()
+	for gi := range v.Groups {
+		for ii := range v.Groups[gi].Items {
+			if it := &v.Groups[gi].Items[ii]; it.ID == "PVTI_w1" {
+				it.Telemetry = r
+			}
+		}
+	}
+	return v
+}
+
+// fullTelemetry has every figure, each measured old before testNow.
+func fullTelemetry(old time.Duration) *view.Telemetry {
+	at, refused := testNow.Add(-old), 2
+	return &view.Telemetry{
+		Claimed: testNow.Add(-old - 42*time.Minute), Model: "claude-sonnet-5-5", Effort: "high", Wakes: 1, Refused: &refused,
+		Tokens: &usage.Tokens{Input: 40, CacheWrite: 31_000, CacheRead: 1_200_000, Output: 18_400}, CostUSD: 0.84,
+		Turns: 2, Measured: 2, MeasuredAt: at,
+		StreamFacts: view.StreamFacts{
+			Worked: 11 * time.Minute, Context: 62_000, Window: 200_000, ContextAt: at,
+			Calls: []time.Time{at.Add(-30 * time.Minute), at.Add(-29 * time.Minute), at.Add(-12 * time.Minute), at},
+			Files: []view.FileEdit{
+				{Path: "internal/widgets/size.go", Added: 84, Removed: 12},
+				{Path: "internal/widgets/a/very/deeply/nested/package/size_test.go", Added: 40},
+			},
+		},
+	}
+}
+
+func TestTelemetryShowsEveryFigure(t *testing.T) {
+	got := plain(selectItem(t, start(t, 160, 60, telemetryOf(fullTelemetry(time.Minute))), "PVTI_w1"))
+	for _, want := range []string{
+		"time 43m since claim", "in turns 11m", "cost $0.84 estimate", "tokens 31k in, 18k out, 1.2M cached",
+		"context 62k of 200k (31%)", "activity #", "= 30m", "model claude-sonnet-5-5", "effort high",
+		"refused commands 2", "wakes 1", "done when", "tests pass", "files edited", "+84 -12", "size_test.go +40 -0",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("telemetry lacks %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "m old  ") || strings.Contains(got, "h old") {
+		t.Errorf("a fresh figure shows an age:\n%s", got)
+	}
+}
+
+func TestTelemetryShowsTheAgeOfAnOldFigure(t *testing.T) {
+	got := plain(selectItem(t, start(t, 160, 60, telemetryOf(fullTelemetry(3*time.Hour))), "PVTI_w1"))
+	for _, want := range []string{"cost $0.84 estimate  3h old", "context 62k of 200k (31%)", "30m  3h old"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("telemetry lacks %q:\n%s", want, got)
+		}
+	}
+	// Cost, tokens, context and activity: four ages, wherever each one fits.
+	if n := strings.Count(got, "3h old"); n != 4 {
+		t.Errorf("%d ages, want 4:\n%s", n, got)
+	}
+}
+
+// A pane lane measures no more than its claim: nothing else may appear, as a zero or otherwise.
+func TestTelemetryLeavesOutWhatWasNotMeasured(t *testing.T) {
+	r := &view.Telemetry{Claimed: testNow.Add(-time.Hour)}
+	got := plain(selectItem(t, start(t, 160, 60, telemetryOf(r)), "PVTI_w1"))
+	for _, want := range []string{"time 1h since claim", "wakes 0"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("telemetry lacks %q:\n%s", want, got)
+		}
+	}
+	for _, not := range []string{"in turns", "cost $", "tokens", "context", "activity", "effort", "refused", "files edited"} {
+		if strings.Contains(got, not) {
+			t.Errorf("telemetry shows %q with nothing measured:\n%s", not, got)
+		}
+	}
+}
+
+func TestTelemetryFollowsTheSelectionAndTShowsItWhenNarrow(t *testing.T) {
+	m := selectItem(t, start(t, 80, 40, telemetryOf(fullTelemetry(time.Minute))), "PVTI_w1")
+	if strings.Contains(plain(m), "cost $0.84") {
+		t.Fatalf("a narrow terminal opens with the telemetry:\n%s", plain(m))
+	}
+	if m = press(m, "t"); !strings.Contains(plain(m), "cost $0.84 estimate") {
+		t.Fatalf("t did not show it:\n%s", plain(m))
+	}
+	if m = press(m, "t", "down", "t"); strings.Contains(plain(m), "cost $0.84") {
+		t.Errorf("another item shows the first one's numbers:\n%s", plain(m))
+	}
+}
+
+func TestGoldenTelemetry(t *testing.T) {
+	for _, w := range []int{160, 80} {
+		m := selectItem(t, start(t, w, 40, telemetryOf(fullTelemetry(time.Minute))), "PVTI_w1")
+		// Outside a Rex block, so the hint line is the same wherever the test runs.
+		m.conductor.getenv = func(string) string { return "" }
+		if w < threeFrom {
+			m = press(m, "t")
+		}
+		var got strings.Builder
+		for _, l := range strings.Split(plain(m), "\n") {
+			got.WriteString(strings.TrimRight(l, " ") + "\n")
+		}
+		path := filepath.Join("testdata", fmt.Sprintf("telemetry_%d.txt", w))
+		if *update {
+			if err := os.WriteFile(path, []byte(got.String()), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.String() != string(want) {
+			t.Errorf("%d columns differs from %s (go test -run Golden -update rewrites it):\n%s", w, path, got.String())
 		}
 	}
 }
