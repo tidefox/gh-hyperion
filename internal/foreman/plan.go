@@ -77,6 +77,7 @@ type Facts struct {
 	ScreenHash string // hash of Screen, if read
 	Choke      Choke
 	Now        time.Time // when this tick looks: the claim's grace is measured to it
+	DiffStat   string    // git diff --stat of the lane against its base, for the failure note
 
 	Ahead      int    // commits on the lane's branch that the base has not
 	Head       string // the lane's HEAD
@@ -133,7 +134,7 @@ type Op struct {
 	Text   string   `json:"text,omitempty"`   // send: typed into the pane
 	Key    string   `json:"key,omitempty"`    // key: a key name rex send-key knows
 	Prompt string   `json:"prompt,omitempty"` // reopen: the harness resumes its session with it
-	Fresh  bool     `json:"fresh,omitempty"`  // reopen: start a fresh harness session from launch argv (used on model escalation)
+	Fresh  bool     `json:"fresh,omitempty"`  // reopen: start a fresh harness session from launch argv (a failure wake, or a model escalation)
 	Note   string   `json:"note,omitempty"`   // what it is for, for the log
 }
 
@@ -255,13 +256,19 @@ func Plan(f Facts) Step {
 		s.Ops = append(s.Ops, prep...)
 		s.Ops = append(s.Ops, hyp("", "brief", f.Item.ID), hyp("", "wake-decision", "--record", "--reason", reason, f.Item.ID, kind))
 		switch {
+		case reopensFresh(f, kind):
+			freshOps(f, &s, hyp)
 		case kind == KindChoked && f.Pane == PaneAlive:
 			// A stalled harness is nudged, not told the old news again.
 			s.Ops = append(s.Ops, Op{Op: "key", Key: "escape"}, Op{Op: "send", Text: "status?"}, Op{Op: "key", Key: "enter"})
 		case f.Pane == PaneAlive:
-			s.Ops = append(s.Ops, Op{Op: "send", Text: WakeText(kind)}, Op{Op: "key", Key: "enter"})
+			s.Ops = append(s.Ops, Op{Op: "send", Text: WakeText(kind), Note: inPlaceNote(f, kind)}, Op{Op: "key", Key: "enter"})
 		default:
-			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: WakeText(kind), Note: "the harness is not running: resume its session"})
+			note := inPlaceNote(f, kind)
+			if note == "" {
+				note = "the harness is not running: resume its session"
+			}
+			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: WakeText(kind), Note: note})
 		}
 		return s
 	}
@@ -288,10 +295,17 @@ func Plan(f Facts) Step {
 		}
 		rwArgs = append(rwArgs, f.Item.ID)
 		s.Ops = append(s.Ops, hyp("", rwArgs...), hyp("", "brief", f.Item.ID))
-		if f.Pane == PaneAlive {
-			s.Ops = append(s.Ops, Op{Op: "send", Text: ReviewWakeText()}, Op{Op: "key", Key: "enter"})
-		} else {
-			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: ReviewWakeText(), Note: "the harness is not running: resume its session for review feedback"})
+		note := inPlaceNote(f, KindReviewChanges)
+		switch {
+		case reopensFresh(f, KindReviewChanges):
+			freshOps(f, &s, hyp)
+		case f.Pane == PaneAlive:
+			s.Ops = append(s.Ops, Op{Op: "send", Text: ReviewWakeText(), Note: note}, Op{Op: "key", Key: "enter"})
+		default:
+			if note == "" {
+				note = "the harness is not running: resume its session for review feedback"
+			}
+			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: ReviewWakeText(), Note: note})
 		}
 		return s
 	}

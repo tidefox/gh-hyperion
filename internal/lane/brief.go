@@ -651,6 +651,9 @@ func historyLine(e journal.Entry) string {
 
 var backticks = regexp.MustCompile("`+")
 
+// Fence is fence for the foreman's failure note.
+func Fence(text, info string) string { return fence(text, info) }
+
 // fence wraps text in a code fence long enough that nothing inside can close it.
 func fence(text, info string) string {
 	n := 3

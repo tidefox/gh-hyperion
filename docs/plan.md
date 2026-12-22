@@ -212,8 +212,8 @@ never comes back.
 
 1. **Waiting is the foreman's job.** A lane ends at "pushed". A PreToolUse hook in the lane
    blocks in-session waiting (sleep loops, CI watch commands, scheduling tools) with: "end your
-   turn; the foreman will wake you". The foreman wakes the lane by resuming its session
-   (`claude --resume <id>`) or typing into its pane.
+   turn; the foreman will wake you". The foreman wakes the lane in a fresh session
+   after a failure, and resumes its session when a turn was cut off (ADR 0028).
 2. **Every foreman wait is bounded and terminal-complete.** Every terminal check state ends the
    wait (success, failure, cancelled, timed_out, action_required, startup_failure, stale,
    skipped). A required check still queued after `ci_start_minutes` counts as "CI didn't

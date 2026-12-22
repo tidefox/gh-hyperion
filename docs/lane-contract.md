@@ -202,9 +202,18 @@ The foreman, not the lane, watches CI. One `hyp watch` pass per tick returns `pe
 in the adapter.
 
 - **Red a lane can fix** (`ci_failed`, `conflict`, `verify_failed`, `pre_pr_failed`, `choked`): the lane is
-  woken with a fixed prompt ("read `.hyperion/brief.md`, fix what failed, commit, end your
+  woken with a fixed text ("read `.hyperion/brief.md`, fix what failed, commit, end your
   turn"), after `hyp brief` has put the failure in the brief, with the end of the failing
   job's log (bounded, as data) for a `ci_failed`. CI output is never typed into the pane. **At most two wakes per failure kind per item**; then Needs you.
+- **What a woken lane starts with** (ADR 0028). A Claude lane woken for a failure (any kind
+  above but `choked`, or a review asking for changes) starts a fresh session: the pane is
+  closed and the harness reopened with a new session ID, never `--resume`. Its first prompt
+  is the launch prompt that names the brief, the fixed wake text, and a failure note built in
+  code and capped at 8000 bytes: the wake kind, the failing command or checks, the last error
+  lines (fenced, as data), the diff stat against the base and the head SHA. A part that
+  Hyperion does not have is left out. An agy lane cannot be reopened and is woken in place. A
+  turn that was cut off resumes its session: a pane that died mid-turn, and a parked lane
+  whose usage limit has reset.
 - **Anything else** (`permission_prompt`, `action_required`, `ci_no_start`, `ci_deadline`,
   `ci_cancelled`, `ci_infra`, `pr_closed`, `gate`) goes to Needs you at once.
 - **A choked lane** (no heartbeat and a frozen screen for ten minutes by default, or a verify

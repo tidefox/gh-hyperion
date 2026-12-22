@@ -123,6 +123,9 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       running lane on this host, a reason over the size cap or one commands.scan stops, and a
       run from inside a lane's worktree. Exit 0 on success, 1 on a refusal or error, 2 on bad
       usage.
+  gh-hyperion lane fresh-session [-C dir] <item>
+      Gives a Claude lane's record and launch command a new session ID, so the foreman can
+      reopen it in a fresh session for a failure wake.
   gh-hyperion lane escalate [-C dir] --class small|medium|large --model m --kind k [--reason text] [--json] <item>
       Moves a routed lane up one model class: updates its state-directory record and launch
       command to the higher class and model, and appends "escalate" to its journal with the
@@ -149,6 +152,9 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	if len(args) > 0 && args[0] == "escalate" {
 		return laneEscalateCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "fresh-session" {
+		return laneFreshSessionCmd(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "report" {
 		return laneReportCmd(args[1:], stdout, stderr)
@@ -454,6 +460,36 @@ func laneEscalateCmd(args []string, stdout, stderr io.Writer) int {
 	} else {
 		fmt.Fprintf(stdout, "%s already escalated to %s (%s)\n", rest[0], esc.ToClass, esc.ToModel)
 	}
+	return 0
+}
+
+// laneFreshSessionCmd gives a Claude lane's record a new session ID, before the foreman
+// reopens it fresh for a failure wake.
+func laneFreshSessionCmd(args []string, stdout, stderr io.Writer) int {
+	var dir string
+	fs := flag.NewFlagSet("lane fresh-session", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	fs.StringVar(&dir, "C", ".", "a directory in the project")
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) != 1 {
+		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
+		return 2
+	}
+	a, _, err := loadProject(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "lane fresh-session:", err)
+		return 1
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		fmt.Fprintln(stderr, "lane fresh-session:", err)
+		return 1
+	}
+	if err := foreman.RecordFreshSession(jr, a.Project.Name, rest[0]); err != nil {
+		fmt.Fprintln(stderr, "lane fresh-session:", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "%s has a new session\n", rest[0])
 	return 0
 }
 

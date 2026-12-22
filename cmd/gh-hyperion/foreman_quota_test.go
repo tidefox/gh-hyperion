@@ -85,10 +85,8 @@ func TestForemanCanClaimQuotaGates(t *testing.T) {
 		if s.Action != foreman.ActWake || s.Kind != "ci_failed" {
 			t.Fatalf("running lane with red CI while quota closed: %+v", s)
 		}
-		for _, o := range s.Ops {
-			if o.Op == "close_pane" {
-				t.Fatalf("running lane was stopped while quota closed: %+v", s.Ops)
-			}
+		if last := s.Ops[len(s.Ops)-1]; last.Op != "reopen" || !last.Fresh {
+			t.Fatalf("running lane was stopped while quota closed: %+v", s.Ops)
 		}
 
 		// Once time advances enough for weekly pace to cover used + cost (and snapshot is refreshed),

@@ -1588,12 +1588,15 @@ never moved to In review: when its CI is green it goes to Needs you with kind `g
 person decides. No other item is advanced past In review either. There is no merge code: the
 human merges, and the foreman then closes the lane.
 
-The wake is typed into the pane, or, when the harness has exited, `rex/lane.lua reopen=ITEM
-project=DIR prompt=TEXT` resumes its session (`claude --resume`), from `hyp lane record`: the
-launch command, the variables to remove and the settings come from the state directory, never
-from the worktree. Its text is fixed ("read
-`.hyperion/brief.md`, fix what failed, commit, end your turn"); CI output is never typed into a
-pane.
+A Claude lane woken for a failure (any wake but `choked`) starts a fresh session (ADR 0028):
+`hyp lane fresh-session <item>` gives its record a new session ID, the pane is closed, and
+`rex/lane.lua reopen=ITEM project=DIR prompt=TEXT fresh=true` starts the harness with the
+launch command and, as its first prompt, the brief and a short failure note
+(`docs/lane-contract.md`, "CI, wakes and gates"). A turn that was cut off resumes its session
+(`claude --resume`), and a choke nudge is typed into the pane. An agy lane is woken in place.
+Either way the launch command, the variables to remove and the settings come from the state
+directory (`hyp lane record`), never from the worktree. CI output is never typed into a pane;
+the failure note is part of the harness's arguments, fenced as data.
 
 `hyp in-review [--pr url] [--sha sha] <item>` moves the item to In review and posts
 `hyperion: ready for review: <url> (CI is green)`, the same way `needs-you` does; it is repeatable.
