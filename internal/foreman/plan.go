@@ -475,10 +475,17 @@ func Plan(f Facts) Step {
 			return needsYou("no_commits", "the lane ended its turn without a commit", false)
 		}
 		// hyp push ran commands.pre_pr on this very head and it failed: pushing again would
-		// fail the same way. The lane fixes it with a new commit, within its wakes.
+		// fail the same way. The lane fixes it with a new commit, within its wakes. A woken
+		// lane that found nothing to fix (a flaky check) ends its turn with the head unchanged
+		// and a clean tree: the push goes on, which reruns commands.pre_pr, and only a second
+		// real failure counts toward the wakes and the same-failure rule.
+		prePRRerun := false
 		if f.Pushed == "" || f.Head != f.Pushed {
 			if why, ok := prePRFailedAt(f.Entries, f.Head); ok {
-				return wake(KindPrePRFailed, why)
+				if !prePRWokenUnchanged(f.Entries, f.Head) {
+					return wake(KindPrePRFailed, why)
+				}
+				prePRRerun = true
 			}
 		}
 		// Tier M: a fresh reviewer reads this head once, before it is pushed (with the reviewer
@@ -511,6 +518,9 @@ func Plan(f Facts) Step {
 		case f.Pushed != "" && f.Rewritten:
 			argv = append(argv, "--force")
 			reason = "the lane rebased its branch: pushing with lease"
+		}
+		if prePRRerun {
+			reason = "the woken lane changed nothing since commands.pre_pr failed (head unchanged, tree clean): pushing again to rerun it"
 		}
 		s.Action, s.Kind, s.Reason = ActPush, "", reason
 		s.Ops = []Op{{Op: "hyp", Argv: argv, Note: "the lane has no credential: Hyperion pushes and opens the pull request"}}
@@ -676,6 +686,32 @@ func prePRFailedAt(entries []journal.Entry, head string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// prePRWokenUnchanged says whether the lane was woken for a commands.pre_pr failure at head
+// and ended that turn with head unchanged and a clean tree: the Stop hook's verify entry,
+// written after the wake, names head and says the tree was not dirty. Such a lane found
+// nothing to fix, so the failure may have been a flake, and a push reruns pre_pr. A new
+// pre_pr_failed after the wake (the rerun failed too) ends it, so that failure is counted as
+// a real one. It reads the journal alone and is meant to follow prePRFailedAt.
+func prePRWokenUnchanged(entries []journal.Entry, head string) bool {
+	clean := false
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch e := entries[i]; e.Kind {
+		case lanerec.KindVerifyPassed:
+			// Only the Stop hook's own runs: a rebase or a pre_pr pass names a source.
+			if dirty, _ := e.Fields["dirty"].(bool); str(e, "sha") == head && !dirty && str(e, "source") == "" {
+				clean = true
+			}
+		case lanerec.KindWake:
+			if str(e, "failure_kind") == KindPrePRFailed {
+				return clean
+			}
+		case lanerec.KindPrePRFailed, lanerec.KindPush, lanerec.KindClaim:
+			return false
+		}
+	}
+	return false
 }
 
 // rebaseFailedAt says whether the latest rebase attempt of this run, since the lane's latest
