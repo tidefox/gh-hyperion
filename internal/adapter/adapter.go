@@ -226,7 +226,8 @@ type Labels struct {
 
 // Lab holds switches for what is still being tried. Each is off by default.
 type Lab struct {
-	LaneRunner string `toml:"lane_runner" json:"lane_runner"` // how a Claude Code lane runs: "pane" (default) or "headless"
+	LaneRunner   string `toml:"lane_runner" json:"lane_runner"`   // how a Claude Code lane runs: "pane" (default) or "headless"
+	Conversation bool   `toml:"conversation" json:"conversation"` // whether /hyp offers the operator intercepts (ADR 0024); default: false
 }
 
 // The values of lab.lane_runner.
