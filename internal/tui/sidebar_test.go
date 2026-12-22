@@ -188,3 +188,55 @@ func TestSidebarHintIsOnTheWideHintLine(t *testing.T) {
 		t.Errorf("wide hint line %q lacks the sidebar key", last)
 	}
 }
+
+// factsView is sidebarView with a contract, proof lines and usage on item PVTI_w1.
+func factsView() view.View {
+	v := sidebarView()
+	for gi := range v.Groups {
+		for ii := range v.Groups[gi].Items {
+			if it := &v.Groups[gi].Items[ii]; it.ID == "PVTI_w1" {
+				it.Contract = &foreman.SnapshotContract{
+					Acceptance: []string{"one row per widget, with a header line that names every column zebra", "bad \x1b[2Jtext\x07\nhere"},
+					Paths:      []string{"internal/export"},
+					DoneWhen:   "tests pass",
+				}
+				it.Proof = []string{"hyperion: proof: tier S, verify pass at abc123, paths in scope"}
+				it.Usage = &view.Usage{Input: 500, CacheWrite: 1000, CacheRead: 2_500_000, Output: 12_345, CostUSD: 1.234}
+			}
+		}
+	}
+	return v
+}
+
+func TestSidebarShowsContractProofAndUsage(t *testing.T) {
+	m := selectItem(t, start(t, 120, 60, factsView()), "PVTI_w1")
+	got := plain(m)
+	for _, want := range []string{
+		"contract", "acceptance", "one row per widget", "zebra", "bad text here",
+		"paths", "internal/export", "done when", "tests pass",
+		"proof", "tier S, verify pass",
+		"tokens 1.5k in, 12k out, 2.5M cached", "cost $1.23",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("sidebar lacks %q:\n%s", want, got)
+		}
+	}
+	if raw := m.View(); strings.Contains(raw, "\x1b[2J") || strings.Contains(raw, "\x07\n") {
+		t.Error("an escape sequence from the item's body reached the screen")
+	}
+	for i, line := range strings.Split(m.View(), "\n") {
+		if w := ansi.StringWidth(line); w != 120 {
+			t.Errorf("line %d is %d cells wide, want 120", i, w)
+		}
+	}
+}
+
+func TestSidebarLeavesOutUnknownFacts(t *testing.T) {
+	m := selectItem(t, start(t, 120, 60, sidebarView()), "PVTI_w1")
+	got := plain(m)
+	for _, not := range []string{"contract", "acceptance", "done when", "proof", "tokens", "cost $"} {
+		if strings.Contains(got, not) {
+			t.Errorf("sidebar shows %q with nothing known:\n%s", not, got)
+		}
+	}
+}
