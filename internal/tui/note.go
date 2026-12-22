@@ -43,7 +43,7 @@ type noteMsg struct {
 	err error
 }
 
-const noteHint = "m writes a note to this lane"
+const noteHint = "Say something to this lane"
 
 // noteable says whether the conversation on screen has a box.
 func (m Model) noteable() bool {
@@ -202,22 +202,13 @@ func (m Model) noteRows(w int) (rows []string, cut bool) {
 			rows = append(rows, " "+l)
 		}
 	}
-	rows = []string{t.Rule.Render(strings.Repeat("-", max(0, w-1)))}
 	if d.refused != "" {
 		add(t.Alarm.Render("refused by hyp lane say:"))
 		for _, l := range strings.Split(d.refused, "\n") {
 			add(cleanOutput(l))
 		}
 	}
-	hint := noteHint
-	switch {
-	case !m.pane.focus: // beside the list, where m is not yet its key
-		hint = "enter then m, or a click, writes a note"
-	case on:
-		hint = "a note for this lane"
-	}
-
-	rows = append(rows, d.box.view(w-1, on && d.step == noteEdit, t.Muted.Render(hint))...)
+	rows = append(rows, t.composer(&d.box, w, on && d.step == noteEdit, noteHint, m.sendHint())...)
 	switch d.step {
 	case noteConfirm:
 		add(commandLine(d.args))
@@ -251,7 +242,7 @@ func (m Model) noteHints() [][2]string {
 // clickNote takes a click at row y of the screen, and says whether it was on the box.
 func (m *Model) clickNote(y int) bool {
 	rows, _ := m.noteRows(m.mainWidth())
-	top := 1 + m.headRows() + m.bodyHeight()
+	top := bodyTop + m.headRows() + m.bodyHeight()
 	if len(rows) == 0 || y < top || y >= top+len(rows) {
 		m.leaveNote()
 		return false

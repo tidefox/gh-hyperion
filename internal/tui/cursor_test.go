@@ -46,7 +46,7 @@ func boxAt(t *testing.T, w int) Model {
 func TestTheCursorIsWhereTheBoxDrawsIt(t *testing.T) {
 	for _, w := range cursorWidths {
 		m := boxAt(t, w)
-		cursorAfter(t, m, " > ", "say what you want")
+		cursorAfter(t, m, " > ", "Ask the conductor")
 		m = do(m, "hello")
 		cursorAfter(t, m, " > hello", " ")
 		m = send(send(m, tea.KeyPressMsg{Code: tea.KeyLeft}), tea.KeyPressMsg{Code: tea.KeyLeft})
@@ -144,7 +144,7 @@ func TestTheCursorIsInTheNoteBox(t *testing.T) {
 			t.Errorf("width %d: a cursor before the box has the keys", w)
 		}
 		m = press(m, "m")
-		cursorAfter(t, m, " > ", "a note for this lane")
+		cursorAfter(t, m, " > ", "Say something to this lane")
 		m = press(m, "mind the ที่ 漢字")
 		cursorAfter(t, m, " > mind the ที่ 漢字", "")
 		m = press(m, " "+strings.Repeat("and the cache ", 12)+"too")

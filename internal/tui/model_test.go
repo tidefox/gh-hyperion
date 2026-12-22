@@ -419,11 +419,11 @@ func TestSnapshotAgeIsDrawnAndStaleIsNamed(t *testing.T) {
 func TestFirstLoadAndErrors(t *testing.T) {
 	m := New(Options{})
 	defer m.Close()
-	if !strings.Contains(plain(m), "reading the state directory") {
+	if !strings.Contains(plain(m), "Reading the state directory") {
 		t.Errorf("before the first View:\n%s", plain(m))
 	}
 	m = send(m, viewMsg{err: os.ErrPermission})
-	if !strings.Contains(plain(m), "cannot read the state directory") {
+	if !strings.Contains(plain(m), "Cannot read the state directory") {
 		t.Errorf("after a failed first load:\n%s", plain(m))
 	}
 	m = send(m, viewMsg{v: testView(), changed: true})

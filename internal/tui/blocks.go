@@ -267,7 +267,7 @@ func (m Model) drawEntry(e entry, w int, open bool) []string {
 		out = append(out, m.timed(w, "   "+t.Muted.Render("thought"), span(b.Started, b.Ended)))
 	case b.Kind == BlockText:
 		out = append(out, "")
-		for _, l := range markdown(t, b.Text) {
+		for _, l := range markdown(t, b.Text, w-2) {
 			add(1, l)
 		}
 	case b.Kind == BlockTurn:
@@ -636,7 +636,7 @@ func (m *Model) toggle(key string) {
 // it, opening or closing the line clicked.
 func (m *Model) clickStream(y int) {
 	rows := m.visible(m.mainWidth())
-	i := y - 1 - m.headRows()
+	i := y - bodyTop - m.headRows()
 	if i >= 0 && i < len(rows) && rows[i].card {
 		m.pane.focus, m.choice.focus = true, true
 		m.pick(rows[i].pick)

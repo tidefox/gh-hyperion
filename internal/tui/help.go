@@ -20,6 +20,9 @@ func (m Model) helpBody() []string {
 	under := m
 	under.help = helpState{}
 	out := []string{" " + m.theme.Group.Render("keys here"), ""}
+	if note, old := m.snapshotNote(); m.haveV && !old { // an old one is on the top line
+		out[0] += m.theme.Muted.Render("   the board as read: " + note)
+	}
 	for _, b := range under.bindings() {
 		out = append(out, " "+m.theme.Key.Render(padTo(strings.Join(b.keys, " "), 28, m.theme.Glyphs.Ellipsis))+" "+b.what)
 	}

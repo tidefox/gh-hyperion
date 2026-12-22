@@ -52,6 +52,10 @@ type Options struct {
 	Getenv func(string) string
 	// Talk is the conductor (talk.go). It is nil while [lab] conversation is off.
 	Talk Talker
+	// Slots is how many lanes the project may run at once; 0 when not known.
+	Slots int
+	// Verify is the project's verify command, to know a call of it in a lane's stream.
+	Verify string
 }
 
 // Model is the UI's state. It is a value: Update returns the next one. A view keeps its own
@@ -81,6 +85,9 @@ type Model struct {
 	bd    boardState // where the board's cursor and scrolling are
 
 	trends trendsState // the Telemetry view in place of both (telemetry.go)
+
+	slots  int    // Options.Slots
+	verify string // Options.Verify
 
 	quota quotaState // the top line's quota readings (topline.go)
 	help  helpState  // the ? overlay (help.go)
@@ -136,6 +143,7 @@ func New(o Options) Model {
 		conductor: conductorState{rex: o.Rex, getenv: o.Getenv},
 		talk:      newTalkState(o.Talk),
 		dir:       o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace,
+		slots: o.Slots, verify: o.Verify,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
 	}
@@ -276,8 +284,8 @@ func (m *Model) reveal() {
 	m.revealList()
 }
 
-// listHeight is the lines the body has: all but the top and bottom lines.
-func (m Model) listHeight() int { return max(1, m.h-2) }
+// listHeight is the lines the body has: all but those above it and the bottom line.
+func (m Model) listHeight() int { return max(1, m.h-bodyTop-1) }
 
 // Collapsed says whether the named group is folded.
 func (m Model) Collapsed(group string) bool { return m.collapsed[group] }

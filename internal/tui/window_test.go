@@ -115,7 +115,7 @@ func TestTopLineLeavesOutTheUnknownAndAgesTheOld(t *testing.T) {
 	pools[0].Readings[1].Age = time.Hour
 	m := windowOn(t, 160, 24, pools)
 	top := topOf(m)
-	if strings.Contains(top, "5h") || strings.Count(top, "wk ") != 1 {
+	if strings.Contains(top, "5h") || strings.Count(top, "week ") != 1 {
 		t.Errorf("an unknown use is drawn: %q", top)
 	}
 	if !strings.Contains(top, "71% 60m old") && !strings.Contains(top, "71% 1h old") {
@@ -137,14 +137,17 @@ func TestTopLineLeavesOutTheUnknownAndAgesTheOld(t *testing.T) {
 	}
 }
 
-// The mark stands where even pace is: 3 of 5 hours gone is the seventh of ten cells.
+// The mark stands where an even pace to the pool's target is: half the week gone, for a target of
+// 80%, is the fifth and last cell of twelve before it. A narrow line gives the bars up.
 func TestQuotaMarkIsAtEvenPace(t *testing.T) {
-	m := windowOn(t, 160, 24, windowPools())
-	if top := topOf(m); !strings.Contains(top, "5h ###...|... 34%") {
+	pools := windowPools()
+	pools[0].Target = 0.8
+	m := windowOn(t, 160, 24, pools)
+	if top := topOf(m); !strings.Contains(top, "5h ###..... 34%    week #####|###... 71%") {
 		t.Errorf("top line %q", top)
 	}
-	if top := topOf(send(m, tea.WindowSizeMsg{Width: 80, Height: 24})); !strings.Contains(top, "|") || !strings.Contains(top, "1 needs you") {
-		t.Errorf("a narrow top line lost the mark or the count: %q", top)
+	if top := topOf(send(m, tea.WindowSizeMsg{Width: 80, Height: 24})); strings.Contains(top, "week") || !strings.Contains(top, "1 needs you") {
+		t.Errorf("a narrow top line has the bars, or lost the count: %q", top)
 	}
 }
 
@@ -261,7 +264,7 @@ func TestNGoesToTheNextItemThatNeedsYouFromAnyView(t *testing.T) {
 
 func TestFooterKeepsWholeHints(t *testing.T) {
 	m := windowOn(t, 40, 24, nil)
-	if foot := strings.TrimRight(footOf(m), " "); strings.HasSuffix(foot, "~") || !strings.HasPrefix(foot, "up/down select") {
+	if foot := strings.TrimRight(footOf(m), " "); strings.HasSuffix(foot, "~") || !strings.HasPrefix(foot, " up/down ") {
 		t.Errorf("footer %q", foot)
 	}
 }

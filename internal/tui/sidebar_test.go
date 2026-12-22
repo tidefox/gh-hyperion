@@ -132,8 +132,8 @@ func TestSidebarToggleOnAWideTerminal(t *testing.T) {
 	if m.SidebarVisible() || strings.Contains(plain(m), "pull request #21") {
 		t.Errorf("s did not hide the sidebar:\n%s", plain(m))
 	}
-	// The list keeps its 40 and the rule one; the conversation takes the telemetry's room.
-	if got, want := m.mainWidth(), 160-listCols-1; got != want {
+	// The list keeps its 40 and the margins six; the conversation takes the telemetry's room.
+	if got, want := m.mainWidth(), 160-listCols-6; got != want {
 		t.Errorf("hidden sidebar: main view is %d cells wide, want %d", got, want)
 	}
 	for i, line := range strings.Split(m.View().Content, "\n") {

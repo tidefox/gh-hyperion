@@ -61,6 +61,7 @@ type TalkProposal struct {
 // TalkResult is what a turn did, as far as it got.
 type TalkResult struct {
 	Session                      string
+	Model                        string // the one that answered; "" when not known
 	CostUSD                      float64
 	ContextTokens, ContextWindow int
 	Proposals                    []TalkProposal
@@ -875,24 +876,21 @@ func (m *Model) inTalk(f func(tm *Model)) {
 	p.held, p.top, p.sel = tm.pane.held, tm.pane.top, tm.pane.sel
 }
 
-// boxLines is the text box with the rule above it.
+// boxLines is the text box.
 func (m Model) boxLines(w int) []string {
-	t := m.theme
-	focus, hint := false, "enter here, or on the row, to type"
-	switch {
-	case m.talk.focus && m.talk.typing:
-		focus, hint = true, "say what you want; enter sends, ctrl+j starts a line"
-	case m.talk.focus:
-		hint = "enter, or a click, to type"
-	}
-	out := []string{t.Rule.Render(strings.Repeat("-", max(0, w)))}
-	if t.Glyphs.Name != "plain" {
-		out[0] = t.Rule.Render(strings.Repeat("\u2500", max(0, w)))
-	}
-	for _, l := range m.talk.cur.box.view(w, focus, hint) {
-		out = append(out, m.zone.Mark("talk-box-"+strconv.Itoa(len(out)), padTo(l, w, "")))
+	out := m.theme.composer(&m.talk.cur.box, w, m.talk.focus && m.talk.typing, "Ask the conductor", m.sendHint())
+	for i := range out {
+		out[i] = m.zone.Mark("talk-box-"+strconv.Itoa(i), out[i])
 	}
 	return out
+}
+
+// sendHint is what a text box says at its end; a narrow terminal has no room for it.
+func (m Model) sendHint() string {
+	if m.w < twoFrom {
+		return ""
+	}
+	return "enter to send"
 }
 
 // spent is what the conversation has cost and holds, "" for what is not known.
@@ -1273,7 +1271,7 @@ func (m *Model) talkClick(msg tea.MouseMsg) tea.Cmd {
 	m.talk.typing, m.talk.card = false, false
 	m.inTalk(func(tm *Model) {
 		rows := tm.visible(tm.mainWidth())
-		if i := msg.Mouse().Y - 2; i >= 0 && i < len(rows) && rows[i].key != "" {
+		if i := msg.Mouse().Y - bodyTop - 1; i >= 0 && i < len(rows) && rows[i].key != "" {
 			tm.toggle(rows[i].key)
 		}
 	})

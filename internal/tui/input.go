@@ -18,9 +18,6 @@ import (
 // boxRows is the most lines of text the box shows; longer text scrolls with the cursor.
 const boxRows = 6
 
-// boxPrompt is the cells before the box's text.
-const boxPrompt = 3
-
 // textBox is empty when zero. A copy of one that holds text shares it.
 type textBox struct{ ta *textarea.Model }
 
@@ -40,12 +37,7 @@ func (b *textBox) area() *textarea.Model {
 		ta.ShowLineNumbers = false
 		ta.CharLimit, ta.MaxWidth = 0, 0 // hyp lane say has the last word on a note's length
 		ta.DynamicHeight, ta.MinHeight, ta.MaxHeight = true, 1, boxRows
-		ta.SetPromptFunc(boxPrompt, func(p textarea.PromptInfo) string {
-			if p.LineNumber == 0 {
-				return " > "
-			}
-			return "   "
-		})
+		ta.Prompt = ""
 		ta.Focus()
 		b.ta = &ta
 	}
@@ -141,19 +133,16 @@ func (b *textBox) key(msg tea.KeyPressMsg) bool {
 	return true
 }
 
-// view is the box's lines at w cells, at most boxRows of them around the cursor. With focus,
-// the line that holds the cursor is marked with its cell (cursorAt). An empty box shows hint.
-func (b *textBox) view(w int, focus bool, hint string) []string {
-	room := max(1, w-boxPrompt-1) // a cell is the cursor's
-	var out []string
-	row, col := 0, boxPrompt
-	if b.String() == "" {
-		out = []string{" > " + ansi.Truncate(hint, max(0, room-1), "")}
-	} else {
+// rows is the box's lines at w cells, at most boxRows of them around the cursor. With focus, the
+// line that holds the cursor is marked with its cell (cursorAt). An empty box has one empty line.
+func (b *textBox) rows(w int, focus bool) []string {
+	out := []string{""}
+	row, col := 0, 0
+	if b.String() != "" {
 		ta := b.area()
-		ta.SetWidth(boxPrompt + room)
+		ta.SetWidth(max(1, w-1)) // a cell is the cursor's
 		settle(ta)
-		out = strings.Split(ta.View(), "\n")
+		out = strings.Split(ansi.Strip(ta.View()), "\n")
 		for i := range out {
 			out[i] = strings.TrimRight(out[i], " ")
 		}
@@ -164,6 +153,43 @@ func (b *textBox) view(w int, focus bool, hint string) []string {
 		out[row] = cursorAt(col, out[row])
 	}
 	return out
+}
+
+// composer is a text box as every view draws it: raised, an empty line above and below the text.
+// An empty one says hint, and send at its end. Where there are no surfaces a mark stands before
+// the text.
+func (t Theme) composer(b *textBox, w int, focus bool, hint, send string) []string {
+	on := t.Colours.Raised
+	lead := "  "
+	if on == "" {
+		lead = "> "
+	}
+	empty := b.String() == ""
+	out := []string{t.fill(w, on)}
+	for i, l := range b.rows(w-4, focus) {
+		left, right := []seg{t.text(lead)}, []seg{t.text("  ")}
+		mark := ""
+		if at := strings.Index(l, cursorClose); at >= 0 {
+			at += len(cursorClose)
+			mark, l = l[:at], l[at:]
+		}
+		if i > 0 {
+			left[0].s = "  "
+		}
+		if empty {
+			left = append(left, t.dim(hint))
+			right = []seg{t.dim(send + "  ")}
+		} else {
+			left = append(left, t.text(l))
+		}
+		line := t.line(w, on, left, right)
+		if mark != "" { // the text starts past the lead
+			col, _ := strconv.Atoi(strings.TrimSuffix(strings.TrimPrefix(mark, cursorOpen), cursorClose))
+			line = cursorAt(col+len(lead), line)
+		}
+		out = append(out, line)
+	}
+	return append(out, t.fill(w, on))
 }
 
 // A pane says where the terminal's cursor goes by marking one of its lines with cursorAt. The

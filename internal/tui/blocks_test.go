@@ -192,10 +192,10 @@ func TestOutputStaysData(t *testing.T) {
 		callLine(6, "c2", "Edit", map[string]any{"file_path": evil, "new_string": evil}),
 		`{"type":"result","stop_reason":"\u001b[31mend"}`,
 	)
-	// Styles with nothing in them, so every escape on the screen came from the data.
+	// Styles with no colour in them, so every escape on the screen but bold came from the data.
 	m.theme = Theme{Glyphs: m.theme.Glyphs}
 	for _, m := range []Model{m, press(m, "v"), press(m, "v", "v"), press(m, "up", "enter")} {
-		view := m.View().Content
+		view := strings.NewReplacer("\x1b[1m", "", "\x1b[m", "").Replace(m.View().Content)
 		for _, r := range view {
 			if r != '\n' && (r < ' ' || r >= 0x7f && r < 0xa0) {
 				t.Fatalf("control character %U reached the screen:\n%q", r, view)

@@ -143,7 +143,7 @@ func NerdGlyphs() Glyphs {
 		Fail:      "\u2715", // ✕
 		Pending:   "\u25cf", // ●
 		BarFull:   "\u2501", // ━
-		BarEmpty:  "\u2500", // ─
+		BarEmpty:  "\u2501", // ━, in the border's colour
 		Pace:      "\u2503", // ┃
 		Group: map[string]string{
 			"Needs you": "\uf0f3", //

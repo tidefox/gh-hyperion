@@ -2,12 +2,10 @@ package tui
 
 import (
 	"fmt"
-	"math"
 	"strings"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -61,97 +59,111 @@ func (m *Model) takeQuota(msg quotaMsg) {
 	}
 }
 
-// topFit is what the top line gives up, step by step, to fit a narrow terminal. The mark at
-// even pace and the count of what needs the operator are never among it.
+// topFit is what the top line gives up, step by step, to fit a narrow terminal. The count of
+// what needs the operator is never among it, and neither is a warning.
 type topFit struct {
-	cells                     int // of a quota bar
-	sep                       int
-	age, otherViews, projects bool
+	short, long int // the cells of the 5-hour and the weekly bar
+	gap         int // between two facts
+	facts       bool
+	project     bool
 }
 
-var topFits = func() []topFit {
-	f := topFit{cells: 10, sep: 2, age: true, otherViews: true, projects: true}
-	out := []topFit{f}
-	for _, less := range []func(){
-		func() { f.cells = 5 },
-		func() { f.age = false },
-		func() { f.sep = 1 },
-		func() { f.cells = 4 },
-		func() { f.otherViews = false },
-		func() { f.projects = false },
-	} {
-		less()
-		out = append(out, f)
-	}
-	return out
-}()
+var topFits = []topFit{
+	{short: 8, long: 12, gap: 4, facts: true, project: true},
+	{short: 5, long: 8, gap: 3, facts: true, project: true},
+	{short: 4, long: 6, gap: 2, facts: true, project: true},
+	{project: true},
+	{},
+}
 
 func (m Model) topLine() string {
 	t := m.theme
-	var left, right string
-	for _, f := range topFits {
-		left, right = m.topParts(f)
-		if ansi.StringWidth(left)+ansi.StringWidth(right) < m.w {
-			break
+	for i, f := range topFits {
+		left, right := m.topParts(f)
+		if i == len(topFits)-1 || segsWidth(left)+segsWidth(right) < m.w {
+			return t.line(m.w, t.Colours.Background, left, right)
 		}
 	}
-	if right == "" {
-		return padTo(left, m.w, t.Glyphs.Ellipsis)
-	}
-	room := max(0, m.w-ansi.StringWidth(right))
-	return padTo(padTo(left, max(0, room-1), t.Glyphs.Ellipsis)+" "+right, m.w, t.Glyphs.Ellipsis)
+	return ""
 }
 
-// topParts is the top line's left side and, flush right, the count of what needs the operator.
-func (m Model) topParts(f topFit) (left, right string) {
+// topParts is the top line's left side and, flush right, the facts and the count of what needs
+// the operator.
+func (m Model) topParts(f topFit) (left, right []seg) {
 	t := m.theme
-	var parts []string
-	add := func(s string) {
-		if s != "" {
-			parts = append(parts, s)
+	left = []seg{t.bold(" hyperion")}
+	if m.haveV {
+		if f.project {
+			left = append(left, t.second("  "+clean(m.v.Project)+"    "))
+		} else {
+			left = append(left, t.second("  "))
 		}
+		left = append(left, m.viewNames()...)
+	}
+	warn := func(s seg) { left = append(left, t.text("  "), s) }
+	// Warnings come first: they are never given up.
+	if m.err != nil {
+		warn(t.red("reload: " + clean(m.err.Error())))
 	}
 	if !m.haveV {
-		add(t.Title.Render("hyp ui"))
-	} else {
-		if f.projects {
-			add(t.Title.Render(clean(m.v.Project)))
-		}
-		add(m.viewNames(f.otherViews))
+		return left, nil
 	}
-	// Warnings come first: the end of the line is what a narrow terminal cuts.
-	if m.err != nil {
-		add(t.Alarm.Render("reload: " + m.err.Error()))
+	switch {
+	case m.v.Foreman.Halted != nil:
+		warn(t.red(t.Glyphs.Fail + " foreman halted"))
+	case m.v.Foreman.Paused != nil:
+		warn(t.bold("foreman paused"))
 	}
-	if m.haveV {
-		switch {
-		case m.v.Foreman.Halted != nil:
-			add(t.Alarm.Render(t.Glyphs.Alarm + " foreman halted"))
-		case m.v.Foreman.Paused != nil:
-			add(t.Warn.Render("foreman paused"))
-		}
-		note, old := m.snapshotNote()
-		if old {
-			add(note)
-		}
-		for _, q := range m.quotaParts(f.cells) {
-			add(q)
-		}
+	note, old := m.snapshotNote()
+	if old {
+		warn(t.bold(note))
+	}
+	var facts [][]seg
+	if f.facts {
+		facts = m.quotaParts(f)
 		if m.v.Snapshot.Present {
-			add(plural(len(m.v.Lanes), "lane", "lanes"))
-			add(m.ciPart())
-			switch n := len(m.needsYou()); n {
-			case 0:
-				right = t.Muted.Render("0 need you")
-			default:
-				right = t.NeedsYou.Render(t.Glyphs.NeedsYou + " " + plural(n, "needs you", "need you"))
+			facts = append(facts, []seg{t.text(m.lanesPart()), t.text("  ")})
+			if ci := m.ciPart(); ci != nil {
+				last := &facts[len(facts)-1]
+				*last = append(append(*last, t.text(" ")), append(ci, t.text("  "))...)
 			}
 		}
-		if !old && f.age {
-			add(note)
+	}
+	for i, p := range facts {
+		if i > 0 {
+			right = append(right, t.text(strings.Repeat(" ", f.gap)))
+		}
+		right = append(right, p...)
+	}
+	if m.v.Snapshot.Present {
+		if n := m.needCount(); n == 0 {
+			right = append(right, t.dim("nothing needs you"))
+		} else {
+			right = append(right, t.chip(t.Glyphs.NeedsYou+" "+plural(n, "needs you", "need you"), true))
+		}
+		right = append(right, t.text(" "))
+	}
+	return left, right
+}
+
+// needCount is how many things wait on the operator: the items, and the conductor's open cards.
+func (m Model) needCount() int {
+	n := len(m.needsYou())
+	for _, c := range m.talk.byID {
+		if c.open() != nil {
+			n++
 		}
 	}
-	return strings.Join(parts, strings.Repeat(" ", f.sep)), right
+	return n
+}
+
+// lanesPart is the lanes in use, of how many when that is known.
+func (m Model) lanesPart() string {
+	n := len(m.v.Lanes)
+	if m.slots > 0 {
+		return fmt.Sprintf("%d/%d lanes", n, m.slots)
+	}
+	return plural(n, "lane", "lanes")
 }
 
 func plural(n int, one, many string) string {
@@ -161,48 +173,50 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// viewNames names the views that are built, the one on screen in brackets.
-func (m Model) viewNames(others bool) string {
+// viewNames names the views, the one on screen on its own surface.
+func (m Model) viewNames() []seg {
 	t := m.theme
-	var out []string
-	for _, v := range []struct {
+	var out []seg
+	for i, v := range []struct {
 		name string
 		on   bool
 	}{
 		{"Lanes", !m.board && !m.trends.open}, {"Board", m.board}, {"Telemetry", m.trends.open},
 	} {
-		switch {
-		case v.on:
-			out = append(out, t.Title.Render("["+v.name+"]"))
-		case others:
-			out = append(out, t.Muted.Render(v.name))
+		if i > 0 {
+			out = append(out, t.second(" "))
+		}
+		if v.on {
+			out = append(out, t.chip(v.name, false).strong())
+		} else {
+			out = append(out, t.second(" "+v.name+" "))
 		}
 	}
-	return strings.Join(out, " ")
+	return out
 }
 
 // snapshotNote says how old the GitHub facts on screen are (ADR 0027, rule 2); old when the
 // snapshot is past the stale limit or there is none.
 func (m Model) snapshotNote() (note string, old bool) {
-	t, s := m.theme, m.v.Snapshot
+	s := m.v.Snapshot
 	if !s.Present {
-		return t.Warn.Render(t.Glyphs.Stale + " no snapshot: the foreman has not run"), true
+		return "no snapshot: the foreman has not run", true
 	}
 	age := s.Age
 	if !s.Taken.IsZero() {
 		age = m.now().Sub(s.Taken)
 	}
 	if s.Stale || age > view.DefaultStaleAfter {
-		return t.Warn.Render(t.Glyphs.Stale + " stale: snapshot " + formatAge(age) + " old"), true
+		return "stale: snapshot " + formatAge(age) + " old", true
 	}
-	return t.Muted.Render("snapshot " + formatAge(age) + " old"), false
+	return "snapshot " + formatAge(age) + " old", false
 }
 
-// quotaParts is each quota window whose use is known: a bar with a mark at even pace, the
-// share used and, for an old reading, its age.
-func (m Model) quotaParts(cells int) []string {
+// quotaParts is each quota window whose use is known: a bar, the weekly one with a mark where an
+// even pace to the pool's target would be now, the share used and, for an old reading, its age.
+func (m Model) quotaParts(f topFit) [][]seg {
 	t, now := m.theme, m.now()
-	var out []string
+	var out [][]seg
 	for _, p := range m.quota.pools {
 		name := ""
 		if len(m.quota.pools) > 1 {
@@ -213,64 +227,47 @@ func (m Model) quotaParts(cells int) []string {
 			if r.Missing || r.ResetPassed || r.ResetsAt.IsZero() || !now.Before(r.ResetsAt) {
 				continue
 			}
-			label := "wk"
+			label, cells, mark := "week", f.long, -1.0
 			if r.Short {
-				label = "5h"
+				label, cells = "5h", f.short
+			} else if r.Period > 0 {
+				mark = 1 - float64(r.ResetsAt.Sub(now))/float64(r.Period)
+				if p.Target > 0 {
+					mark *= p.Target
+				}
 			}
-			s := name + label + " "
-			if r.Period > 0 {
-				even := 1 - float64(r.ResetsAt.Sub(now))/float64(r.Period)
-				s += t.quotaBar(cells, r.Used, even) + " "
-			}
-			s += fmt.Sprintf("%.0f%%", r.Used*100)
+			part := []seg{t.second(name + label + " ")}
+			part = append(part, t.meter(cells, r.Used, t.Colours.Blue, mark)...)
+			part = append(part, t.text(fmt.Sprintf(" %.0f%%", r.Used*100)))
 			age := r.Age + max(0, now.Sub(m.quota.read))
 			if r.Stale || p.MaxAge > 0 && age > p.MaxAge {
-				s += t.Warn.Render(" " + formatAge(age) + " old")
+				part = append(part, t.bold(" "+formatAge(age)+" old"))
 			}
-			out = append(out, s)
+			out = append(out, part)
 		}
 	}
 	return out
 }
 
-// quotaBar is used of cells filled, with the mark of even pace (the share of the window that
-// has passed) over one of them.
-func (t Theme) quotaBar(cells int, used, even float64) string {
-	full := max(0, min(int(math.Round(used*float64(cells))), cells))
-	mark := max(0, min(int(even*float64(cells)), cells-1))
-	var s strings.Builder
-	for i := range cells {
-		switch {
-		case i == mark:
-			s.WriteString(t.Key.Render(t.Glyphs.Pace))
-		case i < full:
-			s.WriteString(t.Title.Render(t.Glyphs.BarFull))
-		default:
-			s.WriteString(t.Muted.Render(t.Glyphs.BarEmpty))
-		}
-	}
-	return s.String()
-}
-
-// ciPart is the base branch's CI as the snapshot last saw it, "" when unknown.
-func (m Model) ciPart() string {
+// ciPart is the base branch's CI as the snapshot last saw it, nil when unknown.
+func (m Model) ciPart() []seg {
 	t, c := m.theme, m.v.BaseCI
-	var s string
+	name := orElse(clean(c.Branch), "base") + " "
+	var out []seg
 	switch c.Verdict {
 	case foreman.BaseCIPassing:
-		s = t.Good.Render(t.Glyphs.Pass)
+		out = []seg{t.green(name + t.Glyphs.Pass)}
 	case foreman.BaseCIFailing:
-		s = t.Alarm.Render(t.Glyphs.Fail)
+		out = []seg{t.red(name + t.Glyphs.Fail)}
 	case foreman.BaseCIPending:
-		s = t.Muted.Render(t.Glyphs.Pending)
+		out = []seg{t.dim(name + t.Glyphs.Pending)}
 	default:
-		return ""
+		return nil
 	}
-	s = orElse(clean(c.Branch), "base") + " " + s
 	if !c.Seen.IsZero() {
 		if age := m.now().Sub(c.Seen); age > view.DefaultStaleAfter {
-			s += t.Warn.Render(" " + formatAge(age) + " old")
+			out = append(out, t.bold(" "+formatAge(age)+" old"))
 		}
 	}
-	return s
+	return out
 }
