@@ -11,6 +11,7 @@ package tui
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -46,6 +47,10 @@ type Options struct {
 	Exec  Exec   // runs an act's hyp command; this binary when nil
 	// Pace reads the pools for the pacing panel (PaceReader).
 	Pace func(now time.Time) ([]PacePool, error)
+	// Rex and Getenv are how the conductor is reached (conductor.go); the rex CLI and
+	// os.Getenv when nil.
+	Rex    Rex
+	Getenv func(string) string
 }
 
 // Model is the UI's state. It is a value: Update returns the next one.
@@ -81,6 +86,8 @@ type Model struct {
 	stale   bool       // an act finished during a read: read again after it
 	pools   func(now time.Time) ([]PacePool, error)
 	pace    pacePanel // the pacing panel, when open (pace.go)
+
+	conductor conductorState // the pane beside the UI (conductor.go)
 }
 
 // row is one line of the activity list: a group header (item < 0) or one of its items.
@@ -114,8 +121,15 @@ func New(o Options) Model {
 	if o.Exec == nil {
 		o.Exec = execHyp
 	}
+	if o.Rex == nil {
+		o.Rex = execRexCLI
+	}
+	if o.Getenv == nil {
+		o.Getenv = os.Getenv
+	}
 	return Model{
-		dir: o.Dir, exec: o.Exec, pools: o.Pace,
+		conductor: conductorState{rex: o.Rex, getenv: o.Getenv},
+		dir:       o.Dir, exec: o.Exec, pools: o.Pace,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, collapsed: map[string]bool{},
 	}
@@ -167,6 +181,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pace.touched = m.pace.touched && msg.err != nil // a refused act keeps what was set
 		act := m.takeAct(msg)
 		return m, tea.Batch(act, m.readPace())
+	case conductorMsg:
+		m.conductor.busy, m.conductor.note = false, msg.note
 	case paceMsg:
 		m.takePace(msg)
 	case paceSimMsg:
@@ -190,6 +206,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	m.conductor.note = ""
 	if m.palette.step != paletteClosed {
 		return m.paletteKey(msg)
 	}
@@ -200,6 +217,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m.paceKey(msg)
 	}
 	switch msg.String() {
+	case "c", "a":
+		cmd := m.openConductor(msg.String() == "a")
+		return m, cmd
 	case "p":
 		cmd := m.openPace()
 		return m, cmd
@@ -571,7 +591,8 @@ func (m Model) footer() string {
 	} else {
 		hints = append(hints, hint{"s", "sidebar"})
 	}
-	hints = append(hints, hint{"q", "quit"}, hint{"ctrl+p", "acts"}, hint{"p", "pacing"})
+	hints = append(hints, hint{"q", "quit"}, hint{"ctrl+p", "acts"}, hint{"p", "pacing"},
+		hint{"c", "conductor"}, hint{"a", "ask the conductor"})
 	if m.pace.open && m.palette.step == paletteClosed {
 		hints = nil
 		for _, h := range m.paceHints() {
@@ -589,6 +610,9 @@ func (m Model) footer() string {
 		for _, h := range m.paletteHints() {
 			hints = append(hints, hint{h[0], h[1]})
 		}
+	}
+	if m.conductor.note != "" {
+		return padTo(t.Warn.Render(m.conductor.note), m.w, t.Glyphs.Ellipsis)
 	}
 	var b []string
 	for _, h := range hints {
