@@ -62,6 +62,18 @@ var acts = []act{
 	{name: "promote", item: true, ask: "why it is ready, in your words", needed: true, change: func(item, text string) any {
 		return map[string]any{"changes": []map[string]string{{"op": "promote", "item": item, "said": text}}}
 	}},
+	// The answer is a priority, a size or both, as on the card.
+	{name: "edit", item: true, ask: "its priority, its size or both, as P1 M", needed: true, change: func(item, text string) any {
+		c := map[string]string{"op": "edit", "item": item}
+		for _, w := range strings.Fields(strings.ToUpper(text)) {
+			if strings.HasPrefix(w, "P") {
+				c["priority"] = w
+			} else {
+				c["size"] = w
+			}
+		}
+		return map[string]any{"changes": []map[string]string{c}}
+	}},
 	// pace is the host's, not the project's: it takes no -C and no item. Its answer is the
 	// command's own arguments.
 	{name: "pace", ask: "POOL MODE [--to PCT] [--window W] [--for D], or POOL --clear", needed: true, args: func(_, _, text string) []string {

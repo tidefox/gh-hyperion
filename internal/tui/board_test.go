@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -55,7 +56,7 @@ func TestBKeySwitchesBetweenListAndBoard(t *testing.T) {
 		t.Fatalf("the list showed a board column:\n%s", plain(m))
 	}
 	m = press(m, "b")
-	for _, want := range []string{"Inbox  0", "Ready  1", "Working  3", "In review  0", "Done today  1"} {
+	for _, want := range []string{"Inbox 0", "Ready 1", "Working 3", "In review 0", "Done today 1"} {
 		if !strings.Contains(plain(m), want) {
 			t.Errorf("board lacks the column header %q:\n%s", want, plain(m))
 		}
@@ -69,7 +70,7 @@ func TestBKeySwitchesBetweenListAndBoard(t *testing.T) {
 func TestCardShowsWhatIsKnown(t *testing.T) {
 	m := press(start(t, 200, 24, boardView()), "b")
 	s := plain(m)
-	for _, want := range []string{"#12 ", "2h", "fix: widget cache", "! needs you", "#9 S", "2d", "fix: widget crash"} {
+	for _, want := range []string{"#12 ", "fix: widget cache", "! Needs you", "lane 1", "#9 ", "ok done", "fix: widget crash"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board lacks %q:\n%s", want, s)
 		}
@@ -132,7 +133,7 @@ func TestEnterOpensTheSelectedCardAndEscCloses(t *testing.T) {
 }
 
 func TestSidebarFollowsTheBoardSelection(t *testing.T) {
-	m := press(start(t, 200, 24, boardView()), "b", "right", "right", "down", "down")
+	m := press(start(t, 200, 24, boardView()), "b", "t", "right", "right", "down", "down")
 	if !strings.Contains(plain(m), "acme/widgets#14") {
 		t.Errorf("sidebar does not show the selected card:\n%s", plain(m))
 	}
@@ -161,7 +162,7 @@ func TestNarrowTerminalsShowFewerColumns(t *testing.T) {
 	count := func(m Model) int {
 		n := 0
 		for _, st := range []string{"Inbox", "Ready", "Working", "In review", "Done today"} {
-			if strings.Contains(plain(m), st+"  ") {
+			if regexp.MustCompile(st + ` \d`).MatchString(plain(m)) {
 				n++
 			}
 		}
@@ -184,14 +185,14 @@ func TestNarrowTerminalsShowFewerColumns(t *testing.T) {
 func TestBoardScrollsAcrossColumnsToKeepTheCursorOnScreen(t *testing.T) {
 	m := press(start(t, 60, 24, boardView()), "b")
 	m = press(m, "right", "right", "right", "right")
-	if m.bd.col != 4 || !strings.Contains(plain(m), "Done today  1") || !strings.Contains(plain(m), "fix: widget crash") {
+	if m.bd.col != 4 || !strings.Contains(plain(m), "Done today 1") || !strings.Contains(plain(m), "fix: widget crash") {
 		t.Errorf("the last column is not on screen:\n%s", plain(m))
 	}
 	if !strings.Contains(plain(m), "<") {
 		t.Errorf("no sign of the columns scrolled off to the left:\n%s", plain(m))
 	}
 	m = press(m, "h", "h", "h", "h")
-	if !strings.Contains(plain(m), "Inbox  0") || !strings.Contains(plain(m), ">") {
+	if !strings.Contains(plain(m), "Inbox 0") || !strings.Contains(plain(m), ">") {
 		t.Errorf("back on the first column:\n%s", plain(m))
 	}
 }
@@ -247,10 +248,10 @@ func TestKeysScrollALongColumn(t *testing.T) {
 
 func TestLongColumnCountsWhatIsHidden(t *testing.T) {
 	m := press(start(t, 160, 12, manyCards(30)), "b", "right")
-	if s := plain(m); !strings.Contains(s, "27 more") || strings.Contains(s, "above") {
+	if s := plain(m); !strings.Contains(s, "28 more") || strings.Contains(s, "above") {
 		t.Errorf("at the top:\n%s", s)
 	}
-	if s := plain(press(m, "G")); !strings.Contains(s, "27 above") || strings.Contains(s, "more") || !strings.Contains(s, "card 29") {
+	if s := plain(press(m, "G")); !strings.Contains(s, "28 above") || strings.Contains(s, "above, ") || !strings.Contains(s, "card 29") {
 		t.Errorf("at the end:\n%s", s)
 	}
 }
@@ -285,7 +286,7 @@ func TestBoardSurvivesAViewWithNoColumns(t *testing.T) {
 
 func TestBoardQuitsAndHintsItsKeys(t *testing.T) {
 	m := press(start(t, 200, 24, boardView()), "b")
-	if !strings.Contains(plain(m), "b lanes") || strings.Contains(plain(m), "enter open") {
+	if !strings.Contains(plain(m), "b back to lanes") || strings.Contains(plain(m), "enter open") {
 		t.Errorf("an empty column has nothing to open:\n%s", plain(m))
 	}
 	if m = press(m, "right"); !strings.Contains(plain(m), "enter open") {

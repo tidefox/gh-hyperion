@@ -546,13 +546,3 @@ func (m *Model) pick(key string) {
 		}
 	}
 }
-
-// onBoardCursor says whether msg is over the board's selected card.
-func (m Model) onBoardCursor(msg tea.MouseMsg) bool {
-	for line := 0; line < cardLines; line++ {
-		if z := m.zone.Get(cardID(m.bd.col, m.bd.row, line)); z != nil && z.InBounds(msg) {
-			return true
-		}
-	}
-	return false
-}

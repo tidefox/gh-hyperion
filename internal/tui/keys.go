@@ -40,6 +40,10 @@ const (
 	actFor
 	actClear
 	actReload
+	actPromote // the board's acts on a card, and its filter
+	actEdit
+	actFilter
+	actDays // the days the Telemetry view's trends cover
 	actNote // a note to the lane whose conversation is read
 	actStop // the conductor's running turn
 )
@@ -175,6 +179,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.noting() {
 		return m.noteKey(msg)
+	}
+	if m.filtering() {
+		return m.filterKey(msg)
 	}
 	key := msg.String()
 	for _, b := range m.bindings() {
