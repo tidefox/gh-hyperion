@@ -37,8 +37,11 @@ type laneMsg struct {
 	err error
 }
 
-// streamable says whether enter on the item opens its lane.
-func (m Model) streamable(it view.Item) bool { return m.lanes != nil && it.Lane != "" }
+// streamable says whether the item has a conversation: it holds a lane, or waits on the
+// operator and so has a card to show.
+func (m Model) streamable(it view.Item) bool {
+	return m.lanes != nil && (it.Lane != "" || it.Status == view.GroupNeedsYou)
+}
 
 // openStream enters the lane of the selected item, when it has one.
 func (m *Model) openStream() (tea.Cmd, bool) {

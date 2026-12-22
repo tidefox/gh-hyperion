@@ -85,7 +85,7 @@ type Model struct {
 	cfgDir  string
 	exec    Exec
 	palette palette    // the command palette, when open (palette.go)
-	choice  choiceCard // the card of an item in Needs you, when open (cards.go)
+	choice  choiceCard // the card of the conversation on screen (cards.go)
 	stale   bool       // an act finished during a read: read again after it
 	pools   func(now time.Time) ([]PacePool, error)
 	pace    pacePanel // the pacing panel, when open (pace.go)
@@ -161,8 +161,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	m = next.(Model)
 	follow := m.follow()
+	m.syncCard()
+	var read tea.Cmd
+	if m.pane.log != nil && !m.pane.read { // one a card opened; nothing while a read runs
+		read = m.pollStream()
+	}
 	m.markOpened()
-	return m, tea.Batch(cmd, follow)
+	return m, tea.Batch(cmd, follow, read)
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -176,7 +181,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil && (msg.changed || !m.haveV) {
 			m.setView(msg.v)
 		}
-		m.refreshChoice()
 		rows := m.pollRows()
 		if m.stale {
 			m.stale = false

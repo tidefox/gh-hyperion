@@ -103,8 +103,6 @@ func (m Model) overlay() pane {
 		return paletteView{}
 	case m.help.open:
 		return helpView{}
-	case m.choice.item != "":
-		return cardView{}
 	case m.pace.open:
 		return paceView{}
 	}
@@ -117,6 +115,8 @@ func (m Model) focused() pane {
 		return p
 	}
 	switch {
+	case m.reading() && m.choice.focus:
+		return cardView{}
 	case m.reading():
 		return conversationView{}
 	case m.board:

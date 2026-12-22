@@ -43,6 +43,10 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
   | Running now | Live line with elapsed time, and a bar only where the total is known |
   | Question for you | A card with lettered answers |
 
+  The card is the last thing in the conversation, on the needs-you surface. Its letters answer
+  only while it has the focus, which `enter` on the item or a click on the card gives it. After
+  an answer it shows what was chosen. An item waiting for approval has a card too, with its
+  checks and the pull request's link, and nothing that approves or merges.
   `v` sets the detail, the same for every lane. Summary folds every call but the running, failed
   and refused ones. Normal is the table above. Verbose folds nothing and opens commands.
   `↑` `↓` go to the next line that opens, and scroll where there is none; `enter` or a click
