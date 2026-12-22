@@ -181,6 +181,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	follow := m.follow()
 	m.syncCard()
 	m.syncNote()
+	m.syncTalkRows()
 	m.followTalk()
 	var read tea.Cmd
 	if m.pane.log != nil && !m.pane.read { // one a card opened; nothing while a read runs

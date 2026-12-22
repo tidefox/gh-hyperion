@@ -3,6 +3,8 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -151,9 +153,14 @@ func TestQuitKeys(t *testing.T) {
 
 func TestListShowsTheViewsGroupsWithCounts(t *testing.T) {
 	out := plain(start(t, 100, 24, testView()))
-	for _, want := range []string{"Needs you  1", "Working  2", "Up next  1", "acme/widgets#13 feat: widget sizes", "snapshot 30s old", "q quit"} {
+	for _, want := range []string{"feat: widget sizes", "snapshot 30s old", "ctrl+p commands"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("screen lacks %q:\n%s", want, out)
+		}
+	}
+	for name, n := range map[string]int{"Needs you": 1, "Working": 2, "Up next": 1} {
+		if !hasHeader(out, name, n) {
+			t.Errorf("screen lacks the header %q with %d:\n%s", name, n, out)
 		}
 	}
 }
@@ -204,7 +211,7 @@ func TestEnterCollapsesAndExpandsAGroup(t *testing.T) {
 	if strings.Contains(out, "widget sizes") || strings.Contains(out, "widget colours") {
 		t.Errorf("a collapsed group still lists its items:\n%s", out)
 	}
-	if !strings.Contains(out, "Working  2") || !strings.Contains(out, "widget guide") {
+	if !hasHeader(out, "Working", 2) || !strings.Contains(out, "widget guide") {
 		t.Errorf("collapsing hid more than the group's items:\n%s", out)
 	}
 	if g, _ := m.SelectedGroup(); g.Name != view.GroupWorking {
@@ -247,8 +254,9 @@ func TestClickSelectsAnItem(t *testing.T) {
 	if got := selectedID(t, m); got != "PVTI_w2" {
 		t.Fatalf("click selected %q", got)
 	}
-	if !strings.Contains(plain(m), "PVTI_w2") && !strings.Contains(plain(m), "acme/widgets#14") {
-		t.Error("the sidebar does not show the clicked item")
+	// Where there are no surfaces the selected row has the cursor's mark.
+	if !strings.Contains(plain(m), ">* feat: widget colours") {
+		t.Errorf("the clicked item is not marked:\n%s", plain(m))
 	}
 	m = click(t, m, 1)
 	if got := selectedID(t, m); got != "PVTI_n1" {
@@ -344,10 +352,14 @@ func TestKeyHintLineIsTheLastLine(t *testing.T) {
 	for _, w := range []int{100, 60} {
 		lines := strings.Split(plain(start(t, w, 24, testView())), "\n")
 		last := lines[len(lines)-1]
-		for _, want := range []string{"enter", "fold", "q", "quit"} {
+		for _, want := range []string{"enter", "fold", "ctrl+p"} {
 			if !strings.Contains(last, want) {
 				t.Errorf("width %d: hint line %q lacks %q", w, last, want)
 			}
+		}
+		// What the line leaves out is in ?.
+		if help := plain(press(start(t, w, 24, testView()), "?")); !strings.Contains(help, "quit") {
+			t.Errorf("width %d: ? does not say how to quit:\n%s", w, help)
 		}
 	}
 }
@@ -498,4 +510,10 @@ func TestItemsFromBuildFixture(t *testing.T) {
 			}
 		}
 	}
+}
+
+// hasHeader says whether the screen has a group's header: its name and, at the end of the
+// list, its count.
+func hasHeader(screen, name string, n int) bool {
+	return regexp.MustCompile(regexp.QuoteMeta(name) + ` +` + strconv.Itoa(n) + `\b`).MatchString(screen)
 }

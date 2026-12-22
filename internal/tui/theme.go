@@ -121,6 +121,8 @@ type Glyphs struct {
 	// The top line's marks: items that need the operator, CI passed, failed and running, and
 	// the parts of a quota bar with its mark at even pace.
 	NeedsYou, Pass, Fail, Pending, BarFull, BarEmpty, Pace string
+	// Open marks what has not begun: a Ready item, a check not yet met.
+	Open string
 	// Group maps a view group's name to its mark; Other is for a name it does not know.
 	Group map[string]string
 	Other string
@@ -145,6 +147,7 @@ func NerdGlyphs() Glyphs {
 		BarFull:   "\u2501", // ━
 		BarEmpty:  "\u2501", // ━, in the border's colour
 		Pace:      "\u2503", // ┃
+		Open:      "\u25cb", // ○
 		Group: map[string]string{
 			"Needs you": "\uf0f3", //
 			"Working":   "\uf013", //
@@ -175,6 +178,7 @@ func PlainGlyphs() Glyphs {
 		BarFull:   "#",
 		BarEmpty:  ".",
 		Pace:      "|",
+		Open:      "o",
 		Group: map[string]string{
 			"Needs you": "!",
 			"Working":   "*",

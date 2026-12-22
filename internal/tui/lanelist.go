@@ -9,22 +9,18 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
-	"github.com/charmbracelet/x/ansi"
 
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
 // The lane list (docs/ui-design.md, "Lanes"): the left column of the Lanes view. Its groups
 // are Needs you, Working (the items in progress and in review) and Up next (the Ready ones); an
-// empty one is not drawn. A lane is two lines: its state, title and age, then its latest line
+// empty one is not drawn. A lane is two lines: its state, title and age, then what it does now
 // and the lines it has changed. The Inbox is on the board.
 
 const (
-	// shortRefBelow is the width under which a row names its item as `#12`, leaving the
-	// title room.
-	shortRefBelow = 60
 	// groupUpNext is the list's name for the Ready items.
 	groupUpNext = "Up next"
 	// peekLines is the most lines a peek adds under a row.
@@ -50,6 +46,9 @@ type listState struct {
 	seen    seenStore
 	opened  string // the item the operator has open
 	seenErr error  // why what was seen could not be kept
+
+	talkOpen bool   // the cursor or the keys are the conductor's (syncTalkRows)
+	talkHeld string // the cursor's row while a conversation has the keys
 }
 
 // row is one entry of the list: a group header (item < 0), one of its items, or one of the
@@ -62,11 +61,14 @@ type row struct {
 
 // laneFacts is what the state directory and a lane's worktree say of an item, beyond the View.
 type laneFacts struct {
-	latest string    // its latest line
+	latest string    // what it does now, else the last thing it said
 	tail   []string  // the end of its output, for a peek
-	asks   string    // why it waits on the operator
 	news   time.Time // when it last finished or asked
 	diff   *diffStat // nil when not counted
+	// Of an item that waits on the operator, as its journal says: the pending needs_you entry's
+	// kind, reason and time, or the answer given since.
+	kind, asks, answer string
+	since              time.Time
 }
 
 type diffStat struct{ added, removed int }
@@ -86,7 +88,7 @@ func (laneListView) does(m Model, a action) string {
 			return "conversation"
 		case a == actHarness && r.talk == rowTalk:
 			return "full harness"
-		case a == actSide || a == actPeek:
+		case a == actSide || a == actPeek || a == actDetail:
 			return ""
 		}
 	}
@@ -109,6 +111,10 @@ func (laneListView) does(m Model, a action) string {
 		return "first"
 	case actBottom:
 		return "last"
+	case actDetail:
+		if m.pane.log != nil && m.sideBySide() && !m.swapped() {
+			return "detail"
+		}
 	case actOpen:
 		if it, ok := m.Selected(); ok {
 			return m.opens(it)
@@ -118,6 +124,21 @@ func (laneListView) does(m Model, a action) string {
 		}
 	}
 	return ""
+}
+
+// hinted is the bottom line of the list. The keys it leaves out are in ?, and c is on the
+// Conductor's row.
+func (laneListView) hinted(m Model) []named {
+	open := named{act: actOpen}
+	if _, ok := m.Selected(); ok {
+		open.what = "open"
+	}
+	out := []named{{act: actMove, what: "lane"}, open, {act: actBack}, {act: actHarness},
+		{act: actPeek, what: "peek"}, {act: actDetail}, {act: actDiff}, {act: actNext}, {act: actCommands}}
+	if m.w < threeFrom { // where the telemetry is not on screen, say how to get it
+		out = append(out, named{act: actTelemetry})
+	}
+	return out
 }
 
 // opens is what enter on the item does, "" when nothing.
@@ -151,6 +172,9 @@ func (laneListView) run(m *Model, a action, key string) tea.Cmd {
 		m.move(d)
 	case actSide:
 		m.fold(d < 0)
+	case actDetail:
+		m.level = (m.level + 1) % detailLevels
+		m.regroup()
 	case actPage:
 		m.move(d * max(1, m.listHeight()/2))
 	case actTop:
@@ -262,6 +286,9 @@ func listGroups(v view.View) []view.Group {
 func (m *Model) buildRows() {
 	m.groups = listGroups(m.v)
 	m.rows = m.talkRows()
+	if !m.listsTalks() {
+		m.rows = m.rows[:min(1, len(m.rows))]
+	}
 	for gi, g := range m.groups {
 		m.rows = append(m.rows, row{group: gi, item: -1})
 		if m.collapsed[g.Name] {
@@ -271,6 +298,45 @@ func (m *Model) buildRows() {
 			m.rows = append(m.rows, row{group: gi, item: ii})
 		}
 	}
+}
+
+// listsTalks says whether the conversations are listed under the Conductor row: while the
+// cursor or the keys are the conductor's. While one has the keys it needs no row of its own,
+// so they are listed only if there is another to go back to.
+func (m Model) listsTalks() bool {
+	other := func(r TalkRef) bool { return m.talk.cur == nil || r.ID != m.talk.cur.session }
+	return m.talkOpen && (!m.talk.focus || slices.ContainsFunc(m.talk.list, other))
+}
+
+// syncTalkRows lists or folds away the conversations as the cursor and the keys come and go,
+// and keeps the cursor on the row of the one on screen.
+func (m *Model) syncTalkRows() {
+	if m.talk.api == nil {
+		return
+	}
+	key := m.cursorKey()
+	r, ok := m.cursorRow()
+	m.talkOpen = m.talk.focus || ok && r.talk != rowLane
+	own := "t:" + m.talk.cur.session
+	// Leaving a conversation by esc leaves the cursor where it was: its row is listed now.
+	if m.talk.focus || m.talkHeld != "" && key == m.talkHeld {
+		key = own
+	}
+	m.buildRows()
+	at := slices.IndexFunc(m.rows, func(r row) bool { return m.keyOf(r) == key })
+	switch {
+	case at >= 0:
+		m.cursor = at
+	case strings.HasPrefix(key, "t:"): // a conversation with no row is the Conductor's
+		m.cursor = 0
+	default:
+		m.cursor = max(0, min(m.cursor, len(m.rows)-1))
+	}
+	m.talkHeld = ""
+	if m.talk.focus {
+		m.talkHeld = m.cursorKey()
+	}
+	m.reveal()
 }
 
 // place puts the cursor where the UI opens: on the first item that needs the operator, else
@@ -377,10 +443,20 @@ func (m *Model) setCollapsed(g view.Group, f bool) {
 // revealList scrolls the list so that the whole of the cursor's row is on screen, and no
 // room is left under the last row while there are rows above.
 func (m *Model) revealList() {
-	h := m.listHeight()
+	h := m.listHeight() - 1 // the empty line above the list
+	// Each row's lines, and whether the last is empty; each row is drawn once for it.
+	lines, under := make([]int, len(m.rows)), make([]bool, len(m.rows))
+	for i := range m.rows {
+		drawn := m.rowLines(i, m.listWidth())
+		lines[i], under[i] = len(drawn), drawn[len(drawn)-1].mark < 0
+	}
 	span := func(from, to int) (n int) {
 		for i := from; i <= to && i < len(m.rows); i++ {
-			n += m.rowHeight(i)
+			n += lines[i]
+			// The empty line under the last one needs no room.
+			if under[i] && (i == to || i == len(m.rows)-1) {
+				n--
+			}
 		}
 		return n
 	}
@@ -393,21 +469,12 @@ func (m *Model) revealList() {
 	}
 }
 
-// rowHeight is the lines the row takes.
-func (m Model) rowHeight(i int) int {
-	r := m.rows[i]
-	if r.item < 0 {
-		return 1
+// listWidth is the cells a row is drawn in.
+func (m Model) listWidth() int {
+	if m.sideBySide() {
+		return listCols - 2
 	}
-	g := m.groups[r.group]
-	n := 2
-	if g.Name == groupUpNext {
-		n = 1
-	}
-	if it := g.Items[r.item]; m.peek == it.ID && i == m.cursor {
-		n += len(m.peekBody(it, listCols))
-	}
-	return n
+	return max(1, m.w-2)
 }
 
 // peeking says whether the row under the cursor is peeked at.
@@ -416,144 +483,191 @@ func (m Model) peeking() bool {
 	return ok && !m.board && m.peek == it.ID
 }
 
-// list draws the visible rows, the first two lines of each marked as mouse zones.
+// listed is one line of the list; mark is 0 and 1 for a row's first two lines, which take a
+// click, 2 for any more, and -1 for an empty line between rows.
+type listed struct {
+	s    string
+	mark int
+}
+
+// list draws the visible rows under one empty line, the first two lines of each marked as
+// mouse zones.
 func (m Model) list(w int) []string {
 	t := m.theme
-	var out []string
+	on := t.Colours.Panel
+	out := []string{t.fill(w, on)}
 	h := m.listHeight()
 	for i := m.top; i < len(m.rows) && len(out) < h; i++ {
-		for n, l := range m.row(i, w) {
-			switch n {
+		for _, l := range m.rowLines(i, w) {
+			switch l.mark {
 			case 0:
-				l = m.zone.Mark(rowID(i), l)
+				l.s = m.zone.Mark(rowID(i), l.s)
 			case 1:
-				l = m.zone.Mark(rowID(i)+"-b", l)
+				l.s = m.zone.Mark(rowID(i)+"-b", l.s)
 			}
 			if len(out) < h {
-				out = append(out, l)
+				out = append(out, l.s)
 			}
 		}
 	}
-	note := func(s string) {
+	note := func(s seg) {
 		if len(out) < h {
-			out = append(out, t.Muted.Render(ansi.Truncate(" "+s, w, t.Glyphs.Ellipsis)))
+			out = append(out, t.inset(w, 1, on, []seg{s}, nil))
 		}
 	}
 	if m.haveV && len(m.groups) == 0 {
-		note("no lanes, and nothing up next")
+		note(t.dim("no lanes, and nothing up next"))
 	}
 	for _, p := range m.v.Problems {
-		note(t.Glyphs.Alarm + " " + p)
+		note(t.dim(t.Glyphs.Alarm + " " + clean(p)))
 	}
 	if m.seenErr != nil {
-		note(t.Glyphs.Alarm + " cannot keep what was seen: " + m.seenErr.Error())
+		note(t.dim(t.Glyphs.Alarm + " cannot keep what was seen: " + clean(m.seenErr.Error())))
 	}
 	return out
 }
 
-// row is the lines of the row at i, each w cells.
-func (m Model) row(i, w int) []string {
+// listLine is a line of a row at w cells, with one cell free at either end. A selected one is
+// on the selected surface, or where there is none has the cursor's mark in the first cell.
+func (m Model) listLine(w int, sel bool, left, right []seg) string {
+	t := m.theme
+	on, first := t.Colours.Panel, t.text(" ")
+	if sel {
+		if on = t.Colours.Selected; on == "" {
+			first = t.bold(t.Glyphs.Cursor)
+		}
+	}
+	return t.line(w-1, on, append([]seg{first}, left...), right) + t.fill(1, on)
+}
+
+// rowLines is the lines of the row at i, each w cells. An item and the last of the conductor's
+// rows have an empty line under them; a header has one above it only after another header.
+func (m Model) rowLines(i, w int) []listed {
 	t, r := m.theme, m.rows[i]
+	empty := listed{t.fill(w, t.Colours.Panel), -1}
+	var out []listed
+	add := func(lines ...string) {
+		for _, l := range lines {
+			out = append(out, listed{l, min(len(out), 2)})
+		}
+	}
 	if r.talk != rowLane {
-		return []string{m.talkListRow(i, w)}
+		add(m.talkListRow(i, w)...)
+		if i+1 == len(m.rows) || m.rows[i+1].talk == rowLane {
+			out = append(out, empty)
+		}
+		return out
 	}
 	g := m.groups[r.group]
 	sel := i == m.cursor
-	cur := " "
-	if sel {
-		cur = t.Glyphs.Cursor
-	}
 	if r.item < 0 {
-		chev := t.Glyphs.Expanded
+		name := t.bold(g.Name)
+		switch {
+		case g.Name == view.GroupNeedsYou:
+			name = t.orange(g.Name).strong()
+		case t.Colours.Secondary != "":
+			name = t.second(g.Name).strong()
+		}
+		left := []seg{name}
 		if m.collapsed[g.Name] {
-			chev = t.Glyphs.Collapsed
+			left = []seg{t.dim(t.Glyphs.Collapsed + " "), name}
 		}
-		mark, style := "", t.Group
-		switch g.Name {
-		case view.GroupNeedsYou:
-			mark, style = t.Glyphs.NeedsYou+" ", t.NeedsYou
-		case view.GroupWorking:
-			mark = m.workingMark() + " "
+		add(m.listLine(w, sel, left, []seg{t.dim(strconv.Itoa(len(g.Items)))}))
+		if i > 0 && m.rows[i-1].item < 0 && m.rows[i-1].talk == rowLane {
+			out = append([]listed{empty}, out...)
 		}
-		head := cur + chev + " " + mark + g.Name + "  "
-		count := strconv.Itoa(len(g.Items))
-		if sel {
-			return []string{t.Selected.Render(padTo(head+count, w, t.Glyphs.Ellipsis))}
-		}
-		return []string{padTo(style.Render(head)+t.Muted.Render(count), w, t.Glyphs.Ellipsis)}
+		return out
 	}
 
 	it := g.Items[r.item]
 	f := m.facts[it.ID]
-	name := orElse(it.Ref, it.ID)
-	if w < shortRefBelow {
-		name = shortRef(it)
+	ready := g.Name == groupUpNext
+	mark := t.dim(t.Glyphs.Open)
+	if !ready {
+		mark = m.stateMark(it)
 	}
-	mark, markStyle := " ", t.Muted
-	if g.Name != groupUpNext {
-		mark, markStyle = m.stateMark(it)
+	var age []seg
+	switch since := waitedSince(it, f); {
+	case f.news.After(m.seen.at[it.ID]):
+		age = []seg{t.green("new")}
+	case !since.IsZero() && !ready:
+		age = []seg{t.dim(formatAge(m.now().Sub(since)))}
 	}
-	var meta []string
-	if f.news.After(m.seen.at[it.ID]) {
-		meta = append(meta, "new")
-	}
-	if it.AgeSeconds != nil {
-		meta = append(meta, formatAge(time.Duration(*it.AgeSeconds)*time.Second))
-	}
+	add(m.listLine(w, sel, []seg{mark.strong(), t.text(" "), t.bold(clean(it.Title))}, age))
 
-	// split cuts the words to the room the right-hand part leaves of w less the lead.
-	split := func(lead int, words, right string) (string, string) {
-		room := w - lead
-		if right != "" {
-			room -= ansi.StringWidth(right) + 1
-		}
-		if room < 8 { // no room for both: the words matter more
-			right, room = "", w-lead
-		}
-		room = max(0, room)
-		words = padTo(ansi.Truncate(words, room, t.Glyphs.Ellipsis), room, "")
-		if right != "" {
-			right = " " + right
-		}
-		return words, right
+	now := m.doing(it, ready)
+	if it.Status == view.GroupNeedsYou {
+		now = t.orange(now.s)
 	}
-	selected := func(s string) string { return t.Selected.Render(padTo(s, w, t.Glyphs.Ellipsis)) }
-
-	lead := ansi.StringWidth(cur+mark) + 1
-	title, age := split(lead, name+" "+clean(it.Title), strings.Join(meta, " "))
-	var out []string
-	if sel {
-		out = append(out, selected(cur+mark+" "+title+age))
-	} else {
-		out = append(out, padTo(cur+markStyle.Render(mark)+" "+title+t.Muted.Render(age), w, t.Glyphs.Ellipsis))
+	var changed []seg
+	if d := f.diff; d != nil && !ready {
+		changed = []seg{t.dim(t.lineCounts(d.added, d.removed))}
 	}
-	if g.Name != groupUpNext {
-		changed := ""
-		if d := f.diff; d != nil {
-			changed = fmt.Sprintf("+%d -%d", d.added, d.removed)
-		}
-		latest, right := split(lead, f.latest, changed)
-		indent := cur + strings.Repeat(" ", lead-ansi.StringWidth(cur))
-		if sel {
-			out = append(out, selected(indent+latest+right))
-		} else {
-			if right != "" {
-				right = " " + t.Good.Render(fmt.Sprintf("+%d", f.diff.added)) + " " + t.Alarm.Render(fmt.Sprintf("-%d", f.diff.removed))
-			}
-			out = append(out, padTo(indent+t.Muted.Render(latest)+right, w, t.Glyphs.Ellipsis))
-		}
-	}
+	add(m.listLine(w, sel, []seg{t.text("  "), now}, changed))
 	if sel && m.peek == it.ID {
 		for _, l := range m.peekBody(it, w) {
-			out = append(out, padTo(l, w, t.Glyphs.Ellipsis))
+			add(t.line(w, t.Colours.Panel, l, nil))
 		}
 	}
-	return out
+	return append(out, empty)
+}
+
+// waitedSince is when what the item's age counts began: the question or the wait, else the
+// claim. It is never when the item joined the board.
+func waitedSince(it view.Item, f laneFacts) time.Time {
+	if it.Status == view.GroupNeedsYou && !f.since.IsZero() {
+		return f.since
+	}
+	if it.Telemetry != nil {
+		return it.Telemetry.Claimed
+	}
+	return time.Time{}
+}
+
+// doing is a row's second line: why the item waits, or what its lane does now.
+func (m Model) doing(it view.Item, ready bool) seg {
+	t, f := m.theme, m.facts[it.ID]
+	if ready {
+		if len(it.WaitsOn) > 0 {
+			return t.second("Waits on " + clean(strings.Join(it.WaitsOn, ", ")))
+		}
+		return t.second("Ready for a free lane")
+	}
+	if it.Status != view.GroupNeedsYou {
+		return t.second(f.latest)
+	}
+	kind, reason := f.kind, f.asks
+	if kind == "" && reason == "" { // no journal read: the View says why it waits
+		if k, r, ok := strings.Cut(it.Waits, ": "); ok {
+			kind, reason = k, oneLineText(r)
+		}
+	}
+	switch {
+	case f.answer != "":
+		return t.second("answered: " + f.answer)
+	case kind == foreman.KindRuling:
+		ask, _ := parseChoices(reason)
+		return t.second("Asks: " + oneLineText(ask))
+	case kind == foreman.KindGate:
+		return t.second("Ready for your approval")
+	case reason != "":
+		return t.second(oneLineText(reason))
+	}
+	return t.second(f.latest)
+}
+
+// lineCounts is the lines added and removed, with a true minus sign where the glyphs have one.
+func (t Theme) lineCounts(added, removed int) string {
+	minus := "\u2212"
+	if t.Glyphs.Name == "plain" {
+		minus = "-"
+	}
+	return fmt.Sprintf("+%d %s%d", added, minus, removed)
 }
 
 // peekBody is what a peek shows under an item's row: why it waits, else the end of its output.
-func (m Model) peekBody(it view.Item, w int) []string {
-	f := m.facts[it.ID]
+func (m Model) peekBody(it view.Item, w int) [][]seg {
+	t, f := m.theme, m.facts[it.ID]
 	room := max(1, w-4)
 	var text []string
 	switch {
@@ -571,14 +685,15 @@ func (m Model) peekBody(it view.Item, w int) []string {
 	default:
 		text = []string{"nothing to show yet"}
 	}
+	out := make([][]seg, len(text))
 	for i := range text {
-		text[i] = "   " + m.theme.Rule.Render(m.theme.Glyphs.Rule) + text[i]
+		out[i] = []seg{t.text("   "), t.border(t.Glyphs.Rule), t.second(text[i])}
 	}
-	return text
+	return out
 }
 
-// stateMark is a lane's state as one cell, and its colour.
-func (m Model) stateMark(it view.Item) (string, lipgloss.Style) {
+// stateMark is a lane's state as one cell, in its colour.
+func (m Model) stateMark(it view.Item) seg {
 	t := m.theme
 	pick := func(mark, ascii string) string {
 		if t.Glyphs.Name == "plain" {
@@ -588,13 +703,13 @@ func (m Model) stateMark(it view.Item) (string, lipgloss.Style) {
 	}
 	switch p := it.PR; {
 	case it.Status == view.GroupNeedsYou:
-		return t.Glyphs.NeedsYou, t.NeedsYou
+		return t.orange(t.Glyphs.NeedsYou)
 	case p != nil && len(p.Checks.Failing) > 0:
-		return pick(t.Glyphs.Fail, "x"), t.Alarm
+		return t.red(pick(t.Glyphs.Fail, "x"))
 	case p != nil && p.Checks.Counted > 0 && p.Checks.Passed == p.Checks.Counted:
-		return pick(t.Glyphs.Pass, "+"), t.Good
+		return t.green(pick(t.Glyphs.Pass, "+"))
 	}
-	return m.workingMark(), t.Title
+	return t.blue(m.workingMark())
 }
 
 func (m Model) workingMark() string {
@@ -638,6 +753,8 @@ type rowsMsg map[string]laneFacts
 type rowJob struct {
 	item, worktree   string
 	needsYou, parked bool
+	verify           string // the project's verify command
+	verifying        bool   // the View saw it running, as the Stop hook's run of it
 }
 
 // pollRows reads the facts of the lanes on the list, unless a read is still running.
@@ -651,7 +768,8 @@ func (m *Model) pollRows() tea.Cmd {
 			continue
 		}
 		for _, it := range g.Items {
-			j := rowJob{item: it.ID, needsYou: g.Name == view.GroupNeedsYou}
+			j := rowJob{item: it.ID, needsYou: g.Name == view.GroupNeedsYou, verify: m.verify,
+				verifying: it.Telemetry != nil && it.Telemetry.Verifying()}
 			if i := slices.IndexFunc(m.v.Lanes, func(l view.Lane) bool { return l.Item == it.ID }); i >= 0 {
 				j.worktree, j.parked = m.v.Lanes[i].Worktree, m.v.Lanes[i].Parked != nil
 			}
@@ -718,22 +836,78 @@ func (r *rowReader) read(j rowJob, open func(string) (*LaneLog, error), now time
 			}
 		}
 	}
-	if n := len(f.tail); n > 0 {
-		f.latest = f.tail[n-1]
+	f.latest = doingNow(out.Blocks, j)
+	if f.latest == "" && len(f.tail) > 0 { // nothing said yet, or a lane with no stream
+		f.latest = f.tail[len(f.tail)-1]
 	}
 	if j.parked {
 		f.latest = "parked at a usage limit"
 	}
 	if j.needsYou {
-		switch _, reason, answer := pendingAsk(entries); {
-		case reason != "":
-			f.asks = oneLineText(reason)
-			f.latest = f.asks
-		case answer != "":
-			f.latest = "answered: " + oneLineText(answer)
+		kind, reason, answer := pendingAsk(entries)
+		f.kind, f.asks, f.answer = kind, oneLineText(reason), oneLineText(answer)
+		for i := len(entries) - 1; (kind != "" || reason != "") && i >= 0; i-- {
+			if entries[i].Kind == lanerec.KindNeedsYou {
+				f.since = entries[i].Time
+				break
+			}
 		}
 	}
 	return f
+}
+
+// doingNow is what the lane does now: the verify, else the latest call still running, else the
+// last thing it said.
+func doingNow(blocks []LaneBlock, j rowJob) string {
+	const verifying = "Running the full verify"
+	if j.verifying {
+		return verifying
+	}
+	var running *LaneBlock
+	said := ""
+	for i := len(blocks) - 1; i >= 0; i-- {
+		switch b := &blocks[i]; {
+		case b.Kind == BlockTool && b.Status == ToolRunning:
+			if b.Tool == "Bash" && view.RunsVerify(b.Text, j.verify) {
+				return verifying
+			}
+			if running == nil {
+				running = b
+			}
+		case b.Kind == BlockText && said == "":
+			said = oneLineText(b.Text)
+		}
+	}
+	if running == nil {
+		return said
+	}
+	rel := running.Text
+	if j.worktree != "" {
+		if rel == j.worktree {
+			rel = "the worktree"
+		}
+		rel = strings.TrimPrefix(rel, j.worktree+"/")
+	}
+	switch toolClass(running.Tool) {
+	case classRead:
+		return "Reading " + rel
+	case classSearch:
+		if rel != running.Text { // a path; else it is what is searched for
+			return "Reading " + rel
+		}
+		return "Searching for " + rel
+	case classEdit:
+		return "Editing " + rel
+	}
+	switch {
+	case running.Tool == "Bash" && view.TestCommand(running.Text):
+		return "Running " + running.Text
+	case running.About != "":
+		return running.About
+	case running.Tool == "Bash":
+		return "Running " + running.Text
+	}
+	return "Running " + running.Tool
 }
 
 // blockLines is a block as the list says it: a journal entry without its date, a turn's card

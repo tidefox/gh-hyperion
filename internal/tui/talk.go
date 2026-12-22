@@ -1297,38 +1297,45 @@ func (talkSide) lines(m Model, w int) []string {
 	return out
 }
 
-// talkListRow is one of the conductor's rows of the list, at w cells.
-func (m Model) talkListRow(i, w int) string {
+// talkListRow is one of the conductor's rows of the list, at w cells: the Conductor's two
+// lines, or one of its conversations.
+func (m Model) talkListRow(i, w int) []string {
 	t, r := m.theme, m.rows[i]
-	cur := " "
-	if i == m.cursor {
-		cur = t.Glyphs.Cursor
-	}
-	var left, right string
-	style := t.Item
+	sel := i == m.cursor
 	switch r.talk {
 	case rowConductor:
-		left, style = cur+m.talkMark()+" Conductor", t.Title
-	case rowMore:
-		left, style = cur+"    "+fmt.Sprintf("%d more", len(m.talk.list)-talksShown), t.Muted
-	default:
-		ref := m.talk.list[r.conv]
-		mark := " "
-		if c := m.talk.byID[ref.ID]; c != nil {
-			switch {
-			case m.talk.running == c:
-				mark = m.workingMark()
-			case c.open() != nil:
-				mark = t.Glyphs.NeedsYou
+		state := t.second("Ask, plan, or hand over work")
+		waiting, changes := 0, 0
+		for _, c := range m.talk.byID {
+			if p := c.open(); p != nil {
+				waiting, changes = waiting+1, changes+len(p.slices)
 			}
 		}
-		left = cur + "  " + mark + " " + clean(ref.Title)
-		right = " " + formatAge(m.now().Sub(ref.Updated))
+		switch {
+		case changes > 0:
+			state = t.orange(plural(changes, "change waits", "changes wait") + " for your yes")
+		case waiting > 0:
+			state = t.orange("A card waits for your yes")
+		case m.talk.running != nil:
+			state = t.second("Working on your message")
+		}
+		return []string{
+			m.listLine(w, sel, []seg{t.blue(m.talkMark()).strong(), t.text(" "), t.bold("Conductor")}, []seg{t.dim("c")}),
+			m.listLine(w, sel, []seg{t.text("  "), state}, nil),
+		}
+	case rowMore:
+		return []string{m.listLine(w, sel, []seg{t.dim(fmt.Sprintf("    %d more", len(m.talk.list)-talksShown))}, nil)}
 	}
-	room := max(0, w-ansi.StringWidth(right))
-	line := padTo(ansi.Truncate(left, room, t.Glyphs.Ellipsis), room, "")
-	if i == m.cursor {
-		return t.Selected.Render(padTo(line+right, w, ""))
+	ref := m.talk.list[r.conv]
+	mark := t.text(" ")
+	if c := m.talk.byID[ref.ID]; c != nil {
+		switch {
+		case m.talk.running == c:
+			mark = t.blue(m.workingMark())
+		case c.open() != nil:
+			mark = t.orange(t.Glyphs.NeedsYou)
+		}
 	}
-	return padTo(style.Render(line)+t.Muted.Render(right), w, t.Glyphs.Ellipsis)
+	return []string{m.listLine(w, sel, []seg{t.text("  "), mark, t.text(" "), t.second(clean(ref.Title))},
+		[]seg{t.dim(formatAge(m.now().Sub(ref.Updated)))})}
 }

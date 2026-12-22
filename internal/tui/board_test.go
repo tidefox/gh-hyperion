@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -294,8 +295,8 @@ func TestBoardQuitsAndHintsItsKeys(t *testing.T) {
 	if _, cmd := m.Update(keyMsg("q")); cmd == nil {
 		t.Error("q did not quit from the board")
 	}
-	if !strings.Contains(plain(press(m, "b")), "b board") {
-		t.Error("the list has no hint for the board")
+	if !regexp.MustCompile(`\n +b +board`).MatchString(plain(press(m, "b", "?"))) {
+		t.Error("? on the list does not say how to reach the board")
 	}
 }
 

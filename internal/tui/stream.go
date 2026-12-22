@@ -55,6 +55,7 @@ type LaneBlock struct {
 	Text   string   // BlockTurn, BlockText, BlockEvent; BlockTool: the call's input in one line
 	Tool   string   // BlockTool
 	Status string   // BlockTool
+	About  string   // BlockTool: what the call says it is for, "" when it says nothing
 	Card   []string // BlockCard: its lines, the title first
 	// Output is what a tool answered: its last lines, cleaned. Earlier counts those left out.
 	Output  []string // BlockTool
@@ -427,9 +428,10 @@ var inputKeys = []string{"command", "file_path", "notebook_path", "path", "patte
 const summaryMax = 200
 
 func toolBlock(e driver.StreamEvent, status string) LaneBlock {
-	what := string(e.Input)
+	what, about := string(e.Input), ""
 	var in map[string]any
 	if json.Unmarshal(e.Input, &in) == nil {
+		about, _ = in["description"].(string)
 		for _, k := range inputKeys {
 			if s, ok := in[k].(string); ok && s != "" {
 				what = s
@@ -437,7 +439,8 @@ func toolBlock(e driver.StreamEvent, status string) LaneBlock {
 			}
 		}
 	}
-	return LaneBlock{Kind: BlockTool, Tool: oneLineText(e.Tool), Text: ansi.Truncate(oneLineText(what), summaryMax, "..."), Status: status, id: e.ToolID}
+	return LaneBlock{Kind: BlockTool, Tool: oneLineText(e.Tool), Text: ansi.Truncate(oneLineText(what), summaryMax, "..."),
+		About: ansi.Truncate(oneLineText(about), summaryMax, "..."), Status: status, id: e.ToolID}
 }
 
 func card(reason string, u *driver.StreamEvent) LaneBlock {

@@ -155,7 +155,7 @@ func TestThreeWidths(t *testing.T) {
 	// On screen: the list, the conversation, the telemetry.
 	shows := func(m Model) [3]bool {
 		s := plain(m)
-		return [3]bool{strings.Contains(s, "Needs you  1"), strings.Contains(s, "tokens 2 in"), strings.Contains(s, "pull request #21")}
+		return [3]bool{hasHeader(s, "Needs you", 1), strings.Contains(s, "tokens 2 in"), strings.Contains(s, "Pull request")}
 	}
 	for _, c := range []struct {
 		w    int
@@ -193,9 +193,13 @@ func TestThreeWidths(t *testing.T) {
 	}
 }
 
+// Where no conversation is beside the list: at one column, and with no lanes to read.
 func TestUnbuiltKeysDoNothingAndAreNotHinted(t *testing.T) {
 	for _, w := range []int{80, 160} {
 		m := windowOn(t, w, 30, nil)
+		if w == 160 {
+			m = selectItem(t, start(t, w, 30, windowView()), "PVTI_w1")
+		}
 		before := plain(m)
 		for _, k := range []string{"v", "d", "o"} {
 			next, cmd := m.Update(keyMsg(k))

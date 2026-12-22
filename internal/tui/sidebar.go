@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -108,262 +109,495 @@ func wrapped(mark, s string, w int) []string {
 
 // formatTokens is a token count in a few characters.
 func formatTokens(n int) string {
+	short := func(v float64, unit string) string {
+		return strings.TrimSuffix(fmt.Sprintf("%.1f", v), ".0") + unit
+	}
 	switch {
 	case n < 1000:
 		return strconv.Itoa(n)
-	case n < 10_000:
-		return fmt.Sprintf("%.1fk", float64(n)/1000)
+	case n < 99_950:
+		return short(float64(n)/1000, "k")
 	case n < 1_000_000:
 		return fmt.Sprintf("%dk", n/1000)
 	}
-	return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
+	return short(float64(n)/1_000_000, "M")
 }
 
-// sidebar draws the context of the selection at width w: no controls, only facts. The
-// measured numbers come first and the longest lists last, so a short terminal cuts those.
+// clock is how long a lane has run, to the second while that says something.
+func clock(d time.Duration) string {
+	d = max(d, 0)
+	switch {
+	case d < time.Minute:
+		return fmt.Sprintf("%ds", int(d/time.Second))
+	case d < time.Hour:
+		return fmt.Sprintf("%dm %02ds", int(d/time.Minute), int(d/time.Second)%60)
+	case d < 48*time.Hour:
+		return fmt.Sprintf("%dh %02dm", int(d/time.Hour), int(d/time.Minute)%60)
+	}
+	return formatAge(d)
+}
+
+var claudeModel = regexp.MustCompile(`^claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$`)
+
+// shortModel is a model's name as said, "Sonnet 5.6"; an id it does not know is as it is.
+func shortModel(id string) string {
+	m := claudeModel.FindStringSubmatch(id)
+	if m == nil {
+		return id
+	}
+	name := strings.ToUpper(m[1][:1]) + m[1][1:] + " " + m[2]
+	if m[3] != "" {
+		name += "." + m[3]
+	}
+	return name
+}
+
+// The side panel's sections are built line by line: a title with what sums it up at the other
+// end, then the facts under it, a name and its value. A section with nothing known is not
+// drawn.
+type factPanel struct {
+	m   Model
+	w   int
+	out []string
+}
+
+func (p *factPanel) line(left, right []seg) {
+	p.out = append(p.out, p.m.theme.line(p.w, p.m.theme.Colours.Panel, left, right))
+}
+
+// section starts one, under an empty line.
+func (p *factPanel) section(title seg, right string, extra ...seg) {
+	p.line(nil, nil)
+	title.fg, title.bold = p.m.theme.Colours.Text, true
+	var end []seg
+	if right != "" {
+		end = []seg{p.m.theme.dim(right)}
+	}
+	p.line(append([]seg{title}, extra...), end)
+}
+
+// field is a name and its value at the other end. A value with no room beside the name has the
+// lines under it.
+func (p *factPanel) field(name string, value seg, extra ...seg) {
+	t := p.m.theme
+	left := append([]seg{t.second(name)}, extra...)
+	if segsWidth(left)+1+value.width() <= p.w {
+		p.line(left, []seg{value})
+		return
+	}
+	p.line(left, nil)
+	for _, l := range wrapped("  ", value.s, p.w) {
+		v := value
+		v.s = l
+		p.line([]seg{v}, nil)
+	}
+}
+
+// list is texts, one under the other, each wrapped under its mark.
+func (p *factPanel) list(mark seg, text func(string) seg, items ...string) {
+	for _, s := range items {
+		for i, l := range wrapped("", s, p.w-mark.width()) {
+			lead := mark
+			if i > 0 {
+				lead = p.m.theme.text(strings.Repeat(" ", mark.width()))
+			}
+			p.line([]seg{lead, text(l)}, nil)
+		}
+	}
+}
+
+// old is the age of a figure read at at, when that is old enough to say (ADR 0027, rule 2).
+func (p *factPanel) old(at time.Time) []seg {
+	age := p.m.now().Sub(at)
+	if at.IsZero() || age <= view.DefaultStaleAfter {
+		return nil
+	}
+	return []seg{p.m.theme.bold("  " + formatAge(age) + " old")}
+}
+
+// sidebar draws the context of the selection at width w: no controls, only facts. What is read
+// first comes first and the rest last, so a short terminal cuts those.
 func (m Model) sidebar(w int) []string {
-	t := m.theme
-	var out []string
-	head := func(s string) { out = append(out, "", t.Group.Render(s)) }
-	field := func(k, v string) {
-		if v != "" {
-			out = append(out, t.Muted.Render(k+" ")+v)
-		}
-	}
-	names := func(k string, ns []string) {
-		if len(ns) > 0 {
-			field(k, strings.Join(ns, ", "))
-		}
-	}
-	list := func(items []string) {
-		for _, s := range items {
-			out = append(out, wrapped("- ", s, w-1)...)
-		}
-	}
-	out = append(out, "")
+	p := &factPanel{m: m, w: w}
 	if it, ok := m.Selected(); ok {
-		out = append(out, t.Group.Render(orElse(it.Ref, it.ID)), it.Title)
-		var ln *view.Lane
-		for i := range m.v.Lanes {
-			if m.v.Lanes[i].Item == it.ID {
-				ln = &m.v.Lanes[i]
-			}
-		}
-		var run view.Telemetry
-		if it.Telemetry != nil {
-			run = *it.Telemetry
-		}
-		if run.Model == "" && ln != nil {
-			run.Model = ln.Model
-		}
-		if numbers := m.telemetry(run, w-1); len(numbers) > 0 {
-			out = append(append(out, ""), numbers...)
-		}
-		if p := it.PR; p != nil {
-			out = append(out, "", t.Group.Render("pull request ")+link(fmt.Sprintf("#%d", p.PR), p.URL))
-			if p.Draft {
-				field("state", "draft")
-			}
-			field("verdict", p.Verdict)
-			field("reason", p.Reason)
-			field("checks", fmt.Sprintf("%d of %d passed", p.Checks.Passed, p.Checks.Counted))
-			if len(p.Checks.Failing) > 0 {
-				out = append(out, t.Alarm.Render("failing "+strings.Join(p.Checks.Failing, ", ")))
-			}
-			names("pending", p.Checks.Pending)
-			names("not started", p.Checks.NotStarted)
-			names("advisory", p.Checks.Advisory)
-			if !p.Seen.IsZero() {
-				field("seen", formatAge(m.now().Sub(p.Seen))+" ago")
-			}
-		}
-		c := it.Contract
-		if c != nil && (c.DoneWhen != "" || len(c.Acceptance) > 0) {
-			head("done when")
-			if c.DoneWhen != "" {
-				out = append(out, wrapped("", c.DoneWhen, w-1)...)
-			}
-			list(c.Acceptance)
-		}
-		if len(run.Files) > 0 {
-			head("files edited")
-			out = append(out, m.files(run.Files, w-1)...)
-		}
-		if len(it.Proof) > 0 {
-			head("proof")
-			for _, p := range it.Proof {
-				list([]string{strings.TrimPrefix(p, "hyperion: proof: ")})
-			}
-		}
-		head("item")
-		field("status", it.Status)
-		field("kind", it.Kind)
-		field("lane", it.Lane)
-		field("tier", it.Tier)
-		if it.AgeSeconds != nil {
-			field("age", formatAge(time.Duration(*it.AgeSeconds)*time.Second))
-		}
-		if u := issueURL(it); u != "" {
-			field("issue", link(it.Ref, u))
-		}
-		if ln != nil {
-			head("lane " + ln.Slot)
-			field("state", ln.State)
-			field("harness", ln.Harness)
-			if ln.Heartbeat != nil {
-				field("beat", formatAge(m.now().Sub(ln.Heartbeat.Time))+" ago")
-			}
-			if ln.Last != nil {
-				field("last", ln.Last.Kind+" "+formatAge(m.now().Sub(ln.Last.Time))+" ago")
-			}
-			if ln.Parked != nil {
-				field("parked", "usage limit")
-			}
-		}
-		if c != nil && len(c.Paths) > 0 {
-			head("paths")
-			list(c.Paths)
-		}
+		p.item(it)
 	} else if g, ok := m.SelectedGroup(); ok {
-		out = append(out, t.Group.Render(g.Name), fmt.Sprintf("%d item(s)", len(g.Items)), "")
+		p.section(m.theme.text(g.Name), strconv.Itoa(len(g.Items)))
 		if q := m.v.Quota; len(q.Pools) > 0 {
-			out = append(out, t.Group.Render("quota"))
-			for _, p := range q.Pools {
-				out = append(out, p.Line)
+			p.section(m.theme.text("Quota"), "")
+			for _, pool := range q.Pools {
+				p.list(m.theme.text(""), m.theme.second, pool.Line)
 			}
 		}
 	}
-	for i := range out {
-		out[i] = " " + ansi.Truncate(out[i], w-1, t.Glyphs.Ellipsis)
-	}
-	return out
+	return p.out
 }
 
-// telemetry is the measured numbers of a run, as lines of at most w cells. What was not
-// measured has no line.
-func (m Model) telemetry(r view.Telemetry, w int) []string {
-	t, now := m.theme, m.now()
-	var out []string
-	field := func(k, v string) { out = append(out, t.Muted.Render(k+" ")+v) }
-	// measured is a field with the age of its number when that is old: on a line of its own
-	// when there is no room beside it.
-	measured := func(k, v string, at time.Time) {
-		field(k, v)
-		age := now.Sub(at)
-		if at.IsZero() || age <= view.DefaultStaleAfter {
-			return
-		}
-		old := t.Warn.Render(formatAge(age) + " old")
-		if last := len(out) - 1; ansi.StringWidth(out[last])+2+ansi.StringWidth(old) <= w {
-			out[last] += "  " + old
-		} else {
-			out = append(out, "  "+old)
+func (p *factPanel) item(it view.Item) {
+	m, t := p.m, p.m.theme
+	var ln *view.Lane
+	for i := range m.v.Lanes {
+		if m.v.Lanes[i].Item == it.ID {
+			ln = &m.v.Lanes[i]
 		}
 	}
-	claimed := !r.Claimed.IsZero()
-	if claimed {
-		end := now
-		if !r.Closed.IsZero() {
-			end = r.Closed
+	var run view.Telemetry
+	if it.Telemetry != nil {
+		run = *it.Telemetry
+	}
+	if run.Model == "" && ln != nil {
+		run.Model = ln.Model
+	}
+	claimed := !run.Claimed.IsZero()
+
+	title, slot := t.text("This lane"), it.Lane
+	if slot == "" && ln != nil {
+		slot = ln.Slot
+	}
+	right := "lane " + clean(slot)
+	if slot == "" {
+		title, right = t.text("This item"), ""
+		if it.Ref != "" {
+			right = shortRef(it)
 		}
-		field("time", formatAge(end.Sub(r.Claimed))+" since claim")
 	}
-	if r.Worked > 0 {
-		field("in turns", formatAge(r.Worked))
-	}
-	if r.CostUSD > 0 {
-		measured("cost", fmt.Sprintf("$%.2f estimate", r.CostUSD), r.MeasuredAt)
-	}
-	if u := r.Tokens; u != nil {
-		measured("tokens", fmt.Sprintf("%s in, %s out, %s cached",
-			formatTokens(int(u.Input+u.CacheWrite)), formatTokens(int(u.Output)), formatTokens(int(u.CacheRead))), r.MeasuredAt)
-		if r.Measured < r.Turns {
-			out = append(out, t.Muted.Render(fmt.Sprintf("  from %d of %d turns", r.Measured, r.Turns)))
+	title.url = issueURL(it)
+	// Where neither the list nor the conversation is beside it, say whose facts these are.
+	if !m.sideBySide() {
+		p.line(nil, nil)
+		for _, l := range wrapped("", it.Title, p.w) {
+			p.line([]seg{t.bold(l)}, nil)
+		}
+		if it.Ref != "" {
+			ref := t.dim(clean(it.Ref))
+			ref.url = title.url
+			p.line([]seg{ref}, nil)
 		}
 	}
-	if r.Context > 0 {
-		v := formatTokens(r.Context)
-		if r.Window > 0 {
-			v += fmt.Sprintf(" of %s (%d%%)", formatTokens(r.Window), r.Context*100/r.Window)
+	p.section(title, right)
+
+	if slot == "" {
+		if it.Priority != "" {
+			p.field("Priority", t.text(clean(it.Priority)))
 		}
-		measured("context", v, r.ContextAt)
-	}
-	if n := len(r.Calls); n > 0 {
-		strip := t.Title.Render(t.activity(r.Calls, activityCells))
-		if span := r.Calls[n-1].Sub(r.Calls[0]); span >= time.Second {
-			strip += t.Muted.Render(" " + formatAge(span))
+		if it.Size != "" {
+			p.field("Size", t.text(clean(it.Size)))
 		}
-		measured("activity", strip, r.Calls[n-1])
-	}
-	if r.Model != "" {
-		field("model", clean(r.Model))
-	}
-	if r.Effort != "" {
-		field("effort", clean(r.Effort))
-	}
-	if r.Refused != nil {
-		v := fmt.Sprint(*r.Refused)
-		if *r.Refused > 0 {
-			v = t.Alarm.Render(v)
+		if len(it.WaitsOn) > 0 {
+			p.field("Waits on", t.text(clean(strings.Join(it.WaitsOn, ", "))))
 		}
-		field("refused commands", v)
+	}
+	if run.CostUSD > 0 {
+		p.field("Cost", t.text(fmt.Sprintf("$%.2f", run.CostUSD)), p.old(run.MeasuredAt)...)
 	}
 	if claimed {
-		field("wakes", fmt.Sprint(r.Wakes))
+		end := m.now()
+		if !run.Closed.IsZero() {
+			end = run.Closed
+		}
+		p.field("Time", t.text(clock(end.Sub(run.Claimed))))
 	}
-	return out
+	if u := run.Tokens; u != nil {
+		p.field("Tokens out", t.text(formatTokens(int(u.Output))), p.old(run.MeasuredAt)...)
+	}
+	if run.Measured > 0 && run.Measured < run.Turns {
+		p.line([]seg{t.dim(fmt.Sprintf("  from %d of %d turns", run.Measured, run.Turns))}, nil)
+	}
+	if run.Context > 0 {
+		v := formatTokens(run.Context)
+		if run.Window > 0 {
+			v += " of " + formatTokens(run.Window)
+		}
+		p.field("Context", t.text(v), p.old(run.ContextAt)...)
+		// The meter is for a context that is filling: a waiting or closed lane's is not.
+		if run.Window > 0 && run.Closed.IsZero() && it.Status != view.GroupNeedsYou {
+			p.line(t.meter(p.w, float64(run.Context)/float64(run.Window), t.Colours.Blue, -1), nil)
+		}
+	}
+
+	p.activity(run)
+	p.doneWhen(it)
+	p.files(run)
+
+	var setup []func()
+	set := func(name string, value seg) { setup = append(setup, func() { p.field(name, value) }) }
+	if run.Model != "" {
+		set("Model", t.text(shortModel(clean(run.Model))))
+	}
+	if run.Effort != "" {
+		set("Effort", t.text(clean(run.Effort)))
+	}
+	if run.Refused != nil {
+		v := t.text(strconv.Itoa(*run.Refused))
+		if *run.Refused > 0 {
+			v = t.red(v.s)
+		}
+		set("Refused commands", v)
+	}
+	if claimed {
+		set("Wakes", t.text(strconv.Itoa(run.Wakes)))
+	}
+	if len(setup) > 0 {
+		p.section(t.text("Setup"), "")
+		for _, f := range setup {
+			f()
+		}
+	}
+
+	p.pullRequest(it)
+	if len(it.Proof) > 0 {
+		p.section(t.text("Proof"), "")
+		for _, s := range it.Proof {
+			p.list(t.dim("- "), t.second, strings.TrimPrefix(s, "hyperion: proof: "))
+		}
+	}
+	if c := it.Contract; c != nil && len(c.Paths) > 0 {
+		p.section(t.text("Paths"), "")
+		p.list(t.dim("- "), t.second, c.Paths...)
+	}
+	p.more(it, ln, run)
 }
 
-const (
-	activityCells = 16
-	maxFiles      = 8
-)
+const maxFiles = 8
 
-// activity is a strip of cells over the time from the first call to the last, each as high
-// as its share of the busiest one. calls is not empty and is oldest first.
-func (t Theme) activity(calls []time.Time, cells int) string {
-	levels := []rune(" \u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588")
+// activity is the lane's tool calls from the first to now, and under them what each third of
+// that time was mostly spent on.
+func (p *factPanel) activity(run view.Telemetry) {
+	m, t := p.m, p.m.theme
+	n := len(run.Calls)
+	if n == 0 {
+		return
+	}
+	first, now := run.Calls[0], m.now()
+	if !run.Closed.IsZero() {
+		now = run.Closed
+	}
+	span := max(now.Sub(first), run.Calls[n-1].Sub(first), time.Second)
+	last := "last " + strconv.Itoa(max(1, int(span/time.Minute))) + " min"
+	switch {
+	case span >= 48*time.Hour:
+		last = "last " + strconv.Itoa(int(span/(24*time.Hour))) + " days"
+	case span >= 2*time.Hour:
+		last = "last " + strconv.Itoa(int(span/time.Hour)) + " h"
+	}
+	p.section(t.text("Activity"), last, p.old(run.Calls[n-1])...)
+
+	// A stamp is no finer than a millisecond: a call that near a cell's edge is in the later one.
+	in := func(at time.Time, parts int) int {
+		return max(0, min(parts-1, int(float64(at.Sub(first)+time.Millisecond)/float64(span)*float64(parts))))
+	}
+	counts := make([]int, p.w)
+	for _, c := range run.Calls {
+		counts[in(c, p.w)]++
+	}
+	p.line(t.activity(counts), nil)
+
+	if len(run.Work) != n {
+		return
+	}
+	var thirds [3]map[string]int
+	for i, c := range run.Calls {
+		k := in(c, len(thirds))
+		if thirds[k] == nil {
+			thirds[k] = map[string]int{}
+		}
+		thirds[k][run.Work[i]]++
+	}
+	var kinds []string
+	for _, third := range thirds {
+		best := ""
+		for _, k := range []string{view.WorkRead, view.WorkEdit, view.WorkTest, view.WorkRun} {
+			if third[k] > third[best] {
+				best = k
+			}
+		}
+		if best != "" && !slices.Contains(kinds, best) {
+			kinds = append(kinds, best)
+		}
+	}
+	p.line([]seg{t.dim(strings.Join(kinds, "   "))}, nil)
+}
+
+// activity is a strip of one cell per count, each as high as its share of the busiest, rounded
+// up so that a cell with one call never looks like one with none. A cell with none is a
+// baseline in the border's colour, or blank where there is no colour.
+func (t Theme) activity(counts []int) []seg {
+	levels, zero := []rune("\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588"), "\u2581"
 	if t.Glyphs.Name == "plain" {
-		levels = []rune(".:-=+*#")
+		levels, zero = []rune(".:-=+*#"), "_"
+	} else if t.Colours.Border == "" {
+		zero = " "
 	}
-	first := calls[0]
-	span := calls[len(calls)-1].Sub(first)
-	if span <= 0 {
-		cells = 1
-	}
-	counts := make([]int, cells)
-	for _, c := range calls {
-		i := 0
-		if span > 0 {
-			i = min(cells-1, max(0, int(float64(c.Sub(first))/float64(span)*float64(cells))))
-		}
-		counts[i]++
-	}
-	busiest := slices.Max(counts)
-	var s strings.Builder
+	busiest := max(1, slices.Max(counts))
+	var out []seg
 	for _, n := range counts {
-		// Rounded up, so a cell with one call never looks like a cell with none.
-		s.WriteRune(levels[(n*(len(levels)-1)+busiest-1)/max(1, busiest)])
-	}
-	return s.String()
-}
-
-// files is a line for each of the most changed files: the path, cut from its start so the
-// name stays, and the lines added and removed.
-func (m Model) files(edits []view.FileEdit, w int) []string {
-	t := m.theme
-	var out []string
-	for _, f := range edits[:min(len(edits), maxFiles)] {
-		added, removed := fmt.Sprintf("+%d", f.Added), fmt.Sprintf("-%d", f.Removed)
-		room := max(1, w-len(added)-len(removed)-2)
-		path := clean(f.Path)
-		if n := ansi.StringWidth(path); n > room {
-			path = ansi.TruncateLeft(path, n-room+ansi.StringWidth(t.Glyphs.Ellipsis), t.Glyphs.Ellipsis)
+		s := t.border(zero)
+		if n > 0 {
+			s = t.blue(string(levels[(n*len(levels)-1)/busiest]))
 		}
-		out = append(out, padTo(path, room, "")+" "+t.Good.Render(added)+" "+t.Alarm.Render(removed))
-	}
-	if more := len(edits) - maxFiles; more > 0 {
-		out = append(out, t.Muted.Render(fmt.Sprintf("%d more", more)))
+		if last := len(out) - 1; last >= 0 && out[last].fg == s.fg {
+			out[last].s += s.s
+		} else {
+			out = append(out, s)
+		}
 	}
 	return out
+}
+
+// doneWhen is what must hold for the item to be done, each with whether it does.
+func (p *factPanel) doneWhen(it view.Item) {
+	t := p.m.theme
+	if len(it.Checks) == 0 {
+		return
+	}
+	pick := func(mark, ascii string) string {
+		if t.Glyphs.Name == "plain" {
+			return ascii
+		}
+		return mark
+	}
+	met := 0
+	for _, c := range it.Checks {
+		if c.State == view.CheckMet {
+			met++
+		}
+	}
+	p.section(t.text("Done when"), fmt.Sprintf("%d of %d", met, len(it.Checks)))
+	for _, c := range it.Checks {
+		mark, text := t.second(t.Glyphs.Open+" "), t.second
+		switch c.State {
+		case view.CheckMet:
+			mark = t.green(pick(t.Glyphs.Pass, "+") + " ")
+		case view.CheckNow:
+			mark, text = t.blue(p.m.workingMark()+" "), t.text
+		}
+		p.list(mark, text, c.Text)
+	}
+}
+
+// files is the most changed files of a headless lane, with the lines added and removed; a
+// pane lane's stream says nothing of them.
+func (p *factPanel) files(run view.Telemetry) {
+	t := p.m.theme
+	if len(run.Files) == 0 && run.Turns == 0 && run.Refused == nil {
+		return
+	}
+	added, removed := 0, 0
+	for _, f := range run.Files {
+		added, removed = added+f.Added, removed+f.Removed
+	}
+	sum := "none yet"
+	if len(run.Files) > 0 {
+		sum = t.lineCounts(added, removed)
+	}
+	p.section(t.text("Files"), sum)
+	for _, f := range run.Files[:min(len(run.Files), maxFiles)] {
+		counts := t.lineCounts(f.Added, f.Removed)
+		room := max(1, p.w-ansi.StringWidth(counts)-2)
+		p.line([]seg{t.second(t.cutPath(clean(f.Path), room))}, []seg{t.dim(counts)})
+	}
+	if more := len(run.Files) - maxFiles; more > 0 {
+		p.line([]seg{t.dim(fmt.Sprintf("%d more", more))}, nil)
+	}
+}
+
+// cutPath is a path in at most room cells. The end of its name is cut while half of the name
+// stays; else the start of the path, so the name does.
+func (t Theme) cutPath(s string, room int) string {
+	over := ansi.StringWidth(s) - room
+	if over <= 0 {
+		return s
+	}
+	ell := t.Glyphs.Ellipsis
+	name := s[strings.LastIndexByte(s, '/')+1:]
+	if kept := ansi.StringWidth(name) - over - ansi.StringWidth(ell); 2*kept >= ansi.StringWidth(name) {
+		return ansi.Truncate(s, room, ell)
+	}
+	return ansi.TruncateLeft(s, over+ansi.StringWidth(ell), ell)
+}
+
+// pullRequest is the item's open pull request as the snapshot last saw it, with its links.
+func (p *factPanel) pullRequest(it view.Item) {
+	m, t := p.m, p.m.theme
+	pr := it.PR
+	if pr == nil {
+		return
+	}
+	number := t.dim(fmt.Sprintf("#%d", pr.PR))
+	number.url = pr.URL
+	p.line(nil, nil)
+	p.line([]seg{t.bold("Pull request")}, []seg{number})
+	field := func(name, value string) {
+		if value != "" {
+			p.field(name, t.text(clean(value)))
+		}
+	}
+	if pr.Draft {
+		field("State", "draft")
+	}
+	field("Verdict", pr.Verdict)
+	field("Reason", pr.Reason)
+	field("Checks", fmt.Sprintf("%d of %d passed", pr.Checks.Passed, pr.Checks.Counted))
+	if len(pr.Checks.Failing) > 0 {
+		p.field("Failing", t.red(clean(strings.Join(pr.Checks.Failing, ", "))))
+	}
+	field("Pending", strings.Join(pr.Checks.Pending, ", "))
+	field("Not started", strings.Join(pr.Checks.NotStarted, ", "))
+	field("Advisory", strings.Join(pr.Checks.Advisory, ", "))
+	if !pr.Seen.IsZero() {
+		field("Seen", formatAge(m.now().Sub(pr.Seen))+" ago")
+	}
+	if u := issueURL(it); u != "" {
+		ref := t.text(ansi.Truncate(clean(it.Ref), max(1, p.w-6), t.Glyphs.Ellipsis))
+		ref.url = u
+		p.line([]seg{t.second("Issue")}, []seg{ref})
+	}
+}
+
+// more is what is known of the item and its lane and worth a line only when it says something
+// the rest of the screen does not.
+func (p *factPanel) more(it view.Item, ln *view.Lane, run view.Telemetry) {
+	m, t := p.m, p.m.theme
+	var facts [][2]string
+	add := func(name, value string) {
+		if value != "" {
+			facts = append(facts, [2]string{name, value})
+		}
+	}
+	add("Tier", clean(it.Tier))
+	if ln != nil {
+		if ln.Harness != "claude" {
+			add("Harness", clean(ln.Harness))
+		}
+		if ln.State == view.LaneOperator {
+			add("State", ln.State)
+		}
+		if ln.Parked != nil {
+			add("Parked", "usage limit")
+		}
+		if b := ln.Heartbeat; b != nil && m.now().Sub(b.Time) > view.DefaultStaleAfter {
+			add("Heartbeat", formatAge(m.now().Sub(b.Time))+" ago")
+		}
+		if ln.Last != nil {
+			add("Last entry", clean(ln.Last.Kind)+" "+formatAge(m.now().Sub(ln.Last.Time))+" ago")
+		}
+	}
+	if run.Worked > 0 {
+		add("In turns", clock(run.Worked))
+	}
+	if u := run.Tokens; u != nil {
+		if in := int(u.Input + u.CacheWrite); in > 0 {
+			add("Tokens in", formatTokens(in))
+		}
+		if u.CacheRead > 0 {
+			add("Tokens cached", formatTokens(int(u.CacheRead)))
+		}
+	}
+	if len(facts) == 0 {
+		return
+	}
+	p.section(t.text("More"), "")
+	for _, f := range facts {
+		p.field(f[0], t.text(f[1]))
+	}
 }
