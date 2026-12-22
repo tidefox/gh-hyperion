@@ -96,6 +96,8 @@ type SnapshotItem struct {
 	Status     string `json:"status"`
 	Lane       string `json:"lane"`
 	Tier       string `json:"tier,omitempty"`
+	Priority   string `json:"priority,omitempty"`
+	Size       string `json:"size,omitempty"`
 	Created    string `json:"created,omitempty"`
 	AgeSeconds *int   `json:"age_seconds,omitempty"` // since the item joined the board, as of Taken
 	// Contract is what the item's hyperion block asks for; nil if it has none that reads.
@@ -174,7 +176,7 @@ func BuildSnapshot(project string, now time.Time, items []board.Item, tier func(
 	now = now.UTC()
 	s := Snapshot{Version: SnapshotVersion, Project: project, Taken: now, Items: []SnapshotItem{}, PullRequests: []SnapshotPR{}}
 	for _, it := range items {
-		si := SnapshotItem{ID: it.ID, Ref: it.Ref(), Kind: it.Kind, Title: it.Title, Status: it.Status, Lane: it.Lane, Created: it.Created, Contract: contractOf(it.Body)}
+		si := SnapshotItem{ID: it.ID, Ref: it.Ref(), Kind: it.Kind, Title: it.Title, Status: it.Status, Lane: it.Lane, Priority: it.Priority, Size: it.Size, Created: it.Created, Contract: contractOf(it.Body)}
 		if tier != nil {
 			si.Tier = tier(it)
 		}
