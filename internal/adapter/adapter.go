@@ -89,6 +89,9 @@ type Commands struct {
 	Scan    string `toml:"scan" json:"scan"`
 	Deliver string `toml:"deliver" json:"deliver"`
 	Cleanup string `toml:"cleanup" json:"cleanup"`
+	// LaneAllow is the command prefixes a headless lane may run beyond its own
+	// (docs/adr/0031-commands-a-headless-lane-may-run.md).
+	LaneAllow []string `toml:"lane_allow" json:"lane_allow"`
 }
 
 // Gates are the points where a human decides.
@@ -241,6 +244,7 @@ const (
 func Defaults() Adapter {
 	return Adapter{
 		Project:     Project{Base: "origin/main", MaxLanes: 1},
+		Commands:    Commands{LaneAllow: []string{}},
 		Gates:       Gates{Human: []string{}},
 		Harness:     Harness{Order: []string{"claude"}},
 		Models:      Models{LargeMinRemaining: DefaultLargeMinRemaining},
@@ -462,6 +466,17 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	}
 
 	seen := map[string]bool{}
+	for i, e := range c.LaneAllow {
+		key, entry := fmt.Sprintf("commands.lane_allow[%d]", i), strings.TrimSpace(e)
+		if reason := laneAllowRefusal(e); reason != "" {
+			bad(key, "%s, got %q", reason, e)
+		} else if seen[entry] {
+			bad(key, "is repeated, got %q", e)
+		}
+		seen[entry] = true
+	}
+
+	seen = map[string]bool{}
 	for i, l := range a.Gates.Human {
 		switch {
 		case strings.TrimSpace(l) == "" || strings.ContainsAny(l, "\n,"):
@@ -633,6 +648,37 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 	} else if filepath.IsAbs(f) || strings.HasPrefix(f, "/") || strings.HasPrefix(f, "\\") || hasParentSegment(filepath.ToSlash(f)) {
 		bad("labels.file", "must be a relative path inside the project root, got %q", f)
 	}
+}
+
+// laneAllowRefusal is why entry cannot be a commands.lane_allow prefix, or "" when it can.
+// An entry becomes a rule that allows whatever follows it, so it must be the plain words of a
+// command: at least two, since one word would allow a program with any arguments, and no
+// shell syntax, quoted or not.
+func laneAllowRefusal(entry string) string {
+	switch {
+	case strings.TrimSpace(entry) == "":
+		return "is empty"
+	case strings.ContainsAny(entry, "\n\r"):
+		return "must be one line"
+	case strings.Contains(entry, RootPlaceholder):
+		return "must not hold " + RootPlaceholder + ", which is not expanded here"
+	}
+	for _, s := range []struct{ chars, what string }{
+		{"$`", "a substitution"},
+		{";|&", "a shell operator"},
+		{"<>", "a redirect"},
+		{"*?[]", "a wildcard"},
+		{"()", "a parenthesis"},
+		{`\`, "a backslash"},
+	} {
+		if strings.ContainsAny(entry, s.chars) {
+			return "must not hold " + s.what
+		}
+	}
+	if len(strings.Fields(entry)) < 2 {
+		return "is a single word, which would allow that program with any arguments"
+	}
+	return ""
 }
 
 // ExpandRoot expands every {root} placeholder in command to the resolved path of root (the

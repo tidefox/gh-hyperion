@@ -74,6 +74,7 @@ pre_pr  = "make pre-pr"
 scan    = "make scan-text"               # a filter for every text sent to GitHub
 deliver = "/deliver"                     # a harness command or a shell command
 cleanup = "make clean-worktrees"
+lane_allow = ["go test", "go vet"]       # what else a headless lane may run, with any arguments
 
 [gates]
 human = ["needs:human", "risk:high"]     # labels the foreman never advances by itself
@@ -153,8 +154,8 @@ A test parses this block, so the example is always a valid file.
 
 ### `[commands]`
 
-Each value is one line: a shell command, or for `deliver` a harness command. Hyperion only
-calls them; it does not parse them.
+Each value but `lane_allow`, a list, is one line: a shell command, or for `deliver` a harness
+command. Hyperion only calls them; it does not parse them.
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -163,8 +164,33 @@ calls them; it does not parse them.
 | `scan` | none | A filter for the text Hyperion sends to GitHub that someone or something other than Hyperion wrote: a pull request's title and body, an issue's, a comment, a draft's title and body (`hyp push`, `hyp needs-you`, `hyp in-review`, `hyp issue`, `hyp board add`, `hyp board convert`, `hyp claim`; the list below says what is and is not covered). The text arrives on standard input, whole and unchanged. `HYPERION_SCAN_KIND` says which text it is: `pr_title`, `pr_body`, `issue_title`, `issue_body` or `comment`. It runs in the project's main checkout, never a lane's worktree, so it is the project's own code and not the lane's, with no GitHub credential in its environment (the lane's environment, as `pre_pr` has it) and no `HYPERION_` variable but `HYPERION_SCAN_KIND`, and must finish within 60 seconds. A non-zero exit or a timeout means the text is not posted; the end of its output is shown. It runs before any token is minted. A project that leaves it out sees no change. **Whose filter it is:** in a lane, the adapter is the project root's, named by the lane record, so the lane cannot change it. Outside a lane, it is the adapter of the repository at `-C`, and a directory with no adapter has no filter; so outside a lane the filter is the caller's own choice, the operator's tool, and not a boundary against the caller |
 | `deliver` | none | Reserved, and **not run**: it is validated so a project may name it, but nothing in Hyperion hands a finished lane over, and what that would mean (which harness, what it may touch) is not decided. A decision to run it is its own change |
 | `cleanup` | none | Removes what a finished lane left behind. Runs in the lane's worktree; `{root}` expands to the project's main checkout (below) |
+| `lane_allow` | `[]` | Command prefixes a headless lane may run beyond its own (below). A pane lane is not changed by it |
 
-A key that is present must not be empty; leave it out instead.
+A command that is present must not be empty; leave it out instead.
+
+**What else a headless lane may run (`lane_allow`).** Nobody can approve a command under
+`claude -p`, so a headless lane is refused every command with no allow rule ("Headless lanes",
+below). Name here what a lane needs to check its own work, such as `go test`, so that it can
+test one package and need not wait for the full `verify`. Each entry allows the command as
+written and with more arguments: `go test` allows `go test` and `go test ./internal/lane`,
+and not `go vet`. An entry is refused, with the reason, when it is:
+
+- empty, or a single word, which would allow that program with any arguments;
+- repeated, or more than one line;
+- holding a shell operator (`;`, `|`, `&`), a redirect (`<`, `>`), a substitution (`$`,
+  backtick), a wildcard (`*`, `?`, `[`, `]`), a parenthesis or a backslash, quoted or not;
+- holding `{root}`, which is not expanded here.
+
+**A deny wins over `lane_allow`:** every deny rule stays in the lane's settings ("What a lane
+inherits", below), and an entry cannot lift one. Like them it matches the start of a command,
+so the check above does not make an entry safe: two words that run whatever follows them
+(`sh -c`, `env NAME=value`, `npm exec`) allow everything, a denied act behind them included.
+Name the narrowest command that does the job.
+
+The list is read at each turn from the adapter at the project's main checkout, never a lane's
+worktree, and it is not a host overlay key. A `hyp` older than the key rejects the adapter
+that sets it, so rebuild `hyp` before merging one
+([`adr/0031-commands-a-headless-lane-may-run.md`](adr/0031-commands-a-headless-lane-may-run.md)).
 
 **Scripts from the main checkout (`{root}`).** `commands.pre_pr`, `commands.verify` and
 `commands.cleanup` all run with the lane's worktree as their working directory, so a relative
@@ -484,8 +510,9 @@ claude -p --output-format stream-json --verbose --include-partial-messages --inc
   refused. Each turn writes `permissions.allow` into the lane's settings: `git add`, `commit`,
   `rm`, `mv` and `rebase`, `hyp lane report`, and the adapter's `commands.verify` and
   `commands.pre_pr` (as a whole and part by part; a part of more than one word also with more
-  arguments). Edits in the worktree need no rule (`acceptEdits`). Every deny rule stays and
-  wins. A project whose lanes need another command cannot run them headless yet.
+  arguments), and each `commands.lane_allow` entry, as written and with more arguments. Edits
+  in the worktree need no rule (`acceptEdits`). Every deny rule stays and wins. A command a
+  lane needs beyond these goes in `lane_allow`.
 - **Cost** is journaled as `headless_usage` (`session`, `input`, `cache_write`, `cache_read`,
   `output`, `cost_usd`, and the totals they were taken from, `session_total` and
   `session_cost_usd`). The result line's `modelUsage` and `total_cost_usd` are the session's
