@@ -9,6 +9,8 @@ max_lanes = 4
 verify  = "go vet ./... && go test ./..."
 # agy lanes have no Stop hook to run verify; match CI's test job ahead of scrub
 pre_pr  = '(test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }) && go vet ./... && go test ./... && scripts/scrub.sh'
+# what a headless lane may also run, so it can check its work before the turn ends
+lane_allow = ["go test", "go vet", "gofmt -l", "gofmt -d"]
 
 [gates]
 human = ["needs:human"]
@@ -34,7 +36,10 @@ auto = "squash"                          # main allows squash only; GitHub waits
 reviewers = ["tidefox"]
 reviewer  = "none"                       # tier M reviewer off: a choice, not a gap
 
-# Trial: Claude Code lanes claimed while this is set run headless (`claude -p`, docs/adapter.md).
-# To undo, delete this [lab] table (the default is "pane"); running lanes keep their runner.
+# Trials (docs/adapter.md). To undo one, delete its line.
+# lane_runner: Claude Code lanes claimed while it is set run headless (`claude -p`; the default
+# is "pane"); running lanes keep their runner.
+# conversation: `hyp ui` has the conductor, and a note box under each lane's conversation.
 [lab]
-lane_runner = "headless"
+lane_runner  = "headless"
+conversation = true
