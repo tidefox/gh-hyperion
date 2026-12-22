@@ -190,7 +190,8 @@ func (j *Journal) Read(project, item string) ([]Entry, error) {
 	}
 }
 
-// Items lists the items that have a journal under project, sorted.
+// Items lists the items that have a journal under project, sorted. A headless lane's
+// <item>.stream.jsonl is its harness's output, not a journal.
 func (j *Journal) Items(project string) ([]string, error) {
 	if !partPat.MatchString(project) {
 		return nil, fmt.Errorf("journal: project %q must be letters, digits, '.', '_' or '-'", project)
@@ -204,7 +205,7 @@ func (j *Journal) Items(project string) ([]string, error) {
 	}
 	var out []string
 	for _, e := range ents {
-		if name, ok := strings.CutSuffix(e.Name(), ".jsonl"); ok && !e.IsDir() {
+		if name, ok := strings.CutSuffix(e.Name(), ".jsonl"); ok && !e.IsDir() && !strings.HasSuffix(name, ".stream") {
 			out = append(out, name)
 		}
 	}
