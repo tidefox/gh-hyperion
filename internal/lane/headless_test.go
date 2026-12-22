@@ -358,6 +358,25 @@ func TestHeadlessTurnResumesItsSession(t *testing.T) {
 	}
 }
 
+// A fresh failure wake closes the pane and reopens at once, so the turn it starts can find the
+// stopped one still letting go of the lane.
+func TestHeadlessTurnWaitsForTheStoppedTurn(t *testing.T) {
+	r := newHeadlessRig(t)
+	p, err := r.jr.File(r.rec.Project, r.rec.Item, ".turn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, err := turnLock(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(300*time.Millisecond, release)
+	r.run(context.Background())
+	if _, err := os.Stat(filepath.Join(r.dir, "args")); err != nil {
+		t.Error("the next turn did not start")
+	}
+}
+
 // The token is the one secret a lane can print; the stream is read by viewers.
 func TestHeadlessStreamHoldsNoToken(t *testing.T) {
 	r := newHeadlessRig(t)

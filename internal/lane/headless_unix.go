@@ -8,11 +8,18 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+	"time"
 )
 
+// turnLockWait is how long a turn waits for the one before it. A failure wake closes the pane
+// and reopens at once, so the stopped runner may still be killing its processes.
+const turnLockWait = 10 * time.Second
+
 // turnLock holds off a second turn of one lane: two sessions in one worktree would undo each
-// other's work. It does not wait.
-func turnLock(path string) (func(), error) { return lockWait(path, 0, lockPoll, io.Discard) }
+// other's work.
+func turnLock(path string) (func(), error) {
+	return lockWait(path, turnLockWait, 100*time.Millisecond, io.Discard)
+}
 
 // ownTree starts cmd in its own process group and, when its context ends, kills it with every
 // process it started.
