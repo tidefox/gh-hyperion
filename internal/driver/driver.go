@@ -43,6 +43,9 @@ type Caps struct {
 	Token bool
 	// Reviewer: a reviewer session can be built for this harness.
 	Reviewer bool
+	// Headless: the harness runs a turn with no terminal and prints it as a stream of events
+	// that the driver parses (StreamParser).
+	Headless bool
 	// Peer is the harness whose pool pays for a review of this harness's lanes.
 	Peer string
 }
