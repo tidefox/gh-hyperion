@@ -98,6 +98,9 @@ type View struct {
 	Events []Event `json:"events"`
 	// Trends is what happened over time (trends.go).
 	Trends Trends `json:"trends"`
+	// VerifyTook is how long the latest full verify that a lane's stream shows from start to end
+	// took; zero when none does. A viewer may measure a running one against it.
+	VerifyTook time.Duration `json:"verify_took,omitempty"`
 	// Problems names each piece of state that could not be read or made no sense.
 	Problems []string `json:"problems,omitempty"`
 }
@@ -166,6 +169,25 @@ type Item struct {
 	Proof []string `json:"proof,omitempty"`
 	// Telemetry is what was measured of the item's latest run; nil if it was never claimed.
 	Telemetry *Telemetry `json:"telemetry,omitempty"`
+	// WaitsOn are the items named by the contract's depends_on that are not Done yet, each by
+	// its number on the board (#41), or by its ID when it has none.
+	WaitsOn []string `json:"waits_on,omitempty"`
+	// Checks are what must hold for the item to be done, in the contract's order: the
+	// acceptance list, or done_when when there is none.
+	Checks []Check `json:"checks,omitempty"`
+}
+
+// The states of a Check.
+const (
+	CheckOpen = "open"
+	CheckNow  = "now" // being checked now
+	CheckMet  = "met"
+)
+
+// Check is one thing that must hold for an item to be done.
+type Check struct {
+	Text  string `json:"text"`
+	State string `json:"state"`
 }
 
 // Lane is one item running in a lane.

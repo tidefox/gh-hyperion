@@ -1,0 +1,44 @@
+ hyperion  acme-widgets     Lanes   Board   Telemetry                            5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   main ✓   ◆ 2 need you
+
+
+  ◈ Conductor                        c     Pick the rounding rule  #42                                         Normal ▾     This lane                   lane 3
+    Ask, plan, or hand over work                                                                                            Cost                         $0.12
+                                           ✓ Claimed ─ ◆ Building ─ ○ Verify ─ ○ Push ─ ○ CI ─ ○ Approval ─ ○ Merged        Time                        8m 20s
+  Needs you                          2     ────────────────────────────────────────────────────────────────────────────     Tokens out                    5.2k
+  ◆ Pick the rounding rule          4m                                                                                      Context                41k of 200k
+    Asks: which rule for tax?              Tax is added in two places, and they round differently. I can make them
+                                           agree, but the choice changes what a customer pays, so it is yours.              Done when                   0 of 2
+  ◆ Fix empty cart crash           new                                                                                      ○ One rounding rule
+    Ready for your approval      +9 −2     ▸ Explored tax and receipts   9 files, 5 searches                         9s     ○ Receipts match the total
+                                           ▸ Compared 200 sample orders   3 differ by one cent                       6s
+  Working                            2                                                                                      Files                     none yet
+  ● Cart total with coupons        12m
+    Running the full verify    +35 −10       ◆ Which rounding rule should tax use?                                 4m       Setup
+                                                                                                                            Model                   Sonnet 5.6
+  ● Search by colour                3m       Both pass today's tests. They differ by a cent on some orders.                 Effort                      medium
+    Reading internal/search                                                                                                 Refused commands                 0
+                                              A   Round each line                                                           Wakes                            0
+  Up next                            2            Matches the printed receipt. Recommended.
+  ○ Export orders as CSV
+    Waits on #41                              B   Round the total once
+                                                  Fewer steps, but a receipt can be a cent off.
+  ○ Faster image upload
+    Ready for a free lane                     C   Something else
+                                                  Write your own answer.
+
+                                             The lane carries on as soon as you answer.
+
+
+                                           ○ Paused. Nothing is being spent while this waits.
+
+
+
+
+
+
+
+
+
+
+
+ a b c answer   esc back   n next that needs you   c conductor   ctrl+p all commands

@@ -56,10 +56,20 @@ type StreamFacts struct {
 	ContextAt time.Time `json:"context_at,omitzero"`
 	// Calls are the times of the latest tool calls, oldest first.
 	Calls []time.Time `json:"calls,omitempty"`
+	// Work is what each of Calls was for, one of the Work kinds, in the same order.
+	Work []string `json:"work,omitempty"`
 	// Files are the files the lane's edit tools changed, the most changed first. A change
 	// made by a command is not among them.
 	Files []FileEdit `json:"files,omitempty"`
 }
+
+// The kinds of work a tool call is.
+const (
+	WorkRead = "reading" // reading and searching
+	WorkEdit = "editing"
+	WorkTest = "testing" // the verify command, or a test, build or lint command
+	WorkRun  = "running" // any other command or tool
+)
 
 // FileEdit is the lines a lane's edits added to and removed from one file, summed over the
 // edits: a line changed twice counts twice.

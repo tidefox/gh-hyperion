@@ -36,6 +36,9 @@ type Trends struct {
 	Since time.Time `json:"since,omitzero"`
 	// Active are the spans in which the project's lanes were working, one per lane and span.
 	Active []Span `json:"active,omitempty"`
+	// Lanes are what each lane slot did in the hour before the build, in slot order; a slot
+	// that did nothing in it is left out.
+	Lanes []LaneTrack `json:"lanes,omitempty"`
 	// Days are the last TrendDays UTC days, oldest first, the last the day of the build; nil
 	// if there is no journal.
 	Days []DayNumbers `json:"days,omitempty"`
@@ -68,6 +71,28 @@ type Span struct {
 	End   time.Time `json:"end"`
 }
 
+// The states of a LaneBar.
+const (
+	BarWorking  = "working"
+	BarNeedsYou = "needs-you" // it waits for the operator, or for an approval
+	BarFailed   = "failed"    // the lane was stopped, its claim taken back, or its try budget ran out
+	BarMerged   = "merged"    // the whole of a run that ended with its pull request merged
+)
+
+// LaneTrack is one lane slot over the last hour.
+type LaneTrack struct {
+	Slot string    `json:"slot"`
+	Bars []LaneBar `json:"bars"` // oldest first, none overlapping
+}
+
+// LaneBar is a stretch of one item's run in one state, cut to the hour.
+type LaneBar struct {
+	Span
+	Item  string `json:"item"`
+	Ref   string `json:"ref,omitempty"`
+	State string `json:"state"`
+}
+
 // DayNumbers is one UTC day's numbers.
 type DayNumbers struct {
 	Day time.Time `json:"day"` // its midnight
@@ -84,11 +109,18 @@ type DayNumbers struct {
 	// estimate, not a bill).
 	Measured int     `json:"measured"`
 	CostUSD  float64 `json:"cost_usd"`
+	// ClaimToMerge is the median time from the claim to the merge of the day's merges; zero
+	// when there were none.
+	ClaimToMerge time.Duration `json:"claim_to_merge,omitempty"`
+	// Refused counts the refused tool calls the journals hold.
+	Refused int `json:"refused"`
 }
 
 // ItemCost is what one item's measured turns cost over the trend's days.
 type ItemCost struct {
 	Item    string    `json:"item"`
+	Ref     string    `json:"ref,omitempty"`   // empty when the snapshot does not have the item
+	Title   string    `json:"title,omitempty"` // likewise
 	CostUSD float64   `json:"cost_usd"`
 	Last    time.Time `json:"last"` // the latest measured turn
 }

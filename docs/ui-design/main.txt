@@ -1,0 +1,44 @@
+ hyperion  acme-widgets     Lanes   Board   Telemetry                            5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   main ✓   ◆ 2 need you
+
+
+  ◈ Conductor                        c     Cart total with coupons  #41                                        Normal ▾     This lane                   lane 1
+    Ask, plan, or hand over work                                                                                            Cost                         $0.31
+                                           ✓ Claimed ─ ✓ Building ─ ● Verify ─ ○ Push ─ ○ CI ─ ○ Approval ─ ○ Merged        Time                       12m 04s
+  Needs you                          2     ────────────────────────────────────────────────────────────────────────────     Tokens out                   13.8k
+  ◆ Pick the rounding rule          4m     Claimed by the foreman, 21:46                                                    Context                78k of 200k
+    Asks: which rule for tax?                                                                                               ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+                                           I will write the failing test first, then fix the total.
+  ◆ Fix empty cart crash           new                                                                                      Activity               last 12 min
+    Ready for your approval      +9 −2     + Wrote internal/cart/total_test.go                                   +28 −0     ▁▂▅▇▆▃▂▁▂▃▆ ▇▅▂▁▁▃▅▆▇▅▃▂▄▆▇ ▆▄▅▇▆▅
+                                           ✕ go test ./internal/cart   2 failed, as expected                       1.9s     reading   editing   testing
+  Working                            2
+  ● Cart total with coupons        12m     The test fails for the right reason: a big coupon goes below zero.               Done when                   3 of 4
+    Running the full verify    +35 −10                                                                                      ✓ Total never below zero
+                                           ▸ Explored the cart   6 files, 3 searches                                 4s     ✓ Several coupons add up
+  ● Search by colour                3m     ▸ Thought it through                                                     12s     ✓ New test file
+    Reading internal/search                                                                                                 ● Full verify passes
+                                            Edited internal/cart/total.go                                        +5 −1
+  Up next                            2      41   func Total(items []Item, c Coupon) Money {                                 Files                      +35 −10
+  ○ Export orders as CSV                    42 −     return sum(items) - c.Amount                                           internal/cart/total.go       +5 −1
+    Waits on #41                            42 +     total := sum(items) - c.Amount                                         internal/cart/total_test.…  +28 −0
+                                            43 +     if total < 0 {                                                         docs/pricing.md              +2 −9
+  ○ Faster image upload                     44 +         return 0
+    Ready for a free lane                   45 +     }                                                                      Setup
+                                            46 +     return total                                                           Model                   Sonnet 5.6
+                                            47   }                                                                          Effort                      medium
+                                                                                                                            Refused commands                 0
+                                           ✓ go test ./internal/cart   14 passed                                   2.1s     Wakes                            0
+                                           ✓ Committed fix(cart): keep a total at zero or above                    0.1s
+
+                                           The rule holds for one coupon and for several. Running every check
+                                           before I hand this over.
+
+                                           ● Full verify   go vet, go test, 31 packages                            0:38
+                                             ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+
+
+
+                                             Say something to this lane                                 enter to send
+
+ ↑↓ lane   enter open   space peek   v detail   d diff   n next that needs you   ctrl+p all commands
