@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
@@ -70,28 +70,40 @@ func send(m Model, msg tea.Msg) Model {
 
 func press(m Model, keys ...string) Model {
 	for _, k := range keys {
-		var msg tea.KeyMsg
-		switch k {
-		case "up":
-			msg = tea.KeyMsg{Type: tea.KeyUp}
-		case "down":
-			msg = tea.KeyMsg{Type: tea.KeyDown}
-		case "enter":
-			msg = tea.KeyMsg{Type: tea.KeyEnter}
-		case "tab":
-			msg = tea.KeyMsg{Type: tea.KeyTab}
-		case "esc":
-			msg = tea.KeyMsg{Type: tea.KeyEsc}
-		default:
-			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
-		}
-		m = send(m, msg)
+		m = send(m, keyMsg(k))
 	}
 	return m
 }
 
+// keyMsg is the press of the key named k; any other string is typed as it is.
+func keyMsg(k string) tea.KeyPressMsg {
+	named := map[string]tea.KeyPressMsg{
+		"up":     {Code: tea.KeyUp},
+		"down":   {Code: tea.KeyDown},
+		"enter":  {Code: tea.KeyEnter},
+		"tab":    {Code: tea.KeyTab},
+		"esc":    {Code: tea.KeyEscape},
+		"pgup":   {Code: tea.KeyPgUp},
+		"ctrl+c": {Code: 'c', Mod: tea.ModCtrl},
+		"ctrl+j": {Code: 'j', Mod: tea.ModCtrl},
+		"ctrl+p": {Code: 'p', Mod: tea.ModCtrl},
+	}
+	if msg, ok := named[k]; ok {
+		return msg
+	}
+	if k == "" {
+		return tea.KeyPressMsg{}
+	}
+	return tea.KeyPressMsg{Code: []rune(k)[0], Text: k}
+}
+
+// leftClick is the left button pressed at x, y.
+func leftClick(x, y int) tea.MouseClickMsg {
+	return tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}
+}
+
 // plain is the drawn screen without its styling.
-func plain(m Model) string { return ansi.Strip(m.View()) }
+func plain(m Model) string { return ansi.Strip(m.View().Content) }
 
 // click presses the left button on the middle of the zone of the row at index i. The zone
 // manager records zones in the background after a View, so wait for it.
@@ -105,7 +117,7 @@ func click(t *testing.T, m Model, i int) Model {
 	if z == nil {
 		t.Fatalf("row %d has no mouse zone on screen:\n%s", i, plain(m))
 	}
-	return send(m, tea.MouseMsg{X: z.StartX + 2, Y: z.StartY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	return send(m, leftClick(z.StartX+2, z.StartY))
 }
 
 func selectedID(t *testing.T, m Model) string {
@@ -118,9 +130,9 @@ func selectedID(t *testing.T, m Model) string {
 }
 
 func TestQuitKeys(t *testing.T) {
-	for _, k := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune("q")},
-		{Type: tea.KeyCtrlC},
+	for _, k := range []tea.KeyPressMsg{
+		keyMsg("q"),
+		keyMsg("ctrl+c"),
 	} {
 		m := start(t, 100, 24, testView())
 		_, cmd := m.Update(k)
@@ -132,7 +144,7 @@ func TestQuitKeys(t *testing.T) {
 		}
 	}
 	m := start(t, 100, 24, testView())
-	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyDown}); cmd != nil {
+	if _, cmd := m.Update(keyMsg("down")); cmd != nil {
 		t.Error("a move key returned a command")
 	}
 }
@@ -263,8 +275,8 @@ func TestClickOutsideTheRowsDoesNothing(t *testing.T) {
 	m := start(t, 100, 24, testView())
 	m.View()
 	before := m.cursor
-	m = send(m, tea.MouseMsg{X: 90, Y: 0, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	m = send(m, tea.MouseMsg{X: 3, Y: 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+	m = send(m, leftClick(90, 0))
+	m = send(m, tea.MouseReleaseMsg{X: 3, Y: 2, Button: tea.MouseLeft})
 	if m.cursor != before || len(m.collapsed) != 0 {
 		t.Errorf("a click off the rows changed the state: cursor %d, collapsed %v", m.cursor, m.collapsed)
 	}
@@ -272,11 +284,11 @@ func TestClickOutsideTheRowsDoesNothing(t *testing.T) {
 
 func TestWheelMovesTheSelection(t *testing.T) {
 	m := start(t, 100, 24, testView())
-	m = send(m, tea.MouseMsg{Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
+	m = send(m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
 	if got := selectedID(t, m); got != "PVTI_n1" {
 		t.Errorf("wheel down: %q", got)
 	}
-	m = send(m, tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+	m = send(m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	if _, ok := m.Selected(); ok {
 		t.Error("wheel up did not go back to the header")
 	}

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/opbrief"
@@ -67,7 +67,7 @@ func overview(t *testing.T, w, h int, v view.View) Model {
 
 func fitsWidth(t *testing.T, m Model, w int) {
 	t.Helper()
-	for i, line := range strings.Split(m.View(), "\n") {
+	for i, line := range strings.Split(m.View().Content, "\n") {
 		if got := ansi.StringWidth(line); got != w {
 			t.Errorf("line %d is %d cells wide, want %d", i, got, w)
 		}
@@ -87,7 +87,7 @@ func TestOverviewShowsEverySection(t *testing.T) {
 				t.Errorf("%d columns lack %q:\n%s", w, want, got)
 			}
 		}
-		if strings.Contains(m.View(), "\x1b[2J") {
+		if strings.Contains(m.View().Content, "\x1b[2J") {
 			t.Error("an escape sequence from the journal reached the screen")
 		}
 		fitsWidth(t, m, w)

@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
@@ -218,17 +218,17 @@ func (conversationView) run(m *Model, a action, key string) tea.Cmd {
 }
 
 func (conversationView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress || m.pane.log == nil {
+	if m.pane.log == nil {
 		return nil
 	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch mouse := msg.Mouse(); mouse.Button {
+	case tea.MouseWheelUp:
 		m.scrollStream(1)
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.scrollStream(-1)
-	case tea.MouseButtonLeft:
-		if !m.clickNote(msg.Y) {
-			m.clickStream(msg.Y)
+	case tea.MouseLeft:
+		if !m.clickNote(mouse.Y) {
+			m.clickStream(mouse.Y)
 		}
 	}
 	return nil

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -56,7 +56,7 @@ func windowOn(t *testing.T, w, h int, pools []PacePool) Model {
 	m = run(m, m.readQuota())
 	m = press(m, "g")
 	for range 3 { // down to PVTI_w1, delivering what the conversation reads
-		next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		next, cmd := m.Update(keyMsg("down"))
 		m = run(next.(Model), cmd)
 	}
 	if got := selectedID(t, m); got != streamItem {
@@ -97,11 +97,11 @@ func footOf(m Model) string {
 	return l[len(l)-1]
 }
 
-func escKey() tea.KeyMsg   { return tea.KeyMsg{Type: tea.KeyEsc} }
-func enterKey() tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyEnter} }
+func escKey() tea.KeyPressMsg   { return keyMsg("esc") }
+func enterKey() tea.KeyPressMsg { return keyMsg("enter") }
 
 // act presses k and delivers what the UI then reads.
-func deliver(m Model, k tea.KeyMsg) Model {
+func deliver(m Model, k tea.KeyPressMsg) Model {
 	next, cmd := m.Update(k)
 	return run(next.(Model), cmd)
 }
@@ -195,7 +195,7 @@ func TestUnbuiltKeysDoNothingAndAreNotHinted(t *testing.T) {
 		m := windowOn(t, w, 30, nil)
 		before := plain(m)
 		for _, k := range []string{"v", "d", "o"} {
-			next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+			next, cmd := m.Update(keyMsg(k))
 			if cmd != nil || plain(next.(Model)) != before {
 				t.Errorf("%d columns: %q did something:\n%s", w, k, plain(next.(Model)))
 			}

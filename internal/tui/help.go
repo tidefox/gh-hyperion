@@ -3,7 +3,7 @@ package tui
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // The ? overlay: all the keys that work in the view under it, drawn from the table that
@@ -16,18 +16,12 @@ type helpState struct {
 
 type helpView struct{}
 
-var keyNames = map[string]string{" ": "space"}
-
 func (m Model) helpBody() []string {
 	under := m
 	under.help = helpState{}
 	out := []string{" " + m.theme.Group.Render("keys here"), ""}
 	for _, b := range under.bindings() {
-		names := make([]string, len(b.keys))
-		for i, k := range b.keys {
-			names[i] = orElse(keyNames[k], k)
-		}
-		out = append(out, " "+m.theme.Key.Render(padTo(strings.Join(names, " "), 28, m.theme.Glyphs.Ellipsis))+" "+b.what)
+		out = append(out, " "+m.theme.Key.Render(padTo(strings.Join(b.keys, " "), 28, m.theme.Glyphs.Ellipsis))+" "+b.what)
 	}
 	return out
 }
@@ -68,10 +62,10 @@ func (m *Model) scrollHelp(d int) {
 }
 
 func (helpView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch msg.Mouse().Button {
+	case tea.MouseWheelUp:
 		m.scrollHelp(-1)
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.scrollHelp(1)
 	}
 	return nil

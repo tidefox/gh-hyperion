@@ -7,8 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	"github.com/charmbracelet/colorprofile"
 )
 
 const fullAnswer = "\x1b]10;rgb:cccc/cccc/cccc\x07\x1b]11;rgb:1010/1212/1616\x1b\\" +
@@ -148,8 +147,6 @@ func TestRunQuitsReadingThroughTheFilter(t *testing.T) {
 }
 
 func TestSettleTheme(t *testing.T) {
-	old := lipgloss.ColorProfile()
-	defer lipgloss.SetColorProfile(old)
 	env := func(noColor string) func(string) string {
 		return func(k string) string {
 			return map[string]string{"TERM": "xterm-256color", "NO_COLOR": noColor}[k]
@@ -158,13 +155,13 @@ func TestSettleTheme(t *testing.T) {
 	auto := NewTheme(PlainGlyphs())
 	auto.Auto = true
 
-	lipgloss.SetColorProfile(termenv.TrueColor)
+	const profile = colorprofile.TrueColor
 	in, send := fakeTerm(t)
-	if got := settleTheme(auto, in, answering{send, fullAnswer}, env("")); got.Colours.Background != "#101216" {
+	if got := settleTheme(auto, in, answering{send, fullAnswer}, env(""), profile); got.Colours.Background != "#101216" {
 		t.Errorf("answered: %+v", got.Colours)
 	}
 	in, send = fakeTerm(t)
-	if got := settleTheme(auto, in, answering{send, ""}, env("")); got.Colours != ansiPalette() {
+	if got := settleTheme(auto, in, answering{send, ""}, env(""), profile); got.Colours != ansiPalette() {
 		t.Errorf("no answer: %+v", got.Colours)
 	}
 
@@ -173,12 +170,12 @@ func TestSettleTheme(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, th := range map[string]Theme{"auto": auto, "named": named} {
-		got := settleTheme(th, nil, io.Discard, env("1"))
+		got := settleTheme(th, nil, io.Discard, env("1"), profile)
 		fg, bg := themeColours(got)
 		if len(fg)+len(bg) != 0 || got.Paint || got.Colours != (Palette{}) {
 			t.Errorf("NO_COLOR, %s: colours %v %v", name, fg, bg)
 		}
-		if s := got.Selected.Render("x"); s != "\x1b[1mx\x1b[0m" {
+		if s := got.Selected.Render("x"); s != "\x1b[1mx\x1b[m" {
 			t.Errorf("NO_COLOR, %s: the selection is %q, want bold only", name, s)
 		}
 	}

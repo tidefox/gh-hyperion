@@ -2,32 +2,39 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"maps"
 	"os"
 	"slices"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
+
+// Colour is a palette colour as written: "#rrggbb", or an ANSI number. "" is no colour.
+type Colour string
+
+// Color is c as lipgloss draws it.
+func (c Colour) Color() color.Color { return lipgloss.Color(string(c)) }
 
 // Palette is the design's named colours (docs/ui-design.md, "Colour"). A colour has one
 // meaning. An empty one is not drawn.
 type Palette struct {
 	// Surfaces, and the border.
-	Background, Panel, Raised, Selected, NeedsYouSurface, Added, Removed, Border lipgloss.Color
+	Background, Panel, Raised, Selected, NeedsYouSurface, Added, Removed, Border Colour
 	// Text.
-	Text, Secondary, Dim lipgloss.Color
+	Text, Secondary, Dim Colour
 	// Blue is Hyperion's own, Orange is what needs the operator and nothing else, Green passed
 	// or added, Red failed or removed.
-	Blue, Orange, Green, Red lipgloss.Color
+	Blue, Orange, Green, Red Colour
 }
 
 // drawnOn pairs each text colour with the surfaces it is drawn on, where it reaches
 // minContrast. A view that draws one on another surface adds the pair here and in derive.
-func (p Palette) drawnOn() map[lipgloss.Color][]lipgloss.Color {
-	plain := []lipgloss.Color{p.Background, p.Panel, p.Raised, p.Selected}
-	on := map[lipgloss.Color][]lipgloss.Color{}
-	add := func(text lipgloss.Color, extra ...lipgloss.Color) {
+func (p Palette) drawnOn() map[Colour][]Colour {
+	plain := []Colour{p.Background, p.Panel, p.Raised, p.Selected}
+	on := map[Colour][]Colour{}
+	add := func(text Colour, extra ...Colour) {
 		on[text] = append(append(on[text], plain...), extra...)
 	}
 	add(p.Text, p.NeedsYouSurface, p.Added, p.Removed)
@@ -209,15 +216,15 @@ func NewTheme(g Glyphs) Theme { return themeFrom(ansiPalette(), g) }
 
 // themeFrom builds the styles from a palette. An empty palette leaves marks and bold only.
 func themeFrom(p Palette, g Glyphs) Theme {
-	fg := func(c lipgloss.Color) lipgloss.Style {
+	fg := func(c Colour) lipgloss.Style {
 		if c == "" {
 			return lipgloss.NewStyle()
 		}
-		return lipgloss.NewStyle().Foreground(c)
+		return lipgloss.NewStyle().Foreground(c.Color())
 	}
 	selected := fg(p.Blue).Bold(true)
 	if p.Selected != "" {
-		selected = selected.Background(p.Selected)
+		selected = selected.Background(p.Selected.Color())
 	}
 	return Theme{
 		Colours:  p,

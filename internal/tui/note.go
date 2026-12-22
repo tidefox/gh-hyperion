@@ -4,7 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -105,7 +105,7 @@ func (m *Model) syncNote() {
 }
 
 // noteKey takes a key while the box has the keys.
-func (m Model) noteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) noteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	d := m.draft()
 	key := msg.String()
 	switch key {

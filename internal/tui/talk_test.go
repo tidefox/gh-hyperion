@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/driver"
@@ -110,23 +110,10 @@ func talkDeliver(m Model, cmd tea.Cmd) Model {
 // do presses keys, delivering what each asks for.
 func do(m Model, keys ...string) Model {
 	for _, k := range keys {
-		var msg tea.KeyMsg
-		switch k {
-		case "up":
-			msg = tea.KeyMsg{Type: tea.KeyUp}
-		case "down":
-			msg = tea.KeyMsg{Type: tea.KeyDown}
-		case "enter":
-			msg = tea.KeyMsg{Type: tea.KeyEnter}
-		case "esc":
-			msg = tea.KeyMsg{Type: tea.KeyEsc}
-		case "newline":
-			msg = tea.KeyMsg{Type: tea.KeyCtrlJ}
-		case "pgup":
-			msg = tea.KeyMsg{Type: tea.KeyPgUp}
-		default:
-			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		if k == "newline" {
+			k = "ctrl+j"
 		}
+		msg := keyMsg(k)
 		next, cmd := m.Update(msg)
 		m = talkDeliver(next.(Model), cmd)
 	}
@@ -309,7 +296,7 @@ func TestTheBoxTakesSeveralLinesAndPastedText(t *testing.T) {
 	f := &fakeTalker{results: []TalkResult{{Session: "s-1"}}}
 	m := talking(t, 100, 30, f, nil, Options{})
 	m = do(m, "c", "first", "newline")
-	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune("two\r\nthree\x1b[31m q\x03")})
+	m = send(m, tea.PasteMsg{Content: "two\r\nthree\x1b[31m q\x03"})
 	has(t, plain(m), []string{"> first", "two", "three q"}, nil)
 	if len(f.sent) != 0 {
 		t.Fatal("a paste or a new line sent")
@@ -321,7 +308,7 @@ func TestTheBoxTakesSeveralLinesAndPastedText(t *testing.T) {
 
 	b := textBox{}
 	b.insert("abc\nde")
-	b.key(tea.KeyMsg{Type: tea.KeyUp})
+	b.key(keyMsg("up"))
 	b.insert("X")
 	if b.String() != "abXc\nde" {
 		t.Errorf("up then type: %q", b.String())
@@ -357,7 +344,7 @@ func TestAClickDoesWhatItsKeyDoes(t *testing.T) {
 		m.View()
 		for n := 0; n < 500; n++ {
 			if z := m.zone.Get(id); z != nil && !z.IsZero() {
-				next, cmd := m.Update(tea.MouseMsg{X: z.StartX, Y: z.StartY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+				next, cmd := m.Update(leftClick(z.StartX, z.StartY))
 				return talkDeliver(next.(Model), cmd)
 			}
 			time.Sleep(time.Millisecond)

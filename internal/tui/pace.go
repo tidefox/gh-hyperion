@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -438,15 +438,12 @@ func (m *Model) revealPace() {
 }
 
 func (m *Model) paceMouse(msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress {
-		return nil
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch msg.Mouse().Button {
+	case tea.MouseWheelUp:
 		m.scrollPace(-1)
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.scrollPace(1)
-	case tea.MouseButtonLeft:
+	case tea.MouseLeft:
 		body := m.paceBody()
 		// Only what is on screen: the zone of a line scrolled away may linger.
 		for i := m.pace.top; i < len(body) && i < m.pace.top+m.listHeight(); i++ {

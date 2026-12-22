@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/charmbracelet/x/ansi"
 
@@ -74,7 +74,7 @@ func TestSidebarShowsTheSelectedItemsFacts(t *testing.T) {
 
 func TestSidebarLinksAreOSC8Hyperlinks(t *testing.T) {
 	m := selectItem(t, start(t, 160, 30, sidebarView()), "PVTI_w1")
-	raw := m.View()
+	raw := m.View().Content
 	for _, want := range []string{
 		ansi.SetHyperlink(sidebarPRURL) + "#21" + ansi.ResetHyperlink(),
 		ansi.SetHyperlink("https://github.com/acme/widgets/issues/13") + "acme/widgets#13" + ansi.ResetHyperlink(),
@@ -90,7 +90,7 @@ func TestSidebarLinksCloseEvenWhenCut(t *testing.T) {
 	// A very long repository name cuts the issue link in the sidebar's width.
 	v.Groups[1].Items[0].Ref = "acme/" + strings.Repeat("w", 60) + "#13"
 	m := selectItem(t, start(t, 160, 30, v), "PVTI_w1")
-	raw := m.View()
+	raw := m.View().Content
 	if open, shut := strings.Count(raw, "\x1b]8;;http"), strings.Count(raw, ansi.ResetHyperlink()); open == 0 || open != shut {
 		t.Errorf("%d hyperlinks opened, %d closed", open, shut)
 	}
@@ -136,7 +136,7 @@ func TestSidebarToggleOnAWideTerminal(t *testing.T) {
 	if got, want := m.mainWidth(), 160-listCols-1; got != want {
 		t.Errorf("hidden sidebar: main view is %d cells wide, want %d", got, want)
 	}
-	for i, line := range strings.Split(m.View(), "\n") {
+	for i, line := range strings.Split(m.View().Content, "\n") {
 		if w := ansi.StringWidth(line); w != 160 {
 			t.Errorf("line %d is %d cells wide, want 160", i, w)
 		}
@@ -160,7 +160,7 @@ func TestSidebarToggleOnTheBoard(t *testing.T) {
 	if m.SidebarVisible() || m.mainWidth() != 160 || m.mainWidth() <= narrowed {
 		t.Errorf("board with the sidebar hidden: visible %v, main width %d (was %d)", m.SidebarVisible(), m.mainWidth(), narrowed)
 	}
-	for i, line := range strings.Split(m.View(), "\n") {
+	for i, line := range strings.Split(m.View().Content, "\n") {
 		if w := ansi.StringWidth(line); w != 160 {
 			t.Errorf("line %d is %d cells wide, want 160", i, w)
 		}
@@ -229,10 +229,10 @@ func TestSidebarShowsContractProofAndUsage(t *testing.T) {
 			t.Errorf("sidebar lacks %q:\n%s", want, got)
 		}
 	}
-	if raw := m.View(); strings.Contains(raw, "\x1b[2J") || strings.Contains(raw, "\x07\n") {
+	if raw := m.View().Content; strings.Contains(raw, "\x1b[2J") || strings.Contains(raw, "\x07\n") {
 		t.Error("an escape sequence from the item's body reached the screen")
 	}
-	for i, line := range strings.Split(m.View(), "\n") {
+	for i, line := range strings.Split(m.View().Content, "\n") {
 		if w := ansi.StringWidth(line); w != 160 {
 			t.Errorf("line %d is %d cells wide, want 160", i, w)
 		}

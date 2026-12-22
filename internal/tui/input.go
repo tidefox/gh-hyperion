@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -61,17 +61,48 @@ func (b textBox) lineEnd(i int) int {
 	return i
 }
 
+// keyText is what a key types: its text, or the character of an alt chord.
+func keyText(msg tea.KeyPressMsg) string {
+	switch {
+	case msg.Text != "":
+		return msg.Text
+	case msg.Mod == tea.ModAlt && unicode.IsPrint(msg.Code):
+		return string(msg.Code)
+	case msg.Mod == tea.ModAlt|tea.ModShift && unicode.IsPrint(msg.Code):
+		return string(unicode.ToUpper(msg.Code))
+	}
+	return ""
+}
+
+// paste puts pasted text into whichever text input has the keys, cleaned by typedText. It is
+// never read as keys, and sends nothing.
+func (m *Model) paste(s string) {
+	m.conductor.note = ""
+	s = typedText(s)
+	switch {
+	case m.palette.step != paletteClosed:
+		m.pastePalette(s)
+	case m.typing():
+		m.talk.cur.box.insert(s)
+	case m.noting():
+		if d := m.draft(); d.step == noteEdit && s != "" {
+			d.box.insert(s)
+			d.refused = ""
+		}
+	}
+}
+
 // key applies an editing key and says whether it was one. Up on the first typed line and down
 // on the last are not: they scroll the conversation.
-func (b *textBox) key(msg tea.KeyMsg) bool {
-	if msg.Type == tea.KeyRunes || msg.Type == tea.KeySpace {
-		b.insert(string(msg.Runes))
+func (b *textBox) key(msg tea.KeyPressMsg) bool {
+	if s := keyText(msg); s != "" {
+		b.insert(s)
 		return true
 	}
 	switch msg.String() {
-	case "ctrl+j", "alt+enter":
+	case "ctrl+j", "alt+enter", "shift+enter":
 		b.insert("\n")
-	case "backspace":
+	case "backspace", "shift+backspace":
 		if b.at > 0 {
 			b.cut(b.at-1, b.at)
 		}

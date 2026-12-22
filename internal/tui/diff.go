@@ -14,8 +14,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -213,8 +213,8 @@ func diffRows(t Theme, l diffLine, w, digits int) []string {
 			out = append(out, gutter+ink.Render(mark+body))
 			continue
 		}
-		on := lipgloss.NewStyle().Background(surface).Foreground(t.Colours.Text)
-		out = append(out, gutter+ink.Background(surface).Render(mark)+on.Render(body))
+		on := lipgloss.NewStyle().Background(surface.Color()).Foreground(t.Colours.Text.Color())
+		out = append(out, gutter+ink.Background(surface.Color()).Render(mark)+on.Render(body))
 	}
 	return out
 }
@@ -471,10 +471,10 @@ func (diffView) run(m *Model, a action, key string) tea.Cmd {
 }
 
 func (diffView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch msg.Mouse().Button {
+	case tea.MouseWheelUp:
 		m.scrollDiff(-1)
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.scrollDiff(1)
 	}
 	return nil

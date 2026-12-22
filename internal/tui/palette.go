@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -91,29 +91,50 @@ func (p palette) matches() []act {
 	return out
 }
 
-// typed applies an editing key to s. Control characters in a paste become spaces, so what is
-// shown is what is sent.
-func typed(s string, msg tea.KeyMsg) string {
-	switch msg.Type {
-	case tea.KeyRunes, tea.KeySpace:
-		return s + strings.Map(func(r rune) rune {
-			if !unicode.IsPrint(r) {
-				return ' '
-			}
-			return r
-		}, string(msg.Runes))
-	case tea.KeyBackspace:
+// printable is s with each control character as a space, so what is shown is what is sent.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// typed applies an editing key to s.
+func typed(s string, msg tea.KeyPressMsg) string {
+	if t := keyText(msg); t != "" {
+		return s + printable(t)
+	}
+	switch msg.String() {
+	case "backspace", "shift+backspace", "alt+backspace":
 		if r := []rune(s); len(r) > 0 {
 			return string(r[:len(r)-1])
 		}
-	case tea.KeyCtrlU:
+	case "ctrl+u":
 		return ""
 	}
 	return s
 }
 
+// pastePalette adds pasted text to the filter or the answer being typed.
+func (m *Model) pastePalette(s string) {
+	p := &m.palette
+	switch p.step {
+	case paletteList:
+		if s != "" {
+			p.filter, p.cursor = p.filter+printable(s), 0
+		}
+	case paletteAsk:
+		p.text += printable(s)
+	default:
+		return
+	}
+	p.note = ""
+}
+
 // paletteKey takes a key while the palette is open.
-func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) paletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	if key == "ctrl+c" {
 		m.palette.dropFile()

@@ -4,7 +4,7 @@
 // three columns (window.go), and each view is a pane drawn from its own file (keys.go).
 //
 // The model is a plain value that takes messages (keys, mouse, a new View) and draws a
-// string, so a test drives it without a terminal. Only Run starts a program. Nothing outside
+// screen, so a test drives it without a terminal. Only Run starts a program. Nothing outside
 // cmd/gh-hyperion imports this package, so a build of the rest of the binary carries none of
 // its dependencies (ADR 0027, "The first UI dependency").
 package tui
@@ -15,9 +15,9 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-	zone "github.com/lrstanley/bubblezone"
+	zone "github.com/lrstanley/bubblezone/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
@@ -234,9 +234,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.reload()
 		m.loading = cmd != nil
 		return m, tea.Batch(cmd, lane, m.tick())
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.key(msg)
-	case tea.MouseMsg:
+	case tea.PasteMsg:
+		m.paste(msg.Content)
+	case tea.MouseClickMsg:
+		return m, m.mouse(msg)
+	case tea.MouseWheelMsg:
 		return m, m.mouse(msg)
 	}
 	return m, nil

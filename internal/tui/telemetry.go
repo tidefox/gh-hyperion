@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -89,13 +89,10 @@ func (trendsView) run(m *Model, a action, key string) tea.Cmd {
 }
 
 func (trendsView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress {
-		return nil
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch msg.Mouse().Button {
+	case tea.MouseWheelUp:
 		m.scrollTrends(-1)
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.scrollTrends(1)
 	}
 	return nil

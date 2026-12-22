@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -185,15 +185,12 @@ func (m *Model) openSelected() tea.Cmd {
 }
 
 func (laneListView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress {
-		return nil
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch msg.Mouse().Button {
+	case tea.MouseWheelUp:
 		m.move(-1)
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.move(1)
-	case tea.MouseButtonLeft:
+	case tea.MouseLeft:
 		for i := range m.rows {
 			if !m.over(msg, rowID(i)) && !m.over(msg, rowID(i)+"-b") {
 				continue

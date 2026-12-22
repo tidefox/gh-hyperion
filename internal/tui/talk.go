@@ -10,7 +10,7 @@ import (
 	"time"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/driver"
@@ -1180,7 +1180,7 @@ func (m Model) harnessLabel(session string) string {
 }
 
 // talkKey takes a key while the text box has the keys.
-func (m Model) talkKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) talkKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	t := m.talk.cur
 	switch key := msg.String(); key {
 	case "ctrl+c":
@@ -1231,15 +1231,12 @@ func (m Model) talkHints() [][2]string {
 }
 
 func (talkView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress {
-		return nil
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch msg.Mouse().Button {
+	case tea.MouseWheelUp:
 		m.inTalk(func(tm *Model) { tm.scrollStream(1) })
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.inTalk(func(tm *Model) { tm.scrollStream(-1) })
-	case tea.MouseButtonLeft:
+	case tea.MouseLeft:
 		return m.talkClick(msg)
 	}
 	return nil
@@ -1276,7 +1273,7 @@ func (m *Model) talkClick(msg tea.MouseMsg) tea.Cmd {
 	m.talk.typing, m.talk.card = false, false
 	m.inTalk(func(tm *Model) {
 		rows := tm.visible(tm.mainWidth())
-		if i := msg.Y - 2; i >= 0 && i < len(rows) && rows[i].key != "" {
+		if i := msg.Mouse().Y - 2; i >= 0 && i < len(rows) && rows[i].key != "" {
 			tm.toggle(rows[i].key)
 		}
 	})

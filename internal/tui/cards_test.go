@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -130,7 +130,7 @@ func clickCard(t *testing.T, m Model, text string) Model {
 	t.Helper()
 	for i, l := range strings.Split(plain(m), "\n") {
 		if x := strings.Index(l, text); x >= 0 {
-			return send(m, tea.MouseMsg{X: x, Y: i, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+			return send(m, leftClick(x, i))
 		}
 	}
 	t.Fatalf("%q is not on screen:\n%s", text, plain(m))
@@ -169,7 +169,7 @@ func TestClickOpensTheCard(t *testing.T) {
 	if z == nil {
 		t.Fatalf("no card on the board:\n%s", plain(m))
 	}
-	m = send(m, tea.MouseMsg{X: z.StartX + 1, Y: z.StartY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m = send(m, leftClick(z.StartX+1, z.StartY))
 	if out := plain(m); !strings.Contains(out, "something else") {
 		t.Errorf("a click on the board's card:\n%s", out)
 	}

@@ -9,7 +9,7 @@ import (
 	"os/exec"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // The full harness (docs/adr/0031, point 3): `o` opens the conductor's conversation in the
@@ -78,6 +78,9 @@ func (h harnessExec) SetStdin(r io.Reader) {
 }
 
 func (h harnessExec) SetStdout(w io.Writer) {
+	if c, ok := w.(crlfOutput); ok {
+		w = c.File // a process writes to the terminal itself, not through a pipe
+	}
 	if h.Stdout == nil {
 		h.Stdout = w
 	}
@@ -103,8 +106,7 @@ func (msg harnessClosedMsg) take(m *Model) tea.Cmd {
 	if t := m.talk.byID[msg.session]; t != nil {
 		t.note("opened in the full harness: what was said there is not drawn here")
 	}
-	// Leaving the screen turned the mouse off.
-	return tea.Batch(tea.EnableMouseCellMotion, m.listTalks())
+	return m.listTalks()
 }
 
 // harnessInPlace gives the terminal to the harness until it ends.

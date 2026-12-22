@@ -1,9 +1,10 @@
 package tui
 
 import (
+	"github.com/charmbracelet/x/ansi"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -89,6 +90,6 @@ func TestThePathLineIsDrawnAndFitsItsColumn(t *testing.T) {
 	}
 	m.theme = NewTheme(NerdGlyphs())
 	for w, want := range map[int]string{100: "› Merged", 60: "✓ Claimed ● Building Verify", 30: "● Building"} {
-		has(t, m.pathLine(w), []string{want}, nil)
+		has(t, ansi.Strip(m.pathLine(w)), []string{want}, nil)
 	}
 }

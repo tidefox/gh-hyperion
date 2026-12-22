@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -91,8 +91,15 @@ func (m Model) columns() []column {
 	return out
 }
 
-// View draws the screen.
-func (m Model) View() string {
+// View is the screen: the alternate one, with clicks and the wheel reported.
+func (m Model) View() tea.View {
+	v := tea.NewView(m.screen())
+	v.AltScreen, v.MouseMode = true, tea.MouseModeCellMotion
+	return v
+}
+
+// screen draws it.
+func (m Model) screen() string {
 	h := m.listHeight()
 	var body string
 	switch p := m.overlay(); {
@@ -125,7 +132,7 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	}
 	cols := m.columns()
 	// A position off every column, as a wheel without one may report, goes to the last.
-	i := slices.IndexFunc(cols, func(c column) bool { return msg.X < c.x+c.w })
+	i := slices.IndexFunc(cols, func(c column) bool { return msg.Mouse().X < c.x+c.w })
 	if i < 0 {
 		i = len(cols) - 1
 	}

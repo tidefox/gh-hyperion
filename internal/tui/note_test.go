@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
@@ -78,7 +78,7 @@ func repoll(m Model) Model {
 // sayIt writes a note in the box and answers the command it shows with y.
 func sayIt(m Model, note string) Model {
 	m = press(m, "m", note, "enter")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	next, cmd := m.Update(keyMsg("y"))
 	return repoll(run(next.(Model), cmd))
 }
 
@@ -91,7 +91,7 @@ func TestNoteBoxShowsTheCommandAndRunsItOnAYes(t *testing.T) {
 		if len(s.calls) != 0 {
 			t.Fatalf("width %d: ran before a yes: %v", w, s.calls)
 		}
-		m = repoll(deliver(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")}))
+		m = repoll(deliver(m, keyMsg("y")))
 		want := []string{"lane", "say", "-C", "/work/acme-widgets", "--", streamItem, "mind the cache"}
 		if len(s.calls) != 1 || !slices.Equal(s.calls[0], want) {
 			t.Fatalf("width %d: calls %v", w, s.calls)

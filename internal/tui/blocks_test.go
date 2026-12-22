@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
@@ -168,7 +168,7 @@ func TestACommandOpensToItsOutputByKeyAndByClick(t *testing.T) {
 			row = i
 		}
 	}
-	click := tea.MouseMsg{X: 5, Y: row, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress}
+	click := leftClick(5, row)
 	m = send(m, click)
 	has(t, plain(m), []string{output}, nil)
 
@@ -192,8 +192,10 @@ func TestOutputStaysData(t *testing.T) {
 		callLine(6, "c2", "Edit", map[string]any{"file_path": evil, "new_string": evil}),
 		`{"type":"result","stop_reason":"\u001b[31mend"}`,
 	)
+	// Styles with nothing in them, so every escape on the screen came from the data.
+	m.theme = Theme{Glyphs: m.theme.Glyphs}
 	for _, m := range []Model{m, press(m, "v"), press(m, "v", "v"), press(m, "up", "enter")} {
-		view := m.View()
+		view := m.View().Content
 		for _, r := range view {
 			if r != '\n' && (r < ' ' || r >= 0x7f && r < 0xa0) {
 				t.Fatalf("control character %U reached the screen:\n%q", r, view)
@@ -235,9 +237,9 @@ func TestScrollingUpStopsFollowingUntilTheBottom(t *testing.T) {
 		t.Errorf("at the bottom it does not follow again:\n%s", plain(m))
 	}
 	// The wheel does the same.
-	m = send(m, tea.MouseMsg{X: 1, Y: 5, Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+	m = send(m, tea.MouseWheelMsg{X: 1, Y: 5, Button: tea.MouseWheelUp})
 	has(t, plain(m), []string{"scrolled up"}, nil)
-	m = send(m, tea.MouseMsg{X: 1, Y: 5, Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
+	m = send(m, tea.MouseWheelMsg{X: 1, Y: 5, Button: tea.MouseWheelDown})
 	has(t, plain(m), nil, []string{"scrolled up"})
 }
 

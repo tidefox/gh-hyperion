@@ -3,7 +3,7 @@ package tui
 import (
 	"slices"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // Every key is routed here (docs/ui-design.md, "Keys"): keyTable says which key asks for which
@@ -81,7 +81,7 @@ func keyTable(g Glyphs) []binding {
 		{actPage, []string{"pgup", "pgdown", "ctrl+u", "ctrl+d"}, ""},
 		{actTop, []string{"home", "g"}, ""},
 		{actBottom, []string{"end", "G"}, ""},
-		{actPeek, []string{" "}, "space"},
+		{actPeek, []string{"space"}, "space"},
 		{actDetail, []string{"v"}, "v"},
 		{actDiff, []string{"d"}, "d"},
 		{actHarness, []string{"o"}, "o"},
@@ -163,7 +163,7 @@ func (m Model) bindings() []bound {
 	return out
 }
 
-func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.conductor.note = ""
 	// The palette is typed into: it takes every key itself.
 	if m.palette.step != paletteClosed {

@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
@@ -25,7 +23,7 @@ func TestAClickPicksTheChoiceUnderThePathLine(t *testing.T) {
 		if !strings.Contains(l, "b) a TTL of one minute") {
 			continue
 		}
-		got := send(m, tea.MouseMsg{X: 50, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		got := send(m, leftClick(50, y))
 		if got.palette.step != paletteConfirm || !strings.Contains(plain(got), "TTL of one minute") {
 			t.Fatalf("a click on b:\n%s", plain(got))
 		}

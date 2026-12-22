@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -327,7 +327,7 @@ func (kanbanView) run(m *Model, a action, key string) tea.Cmd {
 // opens it.
 func (kanbanView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
 	m.boardMouse(msg)
-	if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && m.onBoardCursor(msg) {
+	if msg.Mouse().Button == tea.MouseLeft && m.onBoardCursor(msg) {
 		m.openChoice()
 	}
 	return nil
@@ -340,17 +340,14 @@ func (m *Model) boardSelect(id string) bool {
 }
 
 func (m *Model) boardMouse(msg tea.MouseMsg) {
-	if msg.Action != tea.MouseActionPress {
-		return
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp, tea.MouseButtonWheelDown:
+	switch mouse := msg.Mouse(); mouse.Button {
+	case tea.MouseWheelUp, tea.MouseWheelDown:
 		d := 1
-		if msg.Button == tea.MouseButtonWheelUp {
+		if mouse.Button == tea.MouseWheelUp {
 			d = -1
 		}
-		m.scrollColumn(msg.X, d)
-	case tea.MouseButtonLeft:
+		m.scrollColumn(mouse.X, d)
+	case tea.MouseLeft:
 		cols := m.boardColumns()
 		first, n, cw := m.boardLayout(m.mainWidth())
 		for c := first; c < first+n && c < len(cols); c++ {

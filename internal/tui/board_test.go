@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
@@ -46,7 +46,7 @@ func manyCards(n int) view.View {
 }
 
 func wheel(m Model, x int, b tea.MouseButton) Model {
-	return send(m, tea.MouseMsg{X: x, Y: 5, Button: b, Action: tea.MouseActionPress})
+	return send(m, tea.MouseWheelMsg{X: x, Y: 5, Button: b})
 }
 
 func TestBKeySwitchesBetweenListAndBoard(t *testing.T) {
@@ -149,7 +149,7 @@ func TestClickOnACardSelectsAndOpensIt(t *testing.T) {
 		t.Fatalf("no zone for the Ready card:\n%s", plain(m))
 	}
 	m = press(m, "left") // the cursor elsewhere first
-	m = send(m, tea.MouseMsg{X: z.StartX + 1, Y: z.StartY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m = send(m, leftClick(z.StartX+1, z.StartY))
 	if id := selectedID(t, m); id != "PVTI_r1" || !m.detail {
 		t.Errorf("click: selected %q, opened %v", id, m.detail)
 	}
@@ -204,7 +204,7 @@ func TestWheelScrollsTheColumnUnderThePointer(t *testing.T) {
 		t.Fatalf("unexpected start:\n%s", plain(m))
 	}
 	for i := 0; i < 20; i++ {
-		m = wheel(m, x, tea.MouseButtonWheelDown)
+		m = wheel(m, x, tea.MouseWheelDown)
 	}
 	s := plain(m)
 	if strings.Contains(s, "card 0 ") || !strings.Contains(s, "card 20") {
@@ -214,19 +214,19 @@ func TestWheelScrollsTheColumnUnderThePointer(t *testing.T) {
 		t.Errorf("the wheel scrolled another column:\n%s", s)
 	}
 	for i := 0; i < 100; i++ {
-		m = wheel(m, x, tea.MouseButtonWheelDown)
+		m = wheel(m, x, tea.MouseWheelDown)
 	}
 	if !strings.Contains(plain(m), "card 29") {
 		t.Errorf("the last card cannot be reached:\n%s", plain(m))
 	}
 	for i := 0; i < 100; i++ {
-		m = wheel(m, x, tea.MouseButtonWheelUp)
+		m = wheel(m, x, tea.MouseWheelUp)
 	}
 	if !strings.Contains(plain(m), "card 0") {
 		t.Errorf("the first card cannot be reached:\n%s", plain(m))
 	}
 	// A wheel off the columns (over the sidebar) scrolls nothing and does not panic.
-	wheel(m, 190, tea.MouseButtonWheelDown)
+	wheel(m, 190, tea.MouseWheelDown)
 }
 
 func TestKeysScrollALongColumn(t *testing.T) {
@@ -277,7 +277,7 @@ func TestBoardSurvivesAViewWithNoColumns(t *testing.T) {
 	if s := plain(m); s == "" {
 		t.Error("nothing drawn")
 	}
-	m = wheel(m, 3, tea.MouseButtonWheelDown)
+	m = wheel(m, 3, tea.MouseWheelDown)
 	if _, ok := m.Selected(); ok {
 		t.Error("a card is selected on a board with no columns")
 	}
@@ -291,7 +291,7 @@ func TestBoardQuitsAndHintsItsKeys(t *testing.T) {
 	if m = press(m, "right"); !strings.Contains(plain(m), "enter open") {
 		t.Errorf("no board hints:\n%s", plain(m))
 	}
-	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}); cmd == nil {
+	if _, cmd := m.Update(keyMsg("q")); cmd == nil {
 		t.Error("q did not quit from the board")
 	}
 	if !strings.Contains(plain(press(m, "b")), "b board") {
@@ -360,7 +360,7 @@ func TestPromoteShowsTheDiffAndAppliesOnlyOnYes(t *testing.T) {
 			if s := plain(m); !strings.Contains(s, "    status: Inbox -> Ready") || !strings.Contains(s, "board apply --yes") {
 				t.Fatalf("the diff and command are not shown:\n%s", s)
 			}
-			m = deliver(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+			m = deliver(m, keyMsg("y"))
 			if len(f.calls) != 2 || !slices.Equal(f.calls[1], []string{"board", "apply", "--yes", "-C", "/w", f.calls[0][4]}) {
 				t.Errorf("after the yes: %q", f.calls)
 			}

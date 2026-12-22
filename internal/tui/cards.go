@@ -5,8 +5,8 @@ import (
 	"regexp"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
@@ -219,7 +219,7 @@ func (m Model) choiceBody(w int) []cardLine {
 	t, c := m.theme, m.choice
 	on := func(s lipgloss.Style) lipgloss.Style {
 		if bg := t.Colours.NeedsYouSurface; bg != "" {
-			return s.Background(bg)
+			return s.Background(bg.Color())
 		}
 		return s
 	}

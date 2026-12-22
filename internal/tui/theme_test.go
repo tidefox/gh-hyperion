@@ -1,28 +1,29 @@
 package tui
 
 import (
+	"image/color"
 	"os"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // themeColours is every colour a theme's styles draw with, as text and as filling.
-func themeColours(th Theme) (fg, bg map[lipgloss.Color]bool) {
-	fg, bg = map[lipgloss.Color]bool{}, map[lipgloss.Color]bool{}
+func themeColours(th Theme) (fg, bg map[color.Color]bool) {
+	fg, bg = map[color.Color]bool{}, map[color.Color]bool{}
 	v := reflect.ValueOf(th)
 	for i := 0; i < v.NumField(); i++ {
 		st, ok := v.Field(i).Interface().(lipgloss.Style)
 		if !ok {
 			continue
 		}
-		if c, ok := st.GetForeground().(lipgloss.Color); ok {
+		if c := st.GetForeground(); c != (lipgloss.NoColor{}) {
 			fg[c] = true
 		}
-		if c, ok := st.GetBackground().(lipgloss.Color); ok {
+		if c := st.GetBackground(); c != (lipgloss.NoColor{}) {
 			bg[c] = true
 		}
 	}
@@ -33,8 +34,8 @@ func TestNoAnswerThemeIsAnsiWithNoFilledSurfaces(t *testing.T) {
 	th := NewTheme(NerdGlyphs())
 	fg, bg := themeColours(th)
 	for c := range fg {
-		if n, err := strconv.Atoi(string(c)); err != nil || n < 0 || n > 15 {
-			t.Errorf("colour %q is not one of the 16 ANSI colours", c)
+		if _, ok := c.(ansi.BasicColor); !ok {
+			t.Errorf("colour %v is not one of the 16 ANSI colours", c)
 		}
 	}
 	p := th.Colours

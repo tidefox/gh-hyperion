@@ -9,9 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	"charm.land/lipgloss/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -82,12 +80,9 @@ func TestALongDiffShowsItsFirstLinesAndOpensFully(t *testing.T) {
 }
 
 func TestAddedAndRemovedLinesAreOnTheirSurfaces(t *testing.T) {
-	was := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(was)
 	th := themeFrom(tidefoxBlue(), PlainGlyphs())
-	for kind, want := range map[byte]lipgloss.Color{'+': th.Colours.Added, '-': th.Colours.Removed} {
-		on := lipgloss.NewStyle().Background(want).Render("x")
+	for kind, want := range map[byte]Colour{'+': th.Colours.Added, '-': th.Colours.Removed} {
+		on := lipgloss.NewStyle().Background(want.Color()).Render("x")
 		escape, _, _ := strings.Cut(strings.TrimPrefix(on, "\x1b["), "m")
 		if got := diffRows(th, diffLine{kind, 1, "a"}, 40, 2)[0]; !strings.Contains(got, escape) {
 			t.Errorf("%c is not on %s: %q", kind, want, got)
@@ -154,7 +149,7 @@ func TestTheWholeDiffRunsNothingOfTheWorktrees(t *testing.T) {
 	m.v.Lanes = []view.Lane{{Item: streamItem, Worktree: wt}}
 	// On a narrow bottom line it gives way to the keys before it; ? lists it.
 	has(t, plain(press(m, "?")), []string{"diff"}, nil)
-	m = deliver(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
+	m = deliver(m, keyMsg("d"))
 	has(t, plain(m), []string{"+1 -0", "1 file, commits against origin/main", "sizes.txt  +1 -0", " 1   small", " 2 + medium", " 3   large", "esc close"}, []string{"not committed"})
 	if got := countDiff(wt, "main"); got == nil || *got != (diffStat{added: 1}) {
 		t.Errorf("counted %+v", got)

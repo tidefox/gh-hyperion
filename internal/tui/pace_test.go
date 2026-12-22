@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/usage"
 )
@@ -64,7 +64,7 @@ func paceOn(t *testing.T, f *fakeHyp, pools []PacePool, now *time.Time) Model {
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: 100, Height: 40})
 	m = send(m, viewMsg{v: testView(), changed: true})
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("p")})
+	next, cmd := m.Update(keyMsg("p"))
 	return run(next.(Model), cmd)
 }
 
@@ -121,7 +121,7 @@ func TestPaceControlsRunHypPaceOnlyAfterYes(t *testing.T) {
 	if m = press(m, "enter", "x"); len(f.calls) != 0 || !strings.Contains(plain(m), commandLine(want)) {
 		t.Fatalf("ran before y, or the command is not shown:\n%s", plain(m))
 	}
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	next, cmd := m.Update(keyMsg("y"))
 	m = run(next.(Model), cmd)
 	if len(f.calls) != 1 || !slices.Equal(f.calls[0], want) {
 		t.Fatalf("ran %q, want %q", f.calls, want)
@@ -149,7 +149,7 @@ func TestPaceClickSetsModeAndTarget(t *testing.T) {
 		if z.IsZero() {
 			t.Fatalf("%s has no zone:\n%s", control, plain(m))
 		}
-		m = send(m, tea.MouseMsg{X: z.StartX, Y: z.StartY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		m = send(m, leftClick(z.StartX, z.StartY))
 	}
 	hit("mode:race")
 	hit("to:40")

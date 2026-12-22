@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/hook"
@@ -187,7 +187,7 @@ func openStream(t *testing.T, w int, jr *journal.Journal) Model {
 	m = send(m, tea.WindowSizeMsg{Width: w, Height: 30})
 	m = send(m, viewMsg{v: testView(), changed: true})
 	m = selectItem(t, m, streamItem)
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(keyMsg("enter"))
 	m = next.(Model)
 	if cmd == nil {
 		t.Fatalf("enter on a lane read nothing:\n%s", plain(m))
@@ -210,7 +210,7 @@ func TestSelectingAHeadlessLaneShowsItsStream(t *testing.T) {
 			t.Errorf("markdown not rendered, %q is on screen:\n%s", not, got)
 		}
 	}
-	for i, line := range strings.Split(m.View(), "\n") {
+	for i, line := range strings.Split(m.View().Content, "\n") {
 		if w := ansi.StringWidth(line); w != 120 {
 			t.Errorf("line %d is %d cells wide", i, w)
 		}

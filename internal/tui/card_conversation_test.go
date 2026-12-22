@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -72,7 +72,7 @@ func TestTheCardEndsTheConversationAndLettersNeedItsFocus(t *testing.T) {
 func TestAClickElsewhereTakesTheFocusFromTheCard(t *testing.T) {
 	m, _ := cardAsked(t, 160, 30)
 	m = deliver(m, enterKey())
-	m = send(m, tea.MouseMsg{X: 50, Y: 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m = send(m, leftClick(50, 2))
 	if got := press(m, "b"); got.palette.step != paletteClosed {
 		t.Errorf("a letter answered:\n%s", plain(got))
 	}
