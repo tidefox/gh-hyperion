@@ -151,13 +151,29 @@ func TestReloadWorksBeforeTheProjectDirectoryExists(t *testing.T) {
 	}
 }
 
+// startWatch runs Watch until the test ends, and waits for it to stop before the test's state
+// directory is removed: a build still under way makes the project directory again.
+func startWatch(t *testing.T, ctx context.Context, l *Loader, every time.Duration, out chan<- View, errs chan<- error) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		l.Watch(ctx, every, out, errs)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+}
+
 func TestWatchSendsTheFirstViewAndThenEachChange(t *testing.T) {
 	root := stateDir(t)
 	l := NewLoader(options(t, root))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out := make(chan View)
-	go l.Watch(ctx, 5*time.Millisecond, out, nil)
+	startWatch(t, ctx, l, 5*time.Millisecond, out, nil)
 
 	recv := func() View {
 		t.Helper()
@@ -206,7 +222,7 @@ func TestWatchReportsABuildErrorOnErrs(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	errs := make(chan error)
-	go l.Watch(ctx, time.Millisecond, make(chan View), errs)
+	startWatch(t, ctx, l, time.Millisecond, make(chan View), errs)
 	select {
 	case err := <-errs:
 		if err == nil {
