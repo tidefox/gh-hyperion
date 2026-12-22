@@ -1016,10 +1016,14 @@ func decideNext(rep nextReport, items []board.Item, a *adapter.Adapter) []nextAc
 		})
 		if err == nil {
 			label := labelOf(plan.Item.Ref(), plan.Item.ID)
+			which := "head of Ready"
+			if over := aboveSizeNote(plan.Skipped, ""); over != "" {
+				which = "first in Ready the foreman may claim; " + over
+			}
 			acts = append(acts, nextAction{
 				Kind:    "claim",
 				Summary: fmt.Sprintf("claim %s (%s)", label, oneLine(plan.Item.Title, 120)),
-				Why:     fmt.Sprintf("%d of %d lane slot%s free; head of Ready", free, a.Project.MaxLanes, plural(free)),
+				Why:     fmt.Sprintf("%d of %d lane slot%s free; %s", free, a.Project.MaxLanes, plural(free), which),
 				Item:    plan.Item.ID,
 				Ref:     plan.Item.Ref(),
 				Command: "hyp claim " + plan.Item.ID,
@@ -1027,10 +1031,18 @@ func decideNext(rep nextReport, items []board.Item, a *adapter.Adapter) []nextAc
 		} else if len(rep.Ready) > 0 {
 			head := rep.Ready[0]
 			label := labelOf(head.Ref, head.Item)
+			why := fmt.Sprintf("%d of %d lane slot%s free, but every Ready item is blocked (%s)", free, a.Project.MaxLanes, plural(free), head.Blocked)
+			var none *lane.NoneError
+			if errors.As(err, &none) {
+				// The head's own reason is already there.
+				if over := aboveSizeNote(none.Skipped, head.Item); over != "" {
+					why += "; " + over
+				}
+			}
 			acts = append(acts, nextAction{
 				Kind:    "unblock-ready",
 				Summary: fmt.Sprintf("review Ready head %s (%s)", label, head.Title),
-				Why:     fmt.Sprintf("%d of %d lane slot%s free, but every Ready item is blocked (%s)", free, a.Project.MaxLanes, plural(free), head.Blocked),
+				Why:     why,
 				Item:    head.Item,
 				Ref:     head.Ref,
 			})
@@ -1080,6 +1092,18 @@ func decideNext(rep nextReport, items []board.Item, a *adapter.Adapter) []nextAc
 		Summary: "idle",
 		Why:     "no running lanes, no open pull requests, no items in Needs you, and Ready is empty",
 	}}
+}
+
+// aboveSizeNote names the items a foreman claim passes over for their Size, and why, leaving
+// out the item except.
+func aboveSizeNote(skipped []lane.Skip, except string) string {
+	var notes []string
+	for _, s := range skipped {
+		if s.AboveSize && s.Item.ID != except {
+			notes = append(notes, fmt.Sprintf("passed over %s: %s", labelOf(s.Item.Ref(), s.Item.ID), s.Reason))
+		}
+	}
+	return strings.Join(notes, "; ")
 }
 
 // ---- plain-text formatting ----

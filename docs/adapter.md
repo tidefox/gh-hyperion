@@ -269,7 +269,9 @@ or `[models] route = true` in `.hyperion.toml`, and no pin above applies, code p
 class by a deterministic rule:
 
 1. **Size**: `XS`/`S` -> `small`, `M` -> `medium`, `L`/`XL` -> `large` (an unknown or empty
-   size defaults to `medium`).
+   size defaults to `medium`). The foreman claims nothing above `M`
+   ([`adr/0029-foreman-claims-at-most-size-m.md`](adr/0029-foreman-claims-at-most-size-m.md)),
+   so Size alone brings none of its claims to `large`.
 2. **`docs`/`chore` step-down**: items of commit type `docs` or `chore` move one class down
    (`large` -> `medium`, `medium` -> `small`), unless a rule below floors them at `large`.
 3. **`large` floor ("at least large")**: an item with `class = "architecture"`, any predicted
@@ -716,6 +718,11 @@ the order its items were added. It passes over, and says why for each:
 - an item missing any Ready contract field (`acceptance`, `paths`, `done_when` or `class` in
   its `hyperion` block, or an empty `Size` field on the board; `--attended` does not bypass
   it);
+- an item of Size `L` or `XL`, unless `--self`: `M` is the largest the foreman claims
+  ([`adr/0029-foreman-claims-at-most-size-m.md`](adr/0029-foreman-claims-at-most-size-m.md)).
+  Split it with `hyp board split` (or `/hyp-plan`), or work it yourself with
+  `hyp claim --self` (`/hyp-advance`). A named claim refuses with the same message,
+  `--attended` does not bypass it, and `hyp brief`'s Next line skips it and says why;
 - an item whose paths overlap a running lane's, or that names, or is named by, a running
   lane's item in `conflicts_with`;
 - an item that `depends_on` an item that is not Done;

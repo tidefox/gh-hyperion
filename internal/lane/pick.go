@@ -85,6 +85,9 @@ type PickInput struct {
 	Gates    []string     // the adapter's gates.human: labels a human decides on
 	Attended bool         // a human is here, so gated items may be claimed
 	Only     string       // a reference to the one item to claim, as board.Find reads it; empty to pick
+	// AnySize is set for an operator-run claim (`hyp claim --self`). Unset, the pick is the
+	// foreman's and passes over an item above Size M (ADR 0029). --attended does not set it.
+	AnySize bool
 	// AllowAuthor, when set, checks whether an item's author is trusted; a non-empty return
 	// value is the reason the item is passed over.
 	AllowAuthor func(board.Item) string
@@ -100,8 +103,9 @@ type PickInput struct {
 
 // Skip is a Ready item the pick passed over, and why.
 type Skip struct {
-	Item   board.Item
-	Reason string
+	Item      board.Item
+	Reason    string
+	AboveSize bool // passed over for its Size alone: --self would take it
 }
 
 // Plan is the outcome of a pick.
@@ -238,7 +242,7 @@ func Pick(in PickInput) (Plan, error) {
 	for _, it := range cands {
 		spec, reason := judge(it, in, running, runSpecs)
 		if reason != "" {
-			skipped = append(skipped, Skip{it, reason})
+			skipped = append(skipped, Skip{Item: it, Reason: reason, AboveSize: reason == sizeCapReason(it.Size)})
 			continue
 		}
 		if in.AllowItem != nil {
@@ -247,7 +251,7 @@ func Pick(in PickInput) (Plan, error) {
 				return Plan{}, err
 			}
 			if skipReason != "" {
-				skipped = append(skipped, Skip{it, skipReason})
+				skipped = append(skipped, Skip{Item: it, Reason: skipReason})
 				continue
 			}
 		}
@@ -291,6 +295,11 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 			return Spec{}, err.Error()
 		}
 	}
+	if !in.AnySize {
+		if reason := sizeCapReason(it.Size); reason != "" {
+			return Spec{}, reason
+		}
+	}
 	for _, dep := range spec.DependsOn {
 		// An item that is not on the board any more (archived once done) is not waited for.
 		for _, d := range in.Items {
@@ -314,6 +323,17 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 		}
 	}
 	return spec, ""
+}
+
+// sizeCapReason says why the foreman may not claim an item of this Size, or "" if it may: M
+// is the largest it takes (ADR 0029). A size it does not know counts as M, as for routing and
+// tiers. `hyp brief --me` clips the reason at 100 bytes, so it stays shorter than that.
+func sizeCapReason(size string) string {
+	s := strings.ToUpper(strings.TrimSpace(size))
+	if s != "L" && s != "XL" {
+		return ""
+	}
+	return fmt.Sprintf("Size %s is over the foreman's cap (M); split it with hyp board split, or claim it with --self", s)
 }
 
 // Gated says which human gate an item is under, or "" if none: the first of its labels, on
