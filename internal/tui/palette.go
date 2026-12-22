@@ -1,0 +1,272 @@
+package tui
+
+import (
+	"strings"
+	"unicode"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/tidefox/gh-hyperion/internal/view"
+)
+
+// The command palette (ADR 0027, "Command palette"): ctrl+p lists the operator's acts
+// (acts.go), filtered as the operator types. The one chosen asks for its text if it takes any,
+// shows the exact command line, runs it on a yes and shows the command's answer. What the
+// palette holds is what is on screen; it is dropped when it closes.
+
+type paletteStep int
+
+const (
+	paletteClosed paletteStep = iota
+	paletteList
+	paletteAsk
+	paletteConfirm
+	paletteRunning
+	paletteDone
+)
+
+type palette struct {
+	step paletteStep
+	// item and name are the item selected when the palette opened, so a refresh under it
+	// cannot change what an act is aimed at; both are empty when nothing was selected.
+	item, name string
+	filter     string
+	cursor     int // in the filtered list
+	act        act
+	text       string // the answer to the act's question
+	args       []string
+	note       string // why the last key did nothing
+	out        string
+	err        error
+}
+
+// actMsg is a finished act's answer.
+type actMsg struct {
+	out string
+	err error
+}
+
+func (m *Model) openPalette() {
+	p := palette{step: paletteList}
+	var it view.Item
+	var ok bool
+	if m.pane.log != nil { // the item whose output is on screen
+		p.item, p.name = m.pane.log.item, m.pane.name
+	} else if it, ok = m.Selected(); ok {
+		p.item, p.name = it.ID, orElse(it.Ref, it.ID)
+	}
+	m.palette = p
+}
+
+// matches is the acts whose name has the filter's letters in order.
+func (p palette) matches() []act {
+	var out []act
+	for _, a := range acts {
+		rest := []rune(strings.ToLower(p.filter))
+		for _, r := range a.name {
+			if len(rest) > 0 && r == rest[0] {
+				rest = rest[1:]
+			}
+		}
+		if len(rest) == 0 {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// typed applies an editing key to s. Control characters in a paste become spaces, so what is
+// shown is what is sent.
+func typed(s string, msg tea.KeyMsg) string {
+	switch msg.Type {
+	case tea.KeyRunes, tea.KeySpace:
+		return s + strings.Map(func(r rune) rune {
+			if !unicode.IsPrint(r) {
+				return ' '
+			}
+			return r
+		}, string(msg.Runes))
+	case tea.KeyBackspace:
+		if r := []rune(s); len(r) > 0 {
+			return string(r[:len(r)-1])
+		}
+	case tea.KeyCtrlU:
+		return ""
+	}
+	return s
+}
+
+// paletteKey takes a key while the palette is open.
+func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+	if key == "ctrl+c" {
+		return m, tea.Quit
+	}
+	p := &m.palette
+	if p.step == paletteRunning {
+		return m, nil // one act at a time, and its answer is not thrown away
+	}
+	if key == "esc" || p.step == paletteDone && (key == "enter" || key == "q") {
+		m.palette = palette{}
+		return m, nil
+	}
+	p.note = ""
+	switch p.step {
+	case paletteList:
+		list := p.matches()
+		switch key {
+		case "up", "ctrl+p":
+			p.cursor = max(0, p.cursor-1)
+		case "down", "ctrl+n":
+			p.cursor = max(0, min(p.cursor+1, len(list)-1))
+		case "enter":
+			if p.cursor >= len(list) {
+				return m, nil
+			}
+			p.act = list[p.cursor]
+			switch {
+			case p.act.item && p.item == "":
+				p.note = p.act.name + " acts on an item: close this and select one first"
+			case p.act.ask != "":
+				p.step = paletteAsk
+			default:
+				m.confirm()
+			}
+		default:
+			if f := typed(p.filter, msg); f != p.filter {
+				p.filter, p.cursor = f, 0
+			}
+		}
+	case paletteAsk:
+		if key != "enter" {
+			p.text = typed(p.text, msg)
+			return m, nil
+		}
+		p.text = strings.TrimSpace(p.text)
+		if p.text == "" && p.act.needed {
+			p.note = p.act.name + " needs an answer"
+			return m, nil
+		}
+		m.confirm()
+	case paletteConfirm:
+		// Only y runs: an enter typed twice must not.
+		switch key {
+		case "y":
+			// Never run a command the operator could not read in full.
+			if len(m.paletteLines()) > m.listHeight() {
+				p.note = "enlarge the terminal to read the whole command"
+				return m, nil
+			}
+			p.step = paletteRunning
+			run, args := m.exec, p.args
+			return m, func() tea.Msg {
+				out, err := run(args)
+				return actMsg{out: out, err: err}
+			}
+		case "n":
+			m.palette = palette{}
+		}
+	}
+	return m, nil
+}
+
+func (m *Model) confirm() {
+	p := &m.palette
+	p.args = p.act.args(m.dir, p.item, p.text)
+	p.step = paletteConfirm
+}
+
+// takeAct shows an act's answer and reads the state again, since the act may have changed it.
+func (m *Model) takeAct(msg actMsg) tea.Cmd {
+	m.palette.step, m.palette.out, m.palette.err = paletteDone, msg.out, msg.err
+	if m.loading { // that read may have begun before the act: read once more after it
+		m.stale = true
+		return nil
+	}
+	cmd := m.reload()
+	m.loading = cmd != nil
+	return cmd
+}
+
+// paletteLines is the palette at the screen's width, in place of the main view.
+func (m Model) paletteLines() []string {
+	t, p := m.theme, m.palette
+	var out []string
+	add := func(s string) {
+		for _, l := range strings.Split(ansi.Wrap(s, max(1, m.w-1), ""), "\n") {
+			out = append(out, " "+l)
+		}
+	}
+	label := func(a act) string {
+		if a.item && p.name != "" {
+			return a.name + " " + p.name
+		}
+		return a.name
+	}
+	switch p.step {
+	case paletteList:
+		add(t.Group.Render("acts") + "  " + p.filter + t.Glyphs.Cursor)
+		if p.note != "" {
+			add(t.Warn.Render(p.note))
+		}
+		list := p.matches()
+		if len(list) == 0 {
+			add(t.Muted.Render("no act matches"))
+		}
+		// On a short screen, scroll so the cursor stays on it.
+		first := max(0, p.cursor-max(1, m.listHeight()-len(out))+1)
+		for i := first; i < len(list); i++ {
+			if i == p.cursor {
+				add(t.Selected.Render(t.Glyphs.Cursor + " " + label(list[i])))
+				continue
+			}
+			add("  " + label(list[i]))
+		}
+	case paletteAsk:
+		add(t.Group.Render(label(p.act)))
+		add(t.Muted.Render(p.act.ask))
+		if p.note != "" {
+			add(t.Warn.Render(p.note))
+		}
+		add("> " + p.text + t.Glyphs.Cursor)
+	case paletteConfirm, paletteRunning:
+		add(t.Group.Render(label(p.act)))
+		add(commandLine(p.args))
+		if p.step == paletteRunning {
+			add(t.Muted.Render("running" + t.Glyphs.Ellipsis))
+			break
+		}
+		add(t.Warn.Render("run it? y/n"))
+		if p.note != "" {
+			add(t.Alarm.Render(p.note))
+		}
+	case paletteDone:
+		add(t.Group.Render(label(p.act)))
+		add(t.Muted.Render(commandLine(p.args)))
+		if p.err != nil {
+			add(t.Alarm.Render("refused or failed: " + p.err.Error()))
+		} else {
+			add(t.Good.Render("done"))
+		}
+		for _, l := range strings.Split(strings.TrimRight(p.out, "\n"), "\n") {
+			add(clean(l))
+		}
+	}
+	return out
+}
+
+// paletteHints is the footer while the palette is open.
+func (m Model) paletteHints() [][2]string {
+	switch m.palette.step {
+	case paletteList:
+		return [][2]string{{m.theme.Glyphs.Move, "select"}, {"enter", "choose"}, {"esc", "close"}}
+	case paletteAsk:
+		return [][2]string{{"enter", "next"}, {"esc", "close"}}
+	case paletteConfirm:
+		return [][2]string{{"y", "run"}, {"n", "cancel"}}
+	case paletteRunning:
+		return [][2]string{{"ctrl+c", "quit"}}
+	}
+	return [][2]string{{"esc", "close"}}
+}

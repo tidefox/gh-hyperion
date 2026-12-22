@@ -180,7 +180,7 @@ func (m Model) boardKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "right", "l":
 		m.bd.col++
 		m.clampBoard()
-	case "up", "k", "ctrl+p":
+	case "up", "k":
 		m.bd.row--
 	case "down", "j", "ctrl+n":
 		m.bd.row++

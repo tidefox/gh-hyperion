@@ -20,8 +20,10 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain]
       read from the state directory the foreman writes, with a sidebar for the one selected.
       Up and down (or k and j) or a click select, Enter or a click on a group folds it, Tab shows
       the sidebar on a narrow terminal, q or Ctrl+C quits. Enter on an item in a lane (or a second
-      click on it) shows what the lane is doing, as lane tail prints it; Esc goes back. It changes nothing: it makes no GitHub
-      call and runs no command. The marks are Nerd Font glyphs; --plain, HYP_UI_GLYPHS=plain, or a
+      click on it) shows what the lane is doing, as lane tail prints it; Esc goes back. Ctrl+P lists the operator's acts
+      (halt, resume, hold, release, stop, say, override, pace) for the selected item: each shows
+      its hyp command, runs it on y and shows the answer. The UI makes no GitHub call and changes
+      nothing itself. The marks are Nerd Font glyphs; --plain, HYP_UI_GLYPHS=plain, or a
       terminal that has no such font (TERM=linux or dumb) uses ASCII. Exit 0 on quit, 1 on an
       error, 2 on bad usage.`
 
@@ -53,7 +55,7 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	o := tui.Options{Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: tui.NewTheme(tui.GlyphsFor(plain, nil))}
+	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: tui.NewTheme(tui.GlyphsFor(plain, nil))}
 	if err := tui.Run(ctx, o, os.Stdin, stdout); err != nil {
 		fmt.Fprintln(stderr, "ui:", err)
 		return 1
