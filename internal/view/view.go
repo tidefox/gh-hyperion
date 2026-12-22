@@ -96,6 +96,8 @@ type View struct {
 	Quota opbrief.QuotaSummary `json:"quota"`
 	// Events are the recent journal events, newest first.
 	Events []Event `json:"events"`
+	// Trends is what happened over time (trends.go).
+	Trends Trends `json:"trends"`
 	// Problems names each piece of state that could not be read or made no sense.
 	Problems []string `json:"problems,omitempty"`
 }
@@ -244,6 +246,7 @@ func buildView(o Options, streams streamCache) (View, error) {
 	b.items(&v, snap, haveSnap)
 	b.quota(&v)
 	b.events(&v)
+	b.trends(&v)
 	return v, nil
 }
 
