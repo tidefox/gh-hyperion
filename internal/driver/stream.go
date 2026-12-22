@@ -22,7 +22,7 @@ const (
 	StreamText             StreamKind = "text"              // the model said something
 	StreamToolCall         StreamKind = "tool_call"         // the model asked for a tool
 	StreamToolResult       StreamKind = "tool_result"       // a tool's answer
-	StreamUsage            StreamKind = "usage"             // the turn's tokens and cost
+	StreamUsage            StreamKind = "usage"             // the turn's tokens, and the session's tokens and cost
 	StreamPermissionDenied StreamKind = "permission_denied" // a rule or the missing prompt refused a tool
 	StreamTurnEnd          StreamKind = "turn_end"          // the harness has nothing more to say
 )
@@ -45,8 +45,12 @@ type StreamEvent struct {
 	Input   json.RawMessage // StreamToolCall: the tool's input, as the harness wrote it
 	IsError bool            // StreamToolResult: the tool reported an error
 	Usage   *TokenUsage     // StreamUsage
-	CostUSD float64         // StreamUsage: the CLI's own cost figure for the turn
-	Reason  string          // StreamTurnEnd: why the model stopped, for the log; never a verdict
+	// SessionTokens and CostUSD (StreamUsage) are the session's running totals, a resumed
+	// session's earlier turns and every subagent included; Usage is this turn's main loop
+	// alone. CostUSD is the CLI's own estimate.
+	SessionTokens *TokenUsage
+	CostUSD       float64
+	Reason        string // StreamTurnEnd: why the model stopped, for the log; never a verdict
 }
 
 // StreamParser is a driver that reads its harness's headless output. A driver that reports the
@@ -126,6 +130,13 @@ type claudeResult struct {
 		CacheRead   int `json:"cache_read_input_tokens"`
 		Output      int `json:"output_tokens"`
 	} `json:"usage"`
+	// Models is the session's totals by model.
+	Models map[string]struct {
+		Input       int `json:"inputTokens"`
+		CacheCreate int `json:"cacheCreationInputTokens"`
+		CacheRead   int `json:"cacheReadInputTokens"`
+		Output      int `json:"outputTokens"`
+	} `json:"modelUsage"`
 	Denials []struct {
 		Tool  string          `json:"tool_name"`
 		ID    string          `json:"tool_use_id"`
@@ -225,6 +236,16 @@ func parseClaudeResult(line []byte, denied map[string]bool) ([]StreamEvent, erro
 		}
 		if r.Cost != nil {
 			u.CostUSD = *r.Cost
+		}
+		if len(r.Models) > 0 {
+			var total TokenUsage
+			for _, m := range r.Models {
+				total.Input += m.Input
+				total.CacheWrite += m.CacheCreate
+				total.CacheRead += m.CacheRead
+				total.Output += m.Output
+			}
+			u.SessionTokens = &total
 		}
 		evs = append(evs, u)
 	}

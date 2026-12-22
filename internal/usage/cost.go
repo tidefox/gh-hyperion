@@ -41,6 +41,9 @@ type LaneOutcome struct {
 // (rise in Used) for each window between its claim snapshot and its lane-done snapshot,
 // with the pool, harness, model, model class, board Size and outcome. A window that reset
 // during the lane is omitted from Windows.
+//
+// Windows is always an estimate, and is what the quota gate predicts from. A headless lane's
+// cost is measured besides: Source is CostTurns and Turns holds the sum of its turns.
 type LaneCost struct {
 	Pool       string             `json:"pool"`
 	Harness    string             `json:"harness,omitempty"`
@@ -49,6 +52,8 @@ type LaneCost struct {
 	Size       string             `json:"size,omitempty"`
 	Windows    map[string]float64 `json:"windows,omitempty"`
 	Outcome    LaneOutcome        `json:"outcome"`
+	Source     string             `json:"source,omitempty"` // CostEstimate or CostTurns
+	Turns      *TurnCost          `json:"turns,omitempty"`
 }
 
 // CostTarget identifies the Size and model class bucket whose predicted per-lane cost is
@@ -166,7 +171,8 @@ func LaneCostFromField(raw any) (LaneCost, bool) {
 			return LaneCost{}, false
 		}
 	}
-	if strings.TrimSpace(lc.Pool) == "" {
+	// A headless lane on a host with no pool still has its measured cost.
+	if strings.TrimSpace(lc.Pool) == "" && lc.Turns == nil {
 		return LaneCost{}, false
 	}
 	return lc, true
@@ -258,6 +264,7 @@ func MeasureLaneCost(start, end Snapshot, harness, model, size string, outcome L
 		ModelClass: ModelClass(model),
 		Size:       strings.TrimSpace(size),
 		Outcome:    outcome,
+		Source:     CostEstimate,
 	}
 	if len(windows) > 0 {
 		lc.Windows = windows

@@ -660,6 +660,10 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 	if open {
 		lanerec.SummarizeRun(entries).ApplyFields(closeFields)
 		recordCloseUsage(ctx, jr.Root, claim, entries, item.Size, merged, closeFields, &res, stderr)
+		recordTurnCost(claim, entries, item.Size, merged, closeFields, &res)
+		if res.Cost != nil {
+			step("%s", res.Cost.Describe())
+		}
 		if _, err := jr.Append(a.Project.Name, item.ID, lane.KindClose, closeFields); err != nil {
 			return doneResult{}, err
 		}
@@ -766,6 +770,29 @@ func recordCloseUsage(ctx context.Context, stateRoot string, claim journal.Entry
 		closeFields["cost"] = cost
 		res.Cost = &cost
 	}
+}
+
+// recordTurnCost adds a headless lane's measured cost, the sum of its turns, to the cost the
+// close journals. A host with no usage pool has no estimate, and records the turns alone.
+func recordTurnCost(claim journal.Entry, entries []journal.Entry, itemSize string, merged bool, closeFields map[string]any, res *doneResult) {
+	turns, headless := quota.RunTurnCost(entries)
+	if !headless {
+		return
+	}
+	if res.Cost == nil {
+		harness, _ := claim.Fields["harness"].(string)
+		model, _ := claim.Fields["model"].(string)
+		size, _ := claim.Fields["size"].(string)
+		if strings.TrimSpace(size) == "" {
+			size = itemSize
+		}
+		res.Cost = &quota.LaneCost{
+			Harness: harness, Model: model, ModelClass: quota.ModelClass(model), Size: size,
+			Outcome: quota.LaneOutcomeFromJournal(entries, merged),
+		}
+	}
+	res.Cost.Source, res.Cost.Turns = quota.CostTurns, &turns
+	closeFields["cost"] = *res.Cost
 }
 
 // finishItem moves the item of a lane whose pull request merged to Done. An item already
