@@ -264,6 +264,9 @@ func Build(opts Options, prs []PR, journals JournalData, quotaStats QuotaStats, 
 	}
 
 	return Report{
+		CostByModel:     computeModelCosts(journals.ProjectRuns, prByNum, quotaStats.Pools, sinceUTC, untilUTC),
+		CostByModelNote: accountWideNote,
+
 		Runners:     computeRunners(lanes, prByNum, weekly),
 		Cells:       cells,
 		Project:     opts.Project,

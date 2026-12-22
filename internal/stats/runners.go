@@ -185,18 +185,20 @@ func turnEndDelays(r LaneRun) []float64 {
 
 var sizeOrder = []string{"XS", "S", "M", "L", "XL"}
 
+// sizeRank orders Sizes smallest first, with any other after them.
+func sizeRank(size string) int {
+	if i := slices.Index(sizeOrder, strings.ToUpper(size)); i >= 0 {
+		return i
+	}
+	return len(sizeOrder)
+}
+
 func computeCells(lanes []LaneRun, prByNum map[int]PR, weekly map[string]string) []CellStats {
 	type key struct{ size, model string }
 	cells := map[key][]LaneRun{}
 	for _, r := range lanes {
 		k := key{cmp.Or(r.Size, "-"), cmp.Or(r.Harness, "-") + "/" + cmp.Or(r.Model, "-")}
 		cells[k] = append(cells[k], r)
-	}
-	rank := func(size string) int {
-		if i := slices.Index(sizeOrder, strings.ToUpper(size)); i >= 0 {
-			return i
-		}
-		return len(sizeOrder)
 	}
 	var out []CellStats
 	for k, runs := range cells {
@@ -206,7 +208,7 @@ func computeCells(lanes []LaneRun, prByNum map[int]PR, weekly map[string]string)
 		})
 	}
 	slices.SortFunc(out, func(a, b CellStats) int {
-		return cmp.Or(cmp.Compare(rank(a.Size), rank(b.Size)), cmp.Compare(a.Size, b.Size), cmp.Compare(a.Model, b.Model))
+		return cmp.Or(cmp.Compare(sizeRank(a.Size), sizeRank(b.Size)), cmp.Compare(a.Size, b.Size), cmp.Compare(a.Model, b.Model))
 	})
 	return out
 }

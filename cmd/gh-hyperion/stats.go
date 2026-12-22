@@ -23,7 +23,9 @@ const statsUsage = `  gh-hyperion stats [-C dir] [-R owner/repo] [--project name
       hours), first-push green rate, rework requests, and headless lanes against pane lanes
       (first-push green, wakes, turn-end delay, cost per merged change). --by size,model
       prints that comparison per Size x harness/model too, marking a cell with fewer than 5
-      lanes as thin. --since takes a duration (7d,
+      lanes as thin. It also prints, per exact model x effort x Size, the lanes, median weekly
+      and short window cost, first-push green rate and wakes per lane, marking a median of
+      fewer than 3 readings as too few to compare. --since takes a duration (7d,
       2w, 24h), a UTC date (YYYY-MM-DD) or an RFC 3339 timestamp, and defaults to 7d.
       Reads GitHub as the GitHub App (pull_requests: read, metadata: read), else with
       the board token, and writes nothing anywhere. Exit 0 on success, 1 on an API,
