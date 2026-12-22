@@ -10,7 +10,8 @@ import (
 // The foreman's line for a "nothing to claim" answer is short and reads as a normal answer;
 // a real failure is logged whole.
 func TestForemanClaimLog(t *testing.T) {
-	const notice = "Error: waiting for another claim or plan (lock /tmp/acme/claim.lock)\n"
+	// rex puts "Error: " in front of a script's error, so the sample text has none.
+	const notice = "waiting for another claim or plan (lock /tmp/acme/claim.lock)\n"
 	for name, c := range map[string]struct{ stderr, want string }{
 		"no item Ready": {
 			notice + "claim: nothing to claim: no item is Ready",
