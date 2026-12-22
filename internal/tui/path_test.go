@@ -76,20 +76,25 @@ func pathOn(t *testing.T, w, h int, stream ...string) Model {
 
 func TestThePathLineIsDrawnAndFitsItsColumn(t *testing.T) {
 	m := pathOn(t, 80, 24, recorded()...)
-	has(t, plain(m), []string{"+ Claimed > * Building > Verify > Push > CI > Approval > Merged"}, nil)
+	has(t, plain(m), []string{"+ * Building ooooo"}, nil)
 	// A click lands on the line it is over, under the path.
 	m = press(m, "up")
 	rows := m.visible(m.mainWidth())
 	for i, r := range rows {
 		if r.key == "c2" {
-			m.clickStream(i + 1 + m.headRows())
+			m.clickStream(i + bodyTop + m.headRows())
 		}
 	}
-	if m.headRows() != 2 || !m.pane.toggled["c2"] {
+	if !m.pane.toggled["c2"] {
 		t.Errorf("%d head rows, toggled %v", m.headRows(), m.pane.toggled)
 	}
+	// Beside the list it is whole where it fits, and else names the step the lane is on.
+	m = pathOn(t, 120, 24, recorded()...)
+	for w, want := range map[int]string{76: "+ Claimed - * Building - o Verify - o Push - o CI - o Approval - o Merged", 60: "+ * Building ooooo"} {
+		has(t, ansi.Strip(m.pathLine(w)), []string{want}, nil)
+	}
 	m.theme = NewTheme(NerdGlyphs())
-	for w, want := range map[int]string{100: "› Merged", 60: "✓ Claimed ● Building Verify", 30: "● Building"} {
+	for w, want := range map[int]string{76: "✓ Claimed ─ ● Building ─ ○ Verify", 30: "✓ ● Building ○○○○○"} {
 		has(t, ansi.Strip(m.pathLine(w)), []string{want}, nil)
 	}
 }

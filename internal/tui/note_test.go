@@ -62,16 +62,13 @@ func noteOn(t *testing.T, on bool, w int, runner string) (Model, *sayer) {
 	m = send(m, tea.WindowSizeMsg{Width: w, Height: 30})
 	m = send(m, viewMsg{v: testView(), changed: true})
 	m = selectItem(t, m, streamItem)
-	m.pane.loading = false // press dropped the read the selection asked for
 	m = run(m, m.pollStream())
 	m = deliver(m, enterKey())
-	m.pane.loading = false
 	return run(m, m.pollStream()), s
 }
 
 // repoll reads the lane again, as the clock does.
 func repoll(m Model) Model {
-	m.pane.loading = false
 	return run(m, m.pollStream())
 }
 
@@ -96,7 +93,7 @@ func TestNoteBoxShowsTheCommandAndRunsItOnAYes(t *testing.T) {
 		if len(s.calls) != 1 || !slices.Equal(s.calls[0], want) {
 			t.Fatalf("width %d: calls %v", w, s.calls)
 		}
-		has(t, plain(m), []string{"Say something to this lane", "(sent)"}, []string{"run it?"}) // sent, and ready for more
+		has(t, plain(m), []string{"Say something to this lane", "  sent"}, []string{"run it?"}) // sent, and ready for more
 	}
 }
 
@@ -138,13 +135,13 @@ func TestNoteShowsAsSentThenAsSeen(t *testing.T) {
 	for _, runner := range []string{lanerec.RunnerHeadless, "pane"} {
 		m, s := noteOn(t, true, 170, runner)
 		m = sayIt(m, "mind the cache")
-		has(t, plain(m), []string{"note: mind the cache  (sent)"}, []string{"(seen)"})
+		has(t, plain(m), []string{"> mind the cache", "  sent"}, []string{"  seen"})
 		if _, err := s.jr.Append("acme-widgets", streamItem, lane.KindSayShown, map[string]any{"count": 1}); err != nil {
 			t.Fatal(err)
 		}
 		journalSay(t, s.jr, "docs can wait")
 		m = repoll(m)
-		has(t, plain(m), []string{"note: mind the cache  (seen)", "note: docs can wait  (sent)"}, []string{"msg=mind"})
+		has(t, plain(m), []string{"> mind the cache", "  seen", "> docs can wait", "  sent"}, []string{"msg=mind"})
 	}
 }
 
@@ -153,7 +150,7 @@ func TestNoteStandsWhereItWasSaid(t *testing.T) {
 	journalSay(t, s.jr, "mind the cache")
 	appendStream(t, s.jr, lines(lineLate))
 	got := plain(repoll(m))
-	before, note, after := strings.Index(got, "before the note"), strings.Index(got, "note: mind"), strings.Index(got, "after the note")
+	before, note, after := strings.Index(got, "before the note"), strings.Index(got, "> mind"), strings.Index(got, "after the note")
 	if before < 0 || note < before || after < note {
 		t.Errorf("order %d %d %d:\n%s", before, note, after, got)
 	}
@@ -165,7 +162,7 @@ func TestANoteRefusedIsShownInFullAndTheTextKept(t *testing.T) {
 		strings.Repeat("long ", 30) + "end of the refusal\n"
 	m = sayIt(m, "mind the cache")
 	has(t, plain(m), []string{"refused", "lane say: the note holds a word", "line one of the finding", "end of the refusal", "> mind the cache"},
-		[]string{"(sent)"})
+		[]string{"  sent"})
 }
 
 func TestNoBoxForAnItemWithoutALane(t *testing.T) {

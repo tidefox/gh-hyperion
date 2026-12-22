@@ -16,11 +16,11 @@ func TestAClickPicksTheChoiceUnderThePathLine(t *testing.T) {
 	}
 	ask(t, jr, question)
 	m = run(m, m.pollStream())
-	if m.headRows() != 2 {
+	if !strings.Contains(plain(m), "+ Claimed - ") {
 		t.Fatalf("no path line:\n%s", plain(m))
 	}
 	for y, l := range strings.Split(plain(m), "\n") {
-		if !strings.Contains(l, "b) a TTL of one minute") {
+		if !strings.Contains(l, "[B]  a TTL of one minute") {
 			continue
 		}
 		got := send(m, leftClick(50, y))

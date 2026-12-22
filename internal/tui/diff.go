@@ -15,7 +15,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
@@ -49,6 +48,14 @@ type diffLine struct {
 type diffBuilder struct {
 	keep, more     int
 	lines          []diffLine
+	added, removed int
+	files          []fileDiff // of a whole diff, one for each diffFile line, whose num is its place from 1
+	created        bool       // an edit that made its file
+}
+
+// fileDiff is one file of a whole diff.
+type fileDiff struct {
+	name           string
 	added, removed int
 }
 
@@ -111,6 +118,7 @@ func editDiff(line []byte) (diffBuilder, bool) {
 	r := l.Result
 	// A new file has no patch: every line of it was added.
 	if r.Type == "create" && r.Content != nil && *r.Content != "" {
+		d.created = true
 		for i, s := range strings.Split(strings.TrimSuffix(*r.Content, "\n"), "\n") {
 			d.add('+', i+1, s)
 		}
@@ -127,29 +135,27 @@ func editDiff(line []byte) (diffBuilder, bool) {
 	return d, d.added+d.removed > 0
 }
 
-// unifiedDiff reads git's diff into the lines to draw: each file's name and counts, then its
-// hunks.
+// unifiedDiff reads git's diff into the lines to draw: each file, then its hunks.
 func unifiedDiff(out string) (d diffBuilder, files int) {
 	d.keep = wholeKept
-	head, oldNum, newNum, inHunk := -1, 0, 0, false
+	oldNum, newNum, inHunk := 0, 0, false
 	var added, removed int // before the file
-	name := ""
-	title := func() {
-		if head >= 0 && head < len(d.lines) {
-			d.lines[head].text = fmt.Sprintf("%s  +%d -%d", cleanOutput(name), d.added-added, d.removed-removed)
+	count := func() {
+		if n := len(d.files); n > 0 {
+			d.files[n-1].added, d.files[n-1].removed = d.added-added, d.removed-removed
 		}
 	}
 	for _, l := range strings.Split(out, "\n") {
 		switch {
 		case strings.HasPrefix(l, "diff --git "):
-			title()
-			files++
-			head, inHunk, added, removed = len(d.lines), false, d.added, d.removed
-			name = strings.TrimPrefix(l, "diff --git ")
+			count()
+			inHunk, added, removed = false, d.added, d.removed
+			name := strings.TrimPrefix(l, "diff --git ")
 			if i := strings.LastIndex(name, " b/"); i >= 0 {
 				name = name[i+3:]
 			}
-			d.add(diffFile, 0, "")
+			d.files = append(d.files, fileDiff{name: oneLineText(name)})
+			d.add(diffFile, len(d.files), "")
 		case strings.HasPrefix(l, "@@ "):
 			if inHunk {
 				d.add(diffGap, 0, "")
@@ -173,64 +179,78 @@ func unifiedDiff(out string) (d diffBuilder, files int) {
 			d.add(diffNote, 0, l)
 		}
 	}
-	title()
-	return d, files
+	count()
+	return d, len(d.files)
 }
 
-// diffRows is a line of a diff as rows of at most w cells: its number, its mark and its text,
-// an added or removed one on its surface. A long line wraps, so nothing of it is lost.
+// diffRows is a line of a diff as rows of w cells on its surface: its number, its mark and its
+// text. A long line wraps, so nothing of it is lost.
 func diffRows(t Theme, l diffLine, w, digits int) []string {
+	c := t.Colours
 	switch l.kind {
-	case diffFile:
-		return []string{t.Group.Render(ansi.Truncate(l.text, w, t.Glyphs.Ellipsis))}
 	case diffGap:
-		return []string{t.Muted.Render(strings.Repeat(" ", digits+1) + t.Glyphs.Ellipsis)}
+		return []string{t.inset(w, 1, c.Raised, []seg{t.dim(fmt.Sprintf("%*s", digits, t.Glyphs.Ellipsis))}, nil)}
 	case diffNote:
-		return []string{t.Muted.Render(ansi.Truncate(l.text, w, t.Glyphs.Ellipsis))}
+		return []string{t.inset(w, 1, c.Raised, []seg{t.dim(l.text)}, nil)}
 	}
 	num := ""
 	if l.num > 0 {
 		num = strconv.Itoa(l.num)
 	}
-	room := max(1, w-digits-3)
+	on, mark, ink := c.Raised, t.text(" "), t.text
+	switch l.kind {
+	case '+':
+		on, mark = c.Added, t.green("+")
+	case '-':
+		on, mark = c.Removed, t.red(t.Glyphs.Minus)
+	}
+	if on == "" && l.kind != ' ' { // no surface to tell it by
+		ink = func(s string) seg { return seg{s: s, fg: mark.fg} }
+	}
 	var out []string
-	for i, part := range strings.Split(ansi.Hardwrap(l.text, room, true), "\n") {
-		n, mark := num, string(rune(l.kind))
+	for i, part := range strings.Split(ansi.Hardwrap(l.text, max(1, w-digits-5), true), "\n") {
 		if i > 0 {
-			n, mark = "", " "
+			num, mark = "", t.text(" ")
 		}
-		gutter := t.Muted.Render(fmt.Sprintf("%*s ", digits, n))
-		if l.kind == ' ' {
-			out = append(out, gutter+"  "+part)
-			continue
-		}
-		surface, ink := t.Colours.Added, t.Good
-		if l.kind == '-' {
-			surface, ink = t.Colours.Removed, t.Alarm
-		}
-		body := padTo(" "+part, room+1, "")
-		if surface == "" {
-			out = append(out, gutter+ink.Render(mark+body))
-			continue
-		}
-		on := lipgloss.NewStyle().Background(surface.Color()).Foreground(t.Colours.Text.Color())
-		out = append(out, gutter+ink.Background(surface.Color()).Render(mark)+on.Render(body))
+		out = append(out, t.inset(w, 1, on, []seg{t.dim(fmt.Sprintf("%*s ", digits, num)), mark, ink(" " + part)}, nil))
 	}
 	return out
+}
+
+// fileHead is the line a file's diff stands under.
+func (t Theme) fileHead(w int, on Colour, lead []seg, name, counts string) string {
+	room := w - 2 - segsWidth(lead) - ansi.StringWidth(counts) - 1
+	if n := ansi.StringWidth(name); n > room && room > 4 { // the end of a path says the most
+		name = ansi.TruncateLeft(name, n-room+ansi.StringWidth(t.Glyphs.Ellipsis), t.Glyphs.Ellipsis)
+	}
+	return t.inset(w, 1, on, append(lead, t.bold(name)), []seg{t.second(counts)})
 }
 
 // digits is the width of the widest line number.
 func digits(lines []diffLine) int {
 	n := 0
 	for _, l := range lines {
-		n = max(n, l.num)
+		if l.kind != diffFile {
+			n = max(n, l.num)
+		}
 	}
 	return max(2, len(strconv.Itoa(n)))
 }
 
-// editLines is an edit's diff under its line: the first lines of it, or all that is kept.
-func editLines(t Theme, b LaneBlock, w int, open bool) []string {
-	const indent = "     "
+// editBox is an edit as a raised box: its file and what changed, then its diff.
+func (m Model) editBox(b LaneBlock, w int, open, sel bool) []string {
+	t, on := m.theme, m.theme.Colours.Raised
+	lead := []seg{t.second("Edited ")}
+	if sel {
+		if on = t.Colours.Selected; on == "" {
+			lead = append([]seg{t.blue(t.Glyphs.Cursor + " ").strong()}, lead...)
+		}
+	}
+	return append([]string{t.fileHead(w, on, lead, m.inTree(b.path), t.counts(b))}, t.diffBody(b, w, open)...)
+}
+
+// diffBody is an edit's diff: the first lines of it, or all that is kept.
+func (t Theme) diffBody(b LaneBlock, w int, open bool) []string {
 	shown := b.Diff
 	if !open && len(shown) > editPreview {
 		shown = shown[:editPreview]
@@ -238,17 +258,14 @@ func editLines(t Theme, b LaneBlock, w int, open bool) []string {
 	var out []string
 	n := digits(b.Diff)
 	for _, l := range shown {
-		for _, r := range diffRows(t, l, max(1, w-len(indent)-1), n) {
-			out = append(out, indent+r)
-		}
+		out = append(out, diffRows(t, l, w, n)...)
 	}
-	more := len(b.Diff) - len(shown) + b.DiffMore
-	switch {
-	case more == 0:
-	case open || len(b.Diff) <= editPreview: // what was not kept
-		out = append(out, indent+t.Muted.Render(fmt.Sprintf("%s %d more lines, d shows the lane's diff", t.Glyphs.Ellipsis, more)))
-	default:
-		out = append(out, indent+t.Muted.Render(fmt.Sprintf("%s %d more lines", t.Glyphs.Ellipsis, more)))
+	if more := len(b.Diff) - len(shown) + b.DiffMore; more > 0 {
+		s := fmt.Sprintf("%s %d more lines", t.Glyphs.Ellipsis, more)
+		if open || len(b.Diff) <= editPreview { // what was not kept
+			s += ", d shows the lane's diff"
+		}
+		out = append(out, t.inset(w, 1, t.Colours.Raised, []seg{t.dim(s)}, nil))
 	}
 	return out
 }
@@ -388,40 +405,62 @@ type diffView struct{}
 
 func (diffView) lines(m Model, w int) []string {
 	t, d := m.theme, m.whole
-	head := t.Group.Render(" " + clean(d.name))
+	on := t.Colours.Background
+	say := func(s seg) string { return t.line(w, on, []seg{s}, nil) }
+	it := m.viewItem(d.item)
+	title := []seg{t.bold(clean(orElse(it.Title, d.name)))}
+	if it.Title != "" && it.Ref != "" {
+		title = append(title, t.second("  "+shortRef(it)))
+	}
+	rule := say(t.border(strings.Repeat(t.Glyphs.Line, w)))
 	switch {
 	case !d.read:
-		return []string{head, t.Muted.Render(" reading" + t.Glyphs.Ellipsis)}
+		return []string{"", t.line(w, on, title, nil), "", rule, say(t.second("Reading" + t.Glyphs.Ellipsis))}
 	case d.err != nil:
-		return append([]string{head}, wrapped(" ", "cannot read the diff: "+d.err.Error(), w)...)
+		out := []string{"", t.line(w, on, title, nil), "", rule}
+		for _, l := range wrapText("cannot read the diff: "+clean(d.err.Error()), w) {
+			out = append(out, say(t.red(l)))
+		}
+		return out
 	}
 	// Only commits: comparing the files as they are could run the worktree's filters.
-	files := "files"
-	if d.files == 1 {
-		files = "file"
-	}
-	head += "  " + t.Good.Render(fmt.Sprintf("+%d", d.diff.added)) + " " + t.Alarm.Render(fmt.Sprintf("-%d", d.diff.removed))
-	head += t.Muted.Render(fmt.Sprintf("  %d %s, commits against %s", d.files, files, clean(d.base)))
+	about := []seg{t.second(plural(d.files, "file", "files") + ", commits against " + clean(d.base))}
 	if d.cut || d.diff.more > 0 {
-		head += t.Warn.Render("  too long, the end is left out")
+		about = append(about, t.bold("   too long, the end is left out"))
 	}
-	out := []string{head}
+	sum := []seg{t.green(fmt.Sprintf("+%d", d.diff.added)), t.text(" "), t.red(fmt.Sprintf("%s%d", t.Glyphs.Minus, d.diff.removed))}
+	out := []string{"", t.line(w, on, title, sum), t.line(w, on, about, nil), rule}
 	if len(d.diff.lines) == 0 {
-		return append(out, t.Muted.Render(" no committed changes"))
+		return append(out, say(t.second("No committed changes.")))
 	}
 	for i := d.top; i < len(d.diff.lines) && len(out) < m.listHeight(); i++ {
-		for _, r := range diffRows(t, d.diff.lines[i], max(1, w-2), d.digits) {
-			out = append(out, " "+r)
+		rows := d.rows(t, i, w)
+		if i == d.top && len(rows) > 1 && rows[0] == "" {
+			rows = rows[1:] // nothing stands above it
 		}
+		out = append(out, rows...)
 	}
 	return out[:min(len(out), m.listHeight())]
 }
 
+// diffHead is the lines above the diff.
+const diffHead = 4
+
+// rows is line i of the diff at w cells: a file's name after an empty line.
+func (d wholeDiff) rows(t Theme, i, w int) []string {
+	l := d.diff.lines[i]
+	if l.kind != diffFile {
+		return diffRows(t, l, w, d.digits)
+	}
+	f := d.diff.files[l.num-1]
+	return []string{"", t.fileHead(w, t.Colours.Raised, nil, f.name, fmt.Sprintf("+%d %s%d", f.added, t.Glyphs.Minus, f.removed))}
+}
+
 // lastDiffTop is the first line of the last screenful.
 func (m Model) lastDiffTop() int {
-	need := m.listHeight() - 1
+	need := m.listHeight() - diffHead
 	for i := len(m.whole.diff.lines) - 1; i >= 0; i-- {
-		if need -= len(diffRows(m.theme, m.whole.diff.lines[i], max(1, m.w-2), m.whole.digits)); need < 0 {
+		if need -= len(m.whole.rows(m.theme, i, max(1, m.w-2))); need < 0 {
 			return min(i+1, len(m.whole.diff.lines)-1)
 		}
 	}
@@ -461,7 +500,7 @@ func (diffView) run(m *Model, a action, key string) tea.Cmd {
 	case actMove:
 		m.scrollDiff(d)
 	case actPage:
-		m.scrollDiff(d * max(1, m.listHeight()-2))
+		m.scrollDiff(d * max(1, m.listHeight()-diffHead-1))
 	case actTop:
 		m.whole.top = 0
 	case actBottom:

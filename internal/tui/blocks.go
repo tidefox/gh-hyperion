@@ -6,8 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
-
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
@@ -41,9 +40,9 @@ const (
 
 func toolClass(tool string) callClass {
 	switch tool {
-	case "Read", "NotebookRead", "WebFetch", "LS":
+	case "Read", "NotebookRead", "WebFetch":
 		return classRead
-	case "Grep", "Glob", "WebSearch", "ToolSearch":
+	case "Grep", "Glob", "LS", "WebSearch", "ToolSearch":
 		return classSearch
 	case "Edit", "Write", "MultiEdit", "NotebookEdit":
 		return classEdit
@@ -57,9 +56,12 @@ const (
 	openVerbose = outputLines
 )
 
+// proseCells is the widest that text is set: a longer line is hard to read.
+const proseCells = 72
+
 // entry is one thing drawn: a block, or a run of blocks folded into one line. It covers the
-// blocks from..to-1; the note above them all has from -1, and the card below them all
-// (cards.go) has from and to past the last.
+// blocks from..to-1; the first line of them all has from -1, and the end of them all, which is the
+// card and what an idle lane waits for (cards.go), has from and to past the last.
 type entry struct {
 	from, to   int
 	fold, card bool
@@ -70,32 +72,72 @@ type entry struct {
 // neither does what was refused.
 func folds(b LaneBlock, d detailLevel) bool {
 	switch {
-	case d == detailVerbose:
+	case d == detailVerbose || b.Kind != BlockTool || b.hook || b.Status == ToolRunning || b.Status == ToolDenied:
 		return false
-	case b.Kind == BlockThink:
+	case d == detailSummary:
+		return toolClass(b.Tool) != classRun || looks(b) || b.Status != ToolError && !testFailed(b)
+	}
+	return looks(b)
+}
+
+// looks says whether a call only read or searched. A command that did is told by its parts.
+func looks(b LaneBlock) bool {
+	switch toolClass(b.Tool) {
+	case classRead, classSearch:
 		return true
-	case b.Kind != BlockTool || b.Status == ToolRunning || b.Status == ToolDenied:
+	case classEdit:
 		return false
 	}
-	c := toolClass(b.Tool)
-	if d == detailSummary {
-		return c != classRun || b.Status != ToolError
+	c := b.command
+	return c != nil && (c.Work == view.WorkRead || readsBoard(*c))
+}
+
+// left says whether a block is left out at the level: the turn a claim began and one that ended
+// well say nothing the rest does not, and neither does a thought of no length.
+func left(b LaneBlock, d detailLevel) bool {
+	if d == detailVerbose {
+		return false
 	}
-	return c == classRead || c == classSearch
+	switch b.Kind {
+	case BlockTurn:
+		return b.Text == "claim"
+	case BlockCard:
+		return endedWell(b)
+	case BlockThink:
+		return d == detailSummary || b.Ended.Sub(b.Started) < time.Second || b.Started.IsZero()
+	}
+	return false
 }
 
 func group(o LaneOutput, d detailLevel) []entry {
 	var out []entry
-	if !o.Headless || len(o.Blocks) == 0 {
+	if !o.Headless {
 		out = append(out, entry{from: -1})
 	}
-	for i := 0; i < len(o.Blocks); i++ {
-		e := entry{from: i, to: i + 1, fold: folds(o.Blocks[i], d)}
-		for e.fold && e.to < len(o.Blocks) && folds(o.Blocks[e.to], d) {
-			e.to++
+	for i := 0; i < len(o.Blocks); {
+		b := o.Blocks[i]
+		if left(b, d) {
+			i++
+			continue
 		}
-		i = e.to - 1
+		e := entry{from: i, to: i + 1, fold: folds(b, d)}
+		// A thought left out does not end a run of calls, and thoughts in a row are one.
+		for j := i + 1; j < len(o.Blocks); j++ {
+			n := o.Blocks[j]
+			switch {
+			case e.fold && folds(n, d), d != detailVerbose && b.Kind == BlockThink && n.Kind == BlockThink:
+				e.to = j + 1
+				continue
+			case n.Kind == BlockThink && left(n, d):
+				continue
+			}
+			break
+		}
+		i = e.to
 		out = append(out, e)
+	}
+	if len(out) == 0 {
+		out = append(out, entry{from: -1})
 	}
 	return out
 }
@@ -113,7 +155,10 @@ func (m *Model) regroup() {
 			m.pane.entries = withNotes(m.pane.entries, m.pane.out)
 		}
 	}
-	if m.pane.log != nil && m.choice.item == m.pane.log.item {
+	if m.pane.log != nil {
+		if len(m.pane.entries) > 0 && m.pane.entries[0].from >= 0 {
+			m.pane.entries = slices.Insert(m.pane.entries, 0, entry{from: -1}) // who claimed it
+		}
 		n := len(m.pane.out.Blocks)
 		m.pane.entries = append(m.pane.entries, entry{from: n, to: n, card: true})
 	}
@@ -128,14 +173,11 @@ func (p streamPane) key(e entry) string {
 	b := p.out.Blocks[e.from]
 	switch {
 	case e.fold:
-		// Thinking alone holds nothing to show.
-		if !slices.ContainsFunc(p.out.Blocks[e.from:e.to], func(b LaneBlock) bool { return b.Kind == BlockTool }) {
-			return ""
-		}
 	case b.Kind != BlockTool:
 		return ""
 	case b.Status == ToolRunning || len(b.Output) == 0 && b.Status != ToolOK && b.Status != ToolError:
 		return ""
+	case b.Status == ToolOK && b.created:
 	case b.Status == ToolOK && toolClass(b.Tool) == classEdit && len(b.Diff) <= editPreview:
 		return "" // all of its diff, if it has one, is already on screen
 	}
@@ -168,7 +210,7 @@ type cachedLines struct {
 	lines []string
 }
 
-// entryLines is an entry's lines at w cells, without the selection's mark.
+// entryLines is an entry's lines at w cells, the empty one before it among them.
 func (m Model) entryLines(i, w int) []string {
 	e := m.pane.entries[i]
 	if e.card { // drawn every time: it is short, and changes with the focus
@@ -181,15 +223,19 @@ func (m Model) entryLines(i, w int) []string {
 	if e.note > 0 {
 		return m.noteLines(m.pane.out.Notes[e.note-1], w)
 	}
-	open := m.showsInside(e)
+	if e.from < 0 {
+		return m.firstLines(w)
+	}
+	open, gap := m.showsInside(e), m.gap(i)
+	sel := m.pane.focus && m.pane.sel != "" && m.pane.sel == m.pane.key(e)
 	var statuses []byte
-	live := e.from < 0
-	for j := max(0, e.from); j < e.to; j++ {
+	live := false
+	for j := e.from; j < e.to; j++ {
 		b := m.pane.out.Blocks[j]
 		statuses = append(append(statuses, b.Status...), ',')
 		live = live || b.Status == ToolRunning
 	}
-	sig := fmt.Sprintf("%d %t %t %s", e.to, open, m.afterText(e), statuses)
+	sig := fmt.Sprintf("%d %t %t %t %s", e.to, open, gap, sel, statuses)
 	c := m.pane.cache
 	if c.w != w || c.level != m.level || c.lines == nil {
 		c.w, c.level, c.lines = w, m.level, map[int]cachedLines{}
@@ -197,53 +243,120 @@ func (m Model) entryLines(i, w int) []string {
 	if got, ok := c.lines[e.from]; ok && got.sig == sig && !live {
 		return got.lines
 	}
-	lines := m.drawEntry(e, w, open)
+	lines := m.drawEntry(e, w, open, sel)
+	if gap {
+		lines = append([]string{""}, lines...)
+	}
 	c.lines[e.from] = cachedLines{sig: sig, lines: lines}
 	return lines
 }
 
-// afterText says whether the entry follows the model's words, and so takes a blank line if it
-// is a call.
-func (m Model) afterText(e entry) bool {
-	return e.from > 0 && m.pane.out.Blocks[e.from-1].Kind == BlockText
+// gap says whether an empty line stands before an entry: calls stand together, and so do journal
+// entries, and everything else has room around it.
+func (m Model) gap(i int) bool {
+	const alone, call, event = 0, 1, 2
+	kind := func(e entry) int {
+		if e.from < 0 || e.card || e.note > 0 {
+			return alone
+		}
+		switch b := m.pane.out.Blocks[e.from]; {
+		case e.fold, b.Kind == BlockThink:
+			return call
+		case b.Kind == BlockTool && (b.created || len(b.Diff) == 0):
+			return call
+		case b.Kind == BlockEvent:
+			return event
+		}
+		return alone
+	}
+	e := m.pane.entries[i]
+	k := kind(e)
+	if k == event && strings.HasPrefix(m.pane.out.Blocks[e.from].Text, "\n") {
+		return false // it brings its own
+	}
+	return i == 0 || k == alone || k != kind(m.pane.entries[i-1])
 }
 
-func (m Model) drawEntry(e entry, w int, open bool) []string {
-	t := m.theme
+// firstLines says who claimed the lane, unless it waits on the operator, who knows; and what
+// there is instead of a stream.
+func (m Model) firstLines(w int) []string {
+	t, bg := m.theme, m.theme.Colours.Background
+	o := m.pane.out
 	var out []string
-	add := func(indent int, s string) {
-		pad := strings.Repeat(" ", indent)
-		for _, l := range strings.Split(ansi.Wrap(s, max(1, w-indent-1), ""), "\n") {
-			out = append(out, pad+l)
+	add := func(s seg) {
+		for _, l := range wrapText(s.s, w) {
+			s.s = l
+			out = append(out, t.line(w, bg, []seg{s}, nil))
 		}
 	}
-	if e.from < 0 {
-		if !m.pane.out.Headless {
-			add(1, t.Warn.Render(NoStream))
-		} else {
-			add(1, t.Muted.Render("no output yet"))
-		}
+	if !o.Headless {
+		add(t.bold(NoStream))
 		return out
 	}
-	b := m.pane.out.Blocks[e.from]
-	if (b.Kind == BlockTool || e.fold) && m.afterText(e) {
-		out = append(out, "")
+	if i := foreman.LastClaim(o.Journal); i >= 0 && m.pane.log != nil && m.viewItem(m.pane.log.item).Status != view.GroupNeedsYou {
+		by := "the foreman"
+		if foreman.Operator(o.Journal) {
+			by = "you"
+		}
+		add(t.dim("Claimed by " + by + ", " + localTime(o.Journal[i].Time, m.now())))
 	}
+	if len(o.Blocks) == 0 {
+		add(t.second("No output yet."))
+	}
+	return out
+}
+
+// headed draws an entry's first line, on the selected surface when it is selected. Where there are
+// no surfaces the cursor's mark stands before it.
+func (m Model) headed(w int, sel bool, left, right []seg) string {
+	t, on := m.theme, m.theme.Colours.Background
+	if sel {
+		if on = t.Colours.Selected; on == "" {
+			left = append([]seg{t.blue(t.Glyphs.Cursor + " ").strong()}, left...)
+		}
+	}
+	return t.line(w, on, left, right)
+}
+
+func (m Model) drawEntry(e entry, w int, open, sel bool) []string {
+	t, g, bg := m.theme, m.theme.Glyphs, m.theme.Colours.Background
+	var out []string
+	add := func(indent string, s string, style func(string) seg) {
+		for _, l := range wrapText(s, w-len(indent)) {
+			out = append(out, t.line(w, bg, []seg{t.text(indent), style(l)}, nil))
+		}
+	}
+	mark := t.dim(m.openMark(open) + " ")
+	b := m.pane.out.Blocks[e.from]
 	switch {
 	case e.fold:
-		out = append(out, m.foldLine(e, w, open))
+		what, counts, took := m.foldParts(e)
+		out = append(out, m.headed(w, sel, []seg{mark, t.text(what), t.second(counts)}, []seg{t.dim(took)}))
 		if open {
 			for _, c := range m.pane.out.Blocks[e.from:e.to] {
 				if c.Kind == BlockTool {
-					out = append(out, m.toolLine(c, w, "     "))
+					out = append(out, m.callLine(c, w, false, []seg{t.text("  ")}, t.text("")))
 				}
 			}
 		}
+	case b.Kind == BlockThink:
+		took := ""
+		if d := m.pane.out.Blocks[e.to-1].Ended.Sub(b.Started); !b.Started.IsZero() && d >= time.Second {
+			took = tookText(d.Round(time.Second))
+		}
+		out = append(out, m.headed(w, sel, []seg{mark, t.text("Thought it through")}, []seg{t.dim(took)}))
+	case b.Kind == BlockTool && b.Status == ToolOK && len(b.Diff) > 0 && !b.created:
+		return m.editBox(b, w, open, sel)
 	case b.Kind == BlockTool:
-		out = append(out, m.toolLine(b, w, " "+m.openMark(e, open)+" "))
+		out = append(out, m.callLine(b, w, sel, nil, mark))
 		switch {
-		case b.Status == ToolOK && toolClass(b.Tool) == classEdit:
-			out = append(out, editLines(t, b, w, open)...)
+		case b.Status == ToolRunning && m.isVerify(b):
+			if took := m.v.VerifyTook; took > 0 && !b.Started.IsZero() && w > 2 {
+				bar := t.meter(w-2, float64(m.now().Sub(b.Started))/float64(took), t.Colours.Blue, -1)
+				out = append(out, t.line(w, bg, append([]seg{t.text("  ")}, bar...), nil))
+			}
+		case open && b.created:
+			out = append(out, t.diffBody(b, w, true)...)
 		case open:
 			limit := openNormal
 			if m.level == detailVerbose {
@@ -254,179 +367,52 @@ func (m Model) drawEntry(e entry, w int, open bool) []string {
 				lines, earlier = lines[n:], earlier+n
 			}
 			if earlier > 0 {
-				add(5, t.Muted.Render(fmt.Sprintf("%s %d earlier lines", t.Glyphs.Ellipsis, earlier)))
+				add("  ", fmt.Sprintf("%s %d earlier lines", g.Ellipsis, earlier), t.dim)
 			}
 			if len(lines) == 0 {
-				add(5, t.Muted.Render("(no output)"))
+				add("  ", "(no output)", t.dim)
 			}
 			for _, l := range lines {
-				add(5, t.Muted.Render(l))
+				add("  ", l, t.dim)
 			}
 		}
-	case b.Kind == BlockThink:
-		out = append(out, m.timed(w, "   "+t.Muted.Render("thought"), span(b.Started, b.Ended)))
 	case b.Kind == BlockText:
-		out = append(out, "")
-		for _, l := range markdown(t, b.Text, w-2) {
-			add(1, l)
-		}
+		out = append(out, markdown(t, b.Text, min(w, proseCells))...)
 	case b.Kind == BlockTurn:
-		out = append(out, "")
-		add(1, t.Muted.Render("turn: "+b.Text))
+		add("", wokenText(b.Text), t.dim)
 	case b.Kind == BlockCard:
-		add(1, t.Muted.Render(strings.Join(b.Card, ", ")))
-	default:
+		if !endedWell(b) {
+			out = append(out, t.line(w, bg, []seg{t.red(g.Fail + " ").strong(), t.text("The turn ended early")}, nil))
+		}
+		if m.level == detailVerbose || !endedWell(b) {
+			add("", strings.Join(b.Card, ", "), t.dim)
+		}
+	case b.Kind == BlockEvent && m.pane.log != nil:
+		what := b.Text
+		if _, after, ok := strings.Cut(what, "Z "); ok {
+			what = after
+		}
+		at := localTime(b.at, m.now()) + "  "
+		for i, l := range wrapText(what, w-len(at)) {
+			if i > 0 {
+				at = strings.Repeat(" ", len(at))
+			}
+			out = append(out, t.line(w, bg, []seg{t.dim(at), t.second(l)}, nil))
+		}
+	default: // the UI's own lines in the conductor's conversation, some already drawn (talk.go)
 		for _, l := range b.Plain() {
-			add(1, l)
+			out = append(out, wrapText(l, w)...)
 		}
 	}
 	return out
 }
 
-// openMark shows that an entry opens, and whether it is open.
-func (m Model) openMark(e entry, open bool) string {
-	switch {
-	case m.pane.key(e) == "":
-		return " "
-	case open:
+// openMark is the mark of a line that opens.
+func (m Model) openMark(open bool) string {
+	if open {
 		return m.theme.Glyphs.Expanded
 	}
 	return m.theme.Glyphs.Collapsed
-}
-
-// span is how long something took, "" when the times are not both known or it was under a
-// second.
-func span(from, to time.Time) string {
-	if from.IsZero() || to.IsZero() || to.Sub(from) < time.Second {
-		return ""
-	}
-	return formatAge(to.Sub(from))
-}
-
-// timed is left, cut to leave room for right at the line's end: what is at the end is never cut.
-func (m Model) timed(w int, left, right string) string {
-	w = max(1, w-1)
-	if right == "" {
-		return ansi.Truncate(left, w, m.theme.Glyphs.Ellipsis)
-	}
-	room := max(0, w-ansi.StringWidth(right)-2)
-	left = padTo(ansi.Truncate(left, room, m.theme.Glyphs.Ellipsis), room, "")
-	return ansi.Truncate(left+"  "+m.theme.Muted.Render(right), w, "")
-}
-
-// toolLine is one call on one line: its result, what it was, what it said, and its time. A
-// call still running is the live line, with the time so far. The stream gives no total for
-// anything, so no line has a bar.
-func (m Model) toolLine(b LaneBlock, w int, lead string) string {
-	t := m.theme
-	var result, word string
-	switch b.Status {
-	case ToolOK:
-		result = t.Good.Render(t.Glyphs.Pass)
-	case ToolError:
-		result, word = t.Alarm.Render(t.Glyphs.Fail), "failed"
-	case ToolDenied:
-		result, word = t.Alarm.Render(t.Glyphs.Fail), "refused"
-	case ToolRunning:
-		result = t.Title.Render(t.Glyphs.Pending)
-		if t.Glyphs.Pending != "running" { // else the plain mark is the word
-			word = "running"
-		}
-	default:
-		result, word = t.Muted.Render("-"), "no result"
-	}
-	class := toolClass(b.Tool)
-	what := b.Text
-	switch class {
-	case classEdit:
-		what = "edit " + shortPath(b.Text)
-		if b.Added > 0 {
-			what += " " + t.Good.Render(fmt.Sprintf("+%d", b.Added))
-		}
-		if b.Removed > 0 {
-			what += " " + t.Alarm.Render(fmt.Sprintf("-%d", b.Removed))
-		}
-	case classRead:
-		what = "read " + shortPath(b.Text)
-	case classSearch:
-		what = "search " + b.Text
-	default:
-		if b.Tool != "Bash" {
-			what = b.Tool + " " + b.Text
-		}
-	}
-	took := span(b.Started, b.Ended)
-	if b.Status == ToolRunning && !b.Started.IsZero() {
-		took = formatAge(m.now().Sub(b.Started))
-	}
-	said := word
-	if class == classRun || b.Status == ToolError {
-		if s := lastLine(b.Output); s != "" {
-			said = strings.TrimSpace(word + "  " + s)
-		}
-	}
-	if said != "" {
-		// A long command leaves the answer up to a third of the line.
-		room := max(0, w-ansi.StringWidth(lead+result+" "+took)-5)
-		what = ansi.Truncate(what, max(room*2/3, room-ansi.StringWidth(said)), t.Glyphs.Ellipsis)
-		what += "  " + t.Muted.Render(said)
-	}
-	return m.timed(w, lead+result+" "+what, took)
-}
-
-// shortPath is a path's last two parts.
-func shortPath(p string) string {
-	parts := strings.Split(p, "/")
-	return strings.Join(parts[max(0, len(parts)-2):], "/")
-}
-
-func lastLine(lines []string) string {
-	for i := len(lines) - 1; i >= 0; i-- {
-		if s := strings.TrimSpace(lines[i]); s != "" {
-			return s
-		}
-	}
-	return ""
-}
-
-// foldLine is a run of calls as their counts and the time from the first to the last.
-func (m Model) foldLine(e entry, w int, open bool) string {
-	var n [classEdit + 1]int
-	thought, failed := false, 0
-	var from, to time.Time
-	for _, b := range m.pane.out.Blocks[e.from:e.to] {
-		if from.IsZero() {
-			from = b.Started
-		}
-		if !b.Ended.IsZero() {
-			to = b.Ended
-		}
-		if b.Kind == BlockThink {
-			thought = true
-			continue
-		}
-		n[toolClass(b.Tool)]++
-		if b.Status == ToolError {
-			failed++
-		}
-	}
-	var parts []string
-	if thought {
-		parts = append(parts, "thought")
-	}
-	count := func(k int, one, many string) {
-		if k == 1 {
-			parts = append(parts, one)
-		} else if k > 1 {
-			parts = append(parts, fmt.Sprintf(many, k))
-		}
-	}
-	count(n[classRead], "read 1 file", "read %d files")
-	count(n[classSearch], "searched once", "searched %d times")
-	count(n[classEdit], "1 edit", "%d edits")
-	count(n[classRun], "1 command", "%d commands")
-	count(failed, "1 failed", "%d failed")
-	return m.timed(w, " "+m.openMark(e, open)+" "+m.theme.Muted.Render(strings.Join(parts, ", ")), span(from, to))
 }
 
 // spot is a line of the conversation: the entry that holds the block, and a line of it.
@@ -443,12 +429,12 @@ func (p streamPane) at(block int) int {
 	return max(0, i)
 }
 
-// headRows is the pane's lines above the conversation: its title, and the path when known.
+// headRows is the pane's lines above the conversation.
 func (m Model) headRows() int {
-	if m.pathLine(m.mainWidth()) == "" {
+	if m.pane.log == nil { // the conductor's, which has a title of its own (talk.go)
 		return 1
 	}
-	return 2
+	return len(m.headLines(m.mainWidth()))
 }
 
 // bodyHeight is the lines under them, and above the note's box.
@@ -501,7 +487,7 @@ func (m Model) visible(w int) []streamRow {
 	h := m.bodyHeight()
 	var out []streamRow
 	if !m.pane.read {
-		out = append(out, streamRow{text: " " + t.Muted.Render("reading"+t.Glyphs.Ellipsis)})
+		out = append(out, streamRow{text: t.line(w, t.Colours.Background, []seg{t.second("Reading" + t.Glyphs.Ellipsis)}, nil)})
 	}
 	for i, l := m.first(w); i < len(m.pane.entries) && len(out) < h; i, l = i+1, 0 {
 		lines := m.entryLines(i, w)
@@ -516,14 +502,11 @@ func (m Model) visible(w int) []streamRow {
 		}
 		for ; l < len(lines) && len(out) < h; l++ {
 			r := streamRow{text: lines[l], entry: i}
-			if card != nil && l > 0 {
-				r.card, r.pick = true, card[l].key
+			if card != nil {
+				r.card, r.pick = card[l].card, card[l].key
 			}
 			if l == head && key != "" {
 				r.key = key
-				if m.pane.focus && key == m.pane.sel {
-					r.text = t.Title.Render(t.Glyphs.Cursor) + ansi.TruncateLeft(r.text, 1, "")
-				}
 			}
 			out = append(out, r)
 		}

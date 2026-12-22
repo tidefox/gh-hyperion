@@ -42,7 +42,6 @@ func cardAsked(t *testing.T, w, h int) (Model, *journal.Journal) {
 	m = send(m, tea.WindowSizeMsg{Width: w, Height: h})
 	m = send(m, viewMsg{v: statusView(view.GroupNeedsYou, nil), changed: true})
 	m = selectItem(t, m, streamItem)
-	m.pane.loading = false // press dropped the read the selection asked for
 	return run(m, m.pollStream()), jr
 }
 
@@ -55,12 +54,12 @@ func ask(t *testing.T, jr *journal.Journal, q string) {
 
 func TestTheCardEndsTheConversationAndLettersNeedItsFocus(t *testing.T) {
 	m, _ := cardAsked(t, 160, 30)
-	has(t, plain(m), []string{"I'll add sizes", "! Question for you", "b) a TTL of one minute", "gives this card the focus"}, nil)
+	has(t, plain(m), []string{" 14 + B2", "! Which cache should widgets use?", "[B]  a TTL of one minute", "Press enter, or click here, to answer."}, nil)
 	if got := press(m, "b"); got.palette.step != paletteClosed {
 		t.Fatalf("a letter answered without the focus:\n%s", plain(got))
 	}
 	m = deliver(m, enterKey())
-	has(t, plain(m), []string{">! Question for you", "a letter shows the hyp command", "letter choose"}, []string{"gives this card"})
+	has(t, plain(m), []string{"! Which cache should widgets use?", "carries on as soon as you answer", "a b c d answer"}, []string{"Press enter"})
 	if got := press(m, "b"); got.palette.step != paletteConfirm {
 		t.Errorf("b with the focus:\n%s", plain(got))
 	}
@@ -110,8 +109,8 @@ func TestAnItemWaitingForApprovalShowsChecksAndTheLinkAndNoAct(t *testing.T) {
 		m = send(m, viewMsg{v: statusView(status, approvalPR()), changed: true})
 		m = deliver(selectItem(t, m, streamItem), enterKey())
 		screen := plain(m)
-		has(t, screen, []string{"checks: 2 of 4 passed", "FAIL lint failed", "running build", "https://github.com/acme/widgets/pull/41"},
-			[]string{"o) ", "a) "})
+		has(t, screen, []string{"2 of 4 checks passed", "FAIL lint failed", "running build", "https://github.com/acme/widgets/pull/41"},
+			[]string{"[O]", "[A]"})
 		for _, b := range m.bindings() {
 			for _, not := range []string{"approve", "merge"} {
 				if strings.Contains(b.what, not) {
@@ -120,12 +119,12 @@ func TestAnItemWaitingForApprovalShowsChecksAndTheLinkAndNoAct(t *testing.T) {
 			}
 		}
 		if status == view.GroupInReview {
-			has(t, screen, []string{"In review: approval is on GitHub"}, []string{"x) "})
+			has(t, screen, []string{"In review: approval is on GitHub"}, []string{"[X]"})
 			if got := press(m, "x"); got.palette.step != paletteClosed {
 				t.Errorf("x acted:\n%s", plain(got))
 			}
 		} else {
-			has(t, screen, []string{"Waits for your approval"}, nil)
+			has(t, screen, []string{"Ready for your approval", "Approve and merge on GitHub; nothing here does."}, nil)
 		}
 	}
 }

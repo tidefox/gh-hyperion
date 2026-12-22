@@ -178,16 +178,17 @@ func (m Model) reload() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	m = next.(Model)
-	follow := m.follow()
+	m.follow()
 	m.syncCard()
 	m.syncNote()
 	m.followTalk()
 	var read tea.Cmd
-	if m.pane.log != nil && !m.pane.read { // one a card opened; nothing while a read runs
+	// One just shown is read at once. A read that failed waits for the clock.
+	if m.pane.log != nil && !m.pane.read && m.pane.err == nil {
 		read = m.pollStream()
 	}
 	m.markOpened()
-	return m, tea.Batch(cmd, follow, read)
+	return m, tea.Batch(cmd, read)
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {

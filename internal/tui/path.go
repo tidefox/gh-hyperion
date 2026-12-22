@@ -1,9 +1,10 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
 	"strings"
-
-	"github.com/charmbracelet/x/ansi"
+	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -117,48 +118,153 @@ func (m Model) viewItem(id string) view.Item {
 	return view.Item{ID: id}
 }
 
-// pathLine is the open lane's path in w cells, "" when not known. Each step passed and the one
-// the lane is on has a mark, so none depends on its colour. Where the whole path does not fit,
-// only the step it is on is named.
-func (m Model) pathLine(w int) string {
+// lanePathNow is the open lane's step, and whether it failed; ok is false when that is not known.
+func (m Model) lanePathNow() (step pathStep, failed, ok bool) {
 	if m.pane.log == nil || !m.pane.read {
-		return ""
+		return 0, false, false
 	}
-	it := m.viewItem(m.pane.log.item)
 	working := m.pane.out.Beat != nil || m.pane.out.Headless && len(m.pane.out.Blocks) > 0
-	step, failed, ok := lanePath(m.pane.out.Journal, it, working)
+	step, failed, ok = lanePath(m.pane.out.Journal, m.viewItem(m.pane.log.item), working)
+	if ok && step <= stepBuilding && m.runs(m.isVerify) {
+		step = stepVerify // the journal has it only once it ends
+	}
+	return step, failed, ok
+}
+
+// runs says whether a call that is as told runs now.
+func (m Model) runs(as func(LaneBlock) bool) bool {
+	return slices.ContainsFunc(m.pane.out.Blocks[m.lastTurn():], func(b LaneBlock) bool {
+		return b.Kind == BlockTool && b.Status == ToolRunning && as(b)
+	})
+}
+
+// pathLine is the open lane's path in w cells, "" when not known. Every step has a mark, so none
+// depends on its colour. Where the conversation has the screen to itself, or the whole path does
+// not fit, only the step the lane is on is named, and what is done of the item stands at the end.
+func (m Model) pathLine(w int) string {
+	step, failed, ok := m.lanePathNow()
 	if !ok {
 		return ""
 	}
-	t := m.theme
-	pick := func(mark, ascii string) string {
-		if t.Glyphs.Name == "plain" {
-			return ascii
+	t, g, on := m.theme, m.theme.Glyphs, m.theme.Colours.Background
+	it := m.viewItem(m.pane.log.item)
+	mark := t.blue(g.cell(g.Pending))
+	switch {
+	case step == stepMerged:
+		mark = t.green(g.cell(g.Pass))
+	case it.Status == view.GroupNeedsYou:
+		mark = t.orange(g.NeedsYou)
+	case failed:
+		mark = t.red(g.cell(g.Fail))
+	}
+	if m.sideBySide() {
+		var whole []seg
+		for i, name := range stepNames {
+			if i > 0 {
+				whole = append(whole, t.border(" "+g.Line+" "))
+			}
+			switch s := pathStep(i); {
+			case s == step:
+				whole = append(whole, mark, t.bold(" "+name))
+			case s < step:
+				whole = append(whole, t.green(g.cell(g.Pass)), t.second(" "+name))
+			default:
+				whole = append(whole, t.dim(g.Open+" "+name))
+			}
 		}
-		return mark
-	}
-	draw := func(s pathStep) string {
-		name := stepNames[s]
-		switch {
-		case s < step || step == stepMerged:
-			return t.Good.Render(pick(t.Glyphs.Pass, "+") + " " + name)
-		case s > step:
-			return t.Muted.Render(name)
-		case it.Status == view.GroupNeedsYou:
-			return t.NeedsYou.Render(t.Glyphs.NeedsYou + " " + name)
-		case failed:
-			return t.Alarm.Render(pick(t.Glyphs.Fail, "x") + " " + name)
-		}
-		return t.Title.Render(m.workingMark() + " " + name)
-	}
-	parts := make([]string, len(stepNames))
-	for i := range parts {
-		parts[i] = draw(pathStep(i))
-	}
-	for _, sep := range []string{" " + pick("\u203a", ">") + " ", " "} {
-		if s := " " + strings.Join(parts, t.Muted.Render(sep)); ansi.StringWidth(s) <= w {
-			return s
+		if segsWidth(whole) <= w {
+			return t.line(w, on, whole, nil)
 		}
 	}
-	return ansi.Truncate(" "+draw(step), w, t.Glyphs.Ellipsis)
+	name := mark
+	name.s = " " + stepNames[step]
+	left := []seg{t.green(strings.Repeat(g.cell(g.Pass), int(step))), t.text(" "), mark.strong(), name.strong(),
+		t.dim(" " + strings.Repeat(g.Open, len(stepNames)-1-int(step)))}
+	if step == 0 {
+		left = left[2:]
+	}
+	var right []seg
+	if n := len(it.Checks); n > 0 {
+		met := 0
+		for _, c := range it.Checks {
+			if c.State == view.CheckMet {
+				met++
+			}
+		}
+		right = []seg{t.second(fmt.Sprintf("%d of %d done", met, n))}
+	}
+	return t.line(w, on, left, right)
+}
+
+// closing is what an idle lane waits for, with its mark; "" while it works, and where the journal
+// does not say. It is the last line of the conversation.
+func (m Model) closing() (mark seg, words string) {
+	t, g, now := m.theme, m.theme.Glyphs, m.now()
+	mark = t.dim(g.Open)
+	if m.pane.log == nil || !m.pane.read {
+		return mark, ""
+	}
+	entries := m.pane.out.Journal
+	// What the operator's own session spends meanwhile is not known here.
+	idle := " Nothing is being spent while this waits."
+	if foreman.Operator(entries) {
+		idle = ""
+	}
+	it := m.viewItem(m.pane.log.item)
+	if it.Status == view.GroupNeedsYou {
+		if m.choice.answer != "" {
+			return mark, ""
+		}
+		return mark, "Paused." + idle
+	}
+	if m.runs(func(LaneBlock) bool { return true }) {
+		return mark, ""
+	}
+	if p, ok := foreman.ActivePark(entries); ok {
+		words = "Parked at a usage limit."
+		if p.ResetAt.After(now) {
+			words += " It goes on after the reset, " + localTime(p.ResetAt, now) + "."
+		}
+		return mark, words
+	}
+	if foreman.Held(entries) {
+		return mark, "Held by you, until you release it."
+	}
+	step, failed, ok := m.lanePathNow()
+	switch {
+	case !ok:
+	case step == stepMerged:
+		return t.green(g.Pass), "Merged."
+	case step == stepApproval:
+		return mark, "Waiting for approval, on GitHub." + idle
+	case step == stepCI && failed:
+		return t.red(g.Fail), "CI failed. The foreman takes it from here."
+	case step == stepCI:
+		if p := it.PR; p != nil && p.Head != "" && p.Head == foreman.Pushed(entries) && p.Checks.Counted > 0 {
+			return mark, fmt.Sprintf("Waiting for CI, %d of %d checks passed.%s", p.Checks.Passed, p.Checks.Counted, idle)
+		}
+		return mark, "Waiting for CI." + idle
+	case step == stepPush && !failed:
+		return mark, "Verified. The push comes next."
+	}
+	return mark, ""
+}
+
+// lastTurn is the first block of the latest turn.
+func (m Model) lastTurn() int {
+	for i := len(m.pane.out.Blocks) - 1; i >= 0; i-- {
+		if m.pane.out.Blocks[i].Kind == BlockTurn {
+			return i
+		}
+	}
+	return 0
+}
+
+// localTime is a time as the operator's clock has it, with its date when that is another day.
+func localTime(at, now time.Time) string {
+	at, now = at.Local(), now.Local()
+	if at.YearDay() != now.YearDay() || at.Year() != now.Year() {
+		return at.Format("Jan 2 15:04")
+	}
+	return at.Format("15:04")
 }

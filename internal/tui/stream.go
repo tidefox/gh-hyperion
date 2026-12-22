@@ -11,16 +11,19 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/driver"
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
 // What a lane is doing, read from the state directory for `hyp ui` and `hyp lane tail`. A
@@ -67,8 +70,23 @@ type LaneBlock struct {
 	// Started and Ended are the harness's own times, zero where the stream gave none.
 	Started, Ended time.Time // BlockTool, BlockThink
 
-	id string    // BlockTool: the call's id
-	at time.Time // the latest time the stream had given when the block was added
+	id      string // BlockTool: the call's id
+	path    string // BlockTool: the file or folder it names, as the call wrote it
+	seek    string // BlockTool: what it searches for
+	desc    string // BlockTool: what the model says the call is for
+	command *shell // BlockTool: a command line, nil for any other tool
+	created bool   // BlockTool: the edit made a new file
+	// background says that the command goes on after its answer, so how it ends is not known.
+	background bool
+	hook       bool      // BlockTool: the full verify that the Stop hook runs, no call of the model's
+	at         time.Time // the latest time the stream had given when the block was added
+}
+
+// shell is a command line a lane ran: as it was written, for what a message in it says, and what
+// it was for.
+type shell struct {
+	line string
+	view.Command
 }
 
 // LaneNote is one note of `hyp lane say` to this run of the lane.
@@ -113,6 +131,8 @@ type LaneOutput struct {
 	Gen int
 	// Journal is the item's journal, for the path line.
 	Journal []journal.Entry
+	// Worktree is the lane's, to which its paths are shown relative; "" when not known.
+	Worktree string
 	// Notes are kept apart from Blocks, which stay as the stream or the journal has them.
 	Notes []LaneNote
 }
@@ -122,6 +142,7 @@ type LaneOutput struct {
 type LaneLog struct {
 	jr            *journal.Journal
 	project, item string
+	busy          atomic.Bool // the UI is reading it (pollStream)
 
 	offset int64 // the bytes of the stream read: whole lines only
 	blocks []LaneBlock
@@ -160,7 +181,7 @@ func (l *LaneLog) Poll() (LaneOutput, error) {
 	if err != nil {
 		return o, err
 	}
-	o.Journal = entries
+	o.Journal, o.Worktree = entries, claimedWorktree(entries)
 	path, err := l.jr.File(l.project, l.item, lane.StreamExt)
 	if err != nil {
 		return o, err
@@ -168,7 +189,7 @@ func (l *LaneLog) Poll() (LaneOutput, error) {
 	rec, err := lanerec.ReadState(l.jr, l.project, l.item)
 	switch {
 	case err == nil:
-		o.Headless = rec.Runner == lanerec.RunnerHeadless
+		o.Headless, o.Worktree = rec.Runner == lanerec.RunnerHeadless, orElse(rec.Worktree, o.Worktree)
 	case errors.Is(err, lanerec.ErrNoState):
 		// A closed lane's record is gone; its stream stays.
 		_, serr := os.Stat(path)
@@ -202,6 +223,15 @@ func (l *LaneLog) Poll() (LaneOutput, error) {
 		}
 	}
 	return o, nil
+}
+
+// claimedWorktree is the worktree the latest claim made, for a lane whose record is gone.
+func claimedWorktree(entries []journal.Entry) string {
+	s := ""
+	if i := foreman.LastClaim(entries); i >= 0 {
+		s, _ = entries[i].Fields["worktree"].(string)
+	}
+	return s
 }
 
 // notes is the notes of the lane's latest run, oldest first, each placed by where.
@@ -273,6 +303,11 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 	}
 	var head struct {
 		Type, Subtype, Wake, Timestamp string
+		HookEvent                      string    `json:"hook_event"`
+		HookID                         string    `json:"hook_id"`
+		Output                         string    `json:"output"`
+		ExitCode                       int       `json:"exit_code"`
+		WrittenAt                      time.Time `json:"written_at"`
 	}
 	// A field of another type leaves the rest of head filled, so the error is not needed: the
 	// parser says what is not an event.
@@ -295,6 +330,11 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 	at, err := time.Parse(time.RFC3339Nano, head.Timestamp)
 	if err == nil {
 		l.at = at
+	}
+	if head.Type == "system" && head.HookEvent == "Stop" && !head.WrittenAt.IsZero() {
+		l.at = head.WrittenAt
+		l.stopHook(head.Subtype, head.HookID, head.Output, head.ExitCode)
+		return
 	}
 	if head.Type == "assistant" && thinks(line) {
 		l.blocks = append(l.blocks, LaneBlock{Kind: BlockThink, Started: before, Ended: at})
@@ -322,7 +362,8 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 			}
 			b := &l.blocks[i]
 			b.Ended = at
-			b.Output, b.Earlier = outputTail(e.Text)
+			b.Output, b.Earlier = outputTail(harnessWords.Replace(e.Text))
+			b.background = b.command != nil && wentOn(e.Text)
 			// A refused call's result is an error too: it stays denied.
 			if b.Status != ToolDenied {
 				b.Status = ToolOK
@@ -332,7 +373,7 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 			}
 			if b.Status == ToolOK && toolClass(b.Tool) == classEdit {
 				if d, ok := editDiff(line); ok {
-					b.Added, b.Removed, b.Diff, b.DiffMore = d.added, d.removed, d.lines, d.more
+					b.Added, b.Removed, b.Diff, b.DiffMore, b.created = d.added, d.removed, d.lines, d.more, d.created
 				}
 			}
 		case driver.StreamPermissionDenied:
@@ -349,6 +390,32 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 			l.blocks = append(l.blocks, card(e.Reason, l.usage))
 			l.usage = nil
 		}
+	}
+}
+
+// stopHook takes the start and the end of the lane's Stop hook, which is the full verify
+// (`hyp hook verify`): it says nothing when verify passed, and else why the turn may not end.
+func (l *LaneLog) stopHook(subtype, id, output string, exit int) {
+	switch subtype {
+	case "hook_started":
+		l.blocks = append(l.blocks, LaneBlock{Kind: BlockTool, Tool: "Verify", Text: "before the turn ends",
+			Status: ToolRunning, Started: l.at, id: id, hook: true})
+	case "hook_response":
+		i := l.call(id)
+		if i < 0 {
+			return
+		}
+		b := &l.blocks[i]
+		b.Ended, b.Status = l.at, ToolOK
+		if exit == 0 && output == "" {
+			return
+		}
+		b.Status = ToolError
+		var said struct{ Reason, SystemMessage string }
+		if json.Unmarshal([]byte(output), &said) == nil {
+			output = orElse(said.Reason, said.SystemMessage)
+		}
+		b.Output, b.Earlier = outputTail(output)
 	}
 }
 
@@ -374,6 +441,17 @@ const (
 	outputBytes = 32 << 10
 	outputCells = 500 // of one line
 )
+
+// harnessWords is what the harness puts around a tool's answer, which is not of the tool.
+var harnessWords = strings.NewReplacer("(Bash completed with no output)", "", "<tool_use_error>", "", "</tool_use_error>", "")
+
+// wentOn says whether a command's answer ends in that it went to the background.
+func wentOn(answer string) bool {
+	answer = strings.TrimSpace(answer)
+	answer = answer[strings.LastIndexByte(answer, '\n')+1:]
+	return strings.HasPrefix(answer, "Command running in background") ||
+		strings.HasPrefix(answer, "Command did not complete within") && strings.Contains(answer, "moved to the background")
+}
 
 // outputTail is the end of a tool's answer as clean lines, and how many came before them. A
 // line cut in two by the byte limit is left out.
@@ -426,6 +504,9 @@ var inputKeys = []string{"command", "file_path", "notebook_path", "path", "patte
 // summaryMax bounds a tool call's line.
 const summaryMax = 200
 
+// commandBytes bounds what is kept of a command line: one may hold a whole file.
+const commandBytes = 8 << 10
+
 func toolBlock(e driver.StreamEvent, status string) LaneBlock {
 	what := string(e.Input)
 	var in map[string]any
@@ -437,7 +518,16 @@ func toolBlock(e driver.StreamEvent, status string) LaneBlock {
 			}
 		}
 	}
-	return LaneBlock{Kind: BlockTool, Tool: oneLineText(e.Tool), Text: ansi.Truncate(oneLineText(what), summaryMax, "..."), Status: status, id: e.ToolID}
+	b := LaneBlock{Kind: BlockTool, Tool: oneLineText(e.Tool), Text: ansi.Truncate(oneLineText(what), summaryMax, "..."), Status: status, id: e.ToolID}
+	str := func(k string) string { s, _ := in[k].(string); return s }
+	b.path = oneLineText(orElse(str("file_path"), orElse(str("notebook_path"), str("path"))))
+	b.seek = ansi.Truncate(oneLineText(orElse(str("pattern"), str("query"))), summaryMax, "...")
+	b.desc = ansi.Truncate(oneLineText(str("description")), summaryMax, "...")
+	if line := str("command"); line != "" && b.Tool == "Bash" {
+		line = line[:min(len(line), commandBytes)]
+		b.command = &shell{line, view.ParseCommand(line)}
+	}
+	return b
 }
 
 func card(reason string, u *driver.StreamEvent) LaneBlock {
@@ -467,7 +557,7 @@ func eventBlock(e journal.Entry) LaneBlock {
 			s += " " + k + "=" + ansi.Truncate(oneLineText(v), summaryMax, "...")
 		}
 	}
-	return LaneBlock{Kind: BlockEvent, Text: s}
+	return LaneBlock{Kind: BlockEvent, Text: s, at: e.Time}
 }
 
 // BeatLine says when the lane last gave a sign of life.

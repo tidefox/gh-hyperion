@@ -158,7 +158,7 @@ func TestDiscussProposeYesFollow(t *testing.T) {
 	}}
 	m := talking(t, 160, 44, f, r, Options{})
 	m = do(m, "c", "I want widget sizes", "enter")
-	has(t, plain(m), []string{"you: I want widget sizes", "read 1 file", "Which unit?", "$0.12 estimate"}, []string{"Proposal"})
+	has(t, plain(m), []string{"you: I want widget sizes", "Read the widget code   1 file", "Which unit?", "$0.12 estimate"}, []string{"Proposal"})
 
 	m = do(m, "millimetres", "enter")
 	if f.sent[1] != [2]string{"s-1", "millimetres"} {

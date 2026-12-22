@@ -5,7 +5,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // The box under a lane's conversation (docs/ui-design.md, "Lanes"): a note for the lane, sent
@@ -188,41 +187,46 @@ func (m *Model) takeNote(msg noteMsg) tea.Cmd {
 // noteRows is the box and what is said above it, at w cells; cut says that not all of it fits
 // the pane. It is nil when the conversation has no box.
 func (m Model) noteRows(w int) (rows []string, cut bool) {
-	if !m.noteable() {
+	if !m.noteable() || m.asking() {
 		return nil, false
 	}
-	t := m.theme
+	t, bg := m.theme, m.theme.Colours.Background
 	d := m.note.drafts[m.pane.log.item]
 	if d == nil {
 		d = &noteDraft{}
 	}
 	on := m.note.on == m.pane.log.item && m.pane.focus
-	add := func(s string) {
-		for _, l := range strings.Split(ansi.Wrap(s, max(1, w-2), ""), "\n") {
-			rows = append(rows, " "+l)
+	add := func(style func(string) seg, s string) {
+		for _, l := range wrapText(s, w) {
+			rows = append(rows, t.line(w, bg, []seg{style(l)}, nil))
 		}
 	}
+	rows = append(rows, "") // an empty line between it and the conversation
 	if d.refused != "" {
-		add(t.Alarm.Render("refused by hyp lane say:"))
+		add(t.red, "refused by hyp lane say:")
 		for _, l := range strings.Split(d.refused, "\n") {
-			add(cleanOutput(l))
+			add(t.text, cleanOutput(l))
 		}
 	}
 	rows = append(rows, t.composer(&d.box, w, on && d.step == noteEdit, noteHint, m.sendHint())...)
 	switch d.step {
 	case noteConfirm:
-		add(commandLine(d.args))
-		add(t.Warn.Render("run it? y/n"))
+		add(t.text, commandLine(d.args))
+		add(t.bold, "run it? y/n")
 		if d.warn {
-			add(t.Alarm.Render("enlarge the terminal to read the whole command"))
+			add(t.red, "enlarge the terminal to read the whole command")
 		}
 	case noteRunning:
-		add(commandLine(d.args))
-		add(t.Muted.Render("running" + t.Glyphs.Ellipsis))
+		add(t.text, commandLine(d.args))
+		add(t.dim, "running"+t.Glyphs.Ellipsis)
 	}
 	// One line of the conversation stays above the box.
-	if room := max(1, m.listHeight()-m.headRows()-1); len(rows) > room {
-		more := t.Warn.Render(" " + t.Glyphs.Ellipsis + " enlarge the terminal to read the rest")
+	room := max(1, m.listHeight()-len(m.headLines(w))-1)
+	if len(rows) > room {
+		rows = rows[1:]
+	}
+	if len(rows) > room {
+		more := t.line(w, bg, []seg{t.bold(t.Glyphs.Ellipsis + " enlarge the terminal to read the rest")}, nil)
 		return append(rows[:room-1:room-1], more), true
 	}
 	return rows, false
@@ -243,7 +247,7 @@ func (m Model) noteHints() [][2]string {
 func (m *Model) clickNote(y int) bool {
 	rows, _ := m.noteRows(m.mainWidth())
 	top := bodyTop + m.headRows() + m.bodyHeight()
-	if len(rows) == 0 || y < top || y >= top+len(rows) {
+	if len(rows) == 0 || y < top || y >= top+len(rows) || y == top && rows[0] == "" {
 		m.leaveNote()
 		return false
 	}
@@ -287,16 +291,25 @@ func withNotes(entries []entry, o LaneOutput) []entry {
 	return entries
 }
 
-// noteLines is a note as the conversation draws it.
+// noteLines is a note as the conversation draws it: raised, as what the operator says to the
+// conductor is, with how far it has come at its end.
 func (m Model) noteLines(n LaneNote, w int) []string {
-	t := m.theme
-	state := t.Muted.Render("(sent)")
+	t, on := m.theme, m.theme.Colours.Raised
+	state := t.dim("sent")
 	if n.Seen {
-		state = t.Good.Render("(seen)")
+		state = t.green("seen")
 	}
-	out := []string{""}
-	for _, l := range strings.Split(ansi.Wrap("note: "+n.Text+"  "+state, max(1, w-2), ""), "\n") {
-		out = append(out, " "+l)
+	lead := "  "
+	if on == "" { // no surface tells it from the lane's own words
+		lead = "> "
 	}
-	return out
+	out := []string{"", t.fill(w, on)}
+	for i, l := range wrapText(n.Text, min(proseCells, w-10)) {
+		if i == 0 {
+			out = append(out, t.line(w, on, []seg{t.text(lead + l)}, []seg{state, t.text("  ")}))
+			continue
+		}
+		out = append(out, t.line(w, on, []seg{t.text("  " + l)}, nil))
+	}
+	return append(out, t.fill(w, on))
 }
