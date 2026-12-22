@@ -211,6 +211,12 @@ func (f *nextFakeGitHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if strings.Contains(req.Query, "query DefaultBranchChecks(") {
+		// The brief's look at the default branch: nothing has reported on it.
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"repository": map[string]any{"defaultBranchRef": nil}}})
+		return
+	}
+
 	f.t.Errorf("unexpected GraphQL query: %s", req.Query)
 	w.WriteHeader(http.StatusBadRequest)
 }

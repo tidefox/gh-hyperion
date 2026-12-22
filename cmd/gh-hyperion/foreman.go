@@ -32,7 +32,8 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       The lanes: every board item whose Lane is set. A leading line shows the running count
       and the lane width in force (--max-lanes, else $HYPERION_MAX_LANES, else host.lanes of
       the host overlay, else project.max_lanes; when narrowed below project.max_lanes, the ceiling is shown too).
-      When the foreman is paused or halted, a line shows it. When host quota pools are
+      When the foreman is paused or halted, a line shows it, and one when its claims wait
+      because the default branch's CI is red (not read with --no-checks). When host quota pools are
       configured ($XDG_CONFIG_HOME/hyperion/pools.toml), lines show each pool's windows
       (use, pace or limit, reset) and the gates in force. Then one tab-separated line per
       lane, by slot: item id, issue reference, board status, lane, activity (working,
@@ -97,7 +98,11 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       the project's halt and pause files, then --claims against --max-claims (0 means no limit), then
       now against --until (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM) or --for (a positive Go
       duration resolved from now), then any host quota pools configured for the project's
-      harness ($XDG_CONFIG_HOME/hyperion/pools.toml, ADR 0013). When --running is given, also
+      harness ($XDG_CONFIG_HOME/hyperion/pools.toml, ADR 0013). Without --running, which is
+      what the foreman asks just before a claim, it then reads the checks on the head commit of
+      the default branch of origin's repository: a failed one stops the claim (stopped_by
+      base_red, base). Pending or missing checks do not, nor does a read that fails (base_error).
+      hyp claim run by hand does not look. When --running is given, it
       checks whether a lane slot is free against the effective lane width (--max-lanes, else
       $HYPERION_MAX_LANES, else project.max_lanes) and reports slot_free, claim_on_start and
       free_slots, and whether the foreman's claim loop should try a claim now (try_claim,
@@ -389,6 +394,9 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	if rep.paused != nil {
 		fmt.Fprintf(stdout, "foreman: %s (no new claims; running lanes go on)\n", foreman.FormatPause(*rep.paused, rep.now))
 	}
+	if rep.baseRed != nil {
+		fmt.Fprintf(stdout, "foreman: claims wait: %s (running lanes go on)\n", rep.baseRed)
+	}
 	for _, line := range formatQuotaStatus(rep.quotas) {
 		fmt.Fprintln(stdout, line)
 	}
@@ -414,6 +422,7 @@ type statusReport struct {
 	maxLanes lane.EffectiveMaxLanes
 	paused   *foreman.Pause
 	halted   *foreman.Pause
+	baseRed  *baseRed
 	quotas   []quota.PoolCheck
 	now      time.Time
 }
@@ -516,14 +525,20 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return laneRank(rows[i].Lane) < laneRank(rows[j].Lane) })
 	var locks []staleLock
+	var red *baseRed
 	if !noChecks {
+		// Read live, not from what the foreman last saw: it is right with no foreman running too.
+		var berr error
+		if red, berr = readBaseRed(ctx, e.root, e.now, stderr); berr != nil {
+			fmt.Fprintln(stderr, "status: default branch checks:", oneLine(berr.Error(), 200))
+		}
 		// Only the text shows them; --json stays the rows. A lock that cannot be read says so.
 		var lerr error
 		if locks, lerr = staleLocksFor(ctx, e, nil, "", "", items, stderr); lerr != nil {
 			fmt.Fprintln(stderr, "status: claim locks:", oneLine(lerr.Error(), 200))
 		}
 	}
-	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, halted: halted, quotas: quotas, now: e.now}, nil
+	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, halted: halted, baseRed: red, quotas: quotas, now: e.now}, nil
 }
 
 func laneRank(s string) int {
@@ -1441,7 +1456,7 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 			return 2
 		}
 	}
-	a, _, err := loadProject(dir)
+	a, adapterPath, err := loadProject(dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "foreman can-claim:", err)
 		return 1
@@ -1487,6 +1502,22 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 			d.Quota = &chk
 		}
 	}
+	// Last, and only for the question asked just before a claim: it is the one gate that
+	// costs a call to GitHub.
+	if d.Allow && !runningSet {
+		ctx, cancel := context.WithTimeout(context.Background(), baseWait)
+		defer cancel()
+		red, err := readBaseRed(ctx, filepath.Dir(adapterPath), now, stderr)
+		switch {
+		case err != nil:
+			d.BaseError = oneLine(err.Error(), 200)
+		case red != nil:
+			d.Allow = false
+			d.StoppedBy = stopBaseRed
+			d.Reason = red.String()
+			d.Base = red
+		}
+	}
 	if runningSet {
 		slot := foreman.CheckStartClaim(foreman.StartClaimInput{
 			Running:  running,
@@ -1523,6 +1554,9 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 		}
 	} else {
 		fmt.Fprintf(stdout, "stop: %s\n", d.Reason)
+	}
+	if d.BaseError != "" {
+		fmt.Fprintln(stderr, "foreman can-claim: default branch checks:", d.BaseError)
 	}
 	return 0
 }
@@ -1589,6 +1623,157 @@ type claimGateDecision struct {
 	TryClaim     *bool              `json:"try_claim,omitempty"`
 	TryReason    string             `json:"try_reason,omitempty"`
 	ReadyKey     string             `json:"ready_key,omitempty"`
+	Base         *baseRed           `json:"base,omitempty"`       // set when stopped_by is base_red
+	BaseError    string             `json:"base_error,omitempty"` // why the default branch could not be read
+}
+
+// ---- the default branch ----
+
+// A lane started from a default branch whose CI is red spends quota on a failure that is not
+// its own, so the foreman claims nothing until the head of the branch is no longer red. Only
+// its claims wait: running lanes go on, and hyp claim by hand does not look, so that someone
+// can claim the item that fixes the branch.
+
+const (
+	stopBaseRed = "base_red"
+	baseWait    = 20 * time.Second // the read's limit, inside the foreman's for can-claim
+)
+
+// baseRed is a default branch whose head commit has a failed check.
+type baseRed struct {
+	Branch  string   `json:"branch"`
+	SHA     string   `json:"sha"`
+	Failing []string `json:"failing"` // "name (conclusion)"; the names are whatever CI calls them
+}
+
+func (b baseRed) String() string {
+	sha := b.SHA
+	if len(sha) > 12 {
+		sha = sha[:12]
+	}
+	return fmt.Sprintf("default branch %s is red at %s: %s", b.Branch, sha, strings.Join(b.Failing, ", "))
+}
+
+// baseChecksQuery reads every check run and commit status on the head of the default branch.
+// Branch protection's "required" is only answered for a pull request, so every check counts.
+const baseChecksQuery = `query DefaultBranchChecks($owner: String!, $name: String!, $after: String) {
+  repository(owner: $owner, name: $name) {
+    defaultBranchRef {
+      name
+      target {
+        ... on Commit {
+          oid
+          statusCheckRollup {
+            contexts(first: 100, after: $after) {
+              pageInfo { hasNextPage endCursor }
+              nodes {
+                __typename
+                ... on CheckRun { name status conclusion startedAt }
+                ... on StatusContext { context state createdAt }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}`
+
+// baseMaxPages bounds the pages of checks, 100 to a page.
+const baseMaxPages = 5
+
+type baseChecksData struct {
+	Repository *struct {
+		DefaultBranchRef *struct {
+			Name   string
+			Target struct {
+				Oid               string
+				StatusCheckRollup *struct {
+					Contexts struct {
+						PageInfo struct {
+							HasNextPage bool
+							EndCursor   string
+						}
+						Nodes []struct {
+							Typename   string `json:"__typename"`
+							Name       string
+							Status     string
+							Conclusion string
+							StartedAt  time.Time
+							Context    string
+							State      string
+							CreatedAt  time.Time
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// readBaseRed reads the checks on the head of the default branch of origin's repository and
+// judges them as a pull request's are judged. nil with no error means it is not red: green,
+// pending, no checks at all, or no origin to ask about.
+func readBaseRed(ctx context.Context, root string, now time.Time, stderr io.Writer) (*baseRed, error) {
+	owner, name := resolveRepo(ctx, root, nil)
+	if owner == "" || name == "" {
+		return nil, nil
+	}
+	gh, err := openGitHub(ctx, owner, name, readPerms, stderr)
+	if err != nil {
+		return nil, err
+	}
+	defer gh.Close()
+
+	var head string
+	var checks []watch.Check
+	var after any
+	for page := 0; page < baseMaxPages; page++ {
+		var data baseChecksData
+		vars := map[string]any{"owner": owner, "name": name, "after": after}
+		if err := gh.GraphQL(ctx, baseChecksQuery, vars, &data); err != nil {
+			return nil, err
+		}
+		if data.Repository == nil {
+			return nil, fmt.Errorf("no repository %s/%s", owner, name)
+		}
+		ref := data.Repository.DefaultBranchRef
+		if ref == nil || ref.Target.StatusCheckRollup == nil {
+			return nil, nil // an empty repository, or nothing has reported on the head commit
+		}
+		if page > 0 && ref.Target.Oid != head {
+			return nil, errors.New("the default branch moved while its checks were read")
+		}
+		head = ref.Target.Oid
+		contexts := ref.Target.StatusCheckRollup.Contexts
+		for _, n := range contexts.Nodes {
+			c := watch.Check{Source: n.Typename, Name: n.Name, Status: strings.ToLower(n.Status), Conclusion: strings.ToLower(n.Conclusion), Started: n.StartedAt}
+			if n.Typename == "StatusContext" {
+				c.Name, c.Started = n.Context, n.CreatedAt
+				switch state := strings.ToLower(n.State); state {
+				case "success", "failure", "error":
+					c.Status, c.Conclusion = "completed", state
+				default: // pending, expected
+					c.Status = "pending"
+				}
+			}
+			checks = append(checks, c)
+		}
+		if contexts.PageInfo.HasNextPage {
+			after = contexts.PageInfo.EndCursor
+			continue
+		}
+		v := watch.Evaluate(watch.Snapshot{State: "open", Head: head, Checks: checks}, watch.Limits{}, watch.Since{}, now)
+		if v.Verdict != watch.Red {
+			return nil, nil
+		}
+		red := &baseRed{Branch: ref.Name, SHA: head}
+		for _, f := range v.Failing {
+			red.Failing = append(red.Failing, oneLine(f.Name, 100)+" ("+f.Conclusion+")")
+		}
+		return red, nil
+	}
+	return nil, fmt.Errorf("the head of the default branch has more than %d checks", baseMaxPages*100)
 }
 
 // claimHarness picks the harness that hyp claim would run for order: the first installed
