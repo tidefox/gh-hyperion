@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -69,6 +70,10 @@ type Options struct {
 	Usage   usage.Config // the host's quota pools; empty means unpaced
 	Now     time.Time    // the time the View is built at; time.Now when zero
 
+	// Verify is the project's verify command with {root} expanded, by which a lane's own run of
+	// it is told from its other commands. When empty, only the Stop hook's runs are known.
+	Verify string
+
 	StaleAfter time.Duration // how old a snapshot may be before it is stale; DefaultStaleAfter when zero
 	Events     int           // how many recent events to list; DefaultEvents when zero, none when negative
 }
@@ -94,7 +99,7 @@ type View struct {
 	Lanes []Lane `json:"lanes"`
 	// Quota is the host's quota per pool, as `hyp brief --me` sums it.
 	Quota opbrief.QuotaSummary `json:"quota"`
-	// Events are the recent journal events, newest first.
+	// Events are the recent events of the journals and of the lanes' streams, newest first.
 	Events []Event `json:"events"`
 	// Trends is what happened over time (trends.go).
 	Trends Trends `json:"trends"`
@@ -224,7 +229,7 @@ type Entry struct {
 	Kind string    `json:"kind"`
 }
 
-// Event is a journal event: what opbrief calls one, and whether the operator has seen it.
+// Event is something that happened, of one of opbrief's kinds or this package's (events.go), and whether the operator has seen it.
 type Event struct {
 	opbrief.Event
 	// New is true when the event is after the last brief, or no brief was ever taken.
@@ -268,7 +273,7 @@ func buildView(o Options, streams streamCache) (View, error) {
 	b.items(&v, snap, haveSnap)
 	b.quota(&v)
 	b.events(&v)
-	b.trends(&v)
+	b.trends(&v, snap)
 	return v, nil
 }
 
@@ -341,8 +346,13 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 	for _, p := range snap.PullRequests {
 		prs[p.Item] = p
 	}
+	byID := map[string]foreman.SnapshotItem{}
+	for _, si := range snap.Items {
+		byID[si.ID] = si
+	}
 	byStatus := map[string][]Item{}
 	var laneItems []Item
+	var verified time.Time
 	for _, si := range snap.Items {
 		it := Item{
 			ID: si.ID, Ref: si.Ref, Kind: si.Kind, Title: si.Title, Status: si.Status, Lane: si.Lane,
@@ -359,6 +369,11 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 		it.Proof = b.proof(v, si)
 		b.history(&it)
 		it.Telemetry = b.telemetry(v, si.ID)
+		if t := it.Telemetry; t != nil && t.verify.ended.After(verified) {
+			v.VerifyTook, verified = t.verify.took, t.verify.ended
+		}
+		it.WaitsOn = waitsOn(si.Contract, byID)
+		it.Checks = b.checks(it)
 		byStatus[si.Status] = append(byStatus[si.Status], it)
 		if si.Lane != "" {
 			laneItems = append(laneItems, it)
@@ -376,6 +391,29 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 	for _, it := range laneItems {
 		v.Lanes = append(v.Lanes, b.lane(v, it))
 	}
+}
+
+// waitsOn names the dependencies that are not Done. One that is not in the snapshot is not on
+// the board any more, and the foreman does not wait for it either (internal/lane, pick.go).
+func waitsOn(c *foreman.SnapshotContract, byID map[string]foreman.SnapshotItem) []string {
+	if c == nil {
+		return nil
+	}
+	var out []string
+	for _, id := range c.DependsOn {
+		if d, ok := byID[id]; ok && d.Status != board.Done {
+			out = append(out, boardNumber(d))
+		}
+	}
+	return out
+}
+
+// boardNumber is an item's number on the board (#41), or its ID when it has none.
+func boardNumber(it foreman.SnapshotItem) string {
+	if i := strings.LastIndex(it.Ref, "#"); i >= 0 {
+		return it.Ref[i:]
+	}
+	return it.ID
 }
 
 // history fills From, Waits and DoneAt from the item's journal. A journal that cannot be read
@@ -480,7 +518,8 @@ func (b builder) quota(v *View) {
 	v.Quota = opbrief.SummarizeQuotas(checks)
 }
 
-// events lists the newest journal events, and marks those after the last brief.
+// events lists the newest events, and marks those after the last brief. It runs after items,
+// which read the streams.
 func (b builder) events(v *View) {
 	if st, ok, err := opbrief.ReadState(b.jr, b.o.Project); err != nil {
 		b.problem(v, "operator brief state: %v", err)
@@ -490,13 +529,16 @@ func (b builder) events(v *View) {
 	if b.o.Events < 0 {
 		return
 	}
-	evs, err := opbrief.Events(b.jr, b.o.Project, time.Time{}, b.now)
+	evs, err := opbrief.EventsWith(b.jr, b.o.Project, time.Time{}, b.now, eventOf)
 	if err != nil {
 		b.problem(v, "journals: %v", err)
 		return
 	}
-	// Events come oldest first, with equal times in item order; a viewer wants newest first.
-	sort.SliceStable(evs, func(i, j int) bool { return evs[i].Time.After(evs[j].Time) })
+	evs = append(evs, b.streamEvents(v)...)
+	// Sorted oldest first and then turned round, so that entries of one journal with the same
+	// time keep their order too.
+	sort.SliceStable(evs, func(i, j int) bool { return evs[i].Time.Before(evs[j].Time) })
+	slices.Reverse(evs)
 	if len(evs) > b.o.Events {
 		evs = evs[:b.o.Events]
 	}

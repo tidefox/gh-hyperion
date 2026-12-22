@@ -61,6 +61,16 @@ type StreamFacts struct {
 	// Files are the files the lane's edit tools changed, the most changed first. A change
 	// made by a command is not among them.
 	Files []FileEdit `json:"files,omitempty"`
+
+	verify verifyRun
+	marks  []streamMark // for View.Events
+}
+
+// streamMark is an event only the stream shows: a verify started, or a commit made.
+type streamMark struct {
+	at   time.Time
+	kind string
+	id   string // the call or hook
 }
 
 // The kinds of work a tool call is.
@@ -177,7 +187,7 @@ func (b builder) stream(v *View, item string) StreamFacts {
 			return c.facts
 		}
 		var f StreamFacts
-		if f, err = readStream(path, fi.ModTime()); err == nil {
+		if f, err = readStream(path, fi.ModTime(), b.o.Verify); err == nil {
 			if b.streams != nil {
 				b.streams[path] = streamSum{size: fi.Size(), mod: fi.ModTime(), facts: f}
 			}
@@ -191,6 +201,7 @@ func (b builder) stream(v *View, item string) StreamFacts {
 // streamLine is the parts of a stream line that readStream takes.
 type streamLine struct {
 	Type      string    `json:"type"`
+	Subtype   string    `json:"subtype"`
 	Wake      string    `json:"wake"`
 	Parent    string    `json:"parent_tool_use_id"`
 	Timestamp time.Time `json:"timestamp"`
@@ -209,16 +220,41 @@ type streamLine struct {
 	Models     map[string]struct {
 		Window int `json:"contextWindow"`
 	} `json:"modelUsage"`
+	// Meta says of a tool's result whether the call was refused, and so never ran.
+	Meta []struct {
+		ID     string `json:"id"`
+		NotRun string `json:"non_execution_kind"`
+	} `json:"tool_result_meta"`
+
+	// A hook's line. It carries the time it was written, not a timestamp.
+	HookEvent string    `json:"hook_event"`
+	HookID    string    `json:"hook_id"`
+	Output    string    `json:"output"`
+	ExitCode  int       `json:"exit_code"`
+	WrittenAt time.Time `json:"written_at"`
+}
+
+// streamBlock is the parts of a message's content block that readStream takes.
+type streamBlock struct {
+	Type  string `json:"type"`
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Input struct {
+		Command    string `json:"command"`
+		Background bool   `json:"run_in_background"`
+	} `json:"input"`
+	ToolUseID string `json:"tool_use_id"`
+	IsError   bool   `json:"is_error"`
 }
 
 // streamMarks are what a line that readStream parses holds one of.
-var streamMarks = [][]byte{[]byte(`"assistant"`), []byte(`"tool_use_result"`), []byte(`"result"`), []byte(`"hyperion"`)}
+var streamMarks = [][]byte{[]byte(`"assistant"`), []byte(`"tool_use_result"`), []byte(`"result"`), []byte(`"hyperion"`), []byte(`"hook_event":"Stop"`)}
 
 // readStream reads what a stream file says of the lane's latest run: the lines from the last
 // turn a claim asked for. A line that does not parse is skipped: the runner keeps whatever
 // claude printed, and the last line may be half written. mod dates a message that carries no
-// time of its own.
-func readStream(path string, mod time.Time) (StreamFacts, error) {
+// time of its own; verify is the project's verify command, as in Options.
+func readStream(path string, mod time.Time, verify string) (StreamFacts, error) {
 	var out StreamFacts
 	f, err := os.Open(path)
 	if err != nil {
@@ -227,6 +263,7 @@ func readStream(path string, mod time.Time) (StreamFacts, error) {
 	defer f.Close()
 	files := map[string]*FileEdit{}
 	windows := map[string]int{}
+	commits := map[string]bool{} // the calls of git commit with no result yet
 	model := ""
 	br := bufio.NewReader(f)
 	for {
@@ -240,19 +277,27 @@ func readStream(path string, mod time.Time) (StreamFacts, error) {
 			json.Unmarshal(line, &l) == nil {
 			switch l.Type {
 			case "hyperion":
+				out.verify.running = nil // a new turn: whatever the last one left has ended
 				if l.Wake == "claim" {
 					out, model = StreamFacts{}, ""
 					clear(files)
 				}
 			case "assistant":
-				var blocks []struct {
-					Type string `json:"type"`
-				}
-				if json.Unmarshal(l.Message.Content, &blocks) == nil {
-					for _, bl := range blocks {
-						if bl.Type == "tool_use" && !l.Timestamp.IsZero() {
-							out.Calls = append(out.Calls, l.Timestamp)
+				for _, bl := range l.blocks() {
+					if bl.Type != "tool_use" || l.Timestamp.IsZero() {
+						continue
+					}
+					full := bl.Name == "Bash" && runsVerify(bl.Input.Command, verify)
+					out.Calls = append(out.Calls, l.Timestamp)
+					out.Work = append(out.Work, workOf(bl.Name, bl.Input.Command, full))
+					if full {
+						out.marks = append(out.marks, streamMark{l.Timestamp, EventVerifyStarted, bl.ID})
+						if !bl.Input.Background { // a background call's result is not its end
+							out.verify.start(bl.ID, l.Timestamp)
 						}
+					}
+					if bl.Name == "Bash" && runsCommit(bl.Input.Command) {
+						commits[bl.ID] = true
 					}
 				}
 				u := l.Message.Usage
@@ -264,7 +309,33 @@ func readStream(path string, mod time.Time) (StreamFacts, error) {
 				}
 			case "user":
 				addEdit(files, l.Result)
+				for _, m := range l.Meta {
+					if m.NotRun != "" {
+						out.marks = slices.DeleteFunc(out.marks, func(k streamMark) bool { return k.id == m.ID })
+					}
+				}
+				if len(out.verify.running) == 0 && len(commits) == 0 {
+					break
+				}
+				for _, bl := range l.blocks() {
+					out.verify.end(bl.ToolUseID, l.Timestamp, !bl.IsError)
+					if commits[bl.ToolUseID] && !bl.IsError && !l.Timestamp.IsZero() {
+						out.marks = append(out.marks, streamMark{l.Timestamp, EventCommitted, bl.ToolUseID})
+					}
+					delete(commits, bl.ToolUseID)
+				}
+			case "system":
+				// The lane's Stop hook is `hyp hook verify`: it says nothing when verify passed.
+				switch {
+				case l.HookEvent != "Stop" || l.WrittenAt.IsZero():
+				case l.Subtype == "hook_started":
+					out.verify.start(l.HookID, l.WrittenAt)
+					out.marks = append(out.marks, streamMark{l.WrittenAt, EventVerifyStarted, l.HookID})
+				case l.Subtype == "hook_response":
+					out.verify.end(l.HookID, l.WrittenAt, l.ExitCode == 0 && l.Output == "")
+				}
 			case "result":
+				out.verify.running = nil
 				out.Worked += time.Duration(l.DurationMS) * time.Millisecond
 				for name, m := range l.Models {
 					windows[name] = m.Window
@@ -276,7 +347,8 @@ func readStream(path string, mod time.Time) (StreamFacts, error) {
 		}
 	}
 	out.Window = windows[model]
-	out.Calls = out.Calls[max(0, len(out.Calls)-maxCalls):]
+	cut := max(0, len(out.Calls)-maxCalls)
+	out.Calls, out.Work = out.Calls[cut:], out.Work[cut:]
 	for _, e := range files {
 		out.Files = append(out.Files, *e)
 	}
@@ -284,6 +356,20 @@ func readStream(path string, mod time.Time) (StreamFacts, error) {
 		return cmp.Or(cmp.Compare(b.Added+b.Removed, a.Added+a.Removed), cmp.Compare(a.Path, b.Path))
 	})
 	return out, nil
+}
+
+// blocks are the message's content blocks; none for a message that is plain text.
+func (l streamLine) blocks() []streamBlock {
+	var raw []json.RawMessage
+	if json.Unmarshal(l.Message.Content, &raw) != nil {
+		return nil
+	}
+	out := make([]streamBlock, len(raw))
+	for i, r := range raw {
+		// A tool whose input has another shape still leaves its type, ID and name.
+		_ = json.Unmarshal(r, &out[i])
+	}
+	return out
 }
 
 // addEdit counts the lines of an edit or a write from a tool's result. Another tool's result,
