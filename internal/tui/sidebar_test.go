@@ -53,7 +53,7 @@ func selectItem(t *testing.T, m Model, id string) Model {
 }
 
 func TestSidebarShowsTheSelectedItemsFacts(t *testing.T) {
-	m := selectItem(t, start(t, 120, 30, sidebarView()), "PVTI_w1")
+	m := selectItem(t, start(t, 160, 30, sidebarView()), "PVTI_w1")
 	got := plain(m)
 	for _, want := range []string{
 		"acme/widgets#13", "feat: widget sizes", "tier T1", "lane 2",
@@ -69,7 +69,7 @@ func TestSidebarShowsTheSelectedItemsFacts(t *testing.T) {
 }
 
 func TestSidebarLinksAreOSC8Hyperlinks(t *testing.T) {
-	m := selectItem(t, start(t, 120, 30, sidebarView()), "PVTI_w1")
+	m := selectItem(t, start(t, 160, 30, sidebarView()), "PVTI_w1")
 	raw := m.View()
 	for _, want := range []string{
 		ansi.SetHyperlink(sidebarPRURL) + "#21" + ansi.ResetHyperlink(),
@@ -85,14 +85,14 @@ func TestSidebarLinksCloseEvenWhenCut(t *testing.T) {
 	v := sidebarView()
 	// A very long repository name cuts the issue link in the sidebar's width.
 	v.Groups[1].Items[0].Ref = "acme/" + strings.Repeat("w", 60) + "#13"
-	m := selectItem(t, start(t, 120, 30, v), "PVTI_w1")
+	m := selectItem(t, start(t, 160, 30, v), "PVTI_w1")
 	raw := m.View()
 	if open, shut := strings.Count(raw, "\x1b]8;;http"), strings.Count(raw, ansi.ResetHyperlink()); open == 0 || open != shut {
 		t.Errorf("%d hyperlinks opened, %d closed", open, shut)
 	}
 	for i, line := range strings.Split(raw, "\n") {
-		if w := ansi.StringWidth(line); w != 120 {
-			t.Errorf("line %d is %d cells wide, want 120", i, w)
+		if w := ansi.StringWidth(line); w != 160 {
+			t.Errorf("line %d is %d cells wide, want 160", i, w)
 		}
 	}
 }
@@ -120,7 +120,7 @@ func TestIssueURL(t *testing.T) {
 }
 
 func TestSidebarToggleOnAWideTerminal(t *testing.T) {
-	m := selectItem(t, start(t, 120, 30, sidebarView()), "PVTI_w1")
+	m := selectItem(t, start(t, 160, 30, sidebarView()), "PVTI_w1")
 	if !m.SidebarVisible() || !strings.Contains(plain(m), "pull request #21") {
 		t.Fatalf("a wide terminal opens with no sidebar:\n%s", plain(m))
 	}
@@ -128,12 +128,13 @@ func TestSidebarToggleOnAWideTerminal(t *testing.T) {
 	if m.SidebarVisible() || strings.Contains(plain(m), "pull request #21") {
 		t.Errorf("s did not hide the sidebar:\n%s", plain(m))
 	}
-	if got, want := m.mainWidth(), 120; got != want {
+	// The list keeps its 40 and the rule one; the conversation takes the telemetry's room.
+	if got, want := m.mainWidth(), 160-listCols-1; got != want {
 		t.Errorf("hidden sidebar: main view is %d cells wide, want %d", got, want)
 	}
 	for i, line := range strings.Split(m.View(), "\n") {
-		if w := ansi.StringWidth(line); w != 120 {
-			t.Errorf("line %d is %d cells wide, want 120", i, w)
+		if w := ansi.StringWidth(line); w != 160 {
+			t.Errorf("line %d is %d cells wide, want 160", i, w)
 		}
 	}
 	if !strings.Contains(plain(m), "feat: widget sizes") {
@@ -143,21 +144,21 @@ func TestSidebarToggleOnAWideTerminal(t *testing.T) {
 	if !m.SidebarVisible() || !strings.Contains(plain(m), "pull request #21") {
 		t.Errorf("a second s did not show the sidebar:\n%s", plain(m))
 	}
-	if m.mainWidth() >= 120 {
+	if m.mainWidth() >= 160 {
 		t.Errorf("shown sidebar: main view is %d cells wide", m.mainWidth())
 	}
 }
 
 func TestSidebarToggleOnTheBoard(t *testing.T) {
-	m := press(start(t, 120, 30, boardView()), "b")
+	m := press(start(t, 160, 30, boardView()), "b")
 	narrowed := m.mainWidth()
 	m = press(m, "s")
-	if m.SidebarVisible() || m.mainWidth() != 120 || m.mainWidth() <= narrowed {
+	if m.SidebarVisible() || m.mainWidth() != 160 || m.mainWidth() <= narrowed {
 		t.Errorf("board with the sidebar hidden: visible %v, main width %d (was %d)", m.SidebarVisible(), m.mainWidth(), narrowed)
 	}
 	for i, line := range strings.Split(m.View(), "\n") {
-		if w := ansi.StringWidth(line); w != 120 {
-			t.Errorf("line %d is %d cells wide, want 120", i, w)
+		if w := ansi.StringWidth(line); w != 160 {
+			t.Errorf("line %d is %d cells wide, want 160", i, w)
 		}
 	}
 }
@@ -176,16 +177,16 @@ func TestSidebarToggleOnANarrowTerminal(t *testing.T) {
 		t.Errorf("a second s left the sidebar on a narrow terminal:\n%s", plain(m))
 	}
 	// Widening the terminal after hiding on a wide one does not bring a narrow one's state along.
-	m = send(m, tea.WindowSizeMsg{Width: 120, Height: 30})
+	m = send(m, tea.WindowSizeMsg{Width: 160, Height: 30})
 	if !m.SidebarVisible() {
 		t.Error("widening the terminal did not open the sidebar beside the list")
 	}
 }
 
 func TestSidebarHintIsOnTheWideHintLine(t *testing.T) {
-	wide := strings.Split(plain(start(t, 120, 30, sidebarView())), "\n")
-	if last := wide[len(wide)-1]; !strings.Contains(last, "s sidebar") {
-		t.Errorf("wide hint line %q lacks the sidebar key", last)
+	wide := strings.Split(plain(start(t, 160, 30, sidebarView())), "\n")
+	if last := wide[len(wide)-1]; !strings.Contains(last, "t telemetry") {
+		t.Errorf("wide hint line %q lacks the telemetry key", last)
 	}
 }
 
@@ -209,7 +210,7 @@ func factsView() view.View {
 }
 
 func TestSidebarShowsContractProofAndUsage(t *testing.T) {
-	m := selectItem(t, start(t, 120, 60, factsView()), "PVTI_w1")
+	m := selectItem(t, start(t, 160, 60, factsView()), "PVTI_w1")
 	got := plain(m)
 	for _, want := range []string{
 		"contract", "acceptance", "one row per widget", "zebra", "bad text here",
@@ -225,14 +226,14 @@ func TestSidebarShowsContractProofAndUsage(t *testing.T) {
 		t.Error("an escape sequence from the item's body reached the screen")
 	}
 	for i, line := range strings.Split(m.View(), "\n") {
-		if w := ansi.StringWidth(line); w != 120 {
-			t.Errorf("line %d is %d cells wide, want 120", i, w)
+		if w := ansi.StringWidth(line); w != 160 {
+			t.Errorf("line %d is %d cells wide, want 160", i, w)
 		}
 	}
 }
 
 func TestSidebarLeavesOutUnknownFacts(t *testing.T) {
-	m := selectItem(t, start(t, 120, 60, sidebarView()), "PVTI_w1")
+	m := selectItem(t, start(t, 160, 60, sidebarView()), "PVTI_w1")
 	got := plain(m)
 	for _, not := range []string{"contract", "acceptance", "done when", "proof", "tokens", "cost $"} {
 		if strings.Contains(got, not) {

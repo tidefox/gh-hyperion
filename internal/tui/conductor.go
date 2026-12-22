@@ -178,9 +178,9 @@ func findBlock(rex Rex, label string) (string, error) {
 	return "", nil
 }
 
-// askedItem is the item on screen: the one whose output is shown, else the selected one.
+// askedItem is the item on screen: the one whose output is being read, else the selected one.
 func (m Model) askedItem() (view.Item, bool) {
-	if m.pane.log == nil {
+	if !m.reading() {
 		return m.Selected()
 	}
 	for _, g := range m.v.Groups {

@@ -213,8 +213,8 @@ func TestSelectingAHeadlessLaneShowsItsStream(t *testing.T) {
 			t.Errorf("line %d is %d cells wide", i, w)
 		}
 	}
-	if m = press(m, "esc"); strings.Contains(plain(m), "turn ended") {
-		t.Errorf("esc did not go back to the list:\n%s", plain(m))
+	if m = press(press(m, "esc"), "down"); selectedID(t, m) == streamItem {
+		t.Errorf("esc did not give the keys back to the list:\n%s", plain(m))
 	}
 }
 

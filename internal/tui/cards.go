@@ -253,28 +253,65 @@ func (m *Model) scrollChoice(d int) {
 	m.choice.top = max(0, min(m.choice.top+d, len(m.choiceBody())-m.listHeight()))
 }
 
-// choiceKey takes a key while the card is open.
-func (m Model) choiceKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch key := msg.String(); key {
-	case "q", "ctrl+c":
-		return m, tea.Quit
-	case "esc":
+// cardView is the card as a pane.
+type cardView struct{}
+
+func (cardView) lines(m Model, _ int) []string { return m.choiceLines() }
+
+// own is the letters the card offers, which come before the table's keys.
+func (cardView) own(m Model) []binding {
+	var keys []string
+	for _, l := range m.choiceBody() {
+		if l.key != "" {
+			keys = append(keys, l.key)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	return []binding{{actPick, keys, "letter"}}
+}
+
+func (cardView) does(m Model, a action) string {
+	switch a {
+	case actPick:
+		return "choose"
+	case actMove:
+		return "scroll"
+	case actBack:
+		return "back"
+	case actOpen:
+		if it, ok := m.Selected(); ok && m.streamable(it) {
+			return "stream"
+		}
+	}
+	return ""
+}
+
+func (cardView) run(m *Model, a action, key string) tea.Cmd {
+	switch a {
+	case actPick:
+		m.pick(key)
+	case actMove:
+		if back1(key) {
+			m.scrollChoice(-1)
+		} else {
+			m.scrollChoice(1)
+		}
+	case actBack:
 		m.choice = choiceCard{}
-	case "up":
-		m.scrollChoice(-1)
-	case "down":
-		m.scrollChoice(1)
-	case "ctrl+p":
-		m.openPalette()
-	case "enter":
+	case actOpen:
 		if cmd, ok := m.openStream(); ok {
 			m.choice = choiceCard{}
-			return m, cmd
+			return cmd
 		}
-	default:
-		m.pick(key)
 	}
-	return m, nil
+	return nil
+}
+
+func (cardView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
+	m.choiceMouse(msg)
+	return nil
 }
 
 // pick takes the card's choice or act under key, if it offers one: the palette then shows the
@@ -338,13 +375,4 @@ func (m Model) onBoardCursor(msg tea.MouseMsg) bool {
 		}
 	}
 	return false
-}
-
-// choiceHints is the footer while the card is open.
-func (m Model) choiceHints() [][2]string {
-	h := [][2]string{{"letter", "choose"}, {"esc", "back"}}
-	if it, ok := m.Selected(); ok && m.streamable(it) {
-		h = append(h, [2]string{"enter", "stream"})
-	}
-	return append(h, [2]string{"q", "quit"}, [2]string{"ctrl+p", "acts"})
 }

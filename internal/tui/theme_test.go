@@ -80,7 +80,8 @@ func TestNamedTheme(t *testing.T) {
 
 func TestPlainGlyphsAreASCIIAndNerdAreNot(t *testing.T) {
 	ascii := func(g Glyphs) bool {
-		all := []string{g.Expanded, g.Collapsed, g.Cursor, g.Alarm, g.Stale, g.Rule, g.Ellipsis, g.Move, g.Other}
+		all := []string{g.Expanded, g.Collapsed, g.Cursor, g.Alarm, g.Stale, g.Rule, g.Ellipsis, g.Move, g.Other,
+			g.NeedsYou, g.Pass, g.Fail, g.Pending, g.BarFull, g.BarEmpty, g.Pace}
 		for _, s := range g.Group {
 			all = append(all, s)
 		}

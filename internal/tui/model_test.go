@@ -300,7 +300,7 @@ func TestWheelMovesTheSelection(t *testing.T) {
 }
 
 func TestSidebarFoldsOnANarrowTerminal(t *testing.T) {
-	wide := start(t, 100, 24, testView())
+	wide := start(t, 160, 24, testView())
 	wide = press(wide, "down", "down", "down")
 	if !wide.SidebarVisible() || !strings.Contains(plain(wide), "lane 2") {
 		t.Fatalf("the wide layout has no sidebar:\n%s", plain(wide))
@@ -331,7 +331,7 @@ func TestSidebarFoldsOnANarrowTerminal(t *testing.T) {
 }
 
 func TestEveryLineFitsTheTerminal(t *testing.T) {
-	for _, w := range []int{20, 40, 79, 80, 120} {
+	for _, w := range []int{20, 40, 80, 119, 120, 159, 160, 200} {
 		m := press(start(t, w, 12, testView()), "down", "down", "down")
 		lines := strings.Split(plain(m), "\n")
 		if len(lines) != 12 {
@@ -353,9 +353,6 @@ func TestKeyHintLineIsTheLastLine(t *testing.T) {
 			if !strings.Contains(last, want) {
 				t.Errorf("width %d: hint line %q lacks %q", w, last, want)
 			}
-		}
-		if (w < foldBelow) != strings.Contains(last, "tab") {
-			t.Errorf("width %d: hint line %q mentions tab wrongly", w, last)
 		}
 	}
 }

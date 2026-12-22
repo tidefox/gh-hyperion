@@ -9,13 +9,11 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/driver"
@@ -23,7 +21,6 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
-	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
 // What a lane is doing, read from the state directory for `hyp ui` and `hyp lane tail`. A
@@ -345,207 +342,3 @@ func cleanOutput(s string) string {
 }
 
 func oneLineText(s string) string { return strings.Join(strings.Fields(cleanOutput(s)), " ") }
-
-// The stream pane: the main view while the operator looks at a lane.
-
-// streamPane is the model's state for it. The pane is open when log is not nil.
-type streamPane struct {
-	log     *LaneLog
-	name    string // the item's reference
-	out     LaneOutput
-	err     error
-	read    bool // out has been read at least once
-	loading bool // a Poll is running: the log takes one at a time
-	back    int  // lines scrolled up from the end; 0 follows the stream
-}
-
-type laneMsg struct {
-	log *LaneLog
-	out LaneOutput
-	err error
-}
-
-// streamable says whether enter on the item opens its lane.
-func (m Model) streamable(it view.Item) bool { return m.lanes != nil && it.Lane != "" }
-
-// openStream shows the lane of the selected item in the main view, when it has one.
-func (m *Model) openStream() (tea.Cmd, bool) {
-	it, ok := m.Selected()
-	if !ok || !m.streamable(it) {
-		return nil, false
-	}
-	log, err := m.lanes(it.ID)
-	if err != nil {
-		m.err = err
-		return nil, true
-	}
-	m.pane, m.detail = streamPane{log: log, name: orElse(it.Ref, it.ID)}, false
-	return m.pollStream(), true
-}
-
-// pollStream reads the open lane, unless a read is still running.
-func (m *Model) pollStream() tea.Cmd {
-	log := m.pane.log
-	if log == nil || m.pane.loading {
-		return nil
-	}
-	m.pane.loading = true
-	return func() tea.Msg {
-		out, err := log.Poll()
-		return laneMsg{log: log, out: out, err: err}
-	}
-}
-
-// takeStream takes a read's result. Scrolled up, the same lines stay on screen as more arrive.
-func (m *Model) takeStream(msg laneMsg) {
-	if msg.log != m.pane.log {
-		return // a pane since closed
-	}
-	before := 0
-	if m.pane.back > 0 {
-		before = len(m.streamLines(m.mainWidth()))
-	}
-	m.pane.loading, m.pane.err = false, msg.err
-	if msg.err == nil {
-		m.pane.out, m.pane.read = msg.out, true
-	}
-	if m.pane.back > 0 {
-		m.scrollStream(len(m.streamLines(m.mainWidth())) - before)
-	}
-}
-
-// scrollStream moves d lines up from where the pane is (down when d is negative).
-func (m *Model) scrollStream(d int) {
-	top := max(0, len(m.streamLines(m.mainWidth()))-(m.listHeight()-1))
-	m.pane.back = max(0, min(m.pane.back+d, top))
-}
-
-// streamKey takes a key while the pane is open.
-func (m Model) streamKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "q", "ctrl+c":
-		return m, tea.Quit
-	case "up", "k":
-		m.scrollStream(1)
-	case "down", "j", "ctrl+n":
-		m.scrollStream(-1)
-	case "pgup", "ctrl+u":
-		m.scrollStream(m.listHeight() - 1)
-	case "pgdown", "ctrl+d":
-		m.scrollStream(1 - m.listHeight())
-	case "home", "g":
-		m.scrollStream(1 << 30)
-	case "end", "G":
-		m.pane.back = 0
-	case "tab":
-		m.detail = !m.detail
-	case "esc", "left", "h":
-		m.pane, m.detail = streamPane{}, false
-		m.reveal()
-	}
-	return m, nil
-}
-
-// streamView is the pane at width w: a title line, then the end of the output, or the part
-// the operator scrolled to.
-func (m Model) streamView(w int) []string {
-	t := m.theme
-	title := t.Group.Render(m.pane.name) + t.Muted.Render("  "+BeatLine(m.pane.out.Beat, m.now()))
-	if m.pane.err != nil {
-		title = t.Alarm.Render("cannot read the lane: " + m.pane.err.Error())
-	}
-	all := m.streamLines(w)
-	h := m.listHeight() - 1
-	end := max(min(h, len(all)), len(all)-m.pane.back)
-	return append([]string{title}, all[max(0, end-h):end]...)
-}
-
-// streamLines is the whole output, wrapped to w cells.
-func (m Model) streamLines(w int) []string {
-	t := m.theme
-	w = max(1, w-1)
-	var out []string
-	add := func(s string) {
-		for _, l := range strings.Split(ansi.Wrap(s, w, ""), "\n") {
-			out = append(out, " "+l)
-		}
-	}
-	switch {
-	case !m.pane.read:
-		add(t.Muted.Render("reading" + t.Glyphs.Ellipsis))
-		return out
-	case !m.pane.out.Headless:
-		add(t.Warn.Render(NoStream))
-	case len(m.pane.out.Blocks) == 0:
-		add(t.Muted.Render("no output yet"))
-	}
-	for _, b := range m.pane.out.Blocks {
-		switch b.Kind {
-		case BlockText:
-			out = append(out, "")
-			for _, l := range markdown(t, b.Text) {
-				add(l)
-			}
-		case BlockTool:
-			status := "[" + b.Status + "]"
-			switch b.Status {
-			case ToolOK:
-				status = t.Good.Render(status)
-			case ToolError, ToolDenied:
-				status = t.Alarm.Render(status)
-			default:
-				status = t.Muted.Render(status)
-			}
-			// Folded: one line, and the status is never what is cut.
-			left := ansi.Truncate("> "+b.Tool+" "+b.Text, max(0, w-ansi.StringWidth(status)-1), t.Glyphs.Ellipsis)
-			out = append(out, " "+ansi.Truncate(left+" "+status, w, ""))
-		case BlockTurn, BlockCard:
-			out = append(out, "")
-			for _, l := range b.Plain() {
-				add(t.Group.Render(l))
-			}
-		default:
-			for _, l := range b.Plain() {
-				add(l)
-			}
-		}
-	}
-	return out
-}
-
-var (
-	mdHeading = regexp.MustCompile(`^#{1,6}\s+(.*)$`)
-	mdBullet  = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
-	mdSpan    = regexp.MustCompile("`([^`]+)`|\\*\\*([^*]+)\\*\\*")
-)
-
-// markdown styles the markdown a model writes most: headings, bullets, fenced and inline code
-// and bold. The rest is shown as written.
-func markdown(t Theme, text string) []string {
-	var out []string
-	code := false
-	spans := func(s string) string {
-		return mdSpan.ReplaceAllStringFunc(s, func(m string) string {
-			if m[0] == '`' {
-				return t.Key.Render(strings.Trim(m, "`"))
-			}
-			return t.Group.Render(strings.Trim(m, "*"))
-		})
-	}
-	for _, l := range strings.Split(text, "\n") {
-		switch {
-		case strings.HasPrefix(strings.TrimSpace(l), "```"):
-			code = !code
-		case code:
-			out = append(out, "    "+t.Muted.Render(l))
-		case mdHeading.MatchString(l):
-			out = append(out, t.Title.Render(mdHeading.FindStringSubmatch(l)[1]))
-		case mdBullet.MatchString(l):
-			g := mdBullet.FindStringSubmatch(l)
-			out = append(out, g[1]+"- "+spans(g[2]))
-		default:
-			out = append(out, spans(l))
-		}
-	}
-	return out
-}

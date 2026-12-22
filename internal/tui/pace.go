@@ -47,6 +47,8 @@ type PaceReading struct {
 	Stale       bool
 	ResetPassed bool
 	ResetsAt    time.Time
+	Short       bool          // the pool's short (5-hour) window, not its weekly one
+	Period      time.Duration // the window's length; zero when not known
 }
 
 // PacePool is one pool as the gate sees it.
@@ -102,10 +104,18 @@ func PaceReader(root, cfgDir string) func(now time.Time) ([]PacePool, error) {
 				pp.Unknown = oerr.Error()
 			}
 			for _, w := range c.Windows {
-				pp.Readings = append(pp.Readings, PaceReading{
+				r := PaceReading{
 					Window: w.Window, Used: w.Used, Age: w.Age, Missing: w.Missing,
 					Stale: w.Stale, ResetPassed: w.ResetPassed, ResetsAt: w.ResetsAt,
-				})
+					Short: w.Window == c.Pool.ShortWindow, Period: c.Pool.WeeklyPeriod,
+				}
+				if r.Short {
+					r.Period = usage.DefaultShortPeriod
+					if b := c.Pool.Windows[w.Window]; b.Period > 0 {
+						r.Period = b.Period
+					}
+				}
+				pp.Readings = append(pp.Readings, r)
 			}
 			// The gate lists a closed schedule's window first; the panel keeps one order.
 			slices.SortStableFunc(pp.Readings, func(a, b PaceReading) int {
@@ -323,42 +333,77 @@ func (m *Model) paceDo(what string) tea.Cmd {
 	return nil
 }
 
-// paceKey takes a key while the panel is open.
-func (m Model) paceKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
-	switch msg.String() {
-	case "q", "ctrl+c":
-		return m, tea.Quit
-	case "esc", "p":
+// paceView is the panel as a pane.
+type paceView struct{}
+
+func (paceView) lines(m Model, _ int) []string { return m.paceLines() }
+
+func (paceView) own(Model) []binding {
+	return []binding{
+		{actMode, []string{"m"}, "m"},
+		{actSide, []string{"left", "right", "h", "l"}, "left/right"},
+		{actFor, []string{"d"}, "d"},
+		{actClear, []string{"c"}, "c"},
+		{actReload, []string{"r"}, "r"},
+		{actBack, []string{"p"}, ""},
+	}
+}
+
+func (paceView) does(_ Model, a action) string {
+	switch a {
+	case actMode:
+		return "mode"
+	case actSide:
+		return "target"
+	case actFor:
+		return "for"
+	case actClear:
+		return "clear"
+	case actReload:
+		return "reload"
+	case actMove:
+		return "pool"
+	case actOpen:
+		return "apply"
+	case actBack:
+		return "back"
+	case actPage:
+		return "page"
+	}
+	return ""
+}
+
+func (paceView) run(m *Model, a action, key string) tea.Cmd {
+	d := 1
+	if back1(key) {
+		d = -1
+	}
+	switch a {
+	case actMode:
+		mode, _ := m.pace.draft()
+		return m.paceDo("mode:" + paceModes[(slices.Index(paceModes, mode)+1)%len(paceModes)])
+	case actSide:
+		return m.paceDo("step:" + strconv.Itoa(d))
+	case actFor:
+		return m.paceDo("for:" + strconv.Itoa((m.pace.dur+1)%len(paceDurations)))
+	case actClear:
+		return m.paceDo("clear")
+	case actReload:
+		return m.paceDo("reload")
+	case actMove:
+		m.stepPool(d)
+	case actOpen:
+		return m.paceDo("set")
+	case actBack:
 		m.pace.open = false
 		m.reveal()
-	case "ctrl+p":
-		m.openPalette()
-	case "up", "k":
-		m.stepPool(-1)
-	case "down", "j":
-		m.stepPool(1)
-	case "left", "h":
-		return m, m.paceDo("step:-1")
-	case "right", "l":
-		return m, m.paceDo("step:1")
-	case "m":
-		mode, _ := m.pace.draft()
-		return m, m.paceDo("mode:" + paceModes[(slices.Index(paceModes, mode)+1)%len(paceModes)])
-	case "d":
-		return m, m.paceDo("for:" + strconv.Itoa((m.pace.dur+1)%len(paceDurations)))
-	case "enter":
-		return m, m.paceDo("set")
-	case "c":
-		return m, m.paceDo("clear")
-	case "r":
-		return m, m.paceDo("reload")
-	case "pgup", "ctrl+u":
-		m.scrollPace(-m.listHeight())
-	case "pgdown", "ctrl+d":
-		m.scrollPace(m.listHeight())
+	case actPage:
+		m.scrollPace(d * m.listHeight())
 	}
-	return m, nil
+	return nil
 }
+
+func (paceView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd { return m.paceMouse(msg) }
 
 func (m *Model) stepPool(d int) {
 	ps := m.pace.pools
@@ -616,9 +661,4 @@ func (m Model) paceCurve(pp PacePool, mode string, add func(string, ...string), 
 		}
 	}
 	add("  " + t.Muted.Render("no curve: no claims or readings to replay"))
-}
-
-// paceHints is the footer while the panel is open.
-func (m Model) paceHints() [][2]string {
-	return [][2]string{{m.theme.Glyphs.Move, "pool"}, {"m", "mode"}, {"left/right", "target"}, {"d", "for"}, {"enter", "apply"}, {"esc", "back"}}
 }
