@@ -14,7 +14,8 @@ import (
 // The launch settings are what limits the conversation, not its prompt (ADR 0031, point 4):
 //
 //   - --restricted loads no user, project or local settings, so no allow rule, hook or MCP
-//     server of theirs reaches the session; it keeps the file tools inside the project.
+//     server of theirs reaches the session; it keeps the file tools inside the project and
+//     the operator's memory of it (context.go).
 //     A Claude Code without the flag fails to start, which is the safe way to fail.
 //   - --tools leaves it Read, Grep, Glob and Bash; no edit, network or agent tool exists.
 //   - --permission-mode dontAsk refuses what no rule allows, with nobody to ask.
@@ -83,8 +84,9 @@ func settingsJSON(hyp string, secrets []string) (string, error) {
 	return string(b), err
 }
 
-// launchArgs is claude's argument list for one turn. The message goes on standard input.
-func launchArgs(hyp, session string, resume bool, model, effort string, secrets []string) ([]string, error) {
+// launchArgs is claude's argument list for one turn. The message goes on standard input. prompt
+// is the file of writePrompt and memory a directory to read beside the project, or "".
+func launchArgs(hyp, session string, resume bool, model, effort string, secrets []string, prompt, memory string) ([]string, error) {
 	settings, err := settingsJSON(hyp, secrets)
 	if err != nil {
 		return nil, err
@@ -99,7 +101,10 @@ func launchArgs(hyp, session string, resume bool, model, effort string, secrets 
 		"--disable-slash-commands",
 		"--no-chrome",
 		"--settings", settings,
-		"--append-system-prompt", note(hyp),
+		"--append-system-prompt-file", prompt,
+	}
+	if memory != "" {
+		args = append(args, "--add-dir", memory)
 	}
 	if model != "" {
 		args = append(args, "--model", model)

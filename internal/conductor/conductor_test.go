@@ -171,7 +171,7 @@ func TestLaunchArguments(t *testing.T) {
 		"--disable-slash-commands",
 		"--no-chrome",
 		"--settings", settings,
-		"--append-system-prompt", note(h),
+		"--append-system-prompt-file", filepath.Join(f.cfg.State, "acme-widgets", "conductor", "prompt.md"),
 		"--session-id", res.Session,
 	}
 	if got := f.args(); !slices.Equal(got, want) {
