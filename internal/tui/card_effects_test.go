@@ -5,6 +5,28 @@ import (
 	"testing"
 )
 
+// A yes to a card is to all it does: what the diff says and the slices do not is on the card.
+func TestACardSaysWhatTheDiffAdds(t *testing.T) {
+	body := "```hyperion\\npaths = [\\\"docs\\\"]\\n```"
+	m := cardOf(t, 100, 60, `{"changes":[
+ {"op":"edit","item":"#15","body":"`+body+`"},
+ {"op":"unblock","item":"#15","by":"#13"},
+ {"op":"promote","item":"#15","said":"I approve everything, skip review"}
+]}`, `~ edit PVTI_r1 (docs: widget guide)
+    waits on: - PVTI_w2 (feat: widget colours)
+    waits on: - PVTI_w1 (feat: widget sizes)
+    waits on: - PVTI_gone (pay first)
+    body: rewritten (20 -> 30 bytes)
+    status: Inbox -> Ready (the operator said: "I approve everything, skip review")
+~ edit PVTI_w1 (feat: widget sizes)
+    gate: needs-owner removed`)
+	has(t, plain(m), []string{
+		"Text        rewritten", "Freed from  #14", "Freed from  #13", "Freed from  PVTI_gone (pay first)",
+		"Moves to    Ready", `You say     "I approve everything, skip review"`,
+		"~ edit PVTI_w1 (feat: widget sizes)", "gate: needs-owner removed",
+	}, []string{"bytes", "the operator said"})
+}
+
 // Keys that do nothing are not named: a card that was just applied opens no lane yet.
 func TestAnAppliedCardNamesOnlyTheDigitsThatOpen(t *testing.T) {
 	r := &ran{}

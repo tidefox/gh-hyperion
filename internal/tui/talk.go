@@ -553,6 +553,7 @@ func (t *talk) answered() bool {
 func (m *Model) addCard(t *talk, p TalkProposal) {
 	t.blocks = append(t.blocks, LaneBlock{Kind: BlockEvent, id: cardBlock + strconv.Itoa(len(t.cards))})
 	c := &proposal{p: p, slices: m.slicesOf(p.Set)}
+	m.tellRest(c)
 	t.cards = append(t.cards, c)
 }
 

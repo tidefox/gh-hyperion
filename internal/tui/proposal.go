@@ -37,6 +37,7 @@ type slice struct {
 	title, priority, size   string
 	class, doneWhen         string
 	files, after            []string
+	words                   string // what a promotion records as the operator's own
 	edited, promoted, split bool
 	changes                 [][2]string // what else changes in an item on the board, each with its name
 }
@@ -44,6 +45,7 @@ type slice struct {
 type proposal struct {
 	p      TalkProposal
 	slices []slice
+	more   []string // the lines of the diff that the slices do not say
 	state  cardState
 	out    string          // the command's answer, or why nothing ran
 	known  map[string]bool // the items there were when it was applied
@@ -58,9 +60,9 @@ func (m Model) slicesOf(set []byte) []slice {
 	type part struct{ Key, Title, Body, Priority, Size *string }
 	var s struct {
 		Changes []struct {
-			Op, Item, By string
-			Close        bool
-			Parts        []part
+			Op, Item, By, Said string
+			Close              bool
+			Parts              []part
 			part
 		}
 	}
@@ -149,7 +151,8 @@ func (m Model) slicesOf(set []byte) []slice {
 				spec(sl, *c.Body)
 			}
 		case "promote":
-			named(c.Item).promoted = true
+			sl := named(c.Item)
+			sl.promoted, sl.words = true, c.Said
 		}
 	}
 	// Last, since an edit's text may come after the block that changes it.
@@ -169,6 +172,9 @@ func (m Model) slicesOf(set []byte) []slice {
 			sl.changes = append(sl.changes, [2]string{"Moves to", "Ready"})
 		case sl.ref == "" && !sl.promoted && some:
 			sl.changes = append(sl.changes, [2]string{"Stays in", "Inbox"})
+		}
+		if sl := &out[i]; sl.promoted && sl.words != "" {
+			sl.changes = append(sl.changes, [2]string{"You say", strconv.Quote(clean(sl.words))})
 		}
 	}
 	out = ordered(out)
@@ -194,6 +200,60 @@ func (m Model) slicesOf(set []byte) []slice {
 		}
 	}
 	return out
+}
+
+// The lines of a diff (internal/changes, Diff) that a card's slices say already.
+var saidBySlices = []string{"+ add ", "~ edit ", "    title: ", "    priority: ", "    size: ", "    body: ",
+	"    waits on: + ", "    split into: ", "    split from: ", "! "}
+
+// tellRest reads the diff for what the change set brings about and the slices do not say. A
+// dependency that goes with a rewritten text is told of its slice; any other line is kept as it
+// is, so that nothing is written that the card is silent about.
+func (m Model) tellRest(c *proposal) {
+	if len(c.slices) == 0 {
+		return // the card shows the whole diff
+	}
+	var of *slice
+	head := ""
+	for _, l := range strings.Split(strings.TrimRight(cleanOutput(c.p.Diff), "\n"), "\n") {
+		if !strings.HasPrefix(l, " ") {
+			of, head = nil, l
+			if id, ok := strings.CutPrefix(l, "~ edit "); ok {
+				id, _, _ = strings.Cut(id, " ")
+				of = c.sliceOf(m, id)
+			}
+		}
+		if by, ok := strings.CutPrefix(l, "    waits on: - "); ok && of != nil {
+			id, _, _ := strings.Cut(by, " ")
+			name := by
+			if _, known := m.itemNamed(id); known {
+				name = m.refName(id)
+			}
+			if freed := [2]string{"Freed from", name}; !slices.Contains(of.changes, freed) {
+				of.edited, of.changes = true, append(of.changes, freed)
+			}
+			continue
+		}
+		moved := strings.HasPrefix(l, "    status: ") && (strings.Contains(l, " (the operator said: ") || strings.HasSuffix(l, " (closed by its split)"))
+		if l == "" || moved || slices.ContainsFunc(saidBySlices, func(p string) bool { return strings.HasPrefix(l+" ", p) }) {
+			continue
+		}
+		if head != "" && head != l && !slices.Contains(c.more, head) {
+			c.more = append(c.more, head)
+		}
+		c.more = append(c.more, l)
+	}
+}
+
+// sliceOf is the slice of the item on the board with the ID, nil when there is none.
+func (c *proposal) sliceOf(m Model, id string) *slice {
+	for i := range c.slices {
+		s := &c.slices[i]
+		if it, ok := m.itemNamed(s.ref); s.ref != "" && (s.ref == id || ok && it.ID == id) {
+			return s
+		}
+	}
+	return nil
 }
 
 // refName is how a card names an item that is not one of its slices.
@@ -407,6 +467,12 @@ func (m Model) cardLines(c *proposal, latest bool, w int) (out []string, must in
 	}
 	// The diff's indent is kept; the titles in it are other people's text.
 	whole, warned := len(c.slices) == 0 || m.level == detailVerbose, false
+	if c.state == cardOpen && !whole {
+		for _, l := range c.more {
+			text(t.dim("  "), t.text(l))
+			warned = true
+		}
+	}
 	for _, l := range strings.Split(strings.TrimRight(cleanOutput(c.p.Diff), "\n"), "\n") {
 		if warn, ok := strings.CutPrefix(l, "! "); ok && c.state == cardOpen {
 			text(t.orange(t.Glyphs.NeedsYou+" "), t.text(warn))

@@ -133,7 +133,8 @@ only on a conversation that has started.
   line, `esc` leaves the box to scroll. A running turn is the conversation's last line, with its
   time; `ctrl+x` stops it, in the box or out of it.
 - **Card.** On the needs-you surface while it waits: what the set adds, splits, changes and
-  promotes, counted at the end of its first line, then each item with its priority, size and class, a warning of
+  promotes, counted at the end of its first line, then each item with its priority, size and class,
+  the words a promotion records as yours, what the diff says beyond that, a warning of
   `hyp board apply`'s, the exact command, and the answers. Verbose shows the whole diff. Answered, it is on
   the raised surface: applied, with its slices linked to their lanes, failed, with what the command
   said, or in two lines when dropped or set aside.
