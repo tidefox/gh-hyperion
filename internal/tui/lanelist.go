@@ -209,13 +209,16 @@ func (m *Model) openSelected() tea.Cmd {
 	return nil
 }
 
+// mouse moves the selection with the wheel, but not from under a conversation that has been
+// entered: a click on a row leaves that, and a turn of the wheel is too easily made.
 func (laneListView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	switch msg.Mouse().Button {
-	case tea.MouseWheelUp:
+	held := m.entered() || m.talk.focus
+	switch b := msg.Mouse().Button; {
+	case b == tea.MouseWheelUp && !held:
 		m.move(-1)
-	case tea.MouseWheelDown:
+	case b == tea.MouseWheelDown && !held:
 		m.move(1)
-	case tea.MouseLeft:
+	case b == tea.MouseLeft:
 		for i := range m.rows {
 			if !m.over(msg, rowID(i)) && !m.over(msg, rowID(i)+"-b") {
 				continue
@@ -317,7 +320,7 @@ func (m *Model) syncTalkRows() {
 	}
 	key := m.cursorKey()
 	r, ok := m.cursorRow()
-	m.talkOpen = m.talk.focus || ok && r.talk != rowLane
+	m.talkOpen = m.talk.focus || ok && r.talk != rowLane && !m.entered()
 	own := "t:" + m.talk.cur.session
 	// Leaving a conversation by esc leaves the cursor where it was: its row is listed now.
 	if m.talk.focus || m.talkHeld != "" && key == m.talkHeld {
@@ -541,6 +544,12 @@ func (m Model) listLine(w int, sel bool, left, right []seg) string {
 	return t.line(w-1, on, append([]seg{first}, left...), right) + t.fill(1, on)
 }
 
+// marked says whether the row is drawn as the selected one. A conversation that was entered is
+// what is selected, also once its item has left the list.
+func (m Model) marked(i int) bool {
+	return i == m.cursor && (!m.entered() || m.keyOf(m.rows[i]) == "i:"+m.pane.log.item)
+}
+
 // rowLines is the lines of the row at i, each w cells. An item and the last of the conductor's
 // rows have an empty line under them; a header has one above it only after another header.
 func (m Model) rowLines(i, w int) []listed {
@@ -560,7 +569,7 @@ func (m Model) rowLines(i, w int) []listed {
 		return out
 	}
 	g := m.groups[r.group]
-	sel := i == m.cursor
+	sel := m.marked(i)
 	if r.item < 0 {
 		name := t.bold(g.Name)
 		switch {

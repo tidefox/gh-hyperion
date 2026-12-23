@@ -362,7 +362,8 @@ func TestPromoteShowsTheDiffAndAppliesOnlyOnYes(t *testing.T) {
 				t.Fatalf("the diff and command are not shown:\n%s", s)
 			}
 			m = deliver(m, keyMsg("y"))
-			if len(f.calls) != 2 || !slices.Equal(f.calls[1], []string{"board", "apply", "--yes", "-C", "/w", f.calls[0][4]}) {
+			// The diff is read once more before the write (acts_yes_test.go).
+			if len(f.calls) != 3 || !slices.Equal(f.calls[1], f.calls[0]) || !slices.Equal(f.calls[2], []string{"board", "apply", "--yes", "-C", "/w", f.calls[0][4]}) {
 				t.Errorf("after the yes: %q", f.calls)
 			}
 		case "n":

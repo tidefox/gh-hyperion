@@ -105,6 +105,9 @@ type Model struct {
 	conductor conductorState // Rex, and the bottom line's note (conductor.go)
 	talk      talkState      // the conductor's conversations (talk.go)
 	note      noteState      // the box under a lane's conversation (note.go)
+
+	asked  heldAsk       // what a yes would be to (yes.go)
+	settle time.Duration // how long it must have been so
 }
 
 type (
@@ -183,6 +186,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.syncNote()
 	m.syncTalkRows()
 	m.followTalk()
+	m.syncAsked()
 	var read tea.Cmd
 	// One just shown is read at once. A read that failed waits for the clock.
 	if m.pane.log != nil && !m.pane.read && m.pane.err == nil {
@@ -292,11 +296,14 @@ func (m Model) listHeight() int { return max(1, m.h-bodyTop-1) }
 // Collapsed says whether the named group is folded.
 func (m Model) Collapsed(group string) bool { return m.collapsed[group] }
 
-// Selected is the item under the cursor, and false when the cursor is on a group header (or
-// there is nothing).
+// Selected is the item the keys act on: the one whose conversation was entered, else the one
+// under the cursor. It is false when the cursor is on a group header (or there is nothing).
 func (m Model) Selected() (view.Item, bool) {
 	if m.trends.open {
 		return view.Item{}, false
+	}
+	if m.entered() {
+		return m.viewItem(m.pane.log.item), true
 	}
 	if m.board {
 		return m.boardSelected()

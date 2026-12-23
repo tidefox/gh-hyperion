@@ -44,16 +44,19 @@ func (m Model) margins() (left, right int) {
 // teleBeside says whether the telemetry has its own column; swapped, whether it was swapped
 // in where there is no room for one.
 func (m Model) teleBeside() bool {
-	if m.board && !(m.pane.focus && m.pane.log != nil) { // the board has the whole width until asked
+	if m.board && !m.entered() { // the board has the whole width until asked
 		return m.w >= threeFrom && m.bd.side && !m.trends.open
 	}
 	return m.w >= threeFrom && !m.sideOff && !m.trends.open
 }
 func (m Model) swapped() bool { return m.w < threeFrom && m.detail }
 
-// reading says whether the keys go to the conversation: the operator entered it, and no
-// telemetry covers it.
-func (m Model) reading() bool { return m.pane.focus && m.pane.log != nil && !m.swapped() }
+// entered says whether the operator is in a lane's conversation, on screen or under the
+// telemetry. Until they leave it, it is what is selected.
+func (m Model) entered() bool { return m.pane.focus && m.pane.log != nil }
+
+// reading says whether the keys go to that conversation: no telemetry covers it.
+func (m Model) reading() bool { return m.entered() && !m.swapped() }
 
 // sideBySide says whether the lane list and the conversation are both on screen.
 func (m Model) sideBySide() bool { return !m.board && !m.trends.open && m.w >= twoFrom }
@@ -67,7 +70,7 @@ func (m Model) mainWidth() int {
 	if m.teleBeside() {
 		w -= teleCols
 	}
-	if m.board && !(m.pane.focus && m.pane.log != nil) {
+	if m.board && !m.entered() {
 		return w
 	}
 	left, right := m.margins()
@@ -88,7 +91,7 @@ func (m Model) columns() []column {
 		if m.talkChosen() {
 			main.p = talkSide{}
 		}
-	case m.pane.focus && m.pane.log != nil:
+	case m.entered():
 		main = column{p: conversationView{}, left: left, right: right, on: c.Background}
 	case m.board:
 		main = column{p: kanbanView{}, on: c.Background}
@@ -138,8 +141,8 @@ func (m Model) View() tea.View {
 	return v
 }
 
-// screen draws it, and finds the cursor when a text box has the keys.
-func (m Model) screen() (string, *tea.Cursor) {
+// body is the lines between the top line and the bottom one.
+func (m Model) body() []string {
 	h := m.listHeight()
 	on := m.theme.Colours.Background
 	var cols []column
@@ -157,10 +160,35 @@ func (m Model) screen() (string, *tea.Cursor) {
 			body[i] += l
 		}
 	}
-	top := m.topLine() + "\n" + m.theme.fill(m.w, on)
-	// The mark goes before the zones are read: bubblezone would count it as text.
-	screen, cursor := takeCursor(top + "\n" + strings.Join(body, "\n") + "\n" + m.footer())
+	return body
+}
+
+// screen draws it, and finds the cursor when a text box has the keys.
+func (m Model) screen() (string, *tea.Cursor) {
+	top := m.topLine() + "\n" + m.theme.fill(m.w, m.theme.Colours.Background)
+	// The marks go before the zones are read: bubblezone would count them as text.
+	screen, cursor := takeCursor(dropAsks(top + "\n" + strings.Join(m.body(), "\n") + "\n" + m.footer()))
 	return m.zone.Scan(screen), cursor
+}
+
+// coveredView is the telemetry swapped in over a conversation the operator is in: the keys go
+// back to it, and choose nothing under it.
+type coveredView struct{ telemetryView }
+
+func (coveredView) does(_ Model, a action) string {
+	if a == actOpen {
+		return "back"
+	}
+	return ""
+}
+
+func (coveredView) run(m *Model, _ action, _ string) tea.Cmd {
+	m.detail = false
+	return nil
+}
+
+func (coveredView) hinted(Model) []named {
+	return []named{{act: actBack, what: "back to the conversation"}, {act: actCommands}}
 }
 
 // mouse gives the message to the view under the pointer.

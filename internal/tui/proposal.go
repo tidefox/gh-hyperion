@@ -334,7 +334,6 @@ func (m Model) cardLines(c *proposal, latest bool, w int) (out []string, must in
 	}
 
 	yes, counts := c.sums()
-	mine := c.state == cardOpen && m.talk.cur != nil && c == m.talk.cur.open()
 	title, right := []seg{t.orange(t.Glyphs.NeedsYou + " Change the board").strong()}, []seg{t.second(counts)}
 	switch c.state {
 	case cardChecking, cardApplying:
@@ -348,7 +347,7 @@ func (m Model) cardLines(c *proposal, latest bool, w int) (out []string, must in
 	}
 	out = append(out, t.fill(w, t.Colours.Background))
 	gap()
-	if mine && m.talk.card { // the keys are the card's
+	if c == m.talk.card && len(m.cardKeys(c)) > 0 { // the keys are the card's
 		out = append(out, t.line(w, on, append([]seg{t.orange(t.Glyphs.Cursor), {s: " "}}, title...), append(right, seg{s: "  "})))
 	} else {
 		row(title, right)
@@ -426,7 +425,7 @@ func (m Model) cardLines(c *proposal, latest bool, w int) (out []string, must in
 	gap()
 	switch c.state {
 	case cardOpen:
-		m.chips(yes, mine, room, row)
+		m.chips(c, yes, room, row)
 	case cardChecking:
 		text(seg{}, t.second("Reading the board again before anything is written"+t.Glyphs.Ellipsis))
 	case cardApplying:
@@ -480,15 +479,29 @@ func (m Model) sliceTitle(s slice, room int, row func(left, right []seg)) {
 	}
 }
 
-// chips are the card's answers. The one that enter would run now is lit; at rest it is the yes.
-func (m Model) chips(yes string, mine bool, room int, row func(left, right []seg)) {
+// chips are the card's answers. Only one card has them: the one with the keys, or with none the
+// latest that waits. The one that enter would run now is lit, or the yes where its letter works.
+func (m Model) chips(c *proposal, yes string, room int, row func(left, right []seg)) {
 	t := m.theme
-	if mine && m.talk.cur.editing {
-		row([]seg{t.second("Say below what to change: a new card follows.")}, nil)
+	say := func(s string) {
+		for _, l := range wrapText(s, room) {
+			row([]seg{t.second(l)}, nil)
+		}
+	}
+	switch has := m.talk.card; {
+	case c == m.talk.cur.editing:
+		say("Say below what to change: a new card follows.")
+		return
+	case c == has, has == nil && m.talk.cur.editing == nil && c == m.talk.cur.open():
+	case c == m.nextCard():
+		say("Waits for its own yes. Press enter, or click here, to answer.")
+		return
+	default:
+		say("Waits for its own yes. Answer the other card first, or click here.")
 		return
 	}
 	armed := ""
-	if mine && m.talk.arm.card != nil {
+	if m.talk.arm.card == c {
 		armed = strings.ToLower(m.talk.arm.key)
 	}
 	var line []seg
@@ -497,11 +510,9 @@ func (m Model) chips(yes string, mine bool, room int, row func(left, right []seg
 		if a[0] == armed {
 			key = "Enter"
 		}
-		c := t.chip(key+"  "+a[1], a[0] == armed || armed == "" && a[0] == "y")
-		n := c.width()
-		if mine {
-			c.s = m.zone.Mark("talk-"+a[0], c.s)
-		}
+		chip := t.chip(key+"  "+a[1], a[0] == armed || armed == "" && a[0] == "y" && c == m.answering())
+		n := chip.width()
+		chip.s = m.zone.Mark("talk-"+a[0], chip.s)
 		if len(line) > 0 && segsWidth(line)+2+n > room {
 			row(line, nil)
 			line = nil
@@ -509,7 +520,7 @@ func (m Model) chips(yes string, mine bool, room int, row func(left, right []seg
 		if len(line) > 0 {
 			line = append(line, seg{s: "  "})
 		}
-		line = append(line, c)
+		line = append(line, chip)
 	}
 	row(line, nil)
 }

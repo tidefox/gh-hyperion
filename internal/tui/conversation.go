@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,9 +68,14 @@ func (m *Model) openStream() (tea.Cmd, bool) {
 }
 
 // follow keeps the conversation beside the list on the selected item. One the operator has
-// entered stays where it is.
+// entered stays where it is, and the cursor on its item.
 func (m *Model) follow() {
-	if m.pane.focus {
+	if m.entered() {
+		at := slices.IndexFunc(m.rows, func(r row) bool { return m.keyOf(r) == "i:"+m.pane.log.item })
+		if !m.board && at >= 0 && at != m.cursor {
+			m.cursor = at
+			m.reveal()
+		}
 		return
 	}
 	it, ok := m.Selected()
@@ -427,7 +433,7 @@ func (m Model) streamView(w int) []string {
 	for _, r := range m.visible(w) {
 		out = append(out, r.text)
 	}
-	if box, _ := m.noteRows(w); box != nil {
+	if box := m.noteRows(w); box != nil {
 		for len(out) < m.listHeight()-len(box) {
 			out = append(out, "")
 		}

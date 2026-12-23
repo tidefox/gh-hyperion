@@ -18,9 +18,10 @@ see its numbers on the right. What needs the operator is always in sight.
 | 120 to 159 | Lane list and conversation; `t` swaps telemetry in |
 | Under 120 | One at a time; `esc` goes back to the list |
 
-A key means the same at every width. At 160 and up, where the telemetry is already on screen,
-`t` hides and shows it. The board and the Telemetry view take the whole width; on the board `t`
-puts the selected card's telemetry beside it at 160 and up.
+A key means the same at every width. At 160 and up, where the telemetry is already on screen, `t`
+hides and shows it. Swapped in over a conversation, `t`, `esc` and `enter` go back to that
+conversation, and the arrows choose nothing under it. The board and the Telemetry view take the
+whole width; on the board `t` puts the selected card's telemetry beside it at 160 and up.
 
 The top line names only the views that are built. What is not known is left out; an old quota or
 CI reading, or an old snapshot, shows its age. As the terminal narrows the quota bars shorten,
@@ -38,6 +39,9 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
   - The age counts from the question or wait, else from the claim. A lane that finished or
     asked since you last looked says `new` in its place.
   - `v` and `d` work from the list on the conversation beside it.
+  - An item whose conversation was entered stays the selected one until it is left: the highlight,
+    the telemetry and the acts are its. The wheel over the list then moves nothing; a click on a
+    row leaves the conversation.
 - **Conversation.** Above it: the item and the detail level, what the operator must know (it
   cannot be read, it is scrolled up, the lane has given no sign of life), and the path (Claimed,
   Building, Verify, Push, CI, Approval, Merged). Where the path does not fit, only the step the
@@ -69,13 +73,14 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
   opens commands. `↑` `↓` go to the next line that opens, and scroll where there is none;
   `enter` or a click opens it. Scrolled up, the view stays put; at the bottom, or on `G`, it
   follows again.
-- **Note box.** Only with `[lab] conversation = true`, at the foot of the conversation of an
-  item that holds a lane, and not while a question has the focus. `m` or a click gives it the
-  keys, `esc` takes them back; it takes several lines, sent as one. `enter` shows the
-  `hyp lane say` command, `y` runs it and `n` goes back to the text; leaving the box drops a
-  waiting yes. A refusal is shown above the box, and the text is kept. Each note of the lane's
-  run stands in the conversation where it was said, marked `sent`, then `seen` once the journal
-  says a brief carried it to the lane.
+- **Note box.** Only with `[lab] conversation = true`, at the foot of the conversation of an item
+  that holds a lane, and not while a question has the focus. `m` or a click gives it the keys,
+  `esc` takes them back; it takes several lines, sent as one. `enter` shows the `hyp lane say`
+  command, `y` runs it and `n` goes back to the text; leaving the box drops a waiting yes. Text
+  pasted while it asks goes back to the box with it. When the lane ends the box keeps the keys,
+  says so and sends nothing, until `esc`. A refusal is shown above the box, and the text is kept.
+  Each note of the lane's run stands in the conversation where it was said, marked `sent`, then
+  `seen` once the journal says a brief carried it to the lane.
 
   ```text
    before the note
@@ -128,10 +133,10 @@ only on a conversation that has started.
   line, `esc` leaves the box to scroll. A running turn is the conversation's last line, with its
   time; `ctrl+x` stops it, in the box or out of it.
 - **Card.** On the needs-you surface while it waits: what the set adds, splits, changes and
-  promotes, counted at the end of its first line, then each item with its priority, size and
-  class, a warning of `hyp board apply`'s, the exact command, and the answers. Verbose shows the
-  whole diff. Answered, it is on the raised surface: applied, with its slices linked to their
-  lanes, failed, with what the command said, or in two lines when dropped or set aside.
+  promotes, counted at the end of its first line, then each item with its priority, size and class, a warning of
+  `hyp board apply`'s, the exact command, and the answers. Verbose shows the whole diff. Answered, it is on
+  the raised surface: applied, with its slices linked to their lanes, failed, with what the command
+  said, or in two lines when dropped or set aside.
 - **Answering it.** `y` runs the command, `e` asks for what to change, `n` drops the card.
   - In the empty box the letter only lights its answer, and `enter` gives it. Any other key makes
     the letter the first of a message, and `esc` takes it back. One key cannot be enough here: a
@@ -139,7 +144,9 @@ only on a conversation that has started.
     (ADR 0031, point 4). Once the box holds text, the letters are letters. `o` works the same way.
   - With the focus on the card, which `enter` on an empty box or a click gives it, one key or one
     click answers, and a digit opens that slice's lane.
-  - A yes counts only while the command is on screen. Sending a message sets the card aside.
+  - The focus is one card's. A turn may end with several: only one shows its answers, `enter`
+    goes to the latest that waits and a click to any. A card that arrives does not take the focus.
+  - Sending a message sets the card aside. Pasted text goes to the box, whatever has the focus.
 - **Side panel.** What it can see, what the conversation has cost and holds, and what it may do,
   only after your yes, and never. Under 160 columns `t` swaps it in, out of the box.
 
@@ -168,9 +175,10 @@ left out of all that is drawn, typed and pasted.
   A long column ends in "5 more". Inbox and Done show two and four cards until the cursor or the
   wheel goes there. The board opens on the lane list's selection. A card changes only by an act:
   `p` promotes it and `e` changes its priority or size, each a `hyp board apply` whose diff is
-  shown first and applied on a yes. `/` narrows the cards to those whose number, priority or title
-  has every word typed: `enter` keeps the filter, `esc` clears it. `p` is not the pacing panel
-  here; `ctrl+p` has it.
+  shown first and applied on a yes. The diff is read again at the yes: if the board has moved, the
+  new one is shown and nothing is written without another yes. `/` narrows the cards to those whose
+  number, priority or title has every word typed: `enter` keeps the filter, `esc` clears it. `p` is
+  not the pacing panel here; `ctrl+p` has it.
 - **Telemetry.** Panels, side by side as the width allows (150: two over three; 110: two; else
   one), which scroll where they do not fit:
   - *Weekly quota*, one chart per pool: the share used, under the dots of an even pace to the
@@ -225,8 +233,11 @@ Everything a click does has a key.
 | `1` to `7` | Days (Telemetry view) | | |
 | `m` | Write the lane a note (conversation) | | |
 
-A letter answers a question only while its card has the focus. Every act shows its `hyp`
-command first and runs on a yes. Approving and merging stay on GitHub; the UI links there.
+A letter answers a question only while its card has the focus. Every act shows its `hyp` command
+first and runs on a yes. A yes is taken in one place (`internal/tui/yes.go`), by one rule: the
+command it is to has the keys and is on screen in full, and has been so for 0.4 seconds, so that a
+double press or a word being typed answers nothing. Else the bottom line says that nothing ran, and
+why. Approving and merging stay on GitHub; the UI links there.
 
 ## Build order
 

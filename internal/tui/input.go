@@ -97,24 +97,31 @@ func keyText(msg tea.KeyPressMsg) string {
 	return ""
 }
 
-// paste puts pasted text into whichever text input has the keys, cleaned by typedText. It is
-// never read as keys, and sends nothing.
+// notPasted says that pasted text went nowhere.
+const notPasted = "nothing pasted: no text box has the keys"
+
+// paste puts pasted text into whichever text input has the keys, cleaned by typedText; a
+// conversation of the conductor's, or a note that waits for its yes, goes back to its box for it.
+// It is never read as keys, and sends nothing.
 func (m *Model) paste(s string) {
 	m.conductor.note = ""
 	s = typedText(s)
 	switch {
+	case s == "":
 	case m.palette.step != paletteClosed:
 		m.pastePalette(s)
 	case m.filtering():
 		m.setFilter(m.bd.filter + printable(s))
-	case m.typing():
+	case m.focused() == pane(talkView{}):
+		m.enterBox()
 		m.typeOn()
 		m.talk.cur.box.insert(s)
-	case m.noting():
-		if d := m.draft(); d.step == noteEdit && s != "" {
-			d.box.insert(s)
-			d.refused = ""
-		}
+	case m.noting() && m.draft().step != noteRunning:
+		d := m.draft()
+		d.step, d.refused = noteEdit, ""
+		d.box.insert(s)
+	default:
+		m.conductor.note = notPasted
 	}
 }
 

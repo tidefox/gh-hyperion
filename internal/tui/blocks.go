@@ -439,8 +439,7 @@ func (m Model) headRows() int {
 
 // bodyHeight is the lines under them, and above the note's box.
 func (m Model) bodyHeight() int {
-	box, _ := m.noteRows(m.mainWidth())
-	return max(1, m.listHeight()-m.headRows()-len(box))
+	return max(1, m.listHeight()-m.headRows()-len(m.noteRows(m.mainWidth())))
 }
 
 // tail is the entry and line at which the last screenful starts.

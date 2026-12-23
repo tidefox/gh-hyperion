@@ -299,7 +299,8 @@ func TestPromoteAndEditFromACard(t *testing.T) {
 			t.Errorf("%v wrote %v, want %v", c.keys, got.Changes, c.want)
 		}
 		m = deliver(m, keyMsg("y"))
-		if len(calls) != 2 || !slices.Contains(calls[1], "--yes") {
+		// The diff is read once more before the write (acts_yes_test.go).
+		if len(calls) != 3 || slices.Contains(calls[1], "--yes") || !slices.Contains(calls[2], "--yes") {
 			t.Errorf("%v: after the yes: %q", c.keys, calls)
 		}
 	}

@@ -16,9 +16,9 @@ import (
 
 // The conductor's conversations (docs/ui-design.md, "Conductor"; docs/adr/0031): discuss,
 // propose, yes, follow. The harness runs behind Talker and can only read and propose. A
-// proposal is drawn as a card with its exact command, and the UI runs that command only on y
-// to that card while the card has the focus and its command is on screen. A card is checked
-// again at the yes, and a message sent after it retires it.
+// proposal is drawn as a card with its exact command, and the UI runs that command only on a yes
+// to that card (yes.go). A card is checked again at the yes, and a message sent after it retires
+// it.
 
 // Talker is the conductor as the UI reaches it; cmd/gh-hyperion adapts internal/conductor,
 // whose imports this package must not take on (ADR 0027, rule 2).
@@ -95,7 +95,7 @@ type talk struct {
 	model   string    // the one that answers, as the harness names it
 	old     bool      // reopened: what was said before is not here
 	sent    time.Time // when the running turn was
-	editing bool      // the box is for what to change in the open card
+	editing *proposal // the box is for what to change in it
 	blocks  []LaneBlock
 	cards   []*proposal
 	usage   *driver.StreamEvent
@@ -115,9 +115,9 @@ type talkState struct {
 	cur    *talk
 	draft  *talk // the new conversation of the Conductor row
 	byID   map[string]*talk
-	focus  bool // the keys are the conversation's
-	typing bool // and go to the text box
-	card   bool // or answer the card
+	focus  bool      // the keys are the conversation's
+	typing bool      // and go to the text box
+	card   *proposal // or to this card, and to no other
 	arm    armed
 
 	running *talk
@@ -273,7 +273,7 @@ func (m *Model) conversation(ref TalkRef) *talk {
 // one.
 func (m *Model) followTalk() {
 	r, ok := m.cursorRow()
-	if m.talk.api == nil || m.talk.focus || !ok {
+	if m.talk.api == nil || m.talk.focus || m.entered() || !ok {
 		return
 	}
 	switch {
@@ -288,9 +288,9 @@ func (m *Model) followTalk() {
 func (m Model) onTalk() bool { return m.talkChosen() && !m.swapped() }
 
 // talkChosen says whether the conductor's is the conversation chosen, on screen or under the
-// telemetry.
+// telemetry. It is not once a lane's was entered, whatever row the cursor is left on.
 func (m Model) talkChosen() bool {
-	if m.talk.api == nil || m.board || m.trends.open {
+	if m.talk.api == nil || m.board || m.trends.open || m.entered() {
 		return false
 	}
 	r, ok := m.cursorRow()
@@ -306,7 +306,7 @@ func (m Model) typing() bool {
 func (m *Model) enterTalk(t *talk) {
 	m.board, m.detail, m.peek, m.trends.open = false, false, "", false
 	m.pane, m.choice = streamPane{}, choiceCard{}
-	m.talk.cur, m.talk.focus, m.talk.typing, m.talk.card, m.talk.arm = t, true, true, false, armed{}
+	m.talk.cur, m.talk.focus, m.talk.typing, m.talk.card, m.talk.arm = t, true, true, nil, armed{}
 	key := "t:"
 	if t.session != "" {
 		key += t.session
@@ -315,7 +315,7 @@ func (m *Model) enterTalk(t *talk) {
 }
 
 func (m *Model) leaveTalk() {
-	m.talk.focus, m.talk.typing, m.talk.card, m.talk.arm = false, false, false, armed{}
+	m.talk.focus, m.talk.typing, m.talk.card, m.talk.arm = false, false, nil, armed{}
 }
 
 // openTalkRow is enter, or a second click, on one of the conductor's rows.
@@ -441,7 +441,7 @@ func (m *Model) send() tea.Cmd {
 	t.retire()
 	t.box = textBox{}
 	t.pane.held, t.pane.sel = false, ""
-	t.sent, t.editing = m.now(), false
+	t.sent, t.editing = m.now(), nil
 	t.blocks = append(t.blocks, LaneBlock{Kind: BlockEvent, id: saidBlock, Text: message})
 	if t.title == "" {
 		t.title, _, _ = strings.Cut(message, "\n")
@@ -552,7 +552,8 @@ func (t *talk) answered() bool {
 
 func (m *Model) addCard(t *talk, p TalkProposal) {
 	t.blocks = append(t.blocks, LaneBlock{Kind: BlockEvent, id: cardBlock + strconv.Itoa(len(t.cards))})
-	t.cards = append(t.cards, &proposal{p: p, slices: m.slicesOf(p.Set)})
+	c := &proposal{p: p, slices: m.slicesOf(p.Set)}
+	t.cards = append(t.cards, c)
 }
 
 // open is the card a yes would answer, nil when there is none.
@@ -565,22 +566,63 @@ func (t *talk) open() *proposal {
 	return nil
 }
 
-// focusable says whether there is a card to give the keys to: one that waits for a yes, or
-// the latest one applied, for its links.
-func (m Model) focusable() bool {
-	c := m.talk.cur.last()
-	return m.talk.cur.open() != nil || c != nil && slices.ContainsFunc(c.slices, func(s slice) bool {
-		it, ok := m.became(c, s)
-		return ok && m.streamable(it)
-	})
+// cardKeys is what the card answers to while it has the keys: its letters while it waits for a
+// yes, and after it the digits of its slices whose lane opens.
+func (m Model) cardKeys(c *proposal) (keys []string) {
+	if c == nil {
+		return nil
+	}
+	if c.state == cardOpen {
+		return []string{"y", "e", "n", "Y", "E", "N"}
+	}
+	for i, s := range c.slices[:min(9, len(c.slices))] {
+		if it, ok := m.became(c, s); ok && m.streamable(it) {
+			keys = append(keys, strconv.Itoa(i+1))
+		}
+	}
+	return keys
 }
 
-// last is the latest card, whose links the digits open.
+// nextCard is the card enter gives the keys to: the latest that waits for a yes, else the latest
+// one, for its links. It is nil when there is none, or that card has them.
+func (m Model) nextCard() *proposal {
+	c := m.talk.cur.open()
+	if c == nil {
+		c = m.talk.cur.last()
+	}
+	if c == m.talk.card || len(m.cardKeys(c)) == 0 {
+		return nil
+	}
+	return c
+}
+
+// answering is the card that waits for a yes and would get it now: the one with the keys, or
+// from the empty box the latest.
+func (m Model) answering() *proposal {
+	t := m.talk.cur
+	switch {
+	case m.talk.card != nil && m.talk.card.state == cardOpen:
+		return m.talk.card
+	case m.talk.typing && t.editing == nil && t.box.String() == "":
+		return t.open()
+	}
+	return nil
+}
+
+// last is the latest card.
 func (t *talk) last() *proposal {
 	if len(t.cards) == 0 {
 		return nil
 	}
 	return t.cards[len(t.cards)-1]
+}
+
+// linked is the card whose slices are links: the one with the keys, else the latest.
+func (m Model) linked() *proposal {
+	if m.talk.card != nil {
+		return m.talk.card
+	}
+	return m.talk.cur.last()
 }
 
 func (m Model) talkMark() string {
@@ -682,7 +724,9 @@ func (m Model) talkModel(w int) (Model, []string) {
 		if n, ok := strings.CutPrefix(b.id, cardBlock); ok {
 			at, _ := strconv.Atoi(n)
 			blocks[i] = drawn(func(w int) []string {
-				lines, _ := m.cardLines(t.cards[at], at == len(t.cards)-1, w)
+				c := t.cards[at]
+				lines, must := m.cardLines(c, c == m.linked(), w)
+				markAsk(cardAsk(c), lines[len(lines)-must:])
 				return lines
 			})
 		} else if b.id == saidBlock {
@@ -726,7 +770,7 @@ func (m Model) boxLines(w int) []string {
 	case on && m.talk.arm.key != "":
 		b = &textBox{}
 		b.insert(m.talk.arm.key)
-	case m.talk.cur.editing:
+	case m.talk.cur.editing != nil:
 		hint = "Say what to change"
 	}
 	if !on && end != "" {
@@ -829,10 +873,10 @@ func (talkView) lines(m Model, w int) []string {
 // hinted is the bottom line while the keys are the conversation's and not the box's.
 func (talkView) hinted(m Model) []named {
 	var out []named
-	if m.talk.card && m.talk.cur.open() != nil {
+	if keys := m.cardKeys(m.talk.card); m.answering() != nil {
 		out = []named{{actPick, "y", "accept"}, {actPick, "e", "edit"}, {actPick, "n", "drop"}}
-	} else if m.talk.card {
-		out = []named{{actPick, "1-9", "open its lane"}}
+	} else if len(keys) > 0 {
+		out = []named{{actPick, strings.Join(keys, " "), "open its lane"}}
 	}
 	for _, a := range []action{actOpen, actStop, actBack, actHarness, actMove, actDetail, actTelemetry, actCommands} {
 		out = append(out, named{act: a})
@@ -849,9 +893,12 @@ func (talkView) own(m Model) []binding {
 		{actBack, []string{"left", "h"}, ""},
 		{actStop, []string{"ctrl+x"}, "ctrl+x"},
 	}
-	if m.talk.card {
-		keys := []string{"y", "e", "n", "Y", "E", "N", "1", "2", "3", "4", "5", "6", "7", "8", "9"}
-		out = append([]binding{{actPick, keys, "y/e/n"}}, out...)
+	if keys := m.cardKeys(m.talk.card); len(keys) > 0 {
+		label := strings.Join(keys, " ")
+		if m.answering() != nil {
+			label = "y/e/n"
+		}
+		out = append([]binding{{actPick, keys, label}}, out...)
 	}
 	return out
 }
@@ -874,7 +921,7 @@ func (talkView) does(m Model, a action) string {
 		switch tm, _ := m.talkModel(m.mainWidth()); {
 		case tm.selected() != "":
 			return "open"
-		case !m.talk.card && m.focusable():
+		case m.nextCard() != nil:
 			return "card"
 		}
 		return "write"
@@ -887,7 +934,10 @@ func (talkView) does(m Model, a action) string {
 			return "open in full Claude Code"
 		}
 	case actPick:
-		return "answer"
+		if m.answering() != nil {
+			return "answer"
+		}
+		return "open its lane"
 	}
 	return ""
 }
@@ -909,8 +959,8 @@ func (talkView) run(m *Model, a action, key string) tea.Cmd {
 	case actDetail:
 		m.level = (m.level + 1) % detailLevels
 	case actBack:
-		if m.talk.card {
-			m.talk.card = false
+		if len(m.cardKeys(m.talk.card)) > 0 {
+			m.talk.card = nil
 			return nil
 		}
 		m.leaveTalk()
@@ -924,10 +974,10 @@ func (talkView) run(m *Model, a action, key string) tea.Cmd {
 		})
 		switch {
 		case sel != "":
-		case !m.talk.card && m.focusable():
-			m.focusCard()
+		case m.nextCard() != nil:
+			m.focusCard(m.nextCard())
 		default:
-			m.talk.typing, m.talk.card = true, false
+			m.enterBox()
 		}
 	case actHarness:
 		return m.openHarness(m.talk.cur.session)
@@ -939,26 +989,45 @@ func (talkView) run(m *Model, a action, key string) tea.Cmd {
 	return nil
 }
 
-// focusCard gives the open card the keys, at the end of the conversation.
-func (m *Model) focusCard() {
-	m.talk.typing, m.talk.card, m.talk.arm, m.talk.cur.editing = false, true, armed{}, false
-	m.talk.cur.pane.held, m.talk.cur.pane.sel = false, ""
+// enterBox gives the text box the keys.
+func (m *Model) enterBox() { m.talk.typing, m.talk.card = true, nil }
+
+// focusCard gives the card the keys, with its command on screen: at the end of the conversation
+// where it is there, else scrolled to.
+func (m *Model) focusCard(c *proposal) {
+	t := m.talk.cur
+	m.talk.typing, m.talk.card, m.talk.arm, t.editing = false, c, armed{}, nil
+	t.pane.sel = ""
+	if m.shown(cardAsk(c)) {
+		return
+	}
+	if t.pane.held = false; m.shown(cardAsk(c)) {
+		return
+	}
+	block := slices.IndexFunc(t.blocks, func(b LaneBlock) bool { return b.id == cardBlock+strconv.Itoa(slices.Index(t.cards, c)) })
+	m.inTalk(func(tm *Model) {
+		w := tm.mainWidth()
+		i := tm.pane.at(block)
+		l := len(tm.entryLines(i, w)) - tm.bodyHeight()
+		for l < 0 && i > 0 {
+			i--
+			l += len(tm.entryLines(i, w))
+		}
+		tm.hold(i, max(0, l))
+	})
 }
 
 // arms is the answer key would be in the box, which is one only while the box is empty and what
 // it answers is on screen.
 func (m Model) arms(key string) (armed, bool) {
 	t := m.talk.cur
-	if t.box.String() != "" || t.editing {
-		return armed{}, false
-	}
 	switch key {
 	case "y", "e", "n", "Y", "E", "N":
-		if c := t.open(); c != nil && m.onScreen(c) {
+		if c := m.answering(); c != nil && m.shown(cardAsk(c)) {
 			return armed{key: key, card: c}, true
 		}
 	case "o":
-		if t.session != "" && m.talk.running != t {
+		if t.box.String() == "" && t.editing == nil && t.session != "" && m.talk.running != t {
 			return armed{key: key}, true
 		}
 	}
@@ -978,7 +1047,7 @@ func (m *Model) fire(a armed) tea.Cmd {
 	switch {
 	case a.card == nil:
 		return m.openHarness(m.talk.cur.session)
-	case a.card != m.talk.cur.open():
+	case a.card != m.answering():
 		m.conductor.note = "nothing run: that card no longer waits"
 		return nil
 	}
@@ -990,11 +1059,10 @@ func (m *Model) answer(key string) tea.Cmd {
 	if n, err := strconv.Atoi(key); err == nil {
 		return m.follows(n - 1)
 	}
-	c := m.talk.cur.open()
-	if c == nil || !m.talk.card {
-		return nil
+	if c := m.talk.card; c != nil && c.state == cardOpen {
+		return m.reply(c, key)
 	}
-	return m.reply(c, key)
+	return nil
 }
 
 // reply is the operator's y, e or n to a card.
@@ -1003,41 +1071,18 @@ func (m *Model) reply(c *proposal, key string) tea.Cmd {
 	case "y":
 		return m.yes(c)
 	case "e":
-		m.talk.typing, m.talk.card, m.talk.cur.editing = true, false, true
+		m.enterBox()
+		m.talk.cur.editing = c
 	case "n":
-		c.state, m.talk.card, m.talk.typing = cardDropped, false, true
+		c.state = cardDropped
+		m.enterBox()
 	}
 	return nil
 }
 
-// onScreen says whether the end of the card, with its command, is in view.
-func (m Model) onScreen(c *proposal) bool {
-	if m.swapped() || m.board || m.overlay() != nil {
-		return false
-	}
-	w := m.mainWidth()
-	tm, _ := m.talkModel(w)
-	at := slices.Index(m.talk.cur.cards, c)
-	block := slices.IndexFunc(m.talk.cur.blocks, func(b LaneBlock) bool { return b.id == cardBlock+strconv.Itoa(at) })
-	if at < 0 || block < 0 {
-		return false
-	}
-	_, must := m.cardLines(c, at == len(m.talk.cur.cards)-1, w)
-	rows := 0
-	for i, l := tm.first(w); i < len(tm.pane.entries) && rows < tm.bodyHeight(); i, l = i+1, 0 {
-		n := len(tm.entryLines(i, w)) - l
-		if tm.pane.entries[i].from == block {
-			return n >= must && rows+n <= tm.bodyHeight()
-		}
-		rows += n
-	}
-	return false
-}
-
 // yes checks the card again and, when it is still what was shown, runs its command.
 func (m *Model) yes(c *proposal) tea.Cmd {
-	if !m.onScreen(c) {
-		m.conductor.note = "nothing run: bring the card's command on screen first (G, or a larger terminal)"
+	if !m.takeYes(cardAsk(c)) {
 		return nil
 	}
 	c.state = cardChecking
@@ -1059,7 +1104,9 @@ func (msg talkCheckedMsg) take(m *Model) tea.Cmd {
 		return nil
 	case !msg.same:
 		c.state = cardReplaced
-		m.talk.card = false
+		if m.talk.card == c {
+			m.talk.card = nil
+		}
 		msg.t.note("the board changed since that card: nothing was written; read the new one")
 		m.addCard(msg.t, msg.now)
 		return nil
@@ -1103,9 +1150,9 @@ func (msg talkAppliedMsg) take(m *Model) tea.Cmd {
 	return cmd
 }
 
-// follows opens the lane of the i-th slice of the latest card.
+// follows opens the lane of the i-th slice of the card that has links.
 func (m *Model) follows(i int) tea.Cmd {
-	c := m.talk.cur.last()
+	c := m.linked()
 	if c == nil || i < 0 || i >= len(c.slices) {
 		return nil
 	}
@@ -1160,14 +1207,14 @@ func (m Model) talkKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+x":
 		m.talk.api.Stop()
 	case "esc":
-		m.talk.typing, t.editing = false, false
+		m.talk.typing, t.editing = false, nil
 	case "enter":
 		switch {
 		case strings.TrimSpace(t.box.String()) != "":
 			cmd := m.send()
 			return m, cmd
-		case m.focusable():
-			m.focusCard()
+		case m.nextCard() != nil:
+			m.focusCard(m.nextCard())
 		}
 	case "pgup", "pgdown":
 		d := 1
@@ -1197,17 +1244,15 @@ func (m Model) talkHints() [][2]string {
 	out := [][2]string{{"enter", "send"}}
 	if strings.TrimSpace(t.box.String()) != "" {
 		out = append(out, [2]string{"ctrl+j", "new line"})
-	} else if t.open() == nil && m.focusable() {
+	} else if t.open() == nil && m.nextCard() != nil {
 		out[0][1] = "card"
 	}
 	if m.talk.running != nil {
 		out = append(out, [2]string{"ctrl+x", "stop"})
 	}
 	letters := func(hs ...[2]string) {
-		for _, h := range hs {
-			if _, ok := m.arms(h[0]); ok {
-				out = append(out, h)
-			}
+		if _, ok := m.arms(hs[0][0]); ok {
+			out = append(out, hs...)
 		}
 	}
 	letters([2]string{"y", "accept"}, [2]string{"e", "edit"}, [2]string{"n", "drop"})
@@ -1247,25 +1292,25 @@ func (m *Model) talkClick(msg tea.MouseMsg) tea.Cmd {
 	}
 	for i := range boxRows + 2 {
 		if m.over(msg, "talk-box-"+strconv.Itoa(i)) {
-			m.talk.typing, m.talk.card = true, false
+			m.enterBox()
 			return nil
 		}
 	}
 	card, onCard := m.proposalAt(msg.Mouse().Y)
 	switch {
 	case !onCard:
-	case card == m.talk.cur.open() && m.talk.card:
+	case card == m.talk.card && card.state == cardOpen:
 		for _, k := range []string{"y", "e", "n"} {
 			if m.over(msg, "talk-"+k) {
 				return m.answer(k)
 			}
 		}
 		return nil
-	case card == m.talk.cur.open(), card == m.talk.cur.last() && card.state == cardApplied:
-		m.focusCard() // a second click answers
+	case len(m.cardKeys(card)) > 0:
+		m.focusCard(card) // a second click answers
 		return nil
 	}
-	m.talk.typing, m.talk.card = false, false
+	m.talk.typing, m.talk.card = false, nil
 	m.inTalk(func(tm *Model) {
 		rows := tm.visible(tm.mainWidth())
 		if i := msg.Mouse().Y - bodyTop - talkHead; i >= 0 && i < len(rows) && rows[i].key != "" {
@@ -1362,7 +1407,7 @@ func (talkSide) lines(m Model, w int) []string {
 // lines, or one of its conversations.
 func (m Model) talkListRow(i, w int) []string {
 	t, r := m.theme, m.rows[i]
-	sel := i == m.cursor
+	sel := m.marked(i)
 	switch r.talk {
 	case rowConductor:
 		state := t.second("Ask, plan, or hand over work")

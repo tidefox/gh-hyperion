@@ -125,7 +125,9 @@ func (m Model) focused() pane {
 	switch {
 	case m.trends.open:
 		return trendsView{}
-	case m.talk.focus && !m.swapped():
+	case m.swapped() && (m.talk.focus || m.entered()):
+		return coveredView{}
+	case m.talk.focus:
 		return talkView{}
 	case m.reading() && m.choice.focus:
 		return cardView{}

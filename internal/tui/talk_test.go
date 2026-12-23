@@ -247,7 +247,7 @@ func TestNothingIsWrittenWithoutAYesToTheCardOnScreen(t *testing.T) {
 	m, f = proposed(t, 100, 40, r)
 	f.results = []TalkResult{{Session: "s-1", Proposals: []TalkProposal{proposalOf("cccc")}}}
 	m = do(m, "enter", "e", "smaller slices", "enter")
-	if m.talk.cur.cards[0].state != cardReplaced || m.talk.cur.cards[1].state != cardOpen || m.talk.card {
+	if m.talk.cur.cards[0].state != cardReplaced || m.talk.cur.cards[1].state != cardOpen || m.talk.card != nil {
 		t.Fatalf("after more talk: %+v", m.talk.cur.cards)
 	}
 	if m = do(m, "y"); len(r.calls) != 0 {
@@ -361,7 +361,7 @@ func TestAClickDoesWhatItsKeyDoes(t *testing.T) {
 		t.Fatalf("%s is not on screen:\n%s", id, plain(m))
 		return m
 	}
-	if m = on(m, "talk-y"); !m.talk.card || len(r.calls) != 0 {
+	if m = on(m, "talk-y"); m.talk.card == nil || len(r.calls) != 0 {
 		t.Fatalf("the first click on the card focuses it and runs nothing: ran %q\n%s", r.calls, plain(m))
 	}
 	if m = on(m, "talk-y"); len(r.calls) != 1 {
