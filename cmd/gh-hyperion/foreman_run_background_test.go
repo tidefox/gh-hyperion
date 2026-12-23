@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -119,8 +120,25 @@ func TestStoppedPushEndsPrePRAndJournalsNothing(t *testing.T) {
 	case <-time.After(30 * time.Second):
 		t.Fatal("the push did not end")
 	}
-	if err := syscall.Kill(-pid, 0); !errors.Is(err, syscall.ESRCH) {
-		t.Errorf("pre_pr's process group still runs: %v", err)
+	// A killed member of the group stays a zombie until whatever adopted it reaps it, and a
+	// signal cannot tell that from a running one: ask for the states.
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		out, err := exec.Command("ps", "-A", "-o", "pgid=,stat=").Output()
+		if err != nil {
+			t.Fatalf("ps: %v", err)
+		}
+		var running []string
+		for _, l := range strings.Split(string(out), "\n") {
+			if f := strings.Fields(l); len(f) == 2 && f[0] == strconv.Itoa(pid) && !strings.HasPrefix(f[1], "Z") {
+				running = append(running, f[1])
+			}
+		}
+		if len(running) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("pre_pr's process group still runs: %v", running)
+		}
 	}
 	if after := journaled(); after != before {
 		t.Errorf("journaled: %q, then %q", before, after)
