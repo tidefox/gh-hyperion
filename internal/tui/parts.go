@@ -183,13 +183,22 @@ func (t Theme) meter(cells int, share float64, colour Colour, mark float64) []se
 		if filled {
 			return seg{s: strings.Repeat(t.Glyphs.BarFull, max(0, n)), fg: colour}
 		}
-		return seg{s: strings.Repeat(t.Glyphs.BarEmpty, max(0, n)), fg: t.Colours.Border}
+		return t.border(strings.Repeat(t.barEmpty(), max(0, n)))
 	}
 	if at < 0 {
 		return []seg{run(full, true), run(cells-full, false)}
 	}
 	return []seg{run(min(full, at), true), run(at-full, false), {s: t.Glyphs.Pace, fg: t.Colours.Text},
 		run(full-at-1, true), run(cells-max(full, at+1), false)}
+}
+
+// barEmpty is a bar's empty cell. The Nerd set has one mark for both kinds of cell, which only their
+// colour tells apart: with no colours the empty one has another.
+func (t Theme) barEmpty() string {
+	if t.Colours.Border == "" && t.Glyphs.BarEmpty == t.Glyphs.BarFull {
+		return "\u00b7" // ·
+	}
+	return t.Glyphs.BarEmpty
 }
 
 // wrapText is words cut into lines of at most w cells, with no spaces at their ends.

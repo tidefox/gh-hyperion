@@ -200,7 +200,7 @@ alone.
   and tints from them. Text is adjusted until it reaches 4.5:1 on the surface it sits on.
 - **No answer from the terminal:** the 16 ANSI colours, with yellow for
   needs you, and no filled panels.
-- **`NO_COLOR`:** marks and bold only.
+- **`NO_COLOR`:** marks and bold only; a bar's empty cells are `·`.
 - **Tidefox Blue surfaces:** background `#141414`, panel `#1b1b1b`, raised `#232323`, selected
   `#252d3c`, needs you `#3a2d25`, added `#2d3725`, removed `#3a2524`, border `#3b3b3b`; text
   `#f2f2f2`, secondary `#d9d9d9`, dim `#979797`.
