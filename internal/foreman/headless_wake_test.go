@@ -187,7 +187,7 @@ func TestHeadlessFailureWakeRunsANewSession(t *testing.T) {
 			h.transcript()
 			first := h.session()
 
-			s := Plan(claudeFacts(tc.mod, func(f *Facts) { f.Pane = PaneExited }))
+			s := Plan(claudeFacts(tc.mod))
 			last := s.Ops[len(s.Ops)-1]
 			if s.Action != ActWake || s.Kind != kind || last.Op != "reopen" || !last.Fresh {
 				t.Fatalf("step = %s %s, ops = %q", s.Action, s.Kind, ops(s))
@@ -223,7 +223,7 @@ func TestHeadlessFailureWakeRunsANewSession(t *testing.T) {
 	}
 }
 
-// The banner is the one a pane lane shows. No `claude -p` turn that hit a limit has been
+// The banner is the one Claude Code shows in a terminal. No `claude -p` turn that hit a limit has been
 // recorded; this is the shape of the synthetic message one without a login prints.
 func TestHeadlessUsageLimitResumesTheSession(t *testing.T) {
 	h := newHeadlessLane(t, `cat <<'END'
@@ -245,7 +245,7 @@ exit 1`)
 		t.Fatalf("not parked, pane:\n%s", pane)
 	}
 	s := Plan(claudeFacts(func(f *Facts) {
-		f.Pane, f.Entries, f.Now = PaneExited, entries, park.ResetAt.Add(time.Minute)
+		f.Entries, f.Now = entries, park.ResetAt.Add(time.Minute)
 	}))
 	if s.Action != ActResume || s.Ops[0].Op != "reopen" || s.Ops[0].Fresh {
 		t.Fatalf("step = %s %q", s.Action, ops(s))

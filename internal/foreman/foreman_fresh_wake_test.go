@@ -50,64 +50,40 @@ func failureWakes() map[string]struct {
 
 func TestFailureWakeStartsAFreshSession(t *testing.T) {
 	for kind, tc := range failureWakes() {
-		for _, pane := range []string{PaneAlive, PaneExited} {
-			t.Run(kind+" "+pane, func(t *testing.T) {
-				s := Plan(claudeFacts(tc.mod, func(f *Facts) { f.Pane = pane }))
-				if s.Action != ActWake || s.Kind != kind {
-					t.Fatalf("step = %s %s (%s)", s.Action, s.Kind, s.Reason)
+		t.Run(kind, func(t *testing.T) {
+			s := Plan(claudeFacts(tc.mod))
+			if s.Action != ActWake || s.Kind != kind {
+				t.Fatalf("step = %s %s (%s)", s.Action, s.Kind, s.Reason)
+			}
+			if got := ops(s); !strings.HasSuffix(got, "hyp:lane reopen") {
+				t.Fatalf("ops = %q, want the suffix %q", got, "hyp:lane reopen")
+			}
+			if rot := s.Ops[slices.IndexFunc(s.Ops, func(o Op) bool { return o.Op == "reopen" })-1]; rot.Argv[1] != "fresh-session" {
+				t.Errorf("op before reopen = %v, want lane fresh-session", rot.Argv)
+			}
+			last := s.Ops[len(s.Ops)-1]
+			if !last.Fresh {
+				t.Fatal("reopen is not fresh: it would resume the failed session")
+			}
+			for _, w := range append([]string{".hyperion/brief.md", kind, "abc", "widget.go | 3"}, tc.want...) {
+				if !strings.Contains(last.Prompt, w) {
+					t.Errorf("prompt lacks %q:\n%s", w, last.Prompt)
 				}
-				got := ops(s)
-				want := "hyp:lane reopen"
-				if pane == PaneAlive {
-					want = "hyp:lane close_pane reopen"
-				}
-				if !strings.HasSuffix(got, want) || strings.Contains(got, "send") {
-					t.Fatalf("ops = %q, want the suffix %q and no send", got, want)
-				}
-				if rot := s.Ops[slices.IndexFunc(s.Ops, func(o Op) bool { return o.Op == "reopen" })-1]; pane == PaneExited && rot.Argv[1] != "fresh-session" {
-					t.Errorf("op before reopen = %v, want lane fresh-session", rot.Argv)
-				}
-				last := s.Ops[len(s.Ops)-1]
-				if !last.Fresh {
-					t.Fatal("reopen is not fresh: it would resume the failed session")
-				}
-				for _, w := range append([]string{".hyperion/brief.md", kind, "abc", "widget.go | 3"}, tc.want...) {
-					if !strings.Contains(last.Prompt, w) {
-						t.Errorf("prompt lacks %q:\n%s", w, last.Prompt)
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 
 func TestCutOffTurnsStillResume(t *testing.T) {
-	died := Plan(claudeFacts(func(f *Facts) { f.Pane = PaneExited; f.Choke = Choke{State: StateWorking} }))
+	died := Plan(claudeFacts(func(f *Facts) { f.Choke = Choke{State: StateStale, Reason: "no turn"} }))
 	if got := ops(died); got != "hyp:brief hyp:wake-decision reopen" || died.Ops[2].Fresh {
 		t.Errorf("died mid-turn: ops = %q, want a resume", got)
 	}
 	parked := Plan(claudeFacts(func(f *Facts) {
-		f.Pane = PaneExited
 		f.Entries = append(f.Entries, entry(5, lanerec.KindParked, "pool", "claude", "reset_at", at.Format("2006-01-02T15:04:05Z07:00")))
 	}))
 	if parked.Action != ActResume || parked.Ops[0].Op != "reopen" || parked.Ops[0].Fresh {
 		t.Errorf("usage-limit reset: %s %q, want a resume", parked.Action, ops(parked))
-	}
-	nudge := Plan(claudeFacts(func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }))
-	if got := ops(nudge); got != "hyp:brief hyp:wake-decision key:escape send key:enter" {
-		t.Errorf("choke nudge: ops = %q", got)
-	}
-}
-
-func TestAgyWakesInPlaceAndSaysWhy(t *testing.T) {
-	for kind, tc := range failureWakes() {
-		s := Plan(claudeFacts(tc.mod, func(f *Facts) { f.Harness = "agy" }))
-		if got := ops(s); !strings.HasSuffix(got, "send key:enter") {
-			t.Fatalf("%s: ops = %q, want a wake in place", kind, got)
-		}
-		if note := s.Ops[len(s.Ops)-2].Note; !strings.Contains(note, "cannot be reopened") {
-			t.Errorf("%s: note = %q", kind, note)
-		}
 	}
 }
 

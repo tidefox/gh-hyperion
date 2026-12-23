@@ -362,13 +362,13 @@ func TestTickContextGateNoAutoWakeOnAgentsMDAndNormalLaneWakes(t *testing.T) {
 
 		// Turn ends with unpushed commit: still plans push so human can review the PR.
 		e.beat(t, hook.Beat{Event: "Stop"})
-		if s := tickPast(t, e, "alive", "done\n"); s.Action != foreman.ActPush {
+		if s := tickPast(t, e, "done\n"); s.Action != foreman.ActPush {
 			t.Fatalf("unpushed AGENTS.md edit: got %+v, want push", s)
 		}
 
 		// Pushed, red CI: goes straight to Needs you naming AGENTS.md (no automatic wake).
 		e.pushed(t, head, 7)
-		s := e.tick(t, "alive", "done\n")
+		s := e.tick(t, "done\n")
 		if s.Action != foreman.ActNeedsYou || s.Kind != "ci_failed" || opNames(s) != "hyp:needs-you" {
 			t.Fatalf("red CI on AGENTS.md lane: %+v (%s)", s, opNames(s))
 		}
@@ -381,10 +381,8 @@ func TestTickContextGateNoAutoWakeOnAgentsMDAndNormalLaneWakes(t *testing.T) {
 		clock = func() time.Time { return start.Add(30 * time.Minute) }
 		t.Cleanup(func() { clock = time.Now })
 		e.beat(t, hook.Beat{Time: start.Add(time.Minute), Event: "PostToolUse"})
-		p, _ := e.jr.File("acme-widgets", "PVTI_claim0102", ".choke")
-		foreman.ObserveScreen(p, foreman.HashScreen("stuck\n"), start.Add(10*time.Minute))
-		s = e.tick(t, "alive", "stuck\n")
-		if s.Action != foreman.ActNeedsYou || s.Kind != foreman.KindChoked || opNames(s) != "hyp:needs-you close_pane" {
+		s = e.tick(t, "stuck\n")
+		if s.Action != foreman.ActNeedsYou || s.Kind != foreman.KindChoked || opNames(s) != "hyp:needs-you" {
 			t.Fatalf("choked AGENTS.md lane: %+v (%s)", s, opNames(s))
 		}
 		if !strings.Contains(s.Reason, "AGENTS.md") {
@@ -398,7 +396,7 @@ func TestTickContextGateNoAutoWakeOnAgentsMDAndNormalLaneWakes(t *testing.T) {
 		e.pushed(t, head, 7)
 		e.beat(t, hook.Beat{Event: "Stop"})
 
-		s := e.tick(t, "alive", "done\n")
+		s := e.tick(t, "done\n")
 		if s.Action != foreman.ActWake || s.Kind != "ci_failed" {
 			t.Fatalf("red CI on normal lane: %+v, want wake", s)
 		}
@@ -407,9 +405,7 @@ func TestTickContextGateNoAutoWakeOnAgentsMDAndNormalLaneWakes(t *testing.T) {
 		clock = func() time.Time { return start.Add(30 * time.Minute) }
 		t.Cleanup(func() { clock = time.Now })
 		e.beat(t, hook.Beat{Time: start.Add(time.Minute), Event: "PostToolUse"})
-		p, _ := e.jr.File("acme-widgets", "PVTI_claim0102", ".choke")
-		foreman.ObserveScreen(p, foreman.HashScreen("stuck\n"), start.Add(10*time.Minute))
-		s = e.tick(t, "alive", "stuck\n")
+		s = e.tick(t, "stuck\n")
 		if s.Action != foreman.ActWake || s.Kind != foreman.KindChoked {
 			t.Fatalf("choked normal lane: %+v, want wake", s)
 		}
@@ -423,7 +419,7 @@ func TestTickContextGateNoAutoWakeOnAgentsMDAndNormalLaneWakes(t *testing.T) {
 		e.pushed(t, head, 7)
 		e.beat(t, hook.Beat{Event: "Stop"})
 
-		s := e.tick(t, "alive", "done\n")
+		s := e.tick(t, "done\n")
 		if s.Action != foreman.ActNeedsYou || s.Kind != "ci_failed" || !strings.Contains(s.Reason, "prompts/guide.md") {
 			t.Fatalf("red CI on context.extra lane: %+v", s)
 		}

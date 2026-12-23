@@ -35,6 +35,11 @@ func agyClaimAdapter() string {
 	return claimAdapter + "\n[harness]\norder = [\"agy\"]\n"
 }
 
+// claimAgy claims as an operator working an agy lane: hyp launches none (ADR 0035).
+func claimAgy(e *claimEnv, args ...string) (int, string, string) {
+	return hyp(append([]string{"claim", "-C", e.root, "--self", "--harness", "agy"}, args...)...)
+}
+
 func TestUsageRecordAgyWritesGroupForModelAndShowReadsIt(t *testing.T) {
 	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
 	root := usageEnv(t, now)
@@ -150,7 +155,7 @@ func TestClaimPollsAgyWhenMissingOrStale(t *testing.T) {
 		e := newClaimEnv(t, agyClaimAdapter(), "claim-items.json", writeOps)
 		t.Setenv("HYPERION_MODEL", "gemini-4-neon-high")
 
-		code, _, errb := hyp("claim", "-C", e.root)
+		code, _, errb := claimAgy(e)
 		if code != 0 {
 			t.Fatalf("claim = %d, stderr = %q; want 0", code, errb)
 		}
@@ -179,7 +184,7 @@ func TestClaimPollsAgyWhenMissingOrStale(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		code, _, errb := hyp("claim", "-C", e.root)
+		code, _, errb := claimAgy(e)
 		if code != 0 {
 			t.Fatalf("claim = %d, stderr = %q; want 0", code, errb)
 		}
@@ -208,7 +213,7 @@ func TestClaimPollsAgyWhenMissingOrStale(t *testing.T) {
 		}
 
 		// With Gemini model: fresh poll raises seven_day to 27.5% -> refuses on weekly pace.
-		code, out, errb := hyp("claim", "-C", e.root, "--model", "gemini-4-neon-high")
+		code, out, errb := claimAgy(e, "--model", "gemini-4-neon-high")
 		if code != 1 || out != "" || !strings.Contains(errb, "weekly pace") || !strings.Contains(errb, "27.5% used") {
 			t.Fatalf("gemini claim = %d, out=%q, stderr=%q; want weekly pace refusal from polled Gemini group", code, out, errb)
 		}
@@ -231,7 +236,7 @@ func TestClaimPollsAgyWhenMissingOrStale(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		code, _, errb = hyp("claim", "-C", e.root, "--model", "claude-sonnet-5-5-high")
+		code, _, errb = claimAgy(e, "--model", "claude-sonnet-5-5-high")
 		if code != 0 {
 			t.Fatalf("claude-in-agy claim = %d, stderr = %q; want 0", code, errb)
 		}
@@ -254,7 +259,7 @@ func TestClaimPollsAgyWhenMissingOrStale(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		code, out, errb := hyp("claim", "-C", e.root)
+		code, out, errb := claimAgy(e)
 		if code != 1 || out != "" {
 			t.Fatalf("claim = %d, out=%q, stderr=%q; want 1 and empty stdout", code, out, errb)
 		}
@@ -280,7 +285,7 @@ func TestClaimPollsAgyWhenMissingOrStale(t *testing.T) {
 		e := newClaimEnv(t, agyClaimAdapter(), "claim-items.json", writeOps)
 		t.Setenv("HYPERION_MODEL", "gemini-4-neon-high")
 
-		code, out, errb := hyp("claim", "-C", e.root)
+		code, out, errb := claimAgy(e)
 		if code != 1 || out != "" {
 			t.Fatalf("claim = %d, out=%q, stderr=%q; want 1 and empty stdout", code, out, errb)
 		}

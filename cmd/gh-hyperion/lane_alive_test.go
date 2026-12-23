@@ -3,7 +3,6 @@
 package main
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -18,24 +17,11 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
-// headlessHeld is a claimed headless lane, with a Rex probe that fails the test: nothing may
-// ask Rex about such a lane. The returned func takes the lane's turn lock, as its runner does.
+// headlessHeld is a claimed lane. The returned func takes the lane's turn lock, as its runner
+// does.
 func headlessHeld(t *testing.T) (*laneEnvT, func() func()) {
 	t.Helper()
 	e := newLaneEnv(t)
-	rec := e.info
-	rec.Runner = lanerec.RunnerHeadless
-	if err := lanerec.WriteState(e.jr, rec); err != nil {
-		t.Fatal(err)
-	}
-	old := probePanes
-	probePanes = func(_ context.Context, items []string) map[string]string {
-		if len(items) > 0 {
-			t.Errorf("Rex was asked about %v", items)
-		}
-		return nil
-	}
-	t.Cleanup(func() { probePanes = old })
 	return e, func() func() {
 		path, err := e.jr.File("acme-widgets", holdItem, ".turn")
 		if err != nil {
@@ -65,10 +51,8 @@ func TestHeadlessLaneIsAliveWhileItsTurnLockIsHeld(t *testing.T) {
 	defer release()
 	// Even a Stop beat does not end a turn that still runs.
 	e.beat(t, hook.Beat{Event: "Stop"})
-	for _, pane := range []string{foreman.PaneMissing, foreman.PaneExited} {
-		if s := e.tick(t, pane, ""); s.Action != foreman.ActNone || len(s.Ops) != 0 || !strings.Contains(s.Reason, "running") {
-			t.Errorf("--pane %s: %+v", pane, s)
-		}
+	if s := e.tick(t, ""); s.Action != foreman.ActNone || len(s.Ops) != 0 || !strings.Contains(s.Reason, "running") {
+		t.Errorf("tick: %+v", s)
 	}
 	headlessActivity(t, e, foreman.StateWorking)
 }
@@ -77,8 +61,8 @@ func TestHeadlessTurnThatEndedIsActedOnAtOnce(t *testing.T) {
 	e, hold := headlessHeld(t)
 	hold()()
 	e.beat(t, hook.Beat{Event: "Stop"})
-	// The caller's pane state is not asked: the lock is free.
-	if s := e.tick(t, foreman.PaneAlive, ""); s.Action != foreman.ActNeedsYou || s.Kind != "no_commits" {
+	// The lock is free, so the turn is over.
+	if s := e.tick(t, ""); s.Action != foreman.ActNeedsYou || s.Kind != "no_commits" {
 		t.Errorf("tick: %+v", s)
 	}
 	headlessActivity(t, e, foreman.StateTurnEnded)
@@ -92,7 +76,7 @@ func TestHeadlessTurnThatDiedIsWokenWithoutWaitingForItsHeartbeat(t *testing.T) 
 		t.Fatal(err)
 	}
 	e.beat(t, hook.Beat{Event: "PostToolUse", Tool: "Bash"})
-	code, out, errb := hyp("tick", "-C", e.root, holdItem) // no --pane: there is none
+	code, out, errb := hyp("tick", "-C", e.root, holdItem)
 	if code != 0 || !strings.Contains(out, `"action": "wake"`) || !strings.Contains(out, `"reopen"`) || strings.Contains(out, "close_pane") {
 		t.Errorf("tick: code %d, out %q, stderr %q", code, out, errb)
 	}
@@ -100,15 +84,27 @@ func TestHeadlessTurnThatDiedIsWokenWithoutWaitingForItsHeartbeat(t *testing.T) 
 
 func TestHeadlessLaneWhoseRunnerHasNotStartedIsLeftAlone(t *testing.T) {
 	e, _ := headlessHeld(t)
-	if s := e.tick(t, foreman.PaneExited, ""); s.Action != foreman.ActNone {
+	if s := e.tick(t, ""); s.Action != foreman.ActNone {
 		t.Errorf("just claimed: %+v", s)
 	}
 }
 
-func TestPaneLaneTickStillNeedsItsPane(t *testing.T) {
+// A lane claimed before the pane runner was removed has a record that says nothing about a
+// runner. Nothing can run or wake it, so a tick leaves it and says how to end it.
+func TestTickLeavesAPaneLaneFromBefore(t *testing.T) {
 	e := newLaneEnv(t)
-	if code, _, errb := hyp("tick", "-C", e.root, holdItem); code != 2 || !strings.Contains(errb, "--pane") {
-		t.Errorf("code %d, stderr %q", code, errb)
+	rec := e.info
+	rec.Runner = ""
+	if err := lanerec.WriteState(e.jr, rec); err != nil {
+		t.Fatal(err)
+	}
+	e.beat(t, hook.Beat{Event: "Stop"}) // a headless lane would go to Needs you here
+	before := statusWrites(e.s)
+	if s := e.tick(t, ""); s.Action != foreman.ActNone || len(s.Ops) != 0 || !strings.Contains(s.Reason, "hyp lane stop") {
+		t.Errorf("tick: %+v", s)
+	}
+	if statusWrites(e.s) != before {
+		t.Errorf("the board changed: %v", e.s.Ops())
 	}
 }
 

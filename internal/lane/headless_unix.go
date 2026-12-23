@@ -11,8 +11,8 @@ import (
 	"time"
 )
 
-// turnLockWait is how long a turn waits for the one before it. A failure wake closes the pane
-// and reopens at once, so the stopped runner may still be killing its processes.
+// turnLockWait is how long a turn waits for the one before it: a runner that was just told to
+// stop may still be killing its processes.
 const turnLockWait = 10 * time.Second
 
 // turnLock holds off a second turn of one lane: two sessions in one worktree would undo each

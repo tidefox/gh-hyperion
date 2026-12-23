@@ -96,8 +96,13 @@ func TestChokeAgyIdlePrompt(t *testing.T) {
 		t.Fatalf("IdleMarker(other) = %q, want empty", got)
 	}
 
-	agyAdapter := claimAdapter + "\n[harness]\norder = [\"agy\"]\n"
-	e := newLaneEnvWith(t, agyAdapter)
+	// hyp no longer claims an agy lane (it has no headless mode), so make the record one.
+	e := newLaneEnv(t)
+	rec := e.info
+	rec.Harness, rec.Runner = "agy", ""
+	if err := lanerec.WriteState(e.jr, rec); err != nil {
+		t.Fatal(err)
+	}
 	e.commit(t)
 
 	start := time.Now()
@@ -129,13 +134,10 @@ func TestChokeAgyIdlePrompt(t *testing.T) {
 	if got := choke(idleScreen); got != "working" {
 		t.Fatalf("first look at idle prompt: got %s, want working", got)
 	}
-	// Still at the idle prompt for a minute with a clean worktree: turn-ended, so tick pushes.
+	// Still at the idle prompt for a minute with a clean worktree: turn-ended.
 	observeAt(idleScreen, now.Add(-time.Minute))
 	if got := choke(idleScreen); got != "turn-ended" {
 		t.Fatalf("still idle prompt with clean worktree: got %s, want turn-ended", got)
-	}
-	if s := tickPast(t, e, "alive", idleScreen); s.Action != "push" {
-		t.Fatalf("tick on clean idle agy lane: %+v, want push", s)
 	}
 
 	// Dirty worktree at the idle prompt is not turn-ended: working inside the window, choked past it.
@@ -161,9 +163,6 @@ func TestChokeAgyIdlePrompt(t *testing.T) {
 	observeAt(busyScreen, start.Add(5*time.Minute))
 	if got := choke(busyScreen); got != "choked" {
 		t.Fatalf("still pane not at idle prompt: got %s, want choked", got)
-	}
-	if s := e.tick(t, "alive", busyScreen); s.Action != "wake" || s.Kind != "choked" {
-		t.Fatalf("tick on stuck agy lane: %+v, want wake/choked", s)
 	}
 
 	// A wake resets the turn: an idle prompt from before the wake does not count as turn-ended.

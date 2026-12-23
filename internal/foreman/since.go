@@ -1,7 +1,7 @@
 // Package foreman holds what the foreman decides, as code that can be tested: the clock a
 // pull request's deadlines run on, the retry budget, choke detection and the next step for
-// a lane. rex/foreman.lua only carries the decisions out (docs/plan.md, "Agents never
-// wait"); nothing here touches GitHub, the board or a pane.
+// a lane. `hyp foreman run` carries the decisions out (docs/plan.md, "Agents never wait");
+// deciding touches neither GitHub, the board nor a lane's process.
 package foreman
 
 import (

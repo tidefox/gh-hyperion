@@ -141,7 +141,7 @@ func TestPlanAutoMerge(t *testing.T) {
 				f.Entries = append(f.Entries, entry(5, lanerec.KindAutoMergeFailed, "pr", 7, "error", "not allowed"))
 			}),
 			action: ActWake,
-			ops:    "hyp:brief hyp:wake-decision send key:enter",
+			ops:    "hyp:brief hyp:wake-decision reopen",
 		},
 		{
 			name: "new PR number in same run is armed even if earlier PR failed",
@@ -176,7 +176,7 @@ func TestPlanAutoMerge(t *testing.T) {
 				f.PR = verdict(watch.Merged, "")
 			}),
 			action: ActClose,
-			ops:    "hyp:board hyp:lane close_pane",
+			ops:    "hyp:board hyp:lane stop_turn",
 		},
 		{
 			name: "closed PR still goes to Needs you instead of arming",

@@ -17,9 +17,9 @@ import (
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
-// laneHeadlessCmd runs one turn of a headless lane in its pane. Closing the pane (lane stop,
-// the foreman) signals this process, which then stops claude with all it started: claude runs
-// in a process group of its own and would not hear the terminal.
+// laneHeadlessCmd runs one turn of a headless lane. lane stop and the foreman signal this
+// process, which then stops claude with all it started: claude runs in a process group of its
+// own and would not hear a signal to this one.
 func laneHeadlessCmd(args []string, stdout, stderr io.Writer) int {
 	var dir, prompt string
 	fs := flag.NewFlagSet("lane headless", flag.ContinueOnError)

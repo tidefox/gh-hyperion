@@ -163,7 +163,6 @@ func TestLaneOverrideRefusesAGateNotOnTheList(t *testing.T) {
 
 func TestLaneOverrideRefusesWhereThereIsNoGate(t *testing.T) {
 	e := newLaneEnv(t)
-	panes := stubPanes(t)
 	// The item is In progress, not in Needs you.
 	base := statusWrites(e.s)
 	code, out, errb := hyp("lane", "override", "-C", e.root, "--reason", "why not", holdItem)
@@ -193,9 +192,6 @@ func TestLaneOverrideRefusesWhereThereIsNoGate(t *testing.T) {
 	}
 	if _, _, kinds := overrideEntries(t, e); len(kinds) != 0 {
 		t.Errorf("a refusal journaled %v", kinds)
-	}
-	if len(panes.closed) != 0 {
-		t.Errorf("a refusal closed panes %v", panes.closed)
 	}
 }
 

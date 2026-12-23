@@ -45,19 +45,18 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane start [-C dir] [claim flags] [<item>]
   gh-hyperion lane start [-C dir] --reopen [--prompt text] [--fresh] <item>
-      Starts a headless lane with no terminal and no Rex. The first form claims as hyp claim
-      does, with its flags, then starts the lane's runner (hyp lane headless) in a session of
-      its own, so it goes on when this command or its terminal ends; its output is appended to
-      <item>.runner.log in the state directory. The second form runs the next turn of a claimed
-      lane, telling it --prompt, in a new session with --fresh; it refuses while a turn of the
-      lane is running. The runner's environment is the launch's, without the credentials claim
-      names. Pane and operator-run lanes are refused. A start that fails after the claim leaves
-      the lane claimed and says how to reopen it. Prints JSON once the turn has begun. Exit 0
-      on a start, 1 on a refusal or error, 2 on bad usage.
+      Starts a lane with no terminal. The first form claims as hyp claim does, with its flags,
+      then starts the lane's runner (hyp lane headless) in a session of its own, so it goes on
+      when this command or its terminal ends; its output is appended to <item>.runner.log in
+      the state directory. The second form runs the next turn of a claimed lane, telling it
+      --prompt, in a new session with --fresh; it refuses while a turn of the lane is running.
+      The runner's environment is the launch's, without the credentials claim names.
+      Operator-run lanes are refused, as is a pane lane left from before (ADR 0035). A start
+      that fails after the claim leaves the lane claimed and says how to reopen it. Prints JSON
+      once the turn has begun. Exit 0 on a start, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane headless [-C dir] [--prompt text] <item>
-      Runs one turn of a headless lane ([lab] lane_runner = "headless") as claude -p and
-      returns when claude does. It is what the lane's pane runs (rex/lane.lua starts it), and
-      what hyp lane start runs with no pane.
+      Runs one turn of a lane as claude -p and returns when claude does. It is what hyp lane
+      start and hyp foreman run start.
       The stream goes to <item>.stream.jsonl in the state directory. A turn past
       deadlines.lane_turn_minutes is stopped with its processes. Exit 0 when the journal
       has the turn's verify pass, 1 otherwise, 2 on bad usage.
@@ -69,13 +68,11 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       board item's ID, or its issue as owner/name#N, #N or N. --follow goes on until
       interrupted, printing a tool call once its result is known. Exit 0 on success, 1 on an
       error, 2 on bad usage.
-  gh-hyperion lane record [-C dir] [--with-token] <item>
-      Prints a claimed lane's record as JSON, from the state directory: what rex/lane.lua
-      reopens a lane from (the command, the variables to remove, the settings). <item> is
-      the board item's ID. Never reads the worktree, which the agent controls. A Claude Code
-      lane's record holds no token (ADR 0021); --with-token adds the owner's token to the
-      printed launch environment, for rex/lane.lua, and refuses when the token file is not
-      usable. Without it nothing secret is printed.
+  gh-hyperion lane record [-C dir] <item>
+      Prints a claimed lane's record as JSON, from the state directory: what its turns are run
+      from (the command, the variables to remove, the settings). <item> is the board item's ID.
+      Never reads the worktree, which the agent controls. The record holds no token
+      (ADR 0021), so nothing secret is printed.
   gh-hyperion lane sweep [-C dir] [--dry-run] [--json]
       Removes local branches and their worktrees whose GitHub pull request merged at the
       exact local tip (with no open PR for the branch) and whose worktree is clean (no
@@ -123,23 +120,25 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
   gh-hyperion lane hold [-C dir] [--json] <item>
       Pauses a running lane without killing it: journals "hold", and the foreman neither wakes,
       nudges, reopens, escalates, parks, pushes nor sends to Needs you a held lane, whatever its
-      pane or CI says (a merged pull request still closes it). hyp status shows it as "held".
-      Its pane keeps running; the harness is not touched. Refuses an item with no running lane
+      turn or CI says (a merged pull request still closes it). hyp status shows it as "held".
+      A turn that is running goes on; the harness is not touched. Refuses an item with no running lane
       on this host, an operator-run lane (nothing judges it, so there is nothing to hold), and
       a run from inside a lane's worktree. Holding a held lane changes nothing. Exit 0 on
       success, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane release [-C dir] [--json] <item>
       Ends a hold: journals "release", and the foreman acts on the lane again on its next tick,
-      judging it by what its pane and heartbeats did meanwhile (a hold does not pause the
+      judging it by what its turn and heartbeats did meanwhile (a hold does not pause the
       harness). Releasing a lane that is not held changes nothing. Same refusals as hold.
   gh-hyperion lane stop [-C dir] [--to Ready|Inbox] [--json] <item>
-      Ends a running lane and returns its item to the board: ends its session (a headless
-      lane's turn with every process of it, else the lane's Rex pane), moves the item to --to
-      (default Ready), frees the slot, journals "stop" and "close", removes the lane's record
-      from the state directory and releases the claim lock. The branch and the worktree stay,
-      with everything in them. If the session cannot be ended, nothing is changed. A step that fails after that is named, and running it again finishes
-      the stop. Same refusals as hold, except that an operator-run lane can be stopped (it has
-      no pane to close). Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
+      Ends a running lane and returns its item to the board: ends its turn with every process
+      of it, moves the item to --to (default Ready), frees the slot, journals "stop" and
+      "close", removes the lane's record from the state directory and releases the claim lock.
+      The branch and the worktree stay, with everything in them. If the turn cannot be ended,
+      nothing is changed. A step that fails after that is named, and running it again finishes
+      the stop. A pane lane left from before (ADR 0035) has a session hyp cannot end: it says
+      so, and you close its terminal. Same refusals as hold, except that an operator-run lane
+      can be stopped (it has no turn to end). Exit 0 on success, 1 on a refusal or error, 2 on
+      bad usage.
   gh-hyperion lane override [-C dir] --reason "<text>" [--json] <item>
       Lifts one gate ADR 0024 allows and gives the lane its item back: the same-failure Needs
       you (the same failure twice in a row) and the Needs you a lane's own hyp lane report
@@ -246,11 +245,9 @@ func laneCmd(args []string, stdout, stderr io.Writer) int {
 // laneRecordCmd prints a lane's record from the state directory.
 func laneRecordCmd(args []string, stdout, stderr io.Writer) int {
 	var dir string
-	var withToken bool
 	fs := flag.NewFlagSet("lane record", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
-	fs.BoolVar(&withToken, "with-token", false, "add the owner's Claude Code token to the launch environment (for rex/lane.lua)")
 	rest, err := parseInterspersed(fs, args)
 	if err != nil || len(rest) != 1 {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
@@ -270,12 +267,6 @@ func laneRecordCmd(args []string, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "lane record:", err)
 		return 1
-	}
-	if withToken {
-		if rec, err = launchWithToken(rec); err != nil {
-			fmt.Fprintln(stderr, "lane record:", err)
-			return 1
-		}
 	}
 	return printJSON(stdout, stderr, "lane record", rec)
 }

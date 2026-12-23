@@ -33,7 +33,7 @@ func TestHeldReadsTheLatestHoldOrRelease(t *testing.T) {
 }
 
 // A held lane is left alone: the facts that would wake it, send it to Needs you, park or
-// resume it, or reopen its pane all plan nothing.
+// resume it, or reopen it all plan nothing.
 func TestPlanHeldLaneIsLeftAlone(t *testing.T) {
 	held := func(mods ...func(*Facts)) Facts {
 		return facts(append([]func(*Facts){func(f *Facts) {
@@ -45,7 +45,7 @@ func TestPlanHeldLaneIsLeftAlone(t *testing.T) {
 		f    Facts
 	}{
 		{"a choked lane", held(func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "silent"} })},
-		{"a stale lane whose pane is gone", held(func(f *Facts) { f.Pane = PaneMissing; f.Choke = Choke{State: StateStale} })},
+		{"a stale lane", held(func(f *Facts) { f.Choke = Choke{State: StateStale} })},
 		{"a turn that ended with no commit", held(func(f *Facts) { f.Ahead = 0; f.Pushed = "" })},
 		{"a turn that ended with a failed verify", held(func(f *Facts) { f.Choke = Choke{State: StateTurnEnded, TurnFailed: true} })},
 		{"a permission prompt", held(func(f *Facts) { f.Choke = Choke{State: StatePermissionPrompt} })},

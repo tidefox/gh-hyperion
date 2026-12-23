@@ -74,7 +74,7 @@ func TestBlockingFindingsWakeTheLaneThenAskAPerson(t *testing.T) {
 	if s.Action != ActWake || s.Kind != KindReviewerBlocked {
 		t.Fatalf("first blocking review: %s %s (%s), want a wake", s.Action, s.Kind, s.Reason)
 	}
-	if got := ops(s); got != "hyp:brief hyp:wake-decision send key:enter" {
+	if got := ops(s); got != "hyp:brief hyp:wake-decision reopen" {
 		t.Errorf("ops = %q: the brief is rewritten before the wake", got)
 	}
 	if strings.Contains(s.Reason+WakeText(s.Kind), "bug") {

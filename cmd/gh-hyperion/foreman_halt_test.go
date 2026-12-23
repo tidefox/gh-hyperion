@@ -95,7 +95,7 @@ func TestForemanHaltStatusCanClaimAndResume(t *testing.T) {
 }
 
 // The risk: a halt that lets one lane through. Every lane that would be woken, pushed or sent
-// to a human is left alone, and no op kills a pane; a merge still closes its lane, with no claim.
+// to a human is left alone, with no op; a merge still closes its lane, with no claim.
 func TestTickDoesNothingToALaneWhileHalted(t *testing.T) {
 	e := newLaneEnv(t)
 	now := time.Now().UTC().Truncate(time.Second).Add(time.Minute)
@@ -107,24 +107,21 @@ func TestTickDoesNothingToALaneWhileHalted(t *testing.T) {
 	e.beat(t, hook.Beat{Event: "Stop", Time: now})
 
 	// Without a halt this lane (red CI, turn ended) is woken.
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActWake {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActWake {
 		t.Fatalf("setup: the lane should wake without a halt: %+v", s)
 	}
 
 	if code, _, errb := hyp("foreman", "halt", "-C", e.root, "--reason", "freeze"); code != 0 {
 		t.Fatalf("halt: code %d, err %q", code, errb)
 	}
-	for _, pane := range []string{"alive", "exited", "missing"} {
-		s := e.tick(t, pane, "done\n")
-		if s.Action != foreman.ActNone || len(s.Ops) != 0 || s.Record != nil || !strings.Contains(s.Reason, "halted") {
-			t.Fatalf("pane %s while halted: %+v", pane, s)
-		}
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActNone || len(s.Ops) != 0 || s.Record != nil || !strings.Contains(s.Reason, "halted") {
+		t.Fatalf("while halted: %+v", s)
 	}
 
 	redPR := e.gh.pr
 	e.gh.pr = "pr_merged.json"
 	var out, errb bytes.Buffer
-	args := []string{"tick", "-C", e.root, "--pane", "alive", "--screen", "-", "--claims", "0", "PVTI_claim0102"}
+	args := []string{"tick", "-C", e.root, "--screen", "-", "--claims", "0", "PVTI_claim0102"}
 	if code := runWith(args, strings.NewReader("done\n"), &out, &errb); code != 0 {
 		t.Fatalf("tick merged: code %d, stderr %q", code, &errb)
 	}
@@ -140,7 +137,7 @@ func TestTickDoesNothingToALaneWhileHalted(t *testing.T) {
 		t.Fatalf("resume: code %d, err %q", code, errb)
 	}
 	e.gh.pr = redPR
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActWake {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActWake {
 		t.Fatalf("after resume the lane wakes again: %+v", s)
 	}
 }
@@ -171,18 +168,5 @@ func TestBriefAndNextShowAHalt(t *testing.T) {
 	}
 	if out := e.runText(); strings.Contains(out, "Halt:") {
 		t.Errorf("hyp next shows a cleared halt:\n%s", out)
-	}
-}
-
-// rex/foreman.lua must carry the halt through its claim gate, or it would log nothing and drop
-// the claim it still owes once the halt ends.
-func TestForemanScriptKnowsTheHalt(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "rex", "foreman.lua"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(b)
-	if n := strings.Count(src, `"halted"`); n < 3 {
-		t.Fatalf(`rex/foreman.lua names "halted" %d times; the claim gate, the tick's claim_blocked and the start gate each need it`, n)
 	}
 }

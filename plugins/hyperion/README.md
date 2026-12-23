@@ -10,7 +10,7 @@ A Claude Code mod that answers one question: what is Hyperion doing right now? A
 - **Journal:** the newest lines of the lane journals (claim, verify, push, review, wake, needs you, close, plan), a line under 15 seconds old sparkling.
 - **Footer label:** `hyp 2 lanes`, or `hyp needs you` when a lane is stuck, joins the footer's mode labels.
 
-Everything comes from `hyp` itself (`hyp status`, `hyp board list`, `hyp brief --me --peek`, `hyp gh -- pr list`), from the journal under `$XDG_STATE_HOME/hyperion/<project>/`, and from `/proc` for the foreman. It reads GitHub every 30 seconds and this host every 3, and only while the pane is open. It writes nothing.
+Everything comes from `hyp` itself (`hyp status`, `hyp board list`, `hyp brief --me --peek`, `hyp foreman show`, `hyp gh -- pr list`) and from the journal under `$XDG_STATE_HOME/hyperion/<project>/`. It reads GitHub every 30 seconds and this host every 3, and only while the pane is open. It writes nothing.
 
 ## Commands
 

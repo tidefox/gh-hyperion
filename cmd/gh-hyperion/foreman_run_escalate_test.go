@@ -17,11 +17,6 @@ func TestForemanRunEscalatesARoutedHeadlessLane(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Second).Add(time.Hour)
 	setClaimClock(t, now)
 	e := claimRoutedLaneEnv(t, "auto")
-	rec := e.info
-	rec.Runner = lanerec.RunnerHeadless
-	if err := lanerec.WriteState(e.jr, rec); err != nil {
-		t.Fatal(err)
-	}
 	at := now
 	clock = func() time.Time { return at }
 	e.jr.Now = clock

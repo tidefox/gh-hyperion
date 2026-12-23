@@ -7,10 +7,10 @@ import (
 	"time"
 )
 
-// The claim side of `hyp foreman run`, by the rules of rex/foreman.lua: fill every free slot,
-// one claim at a time, behind the gates, and back off once nothing is claimable. Like the
-// watch loop it has no board, clock or process of its own. Every reason reaches it as a value,
-// and each is logged once and forgotten when it clears.
+// The claim side of `hyp foreman run`: fill every free slot, one claim at a time, behind the
+// gates, and back off once nothing is claimable. Like the watch loop it has no board, clock or
+// process of its own. Every reason reaches it as a value, and each is logged once and
+// forgotten when it clears.
 
 // ClaimGate is the answer of the gates just before a claim.
 type ClaimGate struct {

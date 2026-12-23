@@ -98,7 +98,7 @@ func TestReviewerBlocksWakesAndPutsFindingsInTheBrief(t *testing.T) {
 	useReviewer(t, rv)
 
 	// Before the review: the foreman schedules it, ahead of the push.
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActReviewer || opNames(s) != "hyp:reviewer" {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActReviewer || opNames(s) != "hyp:reviewer" {
 		t.Fatalf("tick before the review: %s %s", s.Action, opNames(s))
 	}
 
@@ -136,7 +136,7 @@ func TestReviewerBlocksWakesAndPutsFindingsInTheBrief(t *testing.T) {
 	}
 
 	// The next tick wakes the lane, and the brief it rewrites carries the findings, fenced.
-	s := e.tick(t, "alive", "done\n")
+	s := e.tick(t, "done\n")
 	if s.Action != foreman.ActWake || s.Kind != foreman.KindReviewerBlocked {
 		t.Fatalf("tick after the review: %s %s (%s)", s.Action, s.Kind, s.Reason)
 	}
@@ -169,7 +169,7 @@ func TestReviewerPassLetsThePushGoOn(t *testing.T) {
 		t.Fatalf("journal = %+v", got)
 	}
 	// Non-blocking findings never stop the push.
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActPush {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActPush {
 		t.Errorf("tick after a pass: %s (%s)", s.Action, s.Reason)
 	}
 }
@@ -189,7 +189,7 @@ func TestReviewerThatIsDownIsJournaledAndNeverPasses(t *testing.T) {
 		t.Fatalf("journal = %+v", skipped)
 	}
 	// The skip is on record, and it is the one review of that head: the push goes on.
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActPush {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActPush {
 		t.Errorf("tick after a skip: %s (%s)", s.Action, s.Reason)
 	}
 }
@@ -257,7 +257,7 @@ func TestReviewerIsReadFromTheDefaultBranchNotTheWorktree(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(e2.info.Worktree, ".hyperion.toml"), []byte(claimAdapter), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := e2.tick(t, "alive", "done\n"); s.Action != foreman.ActReviewer {
+	if s := e2.tick(t, "done\n"); s.Action != foreman.ActReviewer {
 		t.Errorf("tick = %s: a lane switched its own reviewer off", s.Action)
 	}
 }

@@ -18,13 +18,6 @@ import (
 // files cannot be resumed automatically (ADR 0017 ruling 2). It is never wakeable.
 const KindContextGated = lanerec.KindContextGated
 
-// Pane states, as the foreman's Rex script sees the lane's pane.
-const (
-	PaneAlive   = "alive"   // the pane exists and its program runs
-	PaneExited  = "exited"  // the pane exists but the harness has ended
-	PaneMissing = "missing" // no pane carries the lane's label
-)
-
 // The actions a step can be.
 const (
 	ActNone      = "none"      // nothing to do this tick
@@ -55,9 +48,9 @@ const (
 // Needs you.
 const MaxReviewerRounds = MaxWakes
 
-// ClaimGrace is how long after a claim a lane is not judged for want of a pane or a stalled
-// harness: about three ticks of the foreman's default minute. A tick can land between the
-// claim and the pane that carries the lane's label, and the first harness is then starting.
+// ClaimGrace is how long after a claim a lane is not judged for want of a turn: about three
+// ticks of the foreman's default minute. A tick can land between the claim and the runner
+// that takes the lane's turn lock, and the first turn is then starting.
 const ClaimGrace = 3 * time.Minute
 
 // Facts is everything the plan knows about one lane, gathered by the caller. The plan is a
@@ -70,11 +63,10 @@ type Facts struct {
 	Worktree   string
 	Branch     string
 	Entries    []journal.Entry
-	Pane       string
-	Headless   bool   // no terminal: Pane is alive while the lane's turn lock is held, exited otherwise
+	Running    bool   // the lane's turn lock is held: its turn is running
 	Harness    string // the lane's harness (claude, agy)
 	Pool       string // the quota pool for this lane's harness (defaults to Harness)
-	Screen     string // the lane's pane text, if read: checked for harness usage-limit messages
+	Screen     string // text the harness printed, if given: checked for usage-limit messages
 	ScreenHash string // hash of Screen, if read
 	Choke      Choke
 	Now        time.Time // when this tick looks: the claim's grace is measured to it
@@ -87,8 +79,8 @@ type Facts struct {
 	AutoRebase bool   // the adapter's rebase.auto: owner opted in to the foreman calling hyp rebase
 	AutoMerge  string // [merge] auto from the default branch's adapter ("squash", "merge", "rebase"), "" when unset
 
-	// Operator is a lane the operator's own session works (hyp claim --self): it has no pane
-	// or heartbeat to judge, and the session is never acted on. Choke, Pane, Pushed's turn
+	// Operator is a lane the operator's own session works (hyp claim --self): it has no turn
+	// or heartbeat to judge, and the session is never acted on. Choke, Running, Pushed's turn
 	// logic and AutoRebase are ignored for it.
 	Operator bool
 
@@ -127,16 +119,13 @@ type Facts struct {
 	Models     adapter.Models // the adapter's [models] table for mapping the next class on escalation
 }
 
-// Op is one thing the foreman's script does. The script runs only what the plan prints, in
-// order, and stops at the first that fails: it has no judgement of its own.
+// Op is one thing the foreman does. It runs only what the plan prints, in order, and stops
+// at the first that fails: it has no judgement of its own.
 type Op struct {
-	Op     string   `json:"op"`               // hyp, send, key, reopen or close_pane
-	Argv   []string `json:"argv,omitempty"`   // hyp: its arguments (the binary is the script's)
-	Stdin  string   `json:"stdin,omitempty"`  // hyp: "screen" feeds it the pane's text
-	Text   string   `json:"text,omitempty"`   // send: typed into the pane
-	Key    string   `json:"key,omitempty"`    // key: a key name rex send-key knows
-	Prompt string   `json:"prompt,omitempty"` // reopen: the harness resumes its session with it
-	Fresh  bool     `json:"fresh,omitempty"`  // reopen: start a fresh harness session from launch argv (a failure wake, or a model escalation)
+	Op     string   `json:"op"`               // hyp, reopen or stop_turn
+	Argv   []string `json:"argv,omitempty"`   // hyp: its arguments (the binary is the foreman's)
+	Prompt string   `json:"prompt,omitempty"` // reopen: what the lane's next turn is told
+	Fresh  bool     `json:"fresh,omitempty"`  // reopen: start a fresh harness session (a failure wake, or a model escalation)
 	Note   string   `json:"note,omitempty"`   // what it is for, for the log
 }
 
@@ -153,8 +142,7 @@ type Step struct {
 	NoClaimReason string `json:"no_claim_reason,omitempty"` // human-readable reason claim_next was withheld
 	PR            int    `json:"pr,omitempty"`
 	// RecheckSecs is when the caller should ask again for this lane, in seconds, instead of
-	// waiting a whole interval: a hookless lane's pane is idle but has not yet been still long
-	// enough to count as a turn end. Only the caller's schedule changes; nothing is decided here.
+	// waiting a whole interval. Only the caller's schedule changes; nothing is decided here.
 	RecheckSecs int `json:"recheck_seconds,omitempty"`
 	// Record is a failure the caller journals before the ops run, so the brief the wake
 	// rewrites carries it.
@@ -181,7 +169,7 @@ type Failure struct {
 }
 
 // WakeText is what a woken lane is told. It is fixed text: what failed is in the brief that
-// `hyp brief` rewrites first, never pasted from CI into the pane.
+// `hyp brief` rewrites first, never pasted from CI into the prompt.
 func WakeText(kind string) string {
 	return "Hyperion woke you (" + kind + "). .hyperion/brief.md was just rewritten: read it, fix what failed, commit, and end your turn. Do not wait for CI; the foreman wakes you again."
 }
@@ -201,20 +189,17 @@ func Plan(f Facts) Step {
 	}
 	// hyp puts -C after the command, and after the subcommand of one that has them: flags
 	// parse only after the last command word.
-	hyp := func(stdin string, argv ...string) Op {
+	hyp := func(argv ...string) Op {
 		n := 1
 		if argv[0] == "board" || argv[0] == "lane" {
 			n = 2
 		}
 		out := append(append(append([]string{}, argv[:n]...), "-C", f.Dir), argv[n:]...)
-		return Op{Op: "hyp", Argv: out, Stdin: stdin}
+		return Op{Op: "hyp", Argv: out}
 	}
-	needsYou := func(kind, reason string, closePane bool) Step {
+	needsYou := func(kind, reason string) Step {
 		s.Action, s.Kind, s.Reason = ActNeedsYou, kind, reason
-		s.Ops = []Op{hyp("screen", "needs-you", "--kind", kind, "--reason", reason, "--screen", "-", f.Item.ID)}
-		if closePane && f.Pane == PaneAlive {
-			s.Ops = append(s.Ops, Op{Op: "close_pane", Note: "the lane is stuck: its screen is saved"})
-		}
+		s.Ops = []Op{hyp("needs-you", "--kind", kind, "--reason", reason, f.Item.ID)}
 		return s
 	}
 	// wake answers a failure the lane can fix: a wake while the budget lasts, else a human.
@@ -222,12 +207,7 @@ func Plan(f Facts) Step {
 	// no automatic wake is planned: the failure goes straight to Needs you, naming the files.
 	wake := func(kind, reason string, prep ...Op) Step {
 		if len(ctxFiles) > 0 {
-			return needsYou(kind, reason+" ("+contextGateNote(ctxFiles)+")", kind == KindChoked)
-		}
-		// A reopen starts a second harness on the lane's session and worktree. Whatever the
-		// pane says, one that beat a moment ago is running: leave it be.
-		if f.Pane != PaneAlive && harnessBeating(f.Choke) {
-			return none("the pane is %s, but the harness beat %ds ago: not reopening a session that runs", f.Pane, f.Choke.BeatAgeSecs)
+			return needsYou(kind, reason+" ("+contextGateNote(ctxFiles)+")")
 		}
 		d, err := Decide(f.Entries, kind)
 		if err == nil {
@@ -236,12 +216,9 @@ func Plan(f Facts) Step {
 				s.Reason = fmt.Sprintf("escalating model class %s -> %s (%s): %s", esc.FromClass, esc.ToClass, esc.ToModel, esc.Reason)
 				s.Escalation = &esc
 				s.Ops = append(s.Ops, prep...)
-				if f.Pane == PaneAlive {
-					s.Ops = append(s.Ops, Op{Op: "close_pane", Note: "stop the harness on the lower model class before escalating"})
-				}
 				s.Ops = append(s.Ops,
-					hyp("", "lane", "escalate", "--class", esc.ToClass, "--model", esc.ToModel, "--kind", kind, "--reason", esc.Reason, f.Item.ID),
-					hyp("", "brief", f.Item.ID),
+					hyp("lane", "escalate", "--class", esc.ToClass, "--model", esc.ToModel, "--kind", kind, "--reason", esc.Reason, f.Item.ID),
+					hyp("brief", f.Item.ID),
 					Op{Op: "reopen", Prompt: EscalateText(esc.FromClass, esc.ToClass, kind), Fresh: true, Note: "restart the lane on the escalated model class"},
 				)
 				return s
@@ -252,25 +229,15 @@ func Plan(f Facts) Step {
 			if err == nil {
 				why = reason + " (" + d.Reason + ")"
 			}
-			return needsYou(kind, why, kind == KindChoked)
+			return needsYou(kind, why)
 		}
 		s.Action, s.Kind, s.Reason = ActWake, kind, reason
 		s.Ops = append(s.Ops, prep...)
-		s.Ops = append(s.Ops, hyp("", "brief", f.Item.ID), hyp("", "wake-decision", "--record", "--reason", reason, f.Item.ID, kind))
-		switch {
-		case reopensFresh(f, kind):
+		s.Ops = append(s.Ops, hyp("brief", f.Item.ID), hyp("wake-decision", "--record", "--reason", reason, f.Item.ID, kind))
+		if reopensFresh(f, kind) {
 			freshOps(f, &s, hyp)
-		case kind == KindChoked && f.Pane == PaneAlive:
-			// A stalled harness is nudged, not told the old news again.
-			s.Ops = append(s.Ops, Op{Op: "key", Key: "escape"}, Op{Op: "send", Text: "status?"}, Op{Op: "key", Key: "enter"})
-		case f.Pane == PaneAlive:
-			s.Ops = append(s.Ops, Op{Op: "send", Text: WakeText(kind), Note: inPlaceNote(f, kind)}, Op{Op: "key", Key: "enter"})
-		default:
-			note := inPlaceNote(f, kind)
-			if note == "" {
-				note = "the harness is not running: resume its session"
-			}
-			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: WakeText(kind), Note: note})
+		} else {
+			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: WakeText(kind), Note: "resume the lane's session"})
 		}
 		return s
 	}
@@ -280,34 +247,24 @@ func Plan(f Facts) Step {
 	reviewWake := func(pr int, rev watch.Review, round int) Step {
 		if len(ctxFiles) > 0 {
 			reason := fmt.Sprintf("changes requested by %s on PR #%d (%s)", rev.Author, pr, contextGateNote(ctxFiles))
-			return needsYou(KindReviewChanges, reason, false)
-		}
-		if f.Pane != PaneAlive && harnessBeating(f.Choke) {
-			return none("the pane is %s, but the harness beat %ds ago: not reopening a session that runs", f.Pane, f.Choke.BeatAgeSecs)
+			return needsYou(KindReviewChanges, reason)
 		}
 		reason := fmt.Sprintf("changes requested by %s on PR #%d (round %d of %d)", rev.Author, pr, round, MaxReviewRounds-1)
 		s.Action, s.Kind, s.Reason = ActWake, KindReviewChanges, reason
 		s.Review = &ReviewWake{PR: pr, Round: round, Review: rev}
 		if f.Item.Status == board.InReview {
-			s.Ops = append(s.Ops, hyp("", "board", "move", f.Item.ID, board.InProgress))
+			s.Ops = append(s.Ops, hyp("board", "move", f.Item.ID, board.InProgress))
 		}
 		rwArgs := []string{"lane", "review-wake", "--review-id", rev.ID, "--pr", strconv.Itoa(pr), "--author", rev.Author, "--round", strconv.Itoa(round)}
 		if rev.Commit != "" {
 			rwArgs = append(rwArgs, "--head", rev.Commit)
 		}
 		rwArgs = append(rwArgs, f.Item.ID)
-		s.Ops = append(s.Ops, hyp("", rwArgs...), hyp("", "brief", f.Item.ID))
-		note := inPlaceNote(f, KindReviewChanges)
-		switch {
-		case reopensFresh(f, KindReviewChanges):
+		s.Ops = append(s.Ops, hyp(rwArgs...), hyp("brief", f.Item.ID))
+		if reopensFresh(f, KindReviewChanges) {
 			freshOps(f, &s, hyp)
-		case f.Pane == PaneAlive:
-			s.Ops = append(s.Ops, Op{Op: "send", Text: ReviewWakeText(), Note: note}, Op{Op: "key", Key: "enter"})
-		default:
-			if note == "" {
-				note = "the harness is not running: resume its session for review feedback"
-			}
-			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: ReviewWakeText(), Note: note})
+		} else {
+			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: ReviewWakeText(), Note: "resume the lane's session for review feedback"})
 		}
 		return s
 	}
@@ -328,11 +285,11 @@ func Plan(f Facts) Step {
 			s.ClaimBlocked, s.NoClaimReason = d.StoppedBy, d.Reason
 		}
 		s.Ops = []Op{
-			hyp("", "board", "move", f.Item.ID, board.Done),
-			hyp("", "lane", "done", f.Item.ID),
+			hyp("board", "move", f.Item.ID, board.Done),
+			hyp("lane", "done", f.Item.ID),
 		}
-		if f.Pane != PaneMissing && !f.Operator {
-			s.Ops = append(s.Ops, Op{Op: "close_pane", Note: "the lane is done"})
+		if !f.Operator {
+			s.Ops = append(s.Ops, Op{Op: "stop_turn", Note: "the lane is done"})
 		}
 		return s
 	}
@@ -340,16 +297,16 @@ func Plan(f Facts) Step {
 		return none("waiting for a human (Needs you)")
 	}
 	if f.PR != nil && f.PR.Verdict == watch.Closed {
-		return needsYou(watch.KindPRClosed, f.PR.Reason, false)
+		return needsYou(watch.KindPRClosed, f.PR.Reason)
 	}
-	// A lane the operator paused is left as it is: no wake, nudge, reopen, escalation, park,
-	// push or Needs you, whatever its pane or CI says. The merge, Needs you and closed pull
+	// A lane the operator paused is left as it is: no wake, reopen, escalation, park, push or
+	// Needs you, whatever its turn or CI says. The merge, Needs you and closed pull
 	// request above are facts a person's pause does not change. `hyp lane release` ends it.
 	if Held(f.Entries) {
 		return none("held by the operator: hyp lane release resumes it")
 	}
 	// A project halt (`hyp foreman halt`) holds every lane the same way, at once: nothing is
-	// woken, nudged, pushed, rebased or escalated, and no lane is killed. The merge, Needs you
+	// woken, pushed, rebased or escalated, and no lane is killed. The merge, Needs you
 	// and closed pull request above are facts a halt does not change. `hyp foreman resume`
 	// ends it.
 	if h := f.ClaimGate.Halted; h != nil {
@@ -357,9 +314,9 @@ func Plan(f Facts) Step {
 	}
 	// An operator-run lane, after the acts that hold for every lane (another host's lane, a
 	// merge, Needs you, a closed pull request). The operator's session works it and it has no
-	// pane and no hooks, so everything that acts on a session, or judges one from a pane or a
-	// heartbeat, is out: a wake, a reopen, keys, closing the pane, a choke or a permission
-	// prompt, the push that follows a turn, and recording a failure (the operator sees red CI
+	// turns and no hooks, so everything that acts on a session, or judges one from a turn or a
+	// heartbeat, is out: a wake, a reopen, stopping a turn, a choke or a permission prompt,
+	// the push that follows a turn, and recording a failure (the operator sees red CI
 	// in `hyp status` and `hyp next`). Nor is the branch rebased, with or without rebase.auto:
 	// a rebase and a forced push under a session that works in that worktree would pull its
 	// commits out from under it, so the operator runs `hyp rebase` when they choose. What
@@ -372,7 +329,7 @@ func Plan(f Facts) Step {
 		v := f.PR
 		if rev, rounds := EvaluateReviews(f.Reviews, f.Reviewers, f.Head, PushedAt(f.Entries), ReviewWokenIDs(f.Entries, v.PR)); rev != nil {
 			if rounds >= MaxReviewRounds {
-				return needsYou(KindReviewRounds, ThreeReviewRoundsReason, false)
+				return needsYou(KindReviewRounds, ThreeReviewRoundsReason)
 			}
 			return none("operator-run: changes requested by %s on PR #%d: the operator's session handles it", rev.Author, v.PR)
 		}
@@ -386,19 +343,19 @@ func Plan(f Facts) Step {
 			return none("operator-run: CI is green, but the session has work beyond the push")
 		}
 		if f.Gated != "" {
-			return needsYou(KindGate, fmt.Sprintf("CI is green; the item is under the human gate %q, so a person decides", f.Gated), false)
+			return needsYou(KindGate, fmt.Sprintf("CI is green; the item is under the human gate %q, so a person decides", f.Gated))
 		}
 		if f.Item.Status == board.InReview {
 			return none("in review: %s", v.URL)
 		}
 		s.Action, s.Reason = ActReview, "CI is green: "+v.Reason
-		s.Ops = []Op{hyp("", "in-review", "--pr", v.URL, f.Item.ID)}
+		s.Ops = []Op{hyp("in-review", "--pr", v.URL, f.Item.ID)}
 		return s
 	}
 
-	// A headless turn takes no keys and no second turn beside it: whatever the journal or the
-	// pull request says is acted on when it has ended.
-	if f.Headless && f.Pane == PaneAlive {
+	// No second turn starts beside a running one: whatever the journal or the pull request
+	// says is acted on when it has ended.
+	if f.Running {
 		return none("working: its turn is running")
 	}
 
@@ -410,21 +367,14 @@ func Plan(f Facts) Step {
 			return none("parked until %s (pool %s): waiting for reset", park.ResetAt.UTC().Format(time.RFC3339), park.Pool)
 		}
 		if len(ctxFiles) > 0 {
-			return needsYou(KindContextGated, fmt.Sprintf("usage limit reset passed (%s, pool %s) (%s)", park.ResetAt.UTC().Format(time.RFC3339), park.Pool, contextGateNote(ctxFiles)), false)
-		}
-		if f.Pane != PaneAlive && harnessBeating(f.Choke) {
-			return none("the pane is %s, but the harness beat %ds ago: not reopening a session that runs", f.Pane, f.Choke.BeatAgeSecs)
+			return needsYou(KindContextGated, fmt.Sprintf("usage limit reset passed (%s, pool %s) (%s)", park.ResetAt.UTC().Format(time.RFC3339), park.Pool, contextGateNote(ctxFiles)))
 		}
 		p := park
 		s.Action = ActResume
 		s.Reason = fmt.Sprintf("usage limit reset passed (%s, pool %s): resuming session", park.ResetAt.UTC().Format(time.RFC3339), park.Pool)
 		s.Park = &p
-		if f.Pane == PaneAlive {
-			s.Ops = append(s.Ops, Op{Op: "send", Text: ResumeText()}, Op{Op: "key", Key: "enter"})
-		} else {
-			s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: ResumeText(), Note: "the usage limit reset has passed: resume the lane's session"})
-		}
-		s.Ops = append(s.Ops, hyp("", "lane", "resume", "--pool", park.Pool, "--reset-at", park.ResetAt.UTC().Format(time.RFC3339), f.Item.ID))
+		s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: ResumeText(), Note: "the usage limit reset has passed: resume the lane's session"})
+		s.Ops = append(s.Ops, hyp("lane", "resume", "--pool", park.Pool, "--reset-at", park.ResetAt.UTC().Format(time.RFC3339), f.Item.ID))
 		return s
 	}
 	if f.Screen != "" && (f.ScreenHash == "" || f.ScreenHash != LastParkScreenHash(f.Entries)) {
@@ -462,26 +412,14 @@ func Plan(f Facts) Step {
 				argv = append(argv, "--screen-hash", f.ScreenHash)
 			}
 			argv = append(argv, f.Item.ID)
-			s.Ops = []Op{hyp("", argv...)}
+			s.Ops = []Op{hyp(argv...)}
 			return s
 		}
 	}
 
-	state := f.Choke.State
-	if !f.Headless && state != StateTurnEnded && state != StatePermissionPrompt && f.Pane != PaneAlive {
-		// A lane claimed a moment ago has its first harness starting, and its pane may not
-		// carry the label yet: it is neither missing nor choked.
-		if i := LastClaim(f.Entries); i >= 0 && f.Now.Sub(f.Entries[i].Time) < ClaimGrace {
-			return none("claimed %s ago: waiting for its pane (pane %s)", Age(f.Now, f.Entries[i].Time), f.Pane)
-		}
-		// A pane that is gone, or whose harness exited, cannot finish a turn. Treat it as a
-		// stall: the session is resumed, within the same budget.
-		state = StateChoked
-		f.Choke.Reason = "the harness is not running (pane " + f.Pane + ")"
-	}
-	switch state {
+	switch f.Choke.State {
 	case StatePermissionPrompt:
-		return needsYou(KindPermissionPrompt, "the harness is waiting for a permission only a human can give", false)
+		return needsYou(KindPermissionPrompt, "the harness is waiting for a permission only a human can give")
 	case StateChoked, StateStale:
 		return wake(KindChoked, f.Choke.Reason)
 	case StateWorking:
@@ -494,7 +432,7 @@ func Plan(f Facts) Step {
 	}
 	if f.Pushed == "" || f.Head != f.Pushed || f.HasReviewReply {
 		if f.Ahead == 0 {
-			return needsYou("no_commits", "the lane ended its turn without a commit", false)
+			return needsYou("no_commits", "the lane ended its turn without a commit")
 		}
 		// hyp push ran commands.pre_pr on this very head and it failed: pushing again would
 		// fail the same way. The lane fixes it with a new commit, within its wakes. A woken
@@ -523,17 +461,17 @@ func Plan(f Facts) Step {
 				if f.ReviewerOff {
 					s.Reason = "tier M: the reviewer is off, so this head is journaled as skipped before it is pushed"
 				}
-				s.Ops = []Op{hyp("", "reviewer", f.Item.ID)}
+				s.Ops = []Op{hyp("reviewer", f.Item.ID)}
 				return s
 			case e.Kind == lanerec.KindReviewerBlocked:
 				if n := ReviewerRounds(f.Entries); n > MaxReviewerRounds {
-					return needsYou(KindReviewerRounds, fmt.Sprintf("the reviewer sent the lane back %d times with blocking findings (cap %d)", n-1, MaxReviewerRounds), false)
+					return needsYou(KindReviewerRounds, fmt.Sprintf("the reviewer sent the lane back %d times with blocking findings (cap %d)", n-1, MaxReviewerRounds))
 				}
 				return wake(KindReviewerBlocked, "the reviewer found blocking points in this head (they are in the brief)")
 			}
 		}
 		if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
-			return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n), false)
+			return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n))
 		}
 		argv := []string{"push", "-C", f.Worktree}
 		reason := "the lane ended its turn with commits that are not pushed"
@@ -562,24 +500,24 @@ func Plan(f Facts) Step {
 	if f.AutoMerge != "" && v.PR > 0 && !v.Draft && f.Gated == "" && len(ctxFiles) == 0 && !AutoMergeAttempted(f.Entries, v.PR) {
 		s.Action = ActAutoMerge
 		s.Reason = fmt.Sprintf("pull request #%d opened with merge.auto = %s: arming auto-merge", v.PR, f.AutoMerge)
-		s.Ops = []Op{hyp("", "automerge", "--item", f.Item.ID, strconv.Itoa(v.PR))}
+		s.Ops = []Op{hyp("automerge", "--item", f.Item.ID, strconv.Itoa(v.PR))}
 		return s
 	}
 	if rev, rounds := EvaluateReviews(f.Reviews, f.Reviewers, f.Head, PushedAt(f.Entries), ReviewWokenIDs(f.Entries, v.PR)); rev != nil {
 		if rounds >= MaxReviewRounds {
-			return needsYou(KindReviewRounds, ThreeReviewRoundsReason, false)
+			return needsYou(KindReviewRounds, ThreeReviewRoundsReason)
 		}
 		return reviewWake(v.PR, *rev, rounds)
 	}
 	if HasPendingReviewWake(f.Entries) {
-		return needsYou(KindReviewNoReply, "the lane ended its turn after a review wake without a commit or review reply", false)
+		return needsYou(KindReviewNoReply, "the lane ended its turn after a review wake without a commit or review reply")
 	}
 	switch v.Verdict {
 	case watch.Pending:
 		return none("%s", v.Reason)
 	case watch.Green:
 		if f.Gated != "" {
-			return needsYou(KindGate, fmt.Sprintf("CI is green; the item is under the human gate %q, so a person decides", f.Gated), false)
+			return needsYou(KindGate, fmt.Sprintf("CI is green; the item is under the human gate %q, so a person decides", f.Gated))
 		}
 		if f.AutoRebase && v.OutOfDate() && !v.Draft && v.Review != "changes_requested" && (v.Head == "" || v.Head == f.Head) {
 			if kind, why, ok := rebaseFailedAt(f.Entries, f.Head); ok {
@@ -589,7 +527,7 @@ func Plan(f Facts) Step {
 				return wake(KindPrePRFailed, why)
 			}
 			if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
-				return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n), false)
+				return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n))
 			}
 			base := v.Base
 			if base == "" {
@@ -603,7 +541,7 @@ func Plan(f Facts) Step {
 			return none("in review: %s", v.URL)
 		}
 		s.Action, s.Reason = ActReview, "CI is green: "+v.Reason
-		s.Ops = []Op{hyp("", "in-review", "--pr", v.URL, f.Item.ID)}
+		s.Ops = []Op{hyp("in-review", "--pr", v.URL, f.Item.ID)}
 		return s
 	case watch.Red:
 		// If hyp rebase already failed with a conflict on this head, its journal entry holds
@@ -620,11 +558,11 @@ func Plan(f Facts) Step {
 			w.Record = s.Record
 			return w
 		}
-		n := needsYou(v.Kind, v.Reason, false)
+		n := needsYou(v.Kind, v.Reason)
 		n.Record = s.Record
 		return n
 	case watch.NoStart, watch.Deadline:
-		n := needsYou(v.Kind, v.Reason, false)
+		n := needsYou(v.Kind, v.Reason)
 		n.Record = &Failure{Kind: v.Kind, Head: v.Head, Reason: v.Reason, Output: failureOutput(*v)}
 		return n
 	}
@@ -656,13 +594,6 @@ func ReviewerRounds(entries []journal.Entry) int {
 		}
 	}
 	return n
-}
-
-// harnessBeating says whether the lane's hooks fired within ClaimGrace, in this run: a sign
-// that a harness runs for its session, whatever the pane says. A Stop is the end of a turn,
-// not a sign that the harness is still there.
-func harnessBeating(c Choke) bool {
-	return c.BeatEvent != "" && c.BeatEvent != "Stop" && time.Duration(c.BeatAgeSecs)*time.Second < ClaimGrace
 }
 
 // failureOutput is what a failing check says, for the brief: names, conclusions, and where

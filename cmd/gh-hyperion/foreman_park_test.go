@@ -29,8 +29,8 @@ func TestForemanParkResumeAndPoolClaimWait(t *testing.T) {
 		e := newLaneEnv(t)
 		setClaimClock(t, now)
 
-		// 1. Tick sees the claude usage-limit fixture in the pane: plans ActPark (no wake, no needs-you).
-		step := e.tick(t, "alive", string(claudeScreen))
+		// 1. Tick sees the claude usage-limit fixture on the screen: plans ActPark (no wake, no needs-you).
+		step := e.tick(t, string(claudeScreen))
 		if step.Action != foreman.ActPark || step.Kind != "" || step.Park == nil {
 			t.Fatalf("park tick = %+v, want action=park with no failure kind", step)
 		}
@@ -90,7 +90,7 @@ func TestForemanParkResumeAndPoolClaimWait(t *testing.T) {
 
 		// 2. While parked before reset: tick waits and can-claim stops on the parked pool.
 		setClaimClock(t, now.Add(time.Hour))
-		waitStep := e.tick(t, "alive", string(claudeScreen))
+		waitStep := e.tick(t, string(claudeScreen))
 		if waitStep.Action != foreman.ActNone || !strings.Contains(waitStep.Reason, "parked until") {
 			t.Fatalf("tick while parked = %+v, want none waiting for reset", waitStep)
 		}
@@ -108,17 +108,17 @@ func TestForemanParkResumeAndPoolClaimWait(t *testing.T) {
 			t.Fatalf("can-claim while parked = %+v, want stopped_by=quota gate=parked reason=%q", d, wantReason)
 		}
 
-		// 3. After reset: tick plans ActResume (send + enter + hyp lane resume), and can-claim allows again.
+		// 3. After reset: tick plans ActResume (reopen + hyp lane resume), and can-claim allows again.
 		setClaimClock(t, resetAt)
-		resStep := e.tick(t, "alive", string(claudeScreen))
+		resStep := e.tick(t, string(claudeScreen))
 		if resStep.Action != foreman.ActResume || resStep.Kind != "" {
 			t.Fatalf("tick after reset = %+v, want action=resume kind=\"\"", resStep)
 		}
-		if len(resStep.Ops) != 3 || resStep.Ops[0].Op != "send" || resStep.Ops[1].Op != "key" || resStep.Ops[2].Op != "hyp" {
-			t.Fatalf("resume ops = %+v, want [send, key, hyp lane resume]", resStep.Ops)
+		if len(resStep.Ops) != 2 || resStep.Ops[0].Op != "reopen" || resStep.Ops[1].Op != "hyp" {
+			t.Fatalf("resume ops = %+v, want [reopen, hyp lane resume]", resStep.Ops)
 		}
-		if code, _, errb := hyp(resStep.Ops[2].Argv...); code != 0 {
-			t.Fatalf("hyp %v failed: code %d, err %q", resStep.Ops[2].Argv, code, errb)
+		if code, _, errb := hyp(resStep.Ops[1].Argv...); code != 0 {
+			t.Fatalf("hyp %v failed: code %d, err %q", resStep.Ops[1].Argv, code, errb)
 		}
 
 		// Journal now has parked + resumed and STILL 0 wakes.
@@ -227,8 +227,8 @@ weekly_share = 0.70
 window_reserve = 0.20
 `)
 
-	// Tick parks under the configured pool name `work-claude`, even on an exited pane.
-	step := e.tick(t, "exited", string(claudeScreen))
+	// Tick parks under the configured pool name `work-claude`.
+	step := e.tick(t, string(claudeScreen))
 	if step.Action != foreman.ActPark || step.Park == nil || step.Park.Pool != "work-claude" || !step.Park.ResetAt.Equal(resetAt) {
 		t.Fatalf("configured pool park tick = %+v, want pool=work-claude reset=%s", step, resetAt)
 	}

@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 
-	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
@@ -26,8 +25,8 @@ type started struct {
 	lane.Runner
 }
 
-// laneStartCmd claims a headless lane and starts its runner, or with --reopen runs the next
-// turn of a claimed one: what rex/lane.lua does for a headless lane, with no terminal.
+// laneStartCmd claims a lane and starts its runner, or with --reopen runs the next turn of a
+// claimed one, with no terminal.
 func laneStartCmd(args []string, stdout, stderr io.Writer) int {
 	var o claimOpts
 	var reopen, fresh bool
@@ -74,17 +73,6 @@ func doLaneStart(o claimOpts, stderr io.Writer) (started, error) {
 	// What could only give a lane this command cannot start is refused before the claim.
 	if o.self {
 		return started{}, errors.New("--self makes an operator-run lane: the session that claims it works it, so there is nothing to start")
-	}
-	a, _, err := loadProject(o.dir)
-	if err != nil {
-		return started{}, err
-	}
-	if a.Lab.LaneRunner != adapter.RunnerHeadless {
-		return started{}, errors.New(`this project's lane would be a pane lane: set [lab] lane_runner = "headless", or open it with rex do rex/lane.lua`)
-	}
-	// With no harness installed the claim refuses, and says which it looked for.
-	if h, err := lane.PickHarness(a.Harness.Order, lookPath); err == nil && !(harnessRunsHeadless(h) && harnessTakesToken(h)) {
-		return started{}, fmt.Errorf("a %s lane is a pane lane: only a Claude Code lane runs headless", h)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), claimWait)
 	defer cancel()
@@ -144,7 +132,7 @@ func startRunner(jr *journal.Journal, rec lane.Info, prompt string, prepare func
 	case rec.Operator():
 		return lane.Runner{}, fmt.Errorf("%s is operator-run (hyp claim --self): the session that claimed it works it; nothing starts or reopens it", rec.Item)
 	case rec.Runner != lanerec.RunnerHeadless:
-		return lane.Runner{}, fmt.Errorf("%s is a pane lane: its session lives in a Rex pane; reopen it with rex do rex/lane.lua reopen=%s", rec.Item, rec.Item)
+		return lane.Runner{}, fmt.Errorf("%s is %s", rec.Item, paneLaneLeft)
 	}
 	return lane.StartRunner(jr, rec, prompt, os.Environ(), prepare)
 }

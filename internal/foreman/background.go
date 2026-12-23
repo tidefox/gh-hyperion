@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// What runs beside the watch loop, by the rules of rex/foreman.lua: a `hyp push` runs the
-// project's own checks, and `hyp plan` asks a model, so neither may hold up the other lanes.
+// What runs beside the watch loop: a `hyp push` runs the project's own checks, and `hyp plan`
+// asks a model, so neither may hold up the other lanes.
 // The loop only starts them and looks at them again; it stays a single thread of its own.
 
 // Proc is a hyp command that runs beside the loop. Ending the context it was started with ends

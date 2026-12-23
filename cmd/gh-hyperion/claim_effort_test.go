@@ -39,9 +39,8 @@ func TestClaimEffortReachesLaunchAndRecord(t *testing.T) {
 			if err := json.Unmarshal([]byte(out), &info); err != nil {
 				t.Fatalf("%v in %q", err, out)
 			}
-			argv := info.Launch.Argv
-			if info.Effort != "high" || len(argv) < 3 || argv[len(argv)-3] != "--effort" || argv[len(argv)-2] != "high" || argv[len(argv)-1] != lane.Prompt {
-				t.Errorf("effort = %q, argv = %v, want --effort high before the prompt", info.Effort, argv)
+			if info.Effort != "high" {
+				t.Errorf("effort = %q, want high", info.Effort)
 			}
 			es, err := e.jr.Read("acme-widgets", info.Item)
 			if err != nil || len(es) != 1 || es[0].Fields["effort"] != "high" {
@@ -65,12 +64,10 @@ func TestClaimWithoutEffortAddsNoFlag(t *testing.T) {
 }
 
 func TestClaimRefusesBadEffortBeforeWriting(t *testing.T) {
-	agyAdapter := claimAdapter + "\n[harness]\norder = [\"agy\"]\n"
 	cases := []struct {
 		name, adapter, effort, want string
 	}{
 		{"unknown level", claimAdapter, "turbo", `unknown effort "turbo"`},
-		{"agy lane", agyAdapter, "high", "only a lane whose harness takes an effort level"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

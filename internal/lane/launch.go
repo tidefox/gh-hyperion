@@ -138,8 +138,7 @@ func WithSessionEffort(i Info, asked, session string) (out Info, warning string,
 // agy: --harness, else $HYPERION_HARNESS) and gives the environment its commits need, but has
 // nothing to launch and no credential to remove, and needs no harness binary. A harness that
 // is not named, or not one the trailer can spell, is refused: guessing would put the wrong
-// harness in every commit's trailer. The lane's Launch.Argv stays empty, so rex/lane.lua
-// refuses to open or reopen it.
+// harness in every commit's trailer. The lane's Launch.Argv stays empty: nothing starts it.
 func SelfHarness(model, harness string, i Info) (Info, error) {
 	if err := CheckModel(model); err != nil {
 		return i, err
@@ -187,7 +186,7 @@ func Harness(order []string, model string, i Info, hyp string, lookPath func(str
 			Drop: LaunchDrop(),
 		}
 		// The driver builds the launch line and the harness's own variables (a lane-private
-		// config directory); the token is not set here (WithClaudeToken).
+		// config directory); the token is not set here: the runner reads it at each turn.
 		l := driver.Launch{Model: model, Session: i.Session, Settings: i.Settings, ConfigDir: i.ConfigDir, Prompt: Prompt}
 		for k, v := range d.Env(l) {
 			i.Launch.Env[k] = v

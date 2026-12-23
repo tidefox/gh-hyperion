@@ -24,7 +24,6 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("XDG_CONFIG_HOME", dir)
-	probePanes = func(context.Context, []string) map[string]string { return nil }
 	code := m.Run()
 	os.RemoveAll(dir)
 	if err := leftInSourceTree(); err != nil {

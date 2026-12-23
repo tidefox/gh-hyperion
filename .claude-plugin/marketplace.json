@@ -11,7 +11,7 @@
       "name": "hyperion",
       "source": "./plugins/hyperion",
       "description": "A live sidebar for Hyperion (hyp): the foreman, each lane's run from claim to merge, open pull requests and their CI, the board's columns, and the lane journal as it happens",
-      "version": "0.2.1",
+      "version": "0.2.2",
       "category": "productivity",
       "keywords": [
         "hyperion",

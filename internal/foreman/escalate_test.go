@@ -68,8 +68,8 @@ func TestPlanRoutedEscalatesOnSecondRedCI(t *testing.T) {
 		if s.Record == nil || s.Record.Kind != watch.KindCIFailed {
 			t.Fatalf("expected failure Record for brief on CI escalation, got %+v", s.Record)
 		}
-		if got := ops(s); got != "close_pane hyp:lane hyp:brief reopen" {
-			t.Fatalf("ops = %q, want %q", got, "close_pane hyp:lane hyp:brief reopen")
+		if got := ops(s); got != "hyp:lane hyp:brief reopen" {
+			t.Fatalf("ops = %q, want %q", got, "hyp:lane hyp:brief reopen")
 		}
 		last := s.Ops[len(s.Ops)-1]
 		if !last.Fresh {

@@ -103,7 +103,7 @@ func TestTickArmsAutoMergeAndJournals(t *testing.T) {
 	e.gh.defaultAdapter = autoMergeDefaultAdapter
 
 	// Tick right after push sees merge.auto = "rebase" on the default branch and plans automerge.
-	s := e.tick(t, "alive", "done\n")
+	s := e.tick(t, "done\n")
 	if s.Action != foreman.ActAutoMerge || opNames(s) != "hyp:automerge" {
 		t.Fatalf("after push with merge.auto: %+v (%s)", s, opNames(s))
 	}
@@ -144,7 +144,7 @@ func TestTickArmsAutoMergeAndJournals(t *testing.T) {
 	}
 
 	// Next tick: already armed -> does not arm again, moves straight to In review.
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActReview || opNames(s) != "hyp:in-review" {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActReview || opNames(s) != "hyp:in-review" {
 		t.Fatalf("green after armed: %+v (%s)", s, opNames(s))
 	}
 }
@@ -161,7 +161,7 @@ func TestTickDoesNotArmWhenUnsetOrContextGated(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(e.info.Worktree, ".hyperion.toml"), []byte(autoMergeDefaultAdapter), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActReview || opNames(s) != "hyp:in-review" {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActReview || opNames(s) != "hyp:in-review" {
 		t.Fatalf("unset merge.auto must not arm: %+v", s)
 	}
 	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
@@ -183,7 +183,7 @@ func TestTickDoesNotArmWhenUnsetOrContextGated(t *testing.T) {
 	}
 	ctxHead, _ := lane.Git(context.Background(), e.info.Worktree, "rev-parse", "HEAD")
 	e.pushed(t, ctxHead, 7)
-	if s := e.tick(t, "alive", "done\n"); s.Action == foreman.ActAutoMerge {
+	if s := e.tick(t, "done\n"); s.Action == foreman.ActAutoMerge {
 		t.Fatalf("context-gated diff must not arm auto-merge: %+v", s)
 	}
 }
@@ -232,7 +232,7 @@ func TestTickAutoMergeFailureReportedInBriefWithoutFailingLane(t *testing.T) {
 
 	// Tick plans automerge; running hyp automerge fails because GitHub rejects it.
 	cur = t0.Add(2 * time.Minute)
-	s := e.tick(t, "alive", "done\n")
+	s := e.tick(t, "done\n")
 	if s.Action != foreman.ActAutoMerge {
 		t.Fatalf("expected ActAutoMerge, got %+v", s)
 	}
@@ -259,7 +259,7 @@ func TestTickAutoMergeFailureReportedInBriefWithoutFailingLane(t *testing.T) {
 	// Next tick must NOT retry arming and must NOT fail the lane: green CI goes straight to In review.
 	cur = t0.Add(3 * time.Minute)
 	e.gh.pr = "pr_green.json"
-	s = e.tick(t, "alive", "done\n")
+	s = e.tick(t, "done\n")
 	if s.Action != foreman.ActReview || opNames(s) != "hyp:in-review" {
 		t.Fatalf("after automerge failure, green CI should proceed to review without failing lane: %+v (%s)", s, opNames(s))
 	}

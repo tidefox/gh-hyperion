@@ -133,14 +133,12 @@ export function parseFeed(text: string, max: number): FeedRow[] {
   return out.sort((a, b) => b.at - a.at).slice(0, max)
 }
 
-/** `pid<TAB>start epoch seconds<TAB>cmdline` of each foreman process; the first that names the project. */
-export function parseForeman(text: string, dir: string): { pid: number; since: number } | null {
-  const rows = text
-    .split('\n')
-    .map(l => l.split('\t'))
-    .filter(p => p.length >= 3 && /\bforeman\.lua\b/.test(p[2] ?? ''))
-  const mine = rows.find(p => dir !== '' && (p[2] ?? '').includes(dir)) ?? rows[0]
-  return mine ? { pid: Number(mine[0]), since: Number(mine[1]) * 1000 } : null
+/** `hyp foreman show --json`: the project's foreman while it runs, else null. */
+export function parseForeman(text: string): { pid: number; since: number } | null {
+  const row = json(text) as Row | null
+  if (!row || str(row.state) !== 'running') return null
+  const since = Date.parse(str(row.since))
+  return { pid: num(row.pid) ?? 0, since: Number.isFinite(since) ? since : 0 }
 }
 
 /** `hyp brief --me --peek --json`: the host quota lines, or unpaced when no pool is configured. */

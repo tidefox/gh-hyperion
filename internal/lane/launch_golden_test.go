@@ -38,7 +38,6 @@ func TestGoldenClaudeLaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got = WithClaudeToken(got, "tok-example")
 	b, _ := json.MarshalIndent(got.Launch, "", "  ")
 	golden(t, "claude_launch.json", append(b, '\n'))
 

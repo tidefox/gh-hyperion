@@ -152,7 +152,6 @@ func TestPushRefusesNonPassingVerdictInLane(t *testing.T) {
 				Local:    true,
 				Worktree: laneDir,
 				Branch:   "feat/x",
-				Pane:     foreman.PaneAlive,
 				Choke:    foreman.Choke{State: foreman.StateTurnEnded},
 				Ahead:    1,
 				Head:     head,

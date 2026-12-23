@@ -9,8 +9,7 @@ import (
 	"time"
 )
 
-// The pushes and plans of the watch loop: the behaviour the Rex-driven tests of
-// rex/foreman.lua check, with no Rex, on a clock that only the loop's sleeping moves.
+// The pushes and plans of the watch loop, on a clock that only the loop's sleeping moves.
 
 // fakeProc runs until the test ends it, until it is waited for, or until its context ends.
 type fakeProc struct {

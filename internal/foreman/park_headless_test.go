@@ -12,7 +12,7 @@ import (
 )
 
 // A headless turn's rejected stream parks the lane, and the foreman resumes it after the
-// reset, or at once when the reset had passed before it looked. The pane still shows the
+// reset, or at once when the reset had passed before it looked. The screen still shows the
 // limit's banner, which must not park the lane again.
 func TestHeadlessRejectedStreamParksAndResumes(t *testing.T) {
 	now := time.Now().UTC().Truncate(time.Minute)
@@ -38,7 +38,7 @@ func TestHeadlessRejectedStreamParksAndResumes(t *testing.T) {
 			}
 			facts := func(es []journal.Entry, at time.Time) Facts {
 				return claudeFacts(func(f *Facts) {
-					f.Pane, f.Entries, f.Now = PaneExited, es, at
+					f.Entries, f.Now = es, at
 					f.Screen, f.ScreenHash = pane, HashScreen(pane)
 				})
 			}

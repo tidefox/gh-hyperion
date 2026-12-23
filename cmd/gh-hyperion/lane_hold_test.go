@@ -17,27 +17,6 @@ import (
 
 const holdItem = "PVTI_claim0102"
 
-// fakePanes stands in for Rex: the panes it was asked to close, and the error it answers.
-type fakePanes struct {
-	closed []string
-	err    error
-}
-
-func stubPanes(t *testing.T) *fakePanes {
-	t.Helper()
-	f := &fakePanes{}
-	old := closeLanePane
-	closeLanePane = func(_ context.Context, item string) error {
-		if f.err != nil {
-			return f.err
-		}
-		f.closed = append(f.closed, item)
-		return nil
-	}
-	t.Cleanup(func() { closeLanePane = old })
-	return f
-}
-
 // kinds lists the journal's kinds from the latest claim on.
 func holdKinds(t *testing.T, e *laneEnvT) []string {
 	t.Helper()
@@ -71,12 +50,8 @@ func TestLaneHoldStopsTheForemanActingOnTheLane(t *testing.T) {
 	if got := holdKinds(t, e); !sameKinds(got, foreman.KindHold) {
 		t.Fatalf("journal = %v, want one hold", got)
 	}
-	if s := e.tick(t, "alive", "done\n"); s.Action != "none" || !strings.Contains(s.Reason, "held") || len(s.Ops) != 0 {
+	if s := e.tick(t, "done\n"); s.Action != "none" || !strings.Contains(s.Reason, "held") || len(s.Ops) != 0 {
 		t.Fatalf("a held lane: %+v", s)
-	}
-	// A dead pane would be reopened; a held one is left.
-	if s := e.tick(t, "missing", ""); s.Action != "none" || len(s.Ops) != 0 {
-		t.Fatalf("a held lane with no pane: %+v", s)
 	}
 	code, out, errb = hyp("status", "-C", e.root, "--no-checks")
 	if code != 0 || !strings.Contains(out, "held") {
@@ -89,7 +64,7 @@ func TestLaneHoldStopsTheForemanActingOnTheLane(t *testing.T) {
 	if got := holdKinds(t, e); !sameKinds(got, foreman.KindHold, foreman.KindRelease) {
 		t.Fatalf("journal = %v", got)
 	}
-	if s := e.tick(t, "alive", "done\n"); s.Action != "needs-you" || s.Kind != "no_commits" {
+	if s := e.tick(t, "done\n"); s.Action != "needs-you" || s.Kind != "no_commits" {
 		t.Fatalf("after the release, normal ticks: %+v", s)
 	}
 	if code, out, _ = hyp("status", "-C", e.root, "--no-checks"); code != 0 || strings.Contains(out, "held") {
@@ -142,7 +117,6 @@ func TestLaneHoldJSON(t *testing.T) {
 
 func TestLaneHoldReleaseAndStopRefuse(t *testing.T) {
 	e := newLaneEnv(t)
-	panes := stubPanes(t)
 	for _, verb := range []string{"hold", "release", "stop"} {
 		for _, c := range []struct {
 			name string
@@ -166,9 +140,6 @@ func TestLaneHoldReleaseAndStopRefuse(t *testing.T) {
 	if got := holdKinds(t, e); len(got) != 0 {
 		t.Errorf("a refusal journaled %v", got)
 	}
-	if len(panes.closed) != 0 {
-		t.Errorf("a refusal closed panes %v", panes.closed)
-	}
 	if _, freed := e.s.Last("ClearField"); freed {
 		t.Errorf("a refusal freed the slot")
 	}
@@ -176,7 +147,6 @@ func TestLaneHoldReleaseAndStopRefuse(t *testing.T) {
 
 func TestLaneHoldRefusesALaneThatIsNoMore(t *testing.T) {
 	e := newLaneEnv(t)
-	stubPanes(t)
 	if code, out, errb := hyp("lane", "stop", "-C", e.root, holdItem); code != 0 {
 		t.Fatalf("stop: code %d, out %q, stderr %q", code, out, errb)
 	}
@@ -205,7 +175,6 @@ func TestLaneHoldRefusesAnOperatorRunLane(t *testing.T) {
 
 func stopped(t *testing.T, e *laneEnvT, to string) {
 	t.Helper()
-	panes := stubPanes(t)
 	before := statusWrites(e.s)
 	args := []string{"lane", "stop", "-C", e.root}
 	want := "opt_ready"
@@ -216,9 +185,6 @@ func stopped(t *testing.T, e *laneEnvT, to string) {
 	code, out, errb := hyp(append(args, holdItem)...)
 	if code != 0 {
 		t.Fatalf("stop: code %d, out %q, stderr %q", code, out, errb)
-	}
-	if len(panes.closed) != 1 || panes.closed[0] != holdItem {
-		t.Errorf("panes closed = %v", panes.closed)
 	}
 	if got := statusWrites(e.s); got != before+1 {
 		t.Fatalf("Status writes = %d, want %d; board calls: %v", got, before+1, e.s.Ops())
@@ -286,7 +252,6 @@ func TestLaneStopEndsAHeldLane(t *testing.T) {
 
 func TestLaneStopRefusesOtherStatuses(t *testing.T) {
 	e := newLaneEnv(t)
-	panes := stubPanes(t)
 	before := statusWrites(e.s)
 	for _, to := range []string{"Done", "In progress", "Needs you", "nowhere", ""} {
 		code, _, errb := hyp("lane", "stop", "-C", e.root, "--to", to, holdItem)
@@ -294,35 +259,25 @@ func TestLaneStopRefusesOtherStatuses(t *testing.T) {
 			t.Errorf("--to %q: code %d, stderr %q", to, code, errb)
 		}
 	}
-	if len(panes.closed) != 0 || statusWrites(e.s) != before {
-		t.Errorf("a refused stop changed something: panes %v, board %v", panes.closed, e.s.Ops())
+	if statusWrites(e.s) != before {
+		t.Errorf("a refused stop changed something: board %v", e.s.Ops())
 	}
 }
 
-// The risk: the lane's session is still running when its slot is freed. A pane that cannot be
-// looked up or closed stops the whole command, and nothing is changed.
-func TestLaneStopChangesNothingWhenThePaneCannotBeClosed(t *testing.T) {
+// A lane from before the pane runner was removed has a terminal hyp cannot reach: the stop
+// frees its slot and says to close the terminal.
+func TestLaneStopOfAPaneLaneSaysToCloseItsTerminal(t *testing.T) {
 	e := newLaneEnv(t)
-	panes := stubPanes(t)
-	panes.err = errors.New("rex block close failed")
-	before := statusWrites(e.s)
-
+	rec := e.info
+	rec.Runner = ""
+	if err := lanerec.WriteState(e.jr, rec); err != nil {
+		t.Fatal(err)
+	}
 	code, out, errb := hyp("lane", "stop", "-C", e.root, holdItem)
-	if code != 1 || out != "" || !strings.Contains(errb, "rex block close failed") {
+	if code != 0 || !strings.Contains(out, "close its terminal") {
 		t.Fatalf("code %d, out %q, stderr %q", code, out, errb)
 	}
-	if got := holdKinds(t, e); len(got) != 0 {
-		t.Errorf("journaled %v", got)
-	}
-	if _, freed := e.s.Last("ClearField"); freed || statusWrites(e.s) != before {
-		t.Errorf("the board changed: %v", e.s.Ops())
-	}
-	if _, err := lanerec.ReadState(e.jr, "acme-widgets", holdItem); err != nil {
-		t.Errorf("the lane's record is gone: %v", err)
-	}
-	// Once the pane can be closed, the same command finishes.
-	panes.err = nil
-	if code, _, errb = hyp("lane", "stop", "-C", e.root, holdItem); code != 0 {
-		t.Fatalf("second stop: code %d, stderr %q", code, errb)
+	if _, freed := e.s.Last("ClearField"); !freed {
+		t.Errorf("the slot was not freed; board calls: %v", e.s.Ops())
 	}
 }

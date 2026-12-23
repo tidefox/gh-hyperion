@@ -30,6 +30,13 @@ const (
 	StateStale            = "stale"             // pane is gone, or no sign of life (heartbeat or screen sample) within the frozen window
 )
 
+// The states of a lane's terminal, as ChokeInput.Pane and `hyp choke --pane` take them.
+const (
+	PaneAlive   = "alive"   // the pane exists and its program runs
+	PaneExited  = "exited"  // the pane exists but the harness has ended
+	PaneMissing = "missing" // there is no pane for the lane
+)
+
 // DefaultFrozen is how long a lane's heartbeat and screen may both stay still before it counts
 // as choked. A long tool call keeps a spinner moving, and a hook beats on every tool, so a
 // quarter of an hour of nothing at all is a stall, not thought.
@@ -231,8 +238,8 @@ func Detect(in ChokeInput) Choke {
 	wouldStall := paneGone || (beatStale && screenFrozen) || (signStale && !screenSampledFresh)
 
 	if in.Headless {
-		// A young heartbeat is no sign that a harness runs here (harnessBeating): the lock
-		// says whether one does.
+		// A young heartbeat is no sign that a harness runs here: the lock says whether one
+		// does.
 		c.BeatEvent = ""
 		switch {
 		case in.Pane == PaneAlive:
