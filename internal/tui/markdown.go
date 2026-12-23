@@ -285,25 +285,36 @@ func (d mdDrawer) barAfter(c *ast.Text) bool {
 	return found && strings.HasPrefix(strings.TrimSpace(next), "|")
 }
 
-// link is a link's words, which open the page where the terminal can. Where they do not say
-// where it goes, that follows them.
+// urlWords is words that read as an address: with a scheme, or a host and a path.
+var urlWords = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://|(^|\s)(www\.|[\w-]+(\.[\w-]+)+/)`)
+
+// link is a link's words, which open the page where the terminal can. Where they are not where
+// it goes, that follows them: its host, or all of it when the words read as another address.
 func (d mdDrawer) link(words []seg, target string) []seg {
 	var said strings.Builder
 	for _, s := range words {
 		said.WriteString(s.s)
 	}
 	target = oneLineText(target)
-	where := target
+	where, home := target, ""
 	if u, err := url.Parse(target); err == nil && (u.Scheme == "https" || u.Scheme == "http") && u.Host != "" && len(target) <= urlMax {
 		where = u.Host
+		if strings.Trim(u.Path, "/") == "" && u.RawQuery == "" && u.Fragment == "" && u.User == nil {
+			home = u.Host
+		}
 		for i := range words {
 			if words[i].s != "\n" {
 				words[i].url = u.String()
 			}
 		}
 	}
-	if where == "" || strings.Contains(said.String(), where) {
+	whole := strings.TrimSuffix(target, "/")
+	_, bare, _ := strings.Cut(whole, "://")
+	switch is := strings.TrimSuffix(strings.Trim(strings.TrimSpace(said.String()), "`"), "/"); {
+	case target == "", is == whole, bare != "" && is == bare, home != "" && is == home:
 		return words
+	case urlWords.MatchString(said.String()):
+		where = target
 	}
 	return append(words, d.t.dim(" ("+where+")"))
 }
