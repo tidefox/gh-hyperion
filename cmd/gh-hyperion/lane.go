@@ -131,11 +131,11 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       judging it by what its pane and heartbeats did meanwhile (a hold does not pause the
       harness). Releasing a lane that is not held changes nothing. Same refusals as hold.
   gh-hyperion lane stop [-C dir] [--to Ready|Inbox] [--json] <item>
-      Ends a running lane and returns its item to the board: closes the lane's Rex pane, moves
-      the item to --to (default Ready), frees the slot, journals "stop" and "close", removes the
-      lane's record from the state directory and releases the claim lock. The branch and the
-      worktree stay, with everything in them. If the pane cannot be looked up or closed,
-      nothing is changed. A step that fails after that is named, and running it again finishes
+      Ends a running lane and returns its item to the board: ends its session (a headless
+      lane's turn with every process of it, else the lane's Rex pane), moves the item to --to
+      (default Ready), frees the slot, journals "stop" and "close", removes the lane's record
+      from the state directory and releases the claim lock. The branch and the worktree stay,
+      with everything in them. If the session cannot be ended, nothing is changed. A step that fails after that is named, and running it again finishes
       the stop. Same refusals as hold, except that an operator-run lane can be stopped (it has
       no pane to close). Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane override [-C dir] --reason "<text>" [--json] <item>

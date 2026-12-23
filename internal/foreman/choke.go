@@ -14,6 +14,7 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
@@ -125,6 +126,9 @@ type ChokeInput struct {
 	Now           time.Time
 	Frozen        time.Duration // how long heartbeat and screen may both be still; DefaultFrozen if zero
 	TurnLimit     time.Duration // how long a verify may run; past it a silent lane is choked
+	// Headless is a lane with no terminal: Pane is PaneAlive while its turn lock is held and
+	// PaneExited otherwise, and that decides, never the age of a heartbeat or a screen.
+	Headless bool
 }
 
 // Choke is the answer.
@@ -226,6 +230,29 @@ func Detect(in ChokeInput) Choke {
 	pushedTurnEnded := !pushedAt.IsZero() && !activeAfterPush
 	wouldStall := paneGone || (beatStale && screenFrozen) || (signStale && !screenSampledFresh)
 
+	if in.Headless {
+		// A young heartbeat is no sign that a harness runs here (harnessBeating): the lock
+		// says whether one does.
+		c.BeatEvent = ""
+		switch {
+		case in.Pane == PaneAlive:
+			c.State, c.Reason = StateWorking, "its turn is running"
+		case fresh && beat.Event == "Stop":
+			c.State, c.TurnFailed = StateTurnEnded, beat.Failed
+			c.Reason = "the Stop hook ran"
+			if beat.Failed {
+				c.Reason = "the Stop hook ran and the verify budget ran out"
+			}
+		case pushedTurnEnded:
+			c.State, c.Reason = StateTurnEnded, "the turn's commits are already pushed"
+		case !turnBegun(in.Entries) && in.Now.Sub(baseline) < ClaimGrace:
+			c.State, c.Reason = StateWorking, "waiting for its turn to start"
+		default:
+			c.State, c.Reason = StateStale, "no turn is running, and the last one ran no Stop hook"
+		}
+		return c
+	}
+
 	switch {
 	case fresh && beat.Event == "Notification" && beat.NotificationType == "permission_prompt":
 		c.State, c.Reason = StatePermissionPrompt, "the harness is waiting for a permission"
@@ -282,6 +309,25 @@ func Detect(in ChokeInput) Choke {
 		}
 	}
 	return c
+}
+
+// turnBegun says whether a headless runner has run since the journal last asked for a turn:
+// it journaled the turn, or why it could not run one. A resume is journaled after its reopen,
+// so the park before it is what asked.
+func turnBegun(entries []journal.Entry) bool {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch e := entries[i]; e.Kind {
+		case lane.KindTurn:
+			return true
+		case lanerec.KindFailure:
+			if str(e, "failure_kind") == "" && str(e, "head") == "" {
+				return true
+			}
+		case lanerec.KindClaim, lanerec.KindWake, lanerec.KindReviewWake, lanerec.KindEscalate, lanerec.KindParked:
+			return false
+		}
+	}
+	return true
 }
 
 // baseline is the time of the lane's latest claim, wake, review wake, resume or escalation:

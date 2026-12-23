@@ -16,6 +16,15 @@ var probePanes = detectRexPanes
 
 const rexProbeTimeout = 5 * time.Second
 
+// turnState is a headless lane's pane state, from its turn lock: such a lane needs no pane,
+// and Rex is not asked about it.
+func turnState(running bool) string {
+	if running {
+		return foreman.PaneAlive
+	}
+	return foreman.PaneExited
+}
+
 type rexRunner func(ctx context.Context, args ...string) ([]byte, error)
 
 func execRex(ctx context.Context, args ...string) ([]byte, error) {

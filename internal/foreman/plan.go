@@ -71,6 +71,7 @@ type Facts struct {
 	Branch     string
 	Entries    []journal.Entry
 	Pane       string
+	Headless   bool   // no terminal: Pane is alive while the lane's turn lock is held, exited otherwise
 	Harness    string // the lane's harness (claude, agy)
 	Pool       string // the quota pool for this lane's harness (defaults to Harness)
 	Screen     string // the lane's pane text, if read: checked for harness usage-limit messages
@@ -395,6 +396,12 @@ func Plan(f Facts) Step {
 		return s
 	}
 
+	// A headless turn takes no keys and no second turn beside it: whatever the journal or the
+	// pull request says is acted on when it has ended.
+	if f.Headless && f.Pane == PaneAlive {
+		return none("working: its turn is running")
+	}
+
 	// A lane that hit a harness usage limit is parked until the reset: no wake is spent and
 	// nothing is posted (ADR 0013). A merged or closed pull request, and Needs you, still
 	// ran above.
@@ -461,7 +468,7 @@ func Plan(f Facts) Step {
 	}
 
 	state := f.Choke.State
-	if state != StateTurnEnded && state != StatePermissionPrompt && f.Pane != PaneAlive {
+	if !f.Headless && state != StateTurnEnded && state != StatePermissionPrompt && f.Pane != PaneAlive {
 		// A lane claimed a moment ago has its first harness starting, and its pane may not
 		// carry the label yet: it is neither missing nor choked.
 		if i := LastClaim(f.Entries); i >= 0 && f.Now.Sub(f.Entries[i].Time) < ClaimGrace {

@@ -51,7 +51,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       time it did), and "taken", the time of the board read. A reader treats a snapshot whose
       "taken" is older than a few foreman intervals as stale. It makes no call beyond the board
       read status makes anyway; a snapshot that cannot be written is a warning, not a failure.
-  gh-hyperion tick [-C dir] --pane alive|exited|missing [--screen file|-]
+  gh-hyperion tick [-C dir] [--pane alive|exited|missing] [--screen file|-]
                    [--claims n] [--max-claims n] [--until time] <item>
       What the foreman does next for one lane, as JSON: an action (none, push, reviewer, automerge, rebase, wake,
       escalate, park, resume, needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
@@ -159,6 +159,7 @@ type localLane struct {
 	Model      string
 	ModelClass string
 	Routed     bool
+	Headless   bool // its turns run as `claude -p`: the turn lock says whether it runs
 	Beat       *hook.Beat
 	Screen     foreman.Screen
 }
@@ -190,6 +191,7 @@ func (e *laneEnv) local(item board.Item) (localLane, error) {
 			}
 		}
 		if rec, err := lanerec.ReadState(e.jr, e.a.Project.Name, item.ID); err == nil {
+			l.Headless = rec.Runner == lanerec.RunnerHeadless
 			if rec.Harness != "" {
 				l.Harness = rec.Harness
 			}
@@ -472,10 +474,18 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 	}
 	locals := make([]statusLocal, len(running))
 	var localItems []string
+	turns := map[string]string{} // the headless lanes' states
 	for i, it := range running {
+		// The lock is looked at before the journal is read: a turn that has let go of it has
+		// written all it had to.
+		turn, terr := lane.TurnRunning(e.jr, e.a.Project.Name, it.ID)
 		l, lerr := e.local(it)
+		if lerr == nil && l.Headless {
+			lerr = terr
+			turns[it.ID] = turnState(turn)
+		}
 		locals[i] = statusLocal{item: it, local: l, err: lerr}
-		if lerr == nil && l.Local && !foreman.Operator(l.Entries) {
+		if lerr == nil && l.Local && !l.Headless && !foreman.Operator(l.Entries) {
 			localItems = append(localItems, it.ID)
 		}
 	}
@@ -494,11 +504,16 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 		}
 		if l.Local {
 			r.Host, r.Branch, r.Worktree = "local", l.Branch, l.Worktree
+			pane := panes[it.ID]
+			if l.Headless {
+				pane = turns[it.ID]
+			}
 			choke := foreman.Detect(foreman.ChokeInput{
 				Beat:      l.Beat,
 				Entries:   l.Entries,
 				Screen:    l.Screen,
-				Pane:      panes[it.ID],
+				Pane:      pane,
+				Headless:  l.Headless,
 				Now:       e.now,
 				TurnLimit: turnLimit,
 			})
@@ -589,7 +604,7 @@ func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	fs.IntVar(&maxClaims, "max-claims", 0, "at most this many claims in this run (0: no limit)")
 	fs.StringVar(&untilStr, "until", "", "end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM)")
 	rest, err := parseInterspersed(fs, args)
-	if err != nil || len(rest) != 1 || (pane != foreman.PaneAlive && pane != foreman.PaneExited && pane != foreman.PaneMissing) || claims < 0 || maxClaims < 0 {
+	if err != nil || len(rest) != 1 || (pane != "" && pane != foreman.PaneAlive && pane != foreman.PaneExited && pane != foreman.PaneMissing) || claims < 0 || maxClaims < 0 {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
 		return 2
 	}
@@ -623,12 +638,19 @@ func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer cancel()
 	budget := foreman.ClaimGateInput{Claims: claims, MaxClaims: maxClaims, Until: until}
 	step, err := doTick(ctx, dir, rest[0], pane, text, budget, stderr)
+	if errors.Is(err, errNoPane) {
+		fmt.Fprintln(stderr, "tick:", err)
+		return 2
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "tick:", err)
 		return 1
 	}
 	return printJSON(stdout, stderr, "tick", step)
 }
+
+// errNoPane is a tick of a pane lane without the state of its pane: bad usage.
+var errNoPane = errors.New("--pane is required for a pane lane")
 
 // chokeWindow is how long a lane's heartbeat and screen may both stay still.
 const chokeWindow = foreman.DefaultFrozen
@@ -658,9 +680,21 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	if item.Lane == "" {
 		return foreman.Step{Item: item.ID, Ref: item.Ref(), Action: foreman.ActNone, Reason: "the item is in no lane"}, nil
 	}
+	// Before the journal is read, as in status: a turn that let go of the lock is all there.
+	turn, turnErr := lane.TurnRunning(e.jr, e.a.Project.Name, item.ID)
 	l, err := e.local(item)
 	if err != nil {
 		return foreman.Step{}, err
+	}
+	switch {
+	case l.Headless:
+		// The caller's --pane says nothing of a lane that needs none.
+		if turnErr != nil {
+			return foreman.Step{}, turnErr
+		}
+		pane = turnState(turn)
+	case pane == "" && l.Local && !foreman.Operator(l.Entries):
+		return foreman.Step{}, errNoPane
 	}
 	// No second act while the lane's push runs, whoever started it: the lock outlives a
 	// foreman's memory of it. Nothing else of the lane is read, so it costs no call.
@@ -675,7 +709,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	}
 	f := foreman.Facts{
 		Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch,
-		Entries: l.Entries, Pane: pane, Now: e.now, AutoRebase: e.a.Rebase.Auto, ClaimGate: budget,
+		Entries: l.Entries, Pane: pane, Headless: l.Headless, Now: e.now, AutoRebase: e.a.Rebase.Auto, ClaimGate: budget,
 		Routed: l.Routed, Model: l.Model, ModelClass: l.ModelClass, Models: e.a.Models,
 	}
 	if !l.Local {
@@ -750,7 +784,10 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 			chokeText, chokeHash = text, f.ScreenHash
 		}
 		turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
-		if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, chokeHash, chokeText, pane, chokeWindow, turnLimit, e.now); err != nil {
+		if f.Headless {
+			// No screen is kept or read for a lane its turn lock speaks for.
+			f.Choke = foreman.Detect(foreman.ChokeInput{Beat: l.Beat, Entries: l.Entries, Pane: pane, Headless: true, Now: e.now})
+		} else if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, chokeHash, chokeText, pane, chokeWindow, turnLimit, e.now); err != nil {
 			return foreman.Step{}, err
 		}
 	}

@@ -304,12 +304,13 @@ lane on this host.
 - `hyp lane release <item>` journals `release`, and the next tick judges the lane again by
   what its pane and heartbeats did meanwhile. Releasing a lane that is not held changes
   nothing. A hold also ends with its run, at `lane done` or `lane stop`.
-- `hyp lane stop <item> [--to Ready|Inbox]` closes the lane's Rex pane, moves the item to
+- `hyp lane stop <item> [--to Ready|Inbox]` ends the lane's session (a headless lane's turn
+  with its processes, else the lane's Rex pane), moves the item to
   `--to` (default Ready), frees the slot, journals `stop` and then `close` (the close line has
   `stopped: true`), removes the lane's record from the state directory and releases the claim
   lock. The branch and worktree stay, with everything in them, and the item's pull request is
-  not touched. If Rex cannot list or close the pane, nothing is changed, so a session that
-  still runs never loses its slot. A step that fails after that is named, and running `stop`
+  not touched. If the session cannot be ended (for a pane lane, Rex cannot list or close the
+  pane), nothing is changed, so a session that still runs never loses its slot. A step that fails after that is named, and running `stop`
   again finishes it. A lock that could not be released is retried by `hyp lane done <item>`,
   which then touches no worktree.
 
