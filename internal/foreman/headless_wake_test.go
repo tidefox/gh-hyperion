@@ -235,22 +235,17 @@ exit 1`)
 	h.transcript()
 	session := h.session()
 
-	// The runner has exited and left its output in the pane: the foreman parks the lane.
-	parked := claudeFacts(func(f *Facts) { f.Pane, f.Screen, f.ScreenHash = PaneExited, pane, HashScreen(pane) })
-	s := Plan(parked)
-	if s.Action != ActPark || s.Park == nil {
-		t.Fatalf("step = %s (%s), pane:\n%s", s.Action, s.Reason, pane)
-	}
-	if _, err := RecordPark(h.jr, h.rec.Project, h.rec.Item, *s.Park); err != nil {
-		t.Fatal(err)
-	}
-
+	// The runner journaled the park itself.
 	entries, err := h.jr.Read(h.rec.Project, h.rec.Item)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s = Plan(claudeFacts(func(f *Facts) {
-		f.Pane, f.Entries, f.Now = PaneExited, entries, s.Park.ResetAt.Add(time.Minute)
+	park, ok := ActivePark(entries)
+	if !ok {
+		t.Fatalf("not parked, pane:\n%s", pane)
+	}
+	s := Plan(claudeFacts(func(f *Facts) {
+		f.Pane, f.Entries, f.Now = PaneExited, entries, park.ResetAt.Add(time.Minute)
 	}))
 	if s.Action != ActResume || s.Ops[0].Op != "reopen" || s.Ops[0].Fresh {
 		t.Fatalf("step = %s %q", s.Action, ops(s))

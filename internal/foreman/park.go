@@ -10,6 +10,7 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
@@ -77,12 +78,12 @@ func DetectLimit(harness, text string, now time.Time) (LimitHit, bool) {
 }
 
 // parkTail returns the last non-empty decorated-stripped lines of text after the latest
-// ResumePrefix line, if any.
+// ResumePrefix line or headless park line, if any.
 func parkTail(text string) []string {
 	raw := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
 	start := 0
 	for i, l := range raw {
-		if strings.Contains(l, ResumePrefix) {
+		if strings.Contains(l, ResumePrefix) || strings.HasPrefix(l, lane.HeadlessParkedPrefix) {
 			start = i + 1
 		}
 	}

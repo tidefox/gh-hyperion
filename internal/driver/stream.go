@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 )
 
 // A headless lane reads its harness's output as a stream of events. The kinds below are what a
@@ -25,6 +26,7 @@ const (
 	StreamUsage            StreamKind = "usage"             // the turn's tokens, and the session's tokens and cost
 	StreamPermissionDenied StreamKind = "permission_denied" // a rule or the missing prompt refused a tool
 	StreamTurnEnd          StreamKind = "turn_end"          // the harness has nothing more to say
+	StreamLimit            StreamKind = "limit"             // the account's usage limit refused a request
 )
 
 // TokenUsage is a turn's token counts.
@@ -40,7 +42,8 @@ type StreamEvent struct {
 	Kind    StreamKind
 	Session string          // StreamSession
 	Model   string          // StreamSession: the model that answers, as the harness names it
-	Text    string          // StreamText; StreamPermissionDenied: the harness's message; StreamToolResult: the content
+	ResetAt time.Time       // StreamLimit: when the limit lifts
+	Text    string          // StreamLimit: the limit's type; StreamText; StreamPermissionDenied: the harness's message; StreamToolResult: the content
 	Tool    string          // StreamToolCall, StreamPermissionDenied: the tool's name
 	ToolID  string          // StreamToolCall, StreamToolResult, StreamPermissionDenied: the call's id
 	Input   json.RawMessage // StreamToolCall: the tool's input, as the harness wrote it
@@ -61,7 +64,7 @@ type StreamParser interface {
 }
 
 // ParseStream reads a `claude -p --output-format stream-json` stream, one JSON object per line.
-// Lines of a kind it does not know (hooks, rate limits, thinking counts) are skipped; a line that
+// Lines of a kind it does not know (hooks, thinking counts) are skipped; a line that
 // is not JSON is an error that names the line.
 func (Claude) ParseStream(r io.Reader) ([]StreamEvent, error) {
 	var (
@@ -168,6 +171,29 @@ func parseClaudeLine(line []byte, denied map[string]bool) ([]StreamEvent, error)
 		return parseClaudeMessage(line, h.Type)
 	case h.Type == "result":
 		return parseClaudeResult(line, denied)
+	case h.Type == "rate_limit_event":
+		return parseClaudeRateLimit(line)
+	}
+	return nil, nil
+}
+
+// parseClaudeRateLimit yields a limit event for a rejected status with a reset time. The
+// other statuses (allowed, allowed_warning) let the request through, and so does a rejected
+// window while the account spends overage.
+func parseClaudeRateLimit(line []byte) ([]StreamEvent, error) {
+	var r struct {
+		Info struct {
+			Status   string `json:"status"`
+			ResetsAt int64  `json:"resetsAt"` // Unix seconds
+			Type     string `json:"rateLimitType"`
+			Overage  bool   `json:"isUsingOverage"`
+		} `json:"rate_limit_info"`
+	}
+	if err := json.Unmarshal(line, &r); err != nil {
+		return nil, err
+	}
+	if i := r.Info; i.Status == "rejected" && !i.Overage && i.ResetsAt > 0 {
+		return []StreamEvent{{Kind: StreamLimit, ResetAt: time.Unix(i.ResetsAt, 0).UTC(), Text: i.Type}}, nil
 	}
 	return nil, nil
 }

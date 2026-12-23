@@ -14,6 +14,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
 // laneHeadlessCmd runs one turn of a headless lane in its pane. Closing the pane (lane stop,
@@ -74,9 +75,18 @@ func doLaneHeadless(ctx context.Context, dir, item, prompt string, out io.Writer
 		}
 		commands = append(commands, expanded)
 	}
+	// The park is filed under the pool the claim gates look at.
+	pool := rec.Harness
+	if cfgDir, err := configDir(); err == nil {
+		if cfg, err := quota.LoadConfig(cfgDir); err == nil {
+			if pools := harnessPools(cfg, rec.Harness); len(pools) > 0 {
+				pool = pools[0]
+			}
+		}
+	}
 	return lane.RunTurn(ctx, lane.Turn{
 		Rec: rec, Prompt: prompt, Limit: time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute,
 		Token: readClaudeToken, Allow: lane.AllowPrefixes(lane.HeadlessAllow(commands...), a.Commands.LaneAllow),
-		Journal: jr, Out: out, Environ: os.Environ(),
+		Journal: jr, Out: out, Environ: os.Environ(), Pool: pool,
 	})
 }
