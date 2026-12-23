@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"slices"
 	"strings"
 	"unicode"
 
@@ -51,7 +52,47 @@ func (paletteView) lines(m Model, _ int) []string      { return m.paletteLines()
 func (paletteView) own(Model) []binding                { return nil }
 func (paletteView) does(Model, action) string          { return "" }
 func (paletteView) run(*Model, action, string) tea.Cmd { return nil }
-func (paletteView) mouse(*Model, tea.MouseMsg) tea.Cmd { return nil }
+func (paletteView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd { return m.paletteMouse(msg) }
+
+// paletteHit is what a click on the drawn palette takes: the cells from x up to end of one of
+// its lines, which press key. On an act's line the cursor goes to that act first.
+type paletteHit struct {
+	line, x, end int
+	key          tea.KeyPressMsg
+	act          int // in the filtered list, -1 for none
+}
+
+// paletteMouse presses the key of what is under the pointer, so that a click does what the key
+// does, a yes included (yes.go). The wheel moves the list's selection. While an act runs
+// nothing is drawn to click.
+func (m *Model) paletteMouse(msg tea.MouseMsg) tea.Cmd {
+	at := msg.Mouse()
+	var key tea.KeyPressMsg
+	switch _, click := msg.(tea.MouseClickMsg); {
+	case click && at.Button == tea.MouseLeft:
+		_, hits := m.paletteDraw()
+		// The palette's column starts at the screen's second cell (body).
+		x, y := at.X-1, at.Y-bodyTop
+		i := slices.IndexFunc(hits, func(h paletteHit) bool {
+			return h.line == y && y < m.listHeight() && x >= h.x && x < h.end
+		})
+		if i < 0 {
+			return nil
+		}
+		if key = hits[i].key; hits[i].act >= 0 {
+			m.palette.cursor = hits[i].act
+		}
+	case m.palette.step == paletteList && at.Button == tea.MouseWheelUp:
+		key.Code = tea.KeyUp
+	case m.palette.step == paletteList && at.Button == tea.MouseWheelDown:
+		key.Code = tea.KeyDown
+	default:
+		return nil
+	}
+	next, cmd := m.key(key)
+	*m = next.(Model)
+	return cmd
+}
 
 // actMsg is a finished act's answer, or a change set's diff, which was read and wrote nothing.
 type actMsg struct {
@@ -299,10 +340,18 @@ func (m *Model) takeAct(msg actMsg) tea.Cmd {
 
 // paletteLines is the palette at the screen's width, in place of the main view.
 func (m Model) paletteLines() []string {
+	lines, _ := m.paletteDraw()
+	return lines
+}
+
+// paletteDraw is the palette's lines and where on them a click is taken.
+func (m Model) paletteDraw() ([]string, []paletteHit) {
 	t, p := m.theme, m.palette
 	var out []string
+	var hits []paletteHit
 	add := func(s string) {
-		for _, l := range strings.Split(cells.Wrap(s, max(1, m.w-1), ""), "\n") {
+		// The column is two cells narrower than the screen, and a space leads each line.
+		for _, l := range strings.Split(cells.Wrap(s, max(1, m.w-3), ""), "\n") {
 			out = append(out, " "+l)
 		}
 	}
@@ -325,11 +374,15 @@ func (m Model) paletteLines() []string {
 		// On a short screen, scroll so the cursor stays on it.
 		first := max(0, p.cursor-max(1, m.listHeight()-len(out))+1)
 		for i := first; i < len(list); i++ {
+			from := len(out)
 			if i == p.cursor {
 				add(t.Selected.Render(t.Glyphs.Cursor + " " + label(list[i])))
-				continue
+			} else {
+				add("  " + label(list[i]))
 			}
-			add("  " + label(list[i]))
+			for l := from; l < len(out); l++ {
+				hits = append(hits, paletteHit{line: l, end: m.w, key: tea.KeyPressMsg{Code: tea.KeyEnter}, act: i})
+			}
 		}
 	case paletteAsk:
 		add(t.Group.Render(label(p.act)))
@@ -354,7 +407,15 @@ func (m Model) paletteLines() []string {
 			add(t.Muted.Render("running" + t.Glyphs.Ellipsis))
 			break
 		}
-		add(t.Warn.Render("run it? y/n"))
+		ask := " " + t.Warn.Render("run it? y/n")
+		for _, a := range [][2]string{{"y", "yes"}, {"n", "no"}} {
+			chip := t.chip(a[1], false)
+			x := cells.StringWidth(ask) + 2
+			ask += "  " + chip.draw(t.Colours.Background)
+			key := tea.KeyPressMsg{Code: rune(a[0][0]), Text: a[0]}
+			hits = append(hits, paletteHit{line: len(out), x: x, end: x + chip.width(), key: key, act: -1})
+		}
+		out = append(out, ask)
 		markAsk(actAsk, out)
 	case paletteDone:
 		add(t.Group.Render(label(p.act)))
@@ -368,7 +429,7 @@ func (m Model) paletteLines() []string {
 			add(clean(l))
 		}
 	}
-	return out
+	return out, hits
 }
 
 // paletteHints is the footer while the palette is open.
