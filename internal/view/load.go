@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 )
 
@@ -106,7 +107,8 @@ func (l *Loader) Watch(ctx context.Context, interval time.Duration, out chan<- V
 // and the host's usage snapshots beside it. It is the name, size, modification time and
 // inode number of each, so it changes when a file is added, removed, appended to or replaced
 // by rename, even within the clock's resolution by one of the same size, and it reads no
-// file. The usage files of other projects' pools are included: a pool is host-wide.
+// file. The usage files of other projects' pools are included: a pool is host-wide. It also
+// takes in whether the foreman's run lock is held: a foreman that dies changes no file.
 func Fingerprint(root, project string) (string, error) {
 	jr, err := journal.New(root)
 	if err != nil {
@@ -150,6 +152,10 @@ func Fingerprint(root, project string) (string, error) {
 		return strings.HasPrefix(n, "usage-") && strings.HasSuffix(n, ".json")
 	}); err != nil {
 		return "", fmt.Errorf("view: %w", err)
+	}
+	// A lock that cannot be read is named by the build, in Problems.
+	if _, held, err := foreman.ReadRun(jr, project); err == nil && held {
+		lines = append(lines, "foreman run lock held")
 	}
 	sort.Strings(lines)
 	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
