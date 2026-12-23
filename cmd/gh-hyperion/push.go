@@ -9,12 +9,14 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -124,8 +126,12 @@ func pushCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	defer release()
+	// Being stopped (the foreman does so when it ends) ends pre_pr, which runs in a process
+	// group of its own and would outlive this one.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
 	// No limit here: the pre_pr check has the adapter's, and the push after it has pushTimeout.
-	if err := doPushOptions(context.Background(), opts, stdout, stderr); err != nil {
+	if err := doPushOptions(ctx, opts, stdout, stderr); err != nil {
 		fmt.Fprintln(stderr, "push:", err)
 		return 1
 	}
@@ -156,7 +162,15 @@ func doPush(ctx context.Context, dir string, force bool, title, bodyFile string,
 func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writer) (err error) {
 	dir, force, title, bodyFile, noPR, reopenPR := opts.dir, opts.force, opts.title, opts.bodyFile, opts.noPR, opts.reopenPR
 	var pushed pushRecord
-	defer func() { journalPush(dir, &pushed, err, stderr) }()
+	caller := ctx
+	defer func() {
+		// A push stopped before the branch left says nothing about the lane: the next one is
+		// free to try again.
+		if pushed.sha == "" && errors.Is(caller.Err(), context.Canceled) {
+			return
+		}
+		journalPush(dir, &pushed, err, stderr)
+	}()
 	branch, err := push.Branch(ctx, dir)
 	if err != nil {
 		return err
@@ -1381,6 +1395,9 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 	fmt.Fprintf(stdout, "push: running commands.pre_pr: %s\n", oneLine(command, 200))
 	dirtyBefore := worktreeDirty(ctx, rec.Worktree)
 	out, code, timedOut := hook.ShellEnv(ctx, rec.Worktree, command, env, timeout)
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("commands.pre_pr was stopped: %w", err)
+	}
 	if code == 0 && !timedOut {
 		// A pass at the head journals a pass verdict so a lane without a Stop hook (such as
 		// an operator-run lane or agy) can push. Like hook.Verify, dirty marks whether the

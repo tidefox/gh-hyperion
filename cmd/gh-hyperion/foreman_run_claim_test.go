@@ -102,7 +102,8 @@ func (r *claimRunEnv) run(t *testing.T, ticks int, args ...string) string {
 	if ticks == 1 {
 		args = append(args, "--once")
 	}
-	code, out, errb := hyp(append([]string{"foreman", "run", "-C", r.root}, args...)...)
+	// No plan: it would hold the claims, and would be a process of its own.
+	code, out, errb := hyp(append([]string{"foreman", "run", "-C", r.root, "--plan=false"}, args...)...)
 	if code != 0 {
 		t.Fatalf("foreman run: code %d, out %q, err %q", code, out, errb)
 	}

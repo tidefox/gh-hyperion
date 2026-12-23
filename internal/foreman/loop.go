@@ -38,6 +38,11 @@ type Loop struct {
 	StopTurn    func(item string) error
 	Log         func(line string)
 
+	// Start runs a hyp command beside the loop: a push, and the plan.
+	Start func(ctx context.Context, argv []string) Proc
+	// PlanArgv is the `hyp plan` started after each tick's looks, one at a time; none when empty.
+	PlanArgv []string
+
 	// Claim, when set, fills the free slots after each tick's looks. Running is then the lanes
 	// on the board as the last Lanes read them, this host's or not.
 	Claim   *Claiming
@@ -47,6 +52,13 @@ type Loop struct {
 	rechecks map[string]recheck
 	left     map[string]bool // pane lanes already logged
 	closed   int             // lanes closed in this tick, which have left their slots already
+
+	pushes   map[string]runningPush // by item: a lane whose push runs is left alone
+	waiting  map[string]LoopLane    // by item: its push found no free slot
+	waitSaid map[string]bool        // by item: that wait has been logged
+
+	plan                   Proc // the plan that runs, if one does
+	planSaid, planHeldSaid bool // logged: that it runs, and that a claim waits for it
 }
 
 // ErrSkipTick is Lanes saying that the tick cannot be made and that it has logged why.
@@ -80,14 +92,23 @@ func opAllowed(op Op) error {
 }
 
 // Run ticks now and then every Interval until ctx ends (or once). It also ticks as soon as a
-// headless lane's turn ends, and looks at one lane again when its plan names a time. Only a
-// first tick that cannot read the lanes is an error.
+// headless lane's turn ends, looks at one lane again when its plan names a time, and at a
+// pushed lane as soon as its push ends. Only a first tick that cannot read the lanes is an
+// error. When it returns, what it started beside itself has ended.
 func (l *Loop) Run(ctx context.Context) error {
 	l.running, l.rechecks, l.left = map[string]bool{}, map[string]recheck{}, map[string]bool{}
+	l.pushes, l.waiting, l.waitSaid = map[string]runningPush{}, map[string]LoopLane{}, map[string]bool{}
+	l.plan = nil
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() {
+		cancel()
+		l.stopBackground()
+	}()
 	if err := l.tick(ctx); err != nil && ctx.Err() == nil {
 		return fmt.Errorf("cannot read the lanes: %w", err)
 	}
 	if l.Once {
+		l.drain(ctx)
 		return nil
 	}
 	next := l.Now().Add(l.Interval)
@@ -99,7 +120,7 @@ func (l *Loop) Run(ctx context.Context) error {
 				wake = r.at
 			}
 		}
-		if len(l.running) > 0 && now.Add(l.Poll).Before(wake) {
+		if (len(l.running) > 0 || len(l.pushes) > 0) && now.Add(l.Poll).Before(wake) {
 			wake = now.Add(l.Poll)
 		}
 		if err := l.Sleep(ctx, wake.Sub(now)); err != nil {
@@ -115,6 +136,9 @@ func (l *Loop) Run(ctx context.Context) error {
 					next = l.Now().Add(l.Interval)
 				}
 			}
+		}
+		if done, ended := l.reapPushes(ctx); ended > 0 {
+			l.afterPushes(ctx, done)
 		}
 		l.lookAgain(ctx)
 	}
@@ -152,14 +176,26 @@ func (l *Loop) tick(ctx context.Context) error {
 		}
 	}
 	l.running = running
+	l.reapPushes(ctx)                 // a finished push frees its slot, and its lane is looked at below
+	l.waiting = map[string]LoopLane{} // the looks note again which lanes still wait
 	for _, lane := range lanes {
 		if ctx.Err() != nil {
 			break
 		}
 		l.look(ctx, lane, false)
 	}
+	planning := l.pollPlan(ctx)
 	if l.Claim != nil && ctx.Err() == nil {
-		l.Claim.Fill(ctx, l.Running()-l.closed)
+		// A plan holds the claim lock until its writes are done.
+		if !planning {
+			l.Claim.Fill(ctx, l.Running()-l.closed)
+		} else if l.Claim.Wait(ctx) && !l.planHeldSaid {
+			l.planHeldSaid = true
+			l.Log("not claiming yet: waiting for running plan to finish")
+		}
+	}
+	if !planning && ctx.Err() == nil {
+		l.startPlan(ctx)
 	}
 	return nil
 }
@@ -184,13 +220,18 @@ func (l *Loop) lookAgain(ctx context.Context) {
 }
 
 // look plans one lane and carries the plan out. Nothing that goes wrong here reaches another
-// lane. followUp is the look right after a push, which starts no other.
+// lane. A lane whose push runs is left alone, so that no second act is planned for it.
+// followUp is the look right after a push, which starts no other.
 func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 	defer func() {
 		if p := recover(); p != nil {
 			l.Log(fmt.Sprintf("%s stopped: %v", lane.Item, p))
 		}
 	}()
+	if _, pushing := l.pushes[lane.Item]; pushing {
+		return
+	}
+	delete(l.waiting, lane.Item) // set again if this look finds no free slot
 	if lane.Pane {
 		if !l.left[lane.Item] {
 			l.left[lane.Item] = true
@@ -216,8 +257,7 @@ func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 	}
 	pushed, ok := l.runOps(ctx, lane, step, followUp)
 	if pushed {
-		l.look(ctx, lane, true)
-		return
+		return // what follows is for the plan made once the push has ended
 	}
 	if ok {
 		if step.Action == ActClose {
@@ -234,8 +274,8 @@ func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 }
 
 // runOps carries out a plan's ops in order and stops at the first that fails. It says whether
-// it pushed (what follows a push is for the next plan to say), and else whether the plan was
-// carried out.
+// it came to a push, which runs beside the loop or waits for a slot (what follows a push is for
+// the next plan to say), and else whether the plan was carried out.
 func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bool) (pushed, ok bool) {
 	for _, op := range step.Ops {
 		if op.Op == "send" || op.Op == "key" {
@@ -263,15 +303,16 @@ func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bo
 		var err error
 		switch op.Op {
 		case "hyp":
-			if op.Argv[0] == "push" && followUp {
-				l.Log("  left to the next tick")
-				return false, true
+			if op.Argv[0] == "push" {
+				if followUp {
+					l.Log("  left to the next tick")
+					return false, true
+				}
+				l.startPush(ctx, lane, i+1, op.Argv)
+				return true, true
 			}
 			var out string
 			if out, err = l.Hyp(ctx, op.Argv); err == nil {
-				if op.Argv[0] == "push" {
-					return true, true
-				}
 				if out = strings.TrimSpace(out); op.Argv[0] == "automerge" && out != "" {
 					l.Log("  " + strings.ReplaceAll(out, "\n", " "))
 				}

@@ -62,7 +62,8 @@ func newRunEnv(t *testing.T) *runEnv {
 
 func (r *runEnv) foreman(t *testing.T, args ...string) string {
 	t.Helper()
-	code, out, errb := hyp(append([]string{"foreman", "run", "-C", r.root}, args...)...)
+	// No plan unless a test asks for one (foreman_run_background_test.go).
+	code, out, errb := hyp(append([]string{"foreman", "run", "-C", r.root, "--plan=false"}, args...)...)
 	if code != 0 {
 		t.Fatalf("foreman run: code %d, out %q, err %q", code, out, errb)
 	}

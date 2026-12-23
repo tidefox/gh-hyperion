@@ -67,6 +67,12 @@ func newFakeLoop(end time.Duration) *fakeLoop {
 			act(key)
 			return "", f.fail[key]
 		},
+		// A push ends as soon as it starts, unless a test scripts it (background_test.go).
+		Start: func(_ context.Context, argv []string) Proc {
+			key := argv[0] + " " + argv[len(argv)-1]
+			act(key)
+			return &fakeProc{done: true, err: f.fail[key]}
+		},
 		Reopen:   func(_ context.Context, item, _ string, _ bool) error { act("reopen " + item); return nil },
 		StopTurn: func(item string) error { act("stop " + item); return nil },
 		Log:      func(s string) { f.logged = append(f.logged, s) },
