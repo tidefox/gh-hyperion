@@ -14,5 +14,5 @@ func HoldRun(*journal.Journal, string, RunInfo) (func(), error) {
 	return nil, errors.New("this system has no flock: hyp foreman run does not run on it")
 }
 
-// RunningForeman finds none where none can run.
-func RunningForeman(*journal.Journal, string) (RunInfo, bool, error) { return RunInfo{}, false, nil }
+// ReadRun finds none where none can run.
+func ReadRun(*journal.Journal, string) (RunInfo, bool, error) { return RunInfo{}, false, nil }

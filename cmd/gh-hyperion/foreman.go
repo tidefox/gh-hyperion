@@ -97,7 +97,19 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       naming the first, and while it runs tick and can-claim give rex/foreman.lua nothing to do.
       --once ticks once; --dry prints what it would do, runs no op and takes no lock. An
       interrupt ends it and stops no lane.
-  gh-hyperion foreman pause [-C dir] [--reason text] [--json]
+  gh-hyperion foreman start [the flags of foreman run, but not --dry]
+      Starts foreman run with those flags as a process of its own, with no terminal, which
+      outlives this command. Returns once it holds the project's lock, or fails with why it did
+      not; refused while one runs, naming it. Its standard error (and, with --logfile=false, its
+      log) is appended to foreman.out in the state directory.
+  gh-hyperion foreman stop [-C dir]
+      Interrupts the running foreman, however it was started, and waits until it has let go of
+      the lock. No lane is stopped. With none running it says so.
+  gh-hyperion foreman show [-C dir] [--json]
+      Whether the foreman is running, stopped or ended_without_stop (killed, crashed or failed),
+      since when (for one that ended without a stop, when it started), with which model, effort
+      and lane width.
+  gh-hyperion foreman pause[-C dir] [--reason text] [--json]
       Pauses new claims for this project by writing foreman.pause in the project's state
       directory. Running lanes are untouched and go on; hyp status shows the pause.
   gh-hyperion foreman halt [-C dir] [--reason text] [--json]
@@ -1329,6 +1341,12 @@ func foremanCmd(args []string, stdout, stderr io.Writer) int {
 	switch args[0] {
 	case "run":
 		return foremanRunCmd(args[1:], stdout, stderr)
+	case "start":
+		return foremanStartCmd(args[1:], stdout, stderr)
+	case "stop":
+		return foremanStopCmd(args[1:], stdout, stderr)
+	case "show":
+		return foremanShowCmd(args[1:], stdout, stderr)
 	case "pause":
 		return foremanPauseCmd(args[1:], stdout, stderr)
 	case "halt":
