@@ -24,7 +24,8 @@ puts the selected card's telemetry beside it at 160 and up.
 
 The top line names only the views that are built. What is not known is left out; an old quota or
 CI reading, or an old snapshot, shows its age. As the terminal narrows the quota bars shorten,
-then the snapshot's age goes while it is fresh, then the other views' names and the project.
+then the facts go, then the project, then the names of the views that are not on screen. An old
+snapshot's age stays.
 
 ## Lanes (home)
 

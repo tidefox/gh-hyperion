@@ -66,6 +66,7 @@ type topFit struct {
 	gap         int // between two facts
 	facts       bool
 	project     bool
+	one         bool // of the views only the one on screen is named, and the snapshot's age is short
 }
 
 var topFits = []topFit{
@@ -74,6 +75,7 @@ var topFits = []topFit{
 	{short: 4, long: 6, gap: 2, facts: true, project: true},
 	{project: true},
 	{},
+	{one: true},
 }
 
 func (m Model) topLine() string {
@@ -98,7 +100,7 @@ func (m Model) topParts(f topFit) (left, right []seg) {
 		} else {
 			left = append(left, t.second("  "))
 		}
-		left = append(left, m.viewNames()...)
+		left = append(left, m.viewNames(f.one)...)
 	}
 	warn := func(s seg) { left = append(left, t.text("  "), s) }
 	// Warnings come first: they are never given up.
@@ -115,6 +117,9 @@ func (m Model) topParts(f topFit) (left, right []seg) {
 		warn(t.bold("foreman paused"))
 	}
 	note, old := m.snapshotNote()
+	if f.one {
+		note = strings.TrimPrefix(note, "stale: ")
+	}
 	if old {
 		warn(t.bold(note))
 	}
@@ -173,8 +178,8 @@ func plural(n int, one, many string) string {
 	return fmt.Sprintf("%d %s", n, many)
 }
 
-// viewNames names the views, the one on screen on its own surface.
-func (m Model) viewNames() []seg {
+// viewNames names the views, the one on screen on its own surface; that one alone when one is set.
+func (m Model) viewNames(one bool) []seg {
 	t := m.theme
 	var out []seg
 	for i, v := range []struct {
@@ -183,7 +188,10 @@ func (m Model) viewNames() []seg {
 	}{
 		{"Lanes", !m.board && !m.trends.open}, {"Board", m.board}, {"Telemetry", m.trends.open},
 	} {
-		if i > 0 {
+		if one && !v.on {
+			continue
+		}
+		if i > 0 && !one {
 			out = append(out, t.second(" "))
 		}
 		if v.on {
