@@ -48,10 +48,10 @@ type palette struct {
 // (paletteKey), not from the table.
 type paletteView struct{}
 
-func (paletteView) lines(m Model, _ int) []string      { return m.paletteLines() }
-func (paletteView) own(Model) []binding                { return nil }
-func (paletteView) does(Model, action) string          { return "" }
-func (paletteView) run(*Model, action, string) tea.Cmd { return nil }
+func (paletteView) lines(m Model, _ int) []string            { return m.paletteLines() }
+func (paletteView) own(Model) []binding                      { return nil }
+func (paletteView) does(Model, action) string                { return "" }
+func (paletteView) run(*Model, action, string) tea.Cmd       { return nil }
 func (paletteView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd { return m.paletteMouse(msg) }
 
 // paletteHit is what a click on the drawn palette takes: the cells from x up to end of one of

@@ -105,7 +105,7 @@ func TestTheWheelMovesTheSelectionAndAClickFindsTheActDrawn(t *testing.T) {
 	if got := clickAct(t, m, above); got.palette.act.name != above {
 		t.Errorf("chose %q, clicked %q", got.palette.act.name, above)
 	}
-	if got := turnWheel(m, tea.MouseWheelUp, 1);got.palette.cursor != len(list)-2 {
+	if got := turnWheel(m, tea.MouseWheelUp, 1); got.palette.cursor != len(list)-2 {
 		t.Errorf("wheel up: cursor %d", got.palette.cursor)
 	}
 }
