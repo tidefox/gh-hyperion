@@ -20,7 +20,8 @@ const statsUsage = `  gh-hyperion stats [-C dir] [-R owner/repo] [--project name
       Read-only factory metrics from the journals, the host usage ledger (pools.toml and
       usage-<pool>.json) and GitHub, with no model: merged changes per week of quota,
       the operator's share against the factory's (merged changes, weekly quota and lane
-      hours), first-push green rate, rework requests, and headless lanes against pane lanes
+      hours; the quota split is an estimate that names its basis, and is unknown when the
+      factory's estimate exceeds what the account used), first-push green rate, rework requests, and headless lanes against pane lanes
       (first-push green, wakes, turn-end delay, cost per merged change). --by size,model
       prints that comparison per Size x harness/model too, marking a cell with fewer than 5
       lanes as thin. It also prints, per exact model x effort x Size, the lanes, median weekly

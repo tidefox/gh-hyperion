@@ -85,6 +85,9 @@ type MergedStats struct {
 	FactoryInQuotaWin   int      `json:"factory_in_quota_window,omitempty"`
 	PerQuotaWeek        *float64 `json:"per_quota_week,omitempty"`
 	FactoryPerQuotaWeek *float64 `json:"factory_per_quota_week,omitempty"`
+
+	// FactoryPerQuotaWeekUnknown says why that figure is left out when the split is unknown.
+	FactoryPerQuotaWeekUnknown string `json:"factory_per_quota_week_unknown,omitempty"`
 }
 
 // ShareStats compares the operator's share against the factory's across merged changes,
@@ -105,15 +108,18 @@ type SharePair struct {
 }
 
 // QuotaSharePair is the subscription weekly quota split between operator and factory,
-// alongside the configured target share when host pools are configured.
+// alongside the configured target share when host pools are configured. The split is an
+// estimate, from Basis; when SplitUnknown says why it is unknown, the split is left out.
 type QuotaSharePair struct {
 	Available      bool     `json:"available"`
 	AccountWide    bool     `json:"account_wide"`
 	TotalUsed      float64  `json:"total_used"`
-	FactoryUsed    float64  `json:"factory_used"`
-	OperatorUsed   float64  `json:"operator_used"`
-	FactoryPct     float64  `json:"factory_pct"`
-	OperatorPct    float64  `json:"operator_pct"`
+	FactoryUsed    *float64 `json:"factory_used,omitempty"`
+	OperatorUsed   *float64 `json:"operator_used,omitempty"`
+	FactoryPct     *float64 `json:"factory_pct,omitempty"`
+	OperatorPct    *float64 `json:"operator_pct,omitempty"`
+	Basis          string   `json:"estimate_basis,omitempty"`
+	SplitUnknown   string   `json:"split_unknown,omitempty"`
 	TargetFactory  *float64 `json:"target_factory_pct,omitempty"`
 	TargetOperator *float64 `json:"target_operator_pct,omitempty"`
 }
@@ -132,8 +138,9 @@ type QuotaStats struct {
 	Unpaced      bool        `json:"unpaced"`
 	WindowStart  *time.Time  `json:"window_start,omitempty"`
 	TotalUsed    float64     `json:"total_used"`
-	FactoryUsed  float64     `json:"factory_used"`
-	OperatorUsed float64     `json:"operator_used"`
+	FactoryUsed  *float64    `json:"factory_used,omitempty"`
+	OperatorUsed *float64    `json:"operator_used,omitempty"`
+	SplitUnknown string      `json:"split_unknown,omitempty"`
 	Pools        []PoolStats `json:"pools"`
 }
 
@@ -155,8 +162,10 @@ type PoolStats struct {
 	ResetsAt      *time.Time `json:"resets_at,omitempty"`
 	SeenAt        *time.Time `json:"seen_at,omitempty"`
 	Used          float64    `json:"used"`
-	FactoryUsed   float64    `json:"factory_used"`
-	OperatorUsed  float64    `json:"operator_used"`
+	FactoryUsed   *float64   `json:"factory_used,omitempty"`
+	OperatorUsed  *float64   `json:"operator_used,omitempty"`
+	Basis         string     `json:"estimate_basis,omitempty"`
+	SplitUnknown  string     `json:"split_unknown,omitempty"`
 	FactoryLanes  int        `json:"factory_lanes"`
 	OperatorLanes int        `json:"operator_lanes"`
 	FactoryHours  float64    `json:"factory_hours"`

@@ -205,8 +205,11 @@ func Build(opts Options, prs []PR, journals JournalData, quotaStats QuotaStats, 
 		v := float64(merged.InQuotaWindow) / quotaStats.TotalUsed
 		merged.PerQuotaWeek = &v
 	}
-	if quotaStats.FactoryUsed > 0 {
-		v := float64(merged.FactoryInQuotaWin) / quotaStats.FactoryUsed
+	switch {
+	case quotaStats.SplitUnknown != "":
+		merged.FactoryPerQuotaWeekUnknown = "quota split unknown: " + quotaStats.SplitUnknown
+	case quotaStats.FactoryUsed != nil && *quotaStats.FactoryUsed > 0:
+		v := float64(merged.FactoryInQuotaWin) / *quotaStats.FactoryUsed
 		merged.FactoryPerQuotaWeek = &v
 	}
 
