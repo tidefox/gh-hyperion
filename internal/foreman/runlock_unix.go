@@ -3,7 +3,6 @@
 package foreman
 
 import (
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -63,23 +62,16 @@ func HoldRun(jr *journal.Journal, project string, info RunInfo) (release func(),
 		}
 		time.Sleep(runLockPause)
 	}
-	b, err := json.Marshal(info)
-	if err == nil {
-		err = f.Truncate(0)
-	}
-	if err == nil {
-		_, err = f.WriteAt(append(b, '\n'), 0)
-	}
-	if err != nil {
+	if err := writeRunInfo(f, info); err != nil {
 		f.Close()
 		return nil, err
 	}
 	return func() { f.Close() }, nil // closing frees the lock
 }
 
-// RunningForeman says whether a `hyp foreman run` of the project holds its lock, and which. It
-// creates nothing.
-func RunningForeman(jr *journal.Journal, project string) (RunInfo, bool, error) {
+// ReadRun is what the lock file says of the project's running foreman, or of the last one, and
+// whether the lock is held. A project that never had one gives zero. It creates nothing.
+func ReadRun(jr *journal.Journal, project string) (RunInfo, bool, error) {
 	path, err := runLockPath(jr, project)
 	if err != nil {
 		return RunInfo{}, false, err
@@ -93,8 +85,8 @@ func RunningForeman(jr *journal.Journal, project string) (RunInfo, bool, error) 
 	}
 	defer f.Close()
 	held, err := flock(f, syscall.LOCK_SH)
-	if err != nil || !held {
+	if err != nil {
 		return RunInfo{}, false, err
 	}
-	return readRunInfo(f), true, nil
+	return readRunInfo(f), held, nil
 }

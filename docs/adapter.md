@@ -1365,6 +1365,25 @@ and operator-run lanes, claims into its free slots and plans the queue
   reviewer). It stops no lane. A `hyp push` that is interrupted or terminated ends its
   `commands.pre_pr` too, and journals nothing unless the branch had already been pushed.
 
+**With no terminal.** `hyp foreman run` lives as long as its terminal; these three commands need
+none. They go by the run lock alone, so they find and stop a foreman run by hand too.
+
+- `hyp foreman start [flags of run]` starts `hyp foreman run` with those flags as a process in a
+  session of its own, which outlives its caller. It returns once that process has held the run
+  lock, or fails with what the process said. While a foreman runs it is refused, naming that one.
+  `--dry` takes no lock and is refused. The process's standard error (and, with `--logfile=false`,
+  its log) is appended to `foreman.out` in the state directory. The foreman keeps the environment
+  of the command that started it.
+- `hyp foreman stop [-C dir]` interrupts the process that holds the lock, that one alone, and waits
+  up to 5 minutes for the lock to be free. No lane is stopped. With none running it says so and
+  succeeds.
+- `hyp foreman show [-C dir] [--json]` prints `state`: `running`, `stopped` (interrupted, or done
+  with `--once`; also when none ever ran) or `ended_without_stop` (killed, crashed or failed, or
+  the host went down). `since` is when a running foreman started, when a stopped one stopped, and
+  for `ended_without_stop` when it had started, since nothing records when it ended. With them,
+  `pid` while it runs, and `model`, `effort` (both `""` for the harness's default) and `max_lanes`
+  as it started. Nothing restarts a foreman.
+
 **Looking again sooner.** A harness with no Stop hook ends a turn, as far as the foreman can
 tell, when its pane has sat unchanged at the idle prompt for 30 s with a clean worktree. When
 a tick finds the pane at the idle prompt but not yet still that long, `hyp tick` says so with

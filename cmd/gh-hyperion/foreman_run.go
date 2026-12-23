@@ -141,49 +141,65 @@ func (l *foremanLog) open(dir string) {
 	}
 }
 
-func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
-	var dir, untilStr, forStr string
-	var interval, maxClaims int
-	var once, dry, logfile, claim, plan bool
-	o := claimOpts{}
+// runFlags are the flags of hyp foreman run, which hyp foreman start takes too.
+type runFlags struct {
+	dir, untilStr, forStr           string
+	interval, maxClaims             int
+	once, dry, logfile, claim, plan bool
+	o                               claimOpts
+}
+
+// parseRunFlags parses args; on bad usage it prints why and says false.
+func parseRunFlags(args []string, stderr io.Writer) (*flag.FlagSet, *runFlags, bool) {
+	r := &runFlags{}
 	fs := flag.NewFlagSet("foreman run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	fs.StringVar(&dir, "C", ".", "a directory in the project")
-	fs.IntVar(&interval, "interval", 60, "seconds between ticks")
-	fs.IntVar(&o.maxLanes, "max-lanes", 0, "effective lane width (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
-	fs.BoolVar(&claim, "claim", true, "claim from Ready while a lane slot is free")
-	fs.IntVar(&maxClaims, "max-claims", 0, "at most this many claims in this run")
-	fs.StringVar(&untilStr, "until", "", "end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM)")
-	fs.StringVar(&forStr, "for", "", "claiming window from the start (for example 12h); not with --until")
-	fs.BoolVar(&o.attended, "attended", false, "let a claim take a human-gated item")
-	fs.StringVar(&o.model, "model", "", "the model for every claim (default $HYPERION_MODEL; auto routes by item)")
-	fs.StringVar(&o.effort, "effort", "", "the Claude Code effort level for every claim (default $HYPERION_EFFORT)")
-	fs.BoolVar(&plan, "plan", true, "run hyp plan beside the ticks")
-	fs.BoolVar(&once, "once", false, "run one tick and stop")
-	fs.BoolVar(&dry, "dry", false, "print what each tick would do and run nothing")
-	fs.BoolVar(&logfile, "logfile", true, "also append the log to foreman.log in the state directory")
-	usage := func() int {
+	fs.StringVar(&r.dir, "C", ".", "a directory in the project")
+	fs.IntVar(&r.interval, "interval", 60, "seconds between ticks")
+	fs.IntVar(&r.o.maxLanes, "max-lanes", 0, "effective lane width (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
+	fs.BoolVar(&r.claim, "claim", true, "claim from Ready while a lane slot is free")
+	fs.IntVar(&r.maxClaims, "max-claims", 0, "at most this many claims in this run")
+	fs.StringVar(&r.untilStr, "until", "", "end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM)")
+	fs.StringVar(&r.forStr, "for", "", "claiming window from the start (for example 12h); not with --until")
+	fs.BoolVar(&r.o.attended, "attended", false, "let a claim take a human-gated item")
+	fs.StringVar(&r.o.model, "model", "", "the model for every claim (default $HYPERION_MODEL; auto routes by item)")
+	fs.StringVar(&r.o.effort, "effort", "", "the Claude Code effort level for every claim (default $HYPERION_EFFORT)")
+	fs.BoolVar(&r.plan, "plan", true, "run hyp plan beside the ticks")
+	fs.BoolVar(&r.once, "once", false, "run one tick and stop")
+	fs.BoolVar(&r.dry, "dry", false, "print what each tick would do and run nothing")
+	fs.BoolVar(&r.logfile, "logfile", true, "also append the log to foreman.log in the state directory")
+	usage := func() (*flag.FlagSet, *runFlags, bool) {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
-		return 2
+		return nil, nil, false
 	}
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || interval < minInterval || (untilStr != "" && forStr != "") {
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || r.interval < minInterval || (r.untilStr != "" && r.forStr != "") {
 		return usage()
 	}
 	var maxClaimsSet bool
 	fs.Visit(func(f *flag.Flag) {
-		o.maxLanesSet = o.maxLanesSet || f.Name == "max-lanes"
+		r.o.maxLanesSet = r.o.maxLanesSet || f.Name == "max-lanes"
 		maxClaimsSet = maxClaimsSet || f.Name == "max-claims"
 	})
-	if maxClaimsSet && maxClaims < 1 {
+	if maxClaimsSet && r.maxClaims < 1 {
 		return usage() // --claim=false is how to never claim
 	}
+	return fs, r, true
+}
+
+func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
+	fs, f, ok := parseRunFlags(args, stderr)
+	if !ok {
+		return 2
+	}
+	o, once, dry, claim := f.o, f.once, f.dry, f.claim
+	interval, maxClaims := f.interval, f.maxClaims
 	var until time.Time
 	var err error
 	switch {
-	case untilStr != "":
-		until, err = foreman.ParseUntil(untilStr, clock())
-	case forStr != "":
-		until, err = foreman.ParseFor(forStr, clock())
+	case f.untilStr != "":
+		until, err = foreman.ParseUntil(f.untilStr, clock())
+	case f.forStr != "":
+		until, err = foreman.ParseFor(f.forStr, clock())
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "foreman run:", err)
@@ -198,11 +214,12 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	if err := lane.CheckEffort(o.effort); err != nil {
 		return fail(err)
 	}
-	a, adapterPath, err := loadProject(dir)
+	a, adapterPath, err := loadProject(f.dir)
 	if err != nil {
 		return fail(err)
 	}
-	if _, err := lane.ResolveHostMaxLanes(o.maxLanes, o.maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes); err != nil {
+	width, err := lane.ResolveHostMaxLanes(o.maxLanes, o.maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes)
+	if err != nil {
 		return fail(err)
 	}
 	root, err := filepath.Abs(filepath.Dir(adapterPath))
@@ -215,16 +232,20 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	name := a.Project.Name
+	// Listened for before the lock is taken: whoever sees it held may stop this foreman.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
+	info := foreman.RunInfo{PID: os.Getpid(), Since: clock().UTC(), Dir: root, Model: o.model, Effort: o.effort, MaxLanes: width.Value}
 	// A dry run acts on nothing, so it may look beside a running foreman and holds nobody off.
 	if !dry {
-		release, err := foreman.HoldRun(jr, name, foreman.RunInfo{PID: os.Getpid(), Since: clock().UTC(), Dir: root})
+		release, err := foreman.HoldRun(jr, name, info)
 		if err != nil {
 			return fail(err)
 		}
 		defer release()
 	}
 	log := &foremanLog{out: stdout}
-	if logfile {
+	if f.logfile {
 		log.open(filepath.Join(jr.Root, name))
 		defer func() {
 			if log.file != nil {
@@ -232,9 +253,6 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 			}
 		}()
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
-	defer stop()
 
 	run := &foremanClaims{root: root, project: name, jr: jr, opts: o, dry: dry, log: log.line, stderr: stderr}
 	claiming := &foreman.Claiming{
@@ -311,12 +329,18 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 			return err
 		},
 	}
-	if plan {
+	if f.plan {
 		loop.PlanArgv = []string{"plan", "-C", root, "--json"}
 	}
 	if err := loop.Run(ctx); err != nil {
 		log.line("error: " + err.Error())
 		return 1
+	}
+	// Interrupted, or done with --once: a stop. Anything else leaves the lock file saying none.
+	if !dry {
+		if err := foreman.MarkStopped(jr, name, info, clock().UTC()); err != nil {
+			log.line("cannot record the stop: " + err.Error())
+		}
 	}
 	if !once {
 		log.line("stopped; lanes are untouched")

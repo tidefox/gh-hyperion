@@ -12,16 +12,22 @@ import (
 
 // `hyp foreman run` is one per project on a host (docs/adr/0034-foreman-and-lanes-without-rex.md):
 // it holds a lock in the state directory for as long as it runs, and the kernel frees it when
-// the process ends however it ends. The lock file names the holder.
+// the process ends however it ends. The lock file names the holder, and stays when the lock is
+// free: a foreman that was stopped says so in it first, so one that did not is known to have
+// ended without a stop.
 
 // RunLockExt names the lock of the project's running foreman.
 const RunLockExt = ".run.lock"
 
-// RunInfo is the running foreman, as its lock file names it.
+// RunInfo is the running foreman, or the last one, as its lock file names it.
 type RunInfo struct {
-	PID   int       `json:"pid"`
-	Since time.Time `json:"since"`
-	Dir   string    `json:"dir,omitempty"`
+	PID      int       `json:"pid"`
+	Since    time.Time `json:"since"`
+	Dir      string    `json:"dir,omitempty"`
+	Model    string    `json:"model,omitempty"`     // for every claim; "" is the harness's default
+	Effort   string    `json:"effort,omitempty"`    // as Model
+	MaxLanes int       `json:"max_lanes,omitempty"` // the lane width when it started
+	Stopped  time.Time `json:"stopped,omitzero"`    // when it was stopped
 }
 
 func readRunInfo(f *os.File) (info RunInfo) {
@@ -32,6 +38,56 @@ func readRunInfo(f *os.File) (info RunInfo) {
 		}
 	}
 	return info
+}
+
+// writeRunInfo replaces what f says. Only the lock's holder calls it.
+func writeRunInfo(f *os.File, info RunInfo) error {
+	b, err := json.Marshal(info)
+	if err == nil {
+		err = f.Truncate(0)
+	}
+	if err == nil {
+		_, err = f.WriteAt(append(b, '\n'), 0)
+	}
+	return err
+}
+
+// MarkStopped records that the running foreman, info, was stopped. Its holder calls it before
+// it releases the lock.
+func MarkStopped(jr *journal.Journal, project string, info RunInfo, at time.Time) error {
+	path, err := runLockPath(jr, project)
+	if err != nil {
+		return err
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	info.Stopped = at
+	err = writeRunInfo(f, info)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// RunningForeman says whether a `hyp foreman run` of the project holds its lock, and which. It
+// creates nothing.
+func RunningForeman(jr *journal.Journal, project string) (RunInfo, bool, error) {
+	info, held, err := ReadRun(jr, project)
+	if !held {
+		info = RunInfo{}
+	}
+	return info, held, err
+}
+
+// RunningError is why a second foreman is refused while info runs.
+func RunningError(jr *journal.Journal, project string, info RunInfo) error {
+	path, err := runLockPath(jr, project)
+	if err != nil {
+		return err
+	}
+	return runningError(info, path)
 }
 
 func runningError(info RunInfo, path string) error {
