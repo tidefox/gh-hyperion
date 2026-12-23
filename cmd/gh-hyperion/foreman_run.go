@@ -16,10 +16,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
 const (
@@ -45,6 +47,12 @@ var (
 	foremanHyp    = execHyp
 	foremanReopen = func(dir, item, prompt string, fresh bool) error {
 		_, err := doLaneReopen(dir, item, prompt, fresh)
+		return err
+	}
+	foremanFetch = doFetch // what hyp fetch does before its --ff
+	foremanClaim = doClaim
+	foremanStart = func(jr *journal.Journal, info lane.Info) error {
+		_, err := startRunner(jr, info, "", nil)
 		return err
 	}
 )
@@ -125,37 +133,73 @@ func (l *foremanLog) open(dir string) {
 }
 
 func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
-	var dir string
-	var interval, maxLanes int
-	var maxLanesSet, once, dry, logfile bool
+	var dir, untilStr, forStr string
+	var interval, maxClaims int
+	var once, dry, logfile, claim bool
+	o := claimOpts{}
 	fs := flag.NewFlagSet("foreman run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
 	fs.IntVar(&interval, "interval", 60, "seconds between ticks")
-	fs.IntVar(&maxLanes, "max-lanes", 0, "effective lane width (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
+	fs.IntVar(&o.maxLanes, "max-lanes", 0, "effective lane width (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
+	fs.BoolVar(&claim, "claim", true, "claim from Ready while a lane slot is free")
+	fs.IntVar(&maxClaims, "max-claims", 0, "at most this many claims in this run")
+	fs.StringVar(&untilStr, "until", "", "end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM)")
+	fs.StringVar(&forStr, "for", "", "claiming window from the start (for example 12h); not with --until")
+	fs.BoolVar(&o.attended, "attended", false, "let a claim take a human-gated item")
+	fs.StringVar(&o.model, "model", "", "the model for every claim (default $HYPERION_MODEL; auto routes by item)")
+	fs.StringVar(&o.effort, "effort", "", "the Claude Code effort level for every claim (default $HYPERION_EFFORT)")
 	fs.BoolVar(&once, "once", false, "run one tick and stop")
 	fs.BoolVar(&dry, "dry", false, "print what each tick would do and run nothing")
 	fs.BoolVar(&logfile, "logfile", true, "also append the log to foreman.log in the state directory")
-	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || interval < minInterval {
+	usage := func() int {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
 		return 2
 	}
-	fs.Visit(func(f *flag.Flag) { maxLanesSet = maxLanesSet || f.Name == "max-lanes" })
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || interval < minInterval || (untilStr != "" && forStr != "") {
+		return usage()
+	}
+	var maxClaimsSet bool
+	fs.Visit(func(f *flag.Flag) {
+		o.maxLanesSet = o.maxLanesSet || f.Name == "max-lanes"
+		maxClaimsSet = maxClaimsSet || f.Name == "max-claims"
+	})
+	if maxClaimsSet && maxClaims < 1 {
+		return usage() // --claim=false is how to never claim
+	}
+	var until time.Time
+	var err error
+	switch {
+	case untilStr != "":
+		until, err = foreman.ParseUntil(untilStr, clock())
+	case forStr != "":
+		until, err = foreman.ParseFor(forStr, clock())
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "foreman run:", err)
+		return 2
+	}
+	// The flags a claim takes from the environment, as hyp claim does.
+	claimDefaults(fs, &o, nil)
 	fail := func(err error) int {
 		fmt.Fprintln(stderr, "foreman run:", err)
 		return 1
+	}
+	if err := lane.CheckEffort(o.effort); err != nil {
+		return fail(err)
 	}
 	a, adapterPath, err := loadProject(dir)
 	if err != nil {
 		return fail(err)
 	}
-	if _, err := lane.ResolveHostMaxLanes(maxLanes, maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes); err != nil {
+	if _, err := lane.ResolveHostMaxLanes(o.maxLanes, o.maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes); err != nil {
 		return fail(err)
 	}
 	root, err := filepath.Abs(filepath.Dir(adapterPath))
 	if err != nil {
 		return fail(err)
 	}
+	o.dir = root
 	jr, err := journal.New("")
 	if err != nil {
 		return fail(err)
@@ -182,29 +226,57 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 
+	run := &foremanClaims{root: root, project: name, jr: jr, opts: o, dry: dry, log: log.line, stderr: stderr}
+	claiming := &foreman.Claiming{
+		Off: !claim, Dry: dry, MaxClaims: maxClaims, Until: until, Now: clock, Log: log.line,
+		Slots: run.slots, Prepare: run.prepare, Claim: run.claim,
+	}
+	claiming.Gate = func(ctx context.Context, claims int) (foreman.ClaimGate, error) {
+		return run.gate(ctx, claiming.Budget(), true)
+	}
+
 	started := false
+	boardLanes := 0
 	loop := &foreman.Loop{
 		Interval: time.Duration(interval) * time.Second, Poll: turnPoll, Once: once, Dry: dry,
 		Now: clock, Sleep: foremanSleep, Log: log.line,
+		Claim: claiming, Running: func() int { return boardLanes },
 		Lanes: func(ctx context.Context) ([]foreman.LoopLane, error) {
+			// An adapter merged for a newer hyp fails every read below: said once, not each tick.
+			if started && claim {
+				why := mainSkew(root)
+				claiming.Adapter(why)
+				if why != "" {
+					return nil, foreman.ErrSkipTick
+				}
+			}
 			ctx, cancel := context.WithTimeout(ctx, foremanWait)
 			defer cancel()
 			// The status read also leaves the board snapshot; a dry run writes nothing.
-			rep, err := doStatus(ctx, root, maxLanes, maxLanesSet, true, !dry, stderr)
+			rep, err := doStatus(ctx, root, o.maxLanes, o.maxLanesSet, true, !dry, stderr)
 			if err != nil {
 				return nil, err
 			}
+			boardLanes = len(rep.rows)
 			lanes := loopLanes(jr, name, rep.rows, log.line)
 			if !started {
+				// The start says what holds the claims; the default branch is read before a claim.
+				gate, err := run.gate(ctx, claiming.Budget(), false)
+				if err != nil {
+					return nil, fmt.Errorf("cannot check pause or budget: %w", err)
+				}
 				started = true
-				line := fmt.Sprintf("started: %d lanes on the board, %d claimed on this host; interval %ds, not claiming", len(rep.rows), len(lanes), interval)
+				line := fmt.Sprintf("started: %d lanes on the board, %d claimed on this host; interval %ds", len(rep.rows), len(lanes), interval)
 				if dry {
 					line += ", dry run"
 				}
-				if rep.halted != nil {
-					line += ", " + foreman.FormatHalt(*rep.halted, rep.now)
+				if !claim {
+					line += ", not claiming"
 				}
-				log.line(line)
+				if o.maxLanesSet {
+					line += fmt.Sprintf(", max %d lanes", o.maxLanes)
+				}
+				log.line(line + claiming.Start(gate, clock().Location()))
 			}
 			return lanes, nil
 		},
@@ -212,7 +284,7 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 		Plan: func(ctx context.Context, item string) (foreman.Step, error) {
 			ctx, cancel := context.WithTimeout(ctx, foremanWait)
 			defer cancel()
-			return doTick(ctx, root, item, "", "", foreman.ClaimGateInput{}, stderr)
+			return doTick(ctx, root, item, "", "", claiming.Budget(), stderr)
 		},
 		Hyp: func(ctx context.Context, argv []string) (string, error) { return foremanHyp(ctx, argv) },
 		Reopen: func(_ context.Context, item, prompt string, fresh bool) error {
@@ -234,6 +306,210 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 		log.line("stopped; lanes are untouched")
 	}
 	return 0
+}
+
+// mainSkew is why the adapter of root does not load for this binary, or "". Another failure
+// to read it is not skew, and is left to whoever reads it next.
+func mainSkew(root string) string {
+	_, _, err := adapter.Load(root)
+	var bad *adapter.Errors
+	if !errors.As(err, &bad) {
+		return ""
+	}
+	return strings.Join(strings.Fields(strings.ReplaceAll(bad.Error(), "\n", "; ")), " ")
+}
+
+// foremanClaims is what foreman.Claiming asks of the project.
+type foremanClaims struct {
+	root, project string
+	jr            *journal.Journal
+	opts          claimOpts
+	dry           bool
+	log           func(string)
+	stderr        io.Writer
+}
+
+// slots is the free lane slots beside running lanes, and the key of the board snapshot's Ready
+// items; without a snapshot a change of Ready is not seen.
+func (f *foremanClaims) slots(running int) (int, string, error) {
+	a, _, err := loadProject(f.root)
+	if err != nil {
+		return 0, "", err
+	}
+	width, err := lane.ResolveHostMaxLanes(f.opts.maxLanes, f.opts.maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes)
+	if err != nil {
+		return 0, "", err
+	}
+	ready := ""
+	if snap, err := foreman.ReadSnapshot(f.jr, f.project); err == nil {
+		ready = foreman.ReadyKey(snap)
+	}
+	return foreman.CheckStartClaim(foreman.StartClaimInput{Running: max(running, 0), MaxLanes: width.Value}).FreeSlots, ready, nil
+}
+
+// gate is what hyp foreman can-claim answers, without its refusal of a claim beside a running
+// `foreman run`, which is this one. The default branch is read last, and only withBase: it is
+// the one gate that costs a call to GitHub.
+func (f *foremanClaims) gate(ctx context.Context, in foreman.ClaimGateInput, withBase bool) (foreman.ClaimGate, error) {
+	var g foreman.ClaimGate
+	a, _, err := loadProject(f.root)
+	if err != nil {
+		return g, err
+	}
+	if in.Paused, err = foreman.ReadPause(f.jr, f.project); err != nil {
+		return g, err
+	}
+	if in.Halted, err = foreman.ReadHalt(f.jr, f.project); err != nil {
+		return g, err
+	}
+	in.Now = clock()
+	g.ClaimDecision = foreman.CheckClaim(in)
+	switch p := g.Halted; {
+	case p != nil:
+		g.Key = p.Since.UTC().Format(time.RFC3339Nano) + "|" + p.Reason
+	case g.Paused != nil:
+		g.Key = g.Paused.Since.UTC().Format(time.RFC3339Nano) + "|" + g.Paused.Reason
+	}
+	if !g.Allow {
+		return g, nil
+	}
+	ref, err := checkForemanQuota(f.jr, a, in.Now)
+	if err != nil {
+		return g, err
+	}
+	if ref != nil {
+		g.Allow, g.StoppedBy, g.Reason = false, stopQuota, formatQuotaRefusal(ref.Check)
+		g.Key = quotaKey(ref.Check)
+		return g, nil
+	}
+	if !withBase {
+		return g, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, baseWait)
+	defer cancel()
+	switch red, err := readBaseRed(ctx, f.root, in.Now, f.stderr); {
+	case err != nil:
+		g.BaseError = oneLine(err.Error(), 200)
+	case red != nil:
+		g.Allow, g.StoppedBy, g.Reason, g.Key = false, stopBaseRed, red.String(), red.SHA
+	}
+	return g, nil
+}
+
+// quotaKey is what makes a closed quota gate news: its use and pace drift, and are not.
+func quotaKey(w quota.WindowCheck) string {
+	state := "limit"
+	switch {
+	case w.Missing:
+		state = "missing"
+	case w.Stale:
+		state = "stale"
+	case w.Gate == gateParked:
+		state = w.ResetsAt.UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf("%s|%s|%s|%s", w.Pool, w.Window, w.Gate, state)
+}
+
+// prepare holds a claim whose lane this foreman could not open, fetches and fast-forwards the
+// default branch so that project.base and the adapter are current, and holds the claim when
+// the main checkout cannot be moved (never reset or stashed) or its new adapter does not load.
+// A fetch that fails is logged and the claim goes ahead from what the checkout has: a stale
+// base costs a rebase, a skipped claim costs a lane.
+func (f *foremanClaims) prepare(ctx context.Context) *foreman.ClaimHold {
+	a, _, err := loadProject(f.root)
+	if err == nil {
+		if why := paneClaim(a); why != "" {
+			return &foreman.ClaimHold{Kind: foreman.HoldLanes, Reason: why}
+		}
+	}
+	if f.dry {
+		f.log("  would run: hyp fetch --ff (a dry run of the foreman fetches nothing)")
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	def, err := foremanFetch(ctx, f.root, io.Discard, f.stderr)
+	if err == nil {
+		_, err = fastForward(ctx, f.root, def)
+	}
+	var blocked *ffBlockedError
+	switch {
+	case errors.As(err, &blocked):
+		return &foreman.ClaimHold{Kind: foreman.HoldCheckout, Reason: oneLine(blocked.Error(), 300)}
+	case err != nil:
+		f.log("fetch failed, claiming from the checkout as it is: " + oneLine(err.Error(), 300))
+	}
+	if why := mainSkew(f.root); why != "" {
+		return &foreman.ClaimHold{Kind: foreman.HoldAdapter, Reason: why}
+	}
+	return nil
+}
+
+// paneClaim is why a claim for a would make a pane lane, or "": this foreman opens no pane.
+func paneClaim(a *adapter.Adapter) string {
+	if a.Lab.LaneRunner != adapter.RunnerHeadless {
+		return `this project's lanes are pane lanes, which hyp foreman run cannot open: set [lab] lane_runner = "headless"`
+	}
+	if h, err := lane.PickHarness(a.Harness.Order, lookPath); err == nil && !(harnessRunsHeadless(h) && harnessTakesToken(h)) {
+		return fmt.Sprintf("a %s lane is a pane lane, which hyp foreman run cannot open: only a Claude Code lane runs headless", h)
+	}
+	return ""
+}
+
+// claim claims the next item and starts its runner, as hyp lane start does.
+func (f *foremanClaims) claim(ctx context.Context) foreman.ClaimResult {
+	ctx, cancel := context.WithTimeout(ctx, claimWait)
+	defer cancel()
+	// What the claim says on the way (the items passed over) is not the foreman's to log.
+	info, err := foremanClaim(ctx, f.opts, io.Discard)
+	if err != nil {
+		var gate *quota.RefusalError
+		var none *lane.NoneError
+		var busy *claimBusyError
+		msg := strings.Join(strings.Fields(err.Error()), " ")
+		switch {
+		case errors.As(err, &gate): // first: a claim held by quota alone is a NoneError too
+			return foreman.ClaimResult{Outcome: foreman.ClaimQuota, Text: msg, Key: fmt.Sprintf("%s|%s|%s", gate.Pool, gate.Window, gate.Gate)}
+		case errors.As(err, &none):
+			return foreman.ClaimResult{Outcome: foreman.ClaimNone, Text: shortNothing(none)}
+		case errors.As(err, &busy):
+			return foreman.ClaimResult{Outcome: foreman.ClaimBusy, Text: msg}
+		}
+		return foreman.ClaimResult{Outcome: foreman.ClaimFailed, Text: msg}
+	}
+	text := fmt.Sprintf("%s %s branch %s", info.Item, info.Ref, info.Branch)
+	// The lane is claimed whatever becomes of its runner, and the next tick looks at it.
+	if info.Runner != lanerec.RunnerHeadless {
+		text += " (a pane lane: open it with rex do rex/lane.lua reopen=" + info.Item + ")"
+	} else if err := foremanStart(f.jr, info); err != nil {
+		text += " (its runner did not start: " + oneLine(err.Error(), 300) + ")"
+	}
+	return foreman.ClaimResult{Outcome: foreman.ClaimMade, Text: text}
+}
+
+// shortNothing is a "nothing to claim" answer in one line: that no item is Ready, or how many
+// were passed over and what each waits on.
+func shortNothing(e *lane.NoneError) string {
+	if len(e.Skipped) == 0 {
+		return "no item is Ready"
+	}
+	items := make([]string, len(e.Skipped))
+	for i, s := range e.Skipped {
+		id := s.Item.Ref()
+		if id == "" {
+			id = s.Item.ID
+		}
+		waits := s.Waits
+		if waits == "" {
+			waits = s.Reason
+		}
+		items[i] = id + " " + strings.Join(strings.Fields(waits), " ")
+	}
+	noun := "items"
+	if len(items) == 1 {
+		noun = "item"
+	}
+	return fmt.Sprintf("%d Ready %s passed over: %s", len(items), noun, strings.Join(items, "; "))
 }
 
 // loopLanes are the lanes of this host, with what the loop needs to know of each.

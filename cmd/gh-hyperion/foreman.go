@@ -80,13 +80,17 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       line plus CI green at that SHA (built from the journal and board, scanned with
       commands.scan); a new head appends a new line to that comment, and the same SHA is
       never duplicated. Repeating it changes nothing.
-  gh-hyperion foreman run [-C dir] [--interval seconds] [--max-lanes n] [--once] [--dry]
-                          [--logfile=false]
+  gh-hyperion foreman run [-C dir] [--interval seconds] [--max-lanes n] [--claim=false]
+                          [--max-claims n] [--until time | --for dur] [--attended]
+                          [--model m] [--effort level] [--once] [--dry] [--logfile=false]
       The watch loop with no Rex, for headless and operator-run lanes: every --interval seconds
       (60; at least 5), when a headless turn on this host ends, and after a plan's
       recheck_seconds, it plans each lane as tick does and carries the ops out in order,
-      stopping at the first that fails; only the listed hyp commands, never a merge. It claims
-      and plans nothing yet. A pane lane, or a plan that needs a pane, is logged and left. It
+      stopping at the first that fails; only the listed hyp commands, never a merge. Then it
+      claims into every free lane slot, as rex/foreman.lua does: behind the gates of can-claim,
+      after a fetch --ff, starting each headless lane, and backing off once nothing is
+      claimable (--claim=false only watches). It claims only where [lab] lane_runner is
+      "headless". It plans no queue yet. A pane lane, or a plan that needs a pane, is logged and left. It
       writes the board snapshot and foreman.log. One per project on a host: a second is refused,
       naming the first, and while it runs tick and can-claim give rex/foreman.lua nothing to do.
       --once ticks once; --dry prints what it would do, runs no op and takes no lock. An

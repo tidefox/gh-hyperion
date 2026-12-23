@@ -1324,10 +1324,22 @@ opens and closes a throwaway pane and waits for the exit event, because a misspe
 fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
 the panes again on every tick, so it may be stopped and started at any time.
 
-**The loop without Rex.** `hyp foreman run [-C dir] [--interval 60] [--max-lanes n] [--once]
-[--dry] [--logfile=false]` watches this host's headless and operator-run lanes
-([ADR 0034](adr/0034-foreman-and-lanes-without-rex.md)). It claims nothing and runs no `hyp plan`
-yet, so claim with `hyp lane start`.
+**The loop without Rex.** `hyp foreman run [-C dir] [--interval 60] [--max-lanes n]
+[--claim=false] [--max-claims n] [--until time | --for dur] [--attended] [--model m]
+[--effort level] [--once] [--dry] [--logfile=false]` watches this host's headless and
+operator-run lanes and claims into its free slots
+([ADR 0034](adr/0034-foreman-and-lanes-without-rex.md)). It runs no `hyp plan` yet.
+
+- After the lanes, each tick fills every free slot by the rules of **Filling the slots**, **The
+  base**, **Pause and per-run budget**, **Halt** and **A red default branch** here: the same
+  gates, the same backoff, the same fetch before a claim, each reason logged once and cleared by
+  itself. The flags mean what the script's `claim`, `max_claims`, `until`, `hours` (`--for`),
+  `attended`, `model` and `effort` do.
+- A claim is `hyp claim` followed by the start of the lane's runner, as `hyp lane start` does.
+  It claims only where the lane would be headless (`[lab] lane_runner = "headless"` and Claude
+  Code); elsewhere it says so once and claims nothing.
+- When the adapter on main is newer than this binary, no tick can read the project: it says so
+  once, skips its ticks, and goes on by itself once the adapter loads. Turns that run go on.
 
 - It ticks every `--interval` seconds (at least 5) and, having looked at the turn locks every 2 s,
   as soon as a headless turn ends. A plan's `recheck_seconds` brings one look at that lane.
