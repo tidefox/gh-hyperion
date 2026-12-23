@@ -25,15 +25,15 @@ func (r *verifyRun) start(id string, at time.Time) {
 	r.running[id] = at
 }
 
-// end ends a run. Only one that passed is measured: a failed or refused one may have stopped
-// anywhere, so its time says nothing of a whole run's.
+// end ends a run. Only the latest that passed is measured: a failed or refused one may have
+// stopped anywhere, so its time says nothing of a whole run's.
 func (r *verifyRun) end(id string, at time.Time, passed bool) {
 	start, ok := r.running[id]
 	if !ok {
 		return
 	}
 	delete(r.running, id)
-	if passed && at.After(start) {
+	if passed && at.After(start) && at.After(r.ended) {
 		r.took, r.ended = at.Sub(start), at
 	}
 }

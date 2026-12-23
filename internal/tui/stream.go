@@ -82,8 +82,10 @@ type LaneBlock struct {
 	created bool   // BlockTool: the edit made a new file
 	// background says that the command goes on after its answer, so how it ends is not known.
 	background bool
-	hook       bool      // BlockTool: the full verify that the Stop hook runs, no call of the model's
-	at         time.Time // the latest time the stream had given when the block was added
+	hook       bool        // BlockTool: the full verify that the Stop hook runs, no call of the model's
+	tested     view.Result // BlockTool: how a test command ended, as far as its answer says
+	committed  bool        // BlockTool: the command made a commit
+	at         time.Time   // the latest time the stream had given when the block was added
 }
 
 // shell is a command line a lane ran: as it was written, for what a message in it says, and what
@@ -152,7 +154,9 @@ type LaneLog struct {
 	blocks []LaneBlock
 	usage  *driver.StreamEvent // the turn's, until its card takes it
 	gen    int
-	at     time.Time     // the latest time a line gave
+	at     time.Time // the latest time a line gave
+	stops  view.StopHooks
+	stopAt int           // the block of stops
 	br     *bufio.Reader // reused by line: the parser would make one for each
 }
 
@@ -270,7 +274,7 @@ func (l *LaneLog) read(path, harness string) error {
 		return err
 	}
 	if st.Size() < l.offset { // another file in its place: start again
-		l.offset, l.blocks, l.usage, l.at = 0, nil, nil, time.Time{}
+		l.offset, l.blocks, l.usage, l.at, l.stops = 0, nil, nil, time.Time{}, view.StopHooks{}
 		l.gen++
 	}
 	if _, err := f.Seek(l.offset, io.SeekStart); err != nil {
@@ -310,6 +314,7 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 		HookEvent                      string    `json:"hook_event"`
 		HookID                         string    `json:"hook_id"`
 		Output                         string    `json:"output"`
+		Stderr                         string    `json:"stderr"`
 		ExitCode                       int       `json:"exit_code"`
 		WrittenAt                      time.Time `json:"written_at"`
 	}
@@ -337,8 +342,17 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 	}
 	if head.Type == "system" && head.HookEvent == "Stop" && !head.WrittenAt.IsZero() {
 		l.at = head.WrittenAt
-		l.stopHook(head.Subtype, head.HookID, head.Output, head.ExitCode)
+		switch head.Subtype {
+		case "hook_started":
+			l.stopStarted(head.HookID)
+		case "hook_response":
+			l.stops.End(head.HookID, l.at, head.ExitCode, head.Output, head.Stderr)
+			l.stopChanged()
+		}
 		return
+	}
+	if head.Type == "assistant" {
+		l.stops.Spoke()
 	}
 	if head.Type == "assistant" && thinks(line) {
 		l.blocks = append(l.blocks, LaneBlock{Kind: BlockThink, Started: before, Ended: at})
@@ -365,16 +379,7 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 				continue
 			}
 			b := &l.blocks[i]
-			b.Ended = at
-			b.Output, b.Earlier = outputTail(harnessWords.Replace(e.Text))
-			b.background = b.command != nil && wentOn(e.Text)
-			// A refused call's result is an error too: it stays denied.
-			if b.Status != ToolDenied {
-				b.Status = ToolOK
-				if e.IsError {
-					b.Status = ToolError
-				}
-			}
+			b.answered(e.Text, e.IsError, at)
 			if b.Status == ToolOK && toolClass(b.Tool) == classEdit {
 				if d, ok := editDiff(line); ok {
 					b.Added, b.Removed, b.Diff, b.DiffMore, b.created = d.added, d.removed, d.lines, d.more, d.created
@@ -397,29 +402,55 @@ func (l *LaneLog) line(parser driver.StreamParser, line []byte) {
 	}
 }
 
-// stopHook takes the start and the end of the lane's Stop hook, which is the full verify
-// (`hyp hook verify`): it says nothing when verify passed, and else why the turn may not end.
-func (l *LaneLog) stopHook(subtype, id, output string, exit int) {
-	switch subtype {
-	case "hook_started":
-		l.blocks = append(l.blocks, LaneBlock{Kind: BlockTool, Tool: "Verify", Text: "before the turn ends",
-			Status: ToolRunning, Started: l.at, id: id, hook: true})
-	case "hook_response":
-		i := l.call(id)
-		if i < 0 {
-			return
+// answered takes the answer to a call.
+func (b *LaneBlock) answered(text string, failed bool, at time.Time) {
+	b.Ended = at
+	answer := view.Answer(text)
+	b.Output, b.Earlier = outputTail(answer)
+	if c := b.command; c != nil {
+		b.background, b.committed = view.WentOn(answer), c.Committed(answer, failed)
+		if c.Work == view.WorkTest {
+			b.tested = c.Tested(answer, failed)
 		}
-		b := &l.blocks[i]
-		b.Ended, b.Status = l.at, ToolOK
-		if exit == 0 && output == "" {
-			return
+	}
+	// A refused call's result is an error too: it stays denied.
+	if b.Status != ToolDenied {
+		b.Status = ToolOK
+		if failed {
+			b.Status = ToolError
 		}
+	}
+}
+
+// stopStarted takes the start of a Stop hook. Those of one end of a turn are one block: the full
+// verify (`hyp hook verify`), which is among them.
+func (l *LaneLog) stopStarted(id string) {
+	if l.stops.Begins(id) {
+		l.stopAt = len(l.blocks)
+		l.blocks = append(l.blocks, LaneBlock{Kind: BlockTool, Tool: "Verify", Text: "before the turn ends", id: id, hook: true})
+	}
+	l.stops.Start(id, l.at)
+	l.stopChanged()
+}
+
+// stopChanged draws the verify's block again from what is now known of the hooks.
+func (l *LaneLog) stopChanged() {
+	if l.stopAt >= len(l.blocks) || !l.blocks[l.stopAt].hook {
+		return
+	}
+	b := &l.blocks[l.stopAt]
+	v, ok := l.stops.Verify()
+	b.Started, b.Ended, b.Output, b.Earlier = v.Started, v.Ended, nil, 0
+	switch {
+	case !ok:
+		b.Status = ToolNoResult
+	case v.Ended.IsZero():
+		b.Status = ToolRunning
+	case v.Passed:
+		b.Status = ToolOK
+	default:
 		b.Status = ToolError
-		var said struct{ Reason, SystemMessage string }
-		if json.Unmarshal([]byte(output), &said) == nil {
-			output = orElse(said.Reason, said.SystemMessage)
-		}
-		b.Output, b.Earlier = outputTail(output)
+		b.Output, b.Earlier = outputTail(v.Said)
 	}
 }
 
@@ -445,17 +476,6 @@ const (
 	outputBytes = 32 << 10
 	outputCells = 500 // of one line
 )
-
-// harnessWords is what the harness puts around a tool's answer, which is not of the tool.
-var harnessWords = strings.NewReplacer("(Bash completed with no output)", "", "<tool_use_error>", "", "</tool_use_error>", "")
-
-// wentOn says whether a command's answer ends in that it went to the background.
-func wentOn(answer string) bool {
-	answer = strings.TrimSpace(answer)
-	answer = answer[strings.LastIndexByte(answer, '\n')+1:]
-	return strings.HasPrefix(answer, "Command running in background") ||
-		strings.HasPrefix(answer, "Command did not complete within") && strings.Contains(answer, "moved to the background")
-}
 
 // outputTail is the end of a tool's answer as clean lines, and how many came before them. A
 // line cut in two by the byte limit is left out.

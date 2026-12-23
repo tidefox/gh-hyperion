@@ -230,6 +230,7 @@ type streamLine struct {
 	HookEvent string    `json:"hook_event"`
 	HookID    string    `json:"hook_id"`
 	Output    string    `json:"output"`
+	Stderr    string    `json:"stderr"`
 	ExitCode  int       `json:"exit_code"`
 	WrittenAt time.Time `json:"written_at"`
 }
@@ -243,8 +244,25 @@ type streamBlock struct {
 		Command    string `json:"command"`
 		Background bool   `json:"run_in_background"`
 	} `json:"input"`
-	ToolUseID string `json:"tool_use_id"`
-	IsError   bool   `json:"is_error"`
+	ToolUseID string          `json:"tool_use_id"`
+	IsError   bool            `json:"is_error"`
+	Content   json.RawMessage `json:"content"`
+}
+
+// answer is what a tool's result says: a text, or a list of blocks with one.
+func (b streamBlock) answer() string {
+	var s string
+	if json.Unmarshal(b.Content, &s) == nil {
+		return Answer(s)
+	}
+	var parts []struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(b.Content, &parts)
+	for _, p := range parts {
+		s += p.Text
+	}
+	return Answer(s)
 }
 
 // streamMarks are what a line that readStream parses holds one of.
@@ -263,7 +281,18 @@ func readStream(path string, mod time.Time, verify string) (StreamFacts, error) 
 	defer f.Close()
 	files := map[string]*FileEdit{}
 	windows := map[string]int{}
-	commits := map[string]bool{} // the calls of git commit with no result yet
+	asked := map[string]Command{} // the calls of git commit and of the full verify with no result yet
+	var stops StopHooks
+	stopped := func() { // takes what they say, once nothing can change it
+		if v, ok := stops.Verify(); ok {
+			out.marks = append(out.marks, streamMark{v.Started, EventVerifyStarted, v.ID})
+			out.verify.start(v.ID, v.Started)
+			if !v.Ended.IsZero() {
+				out.verify.end(v.ID, v.Ended, v.Passed)
+			}
+		}
+		stops = StopHooks{}
+	}
 	model := ""
 	br := bufio.NewReader(f)
 	for {
@@ -277,12 +306,14 @@ func readStream(path string, mod time.Time, verify string) (StreamFacts, error) 
 			json.Unmarshal(line, &l) == nil {
 			switch l.Type {
 			case "hyperion":
+				stopped()
 				out.verify.running = nil // a new turn: whatever the last one left has ended
 				if l.Wake == "claim" {
 					out, model = StreamFacts{}, ""
 					clear(files)
 				}
 			case "assistant":
+				stops.Spoke()
 				for _, bl := range l.blocks() {
 					if bl.Type != "tool_use" || l.Timestamp.IsZero() {
 						continue
@@ -296,8 +327,8 @@ func readStream(path string, mod time.Time, verify string) (StreamFacts, error) 
 							out.verify.start(bl.ID, l.Timestamp)
 						}
 					}
-					if bl.Name == "Bash" && runsCommit(bl.Input.Command) {
-						commits[bl.ID] = true
+					if full || bl.Name == "Bash" && runsCommit(bl.Input.Command) {
+						asked[bl.ID] = ParseCommand(bl.Input.Command)
 					}
 				}
 				u := l.Message.Usage
@@ -314,27 +345,34 @@ func readStream(path string, mod time.Time, verify string) (StreamFacts, error) 
 						out.marks = slices.DeleteFunc(out.marks, func(k streamMark) bool { return k.id == m.ID })
 					}
 				}
-				if len(out.verify.running) == 0 && len(commits) == 0 {
+				if len(asked) == 0 {
 					break
 				}
 				for _, bl := range l.blocks() {
-					out.verify.end(bl.ToolUseID, l.Timestamp, !bl.IsError)
-					if commits[bl.ToolUseID] && !bl.IsError && !l.Timestamp.IsZero() {
+					c, ok := asked[bl.ToolUseID]
+					if !ok {
+						continue
+					}
+					delete(asked, bl.ToolUseID)
+					answer := bl.answer()
+					out.verify.end(bl.ToolUseID, l.Timestamp, c.Verified(verify, answer, bl.IsError) == Passed)
+					if c.Committed(answer, bl.IsError) && !l.Timestamp.IsZero() {
 						out.marks = append(out.marks, streamMark{l.Timestamp, EventCommitted, bl.ToolUseID})
 					}
-					delete(commits, bl.ToolUseID)
 				}
 			case "system":
-				// The lane's Stop hook is `hyp hook verify`: it says nothing when verify passed.
 				switch {
 				case l.HookEvent != "Stop" || l.WrittenAt.IsZero():
 				case l.Subtype == "hook_started":
-					out.verify.start(l.HookID, l.WrittenAt)
-					out.marks = append(out.marks, streamMark{l.WrittenAt, EventVerifyStarted, l.HookID})
+					if stops.Begins(l.HookID) {
+						stopped()
+					}
+					stops.Start(l.HookID, l.WrittenAt)
 				case l.Subtype == "hook_response":
-					out.verify.end(l.HookID, l.WrittenAt, l.ExitCode == 0 && l.Output == "")
+					stops.End(l.HookID, l.WrittenAt, l.ExitCode, l.Output, l.Stderr)
 				}
 			case "result":
+				stopped()
 				out.verify.running = nil
 				out.Worked += time.Duration(l.DurationMS) * time.Millisecond
 				for name, m := range l.Models {
@@ -346,6 +384,7 @@ func readStream(path string, mod time.Time, verify string) (StreamFacts, error) 
 			break
 		}
 	}
+	stopped()
 	out.Window = windows[model]
 	cut := max(0, len(out.Calls)-maxCalls)
 	out.Calls, out.Work = out.Calls[cut:], out.Work[cut:]

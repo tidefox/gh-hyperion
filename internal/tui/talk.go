@@ -367,15 +367,7 @@ func (t *talk) add(e driver.StreamEvent, now time.Time) {
 		t.blocks = append(t.blocks, b)
 	case driver.StreamToolResult:
 		if i := call(); i >= 0 {
-			b := &t.blocks[i]
-			b.Ended = now
-			b.Output, b.Earlier = outputTail(e.Text)
-			if b.Status != ToolDenied {
-				b.Status = ToolOK
-				if e.IsError {
-					b.Status = ToolError
-				}
-			}
+			t.blocks[i].answered(e.Text, e.IsError, now)
 		}
 	case driver.StreamPermissionDenied:
 		if i := call(); i >= 0 {

@@ -56,9 +56,15 @@ snapshot's age stays.
   | The full verify | The same line whether the lane or its Stop hook runs it, and a bar against the time it last took, where that is known |
   | Question for you | A card with lettered answers |
 
-  A command counts as reading only by its parts (`internal/view`, `ParseCommand`). A test whose
-  output names a failure has failed, whatever its exit code; one that went to the background has
-  not passed. The end of a turn is drawn only when it ended badly, or in Verbose.
+  A command counts as reading only by its parts (`internal/view`, `ParseCommand`). A test, a
+  build or the full verify has passed or failed only as its answer shows (`internal/view`,
+  `Tested`): output that names a failure is one, whatever the exit code, and so is a file
+  `gofmt -l` lists. Where a pipe or a later command hides the exit code and the output says
+  neither, or the command went to the background, the line has the plain mark of any command. A
+  commit is drawn as one only when it was made. Of the harness's Stop hooks only
+  `hyp hook verify` is the full verify, known by the line it signs its answer with.
+  The end of a turn is drawn only when it ended badly, or in
+  Verbose.
   The card is the last thing in the conversation, on the needs-you surface. Its letters answer
   only while it has the focus, which `enter` on the item or a click on the card gives it. After
   an answer it shows what was chosen. An item waiting for approval has a card too, with its
