@@ -1,24 +1,24 @@
-acme-widgets  [Lanes] Board Telemetry  5h ##.|. 34%  wk ##|#. 71%  3 lanes  main ok  snapshot 30s old      ! 1 needs you
- v ! Needs you  1                       |acme/widgets#13  Normal  no heartbeat yet
- ! #12 fix: widget cache              2h|
-                                        | turn: claim
- v * Working  2                         |
->x #13 feat: widget sizes               | Plan
->  turn ended: end_turn                 |
- * #14 feat: widget colours             | - add the sizes to the widget list
-                                        | - run the tests
- v Up next  1                           |
-   #15 docs: widget guide               | > ok go test ./... echo done  ok
-                                        | turn ended: end_turn, tokens 2 in, 30 cache write, 40 cache read, 5 out, cost
-                                        | $0.50
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-                                        |
-up/down select  enter stream  n next  ? keys  q quit  b board  t telemetry  T overview  ctrl+p acts  p pacing
+ hyperion  acme-widgets    [Lanes]  Board   Telemetry  5h #... 34%  week ###|.. 71%  3 lanes   main ok  [! 1 needs you]
+
+
+  Needs you                          1     feat: widget sizes  #13                                           Normal v
+  ! fix: widget cache
+                                           --------------------------------------------------------------------------
+
+  Working                            2     Plan
+ >x feat: widget sizes                     - add the sizes to the widget list
+ >  add the sizes to the widget list       - run the tests
+
+  * feat: widget colours                   ok go test ./... echo done   ok
+
+
+  Up next                            1
+  o docs: widget guide
+    Ready for a free lane
+
+
+
+
+
+
+ up/down lane   enter open   space peek   v detail   n next that needs you   ctrl+p all commands   t telemetry

@@ -107,6 +107,10 @@ func (t *tailBuffer) String() string {
 	return string(b)
 }
 
+// VerifyMark is the line `hyp hook verify` prints on standard error, which the harness keeps in
+// the lane's stream and shows to no one: it tells this Stop hook from the operator's own.
+const VerifyMark = "hyperion: hook verify"
+
 // Answer is what the Stop hook tells the harness: Block keeps the turn going with Reason as
 // the agent's next instruction; otherwise the turn may end, and Notice, if any, is shown to
 // the user.

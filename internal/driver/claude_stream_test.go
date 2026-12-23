@@ -100,7 +100,7 @@ func TestConformanceStream(t *testing.T) {
 func TestClaudeStreamRetryFixture(t *testing.T) {
 	evs := parseFixture(t, Claude{}, filepath.Join("testdata", "claude-headless-retry.jsonl"))
 
-	if s := ofKind(evs, StreamSession); len(s) != 1 || s[0].Session != "00000000-0000-0000-0000-000000000001" {
+	if s := ofKind(evs, StreamSession); len(s) != 1 || s[0].Session != "00000000-0000-0000-0000-000000000001" || s[0].Model != "claude-sonnet-5-5" {
 		t.Errorf("session event: %+v", s)
 	}
 

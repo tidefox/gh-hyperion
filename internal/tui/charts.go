@@ -6,94 +6,122 @@ import (
 )
 
 // The Telemetry view's charts, in block characters, with an ASCII form for the plain glyphs.
-// A value that is not known is NaN and draws as a space: a gap. A measured zero draws as a
-// baseline, so the two never look alike.
+// A value that is not known is NaN and draws as a space: a gap. In a trend's cells a measured
+// zero is a baseline, so the two never look alike.
 
 var gap = math.NaN()
 
 // chartGlyphs is what the charts draw with.
 type chartGlyphs struct {
 	levels []rune // of one cell, from the lowest to full
-	zero   rune
-	mark   rune     // the line of even pace
-	parts  []string // a horizontal bar's last cell, from the least to full
+	zero   rune   // a measured zero in a trend's cells
+	pace   string // the line of even pace
+	half   string // the area's sign in its legend
 }
 
 func (t Theme) chartGlyphs() chartGlyphs {
 	if t.Glyphs.Name == "plain" {
-		return chartGlyphs{levels: []rune(".:#"), zero: '_', mark: '-', parts: []string{"#"}}
+		return chartGlyphs{levels: []rune(".:#"), zero: '_', pace: "-", half: "#"}
 	}
-	return chartGlyphs{
-		levels: []rune("\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588"),
-		zero:   '\u2581', mark: '\u2500',
-		parts: []string{"\u258f", "\u258e", "\u258d", "\u258c", "\u258b", "\u258a", "\u2589", "\u2588"},
-	}
+	return chartGlyphs{levels: []rune("\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588"), zero: '\u2581', pace: "\u00b7", half: "\u2584"}
 }
 
-// columns draws one column per value, rows cells high, top row first; full is the value that
-// fills a column. A column with a mark has the line drawn at the mark's height, over the bar.
-// In block characters a measured zero is the lowest level and any other value stands higher.
-func (t Theme) columnChart(values, marks []float64, full float64, rows int) []string {
-	g := t.chartGlyphs()
-	n := len(g.levels)
-	// The blocks' lowest level is the zero's own, so a value takes a higher one.
-	least := 1
-	if g.levels[0] == g.zero {
-		least = 2
-	}
-	out := make([]strings.Builder, rows)
-	for i, v := range values {
-		filled := 0
-		if !math.IsNaN(v) && v > 0 && full > 0 {
-			filled = max(least, min(int(math.Round(v/full*float64(rows*n))), rows*n))
-		}
-		mark := -1
-		if i < len(marks) && !math.IsNaN(marks[i]) && full > 0 {
-			mark = max(0, min(int(marks[i]/full*float64(rows)), rows-1))
-		}
-		for row := range rows {
-			level := rows - 1 - row // from the bottom
-			cell := ' '
-			switch in := filled - level*n; {
-			case level == mark:
-				cell = g.mark
-			case in > 0:
-				cell = g.levels[min(in, n)-1]
-			case level == 0 && v == 0:
-				cell = g.zero
+// joined is segs with neighbours in one style made one.
+func joined(segs []seg) []seg {
+	var out []seg
+	for _, s := range segs {
+		if n := len(out); n > 0 {
+			last := out[n-1]
+			last.s = s.s
+			if last == s {
+				out[n-1].s += s.s
+				continue
 			}
-			out[row].WriteRune(cell)
 		}
+		out = append(out, s)
 	}
-	lines := make([]string, rows)
-	for i := range out {
-		lines[i] = out[i].String()
-	}
-	return lines
+	return out
 }
 
-// spark draws values as one cell each, as high as its share of the largest.
-func (t Theme) spark(values []float64) string {
-	top := 0.0
+// areaChart draws a filled area, one cell wide per value, rows cells high, the top row first;
+// full is the value that fills a column. The line of pace has a dot in every second cell, over
+// an empty or a full one: a cell filled in part has no room for it.
+func (t Theme) areaChart(values, pace []float64, full float64, rows int) [][]seg {
+	g, c := t.chartGlyphs(), t.Colours
+	n := len(g.levels)
+	out := make([][]seg, rows)
+	for row := range out {
+		level := rows - 1 - row // from the bottom
+		for i, v := range values {
+			in := 0 // of this cell, in parts of n
+			if !math.IsNaN(v) && v > 0 {
+				in = max(1, min(int(math.Round(v/full*float64(rows*n))), rows*n)) - level*n
+			}
+			cell := t.text(" ")
+			switch dot := i%2 == 0 && int(pace[i]/full*float64(rows)+1e-9) == level; {
+			case dot && in >= n && c.Blue != "":
+				cell = seg{s: g.pace, fg: c.Background, on: c.Blue}
+			case dot && (in <= 0 || in >= n):
+				cell = t.text(g.pace)
+			case in > 0:
+				cell = t.blue(string(g.levels[min(in, n)-1]))
+			}
+			out[row] = append(out[row], cell)
+		}
+		out[row] = joined(out[row])
+	}
+	return out
+}
+
+// spark draws values as cells with a space between, each as high as its share of top. Anything
+// above zero shows.
+func (t Theme) spark(values []float64, top float64) string {
+	g := t.chartGlyphs()
+	cells := make([]string, len(values))
+	for i, v := range values {
+		switch {
+		case math.IsNaN(v):
+			cells[i] = " "
+		case v <= 0:
+			cells[i] = string(g.zero)
+		default:
+			level := max(1, min(int(math.Round(v/top*8)), 8))
+			cells[i] = string(g.levels[(level*len(g.levels)+7)/8-1])
+		}
+	}
+	return strings.Join(cells, " ")
+}
+
+// sparkTop is what a trend's full cell stands for: the next round number at or above its
+// largest value, and at least least.
+func sparkTop(values []float64, least float64) float64 {
+	top := least
 	for _, v := range values {
 		if !math.IsNaN(v) {
 			top = max(top, v)
 		}
 	}
-	return t.columnChart(values, nil, top, 1)[0]
+	if top <= 0 {
+		return 1
+	}
+	if top == least {
+		return top
+	}
+	unit := math.Pow(10, math.Floor(math.Log10(top)))
+	for _, step := range []float64{1, 1.5, 2, 3, 4, 5, 6, 8} {
+		if step*unit >= top {
+			return step * unit
+		}
+	}
+	return 10 * unit
 }
 
-// hbar is a bar of share (0 to 1) of cells. Any share above zero shows.
-func (t Theme) hbar(share float64, cells int) string {
-	g := t.chartGlyphs()
-	n := len(g.parts)
-	filled := max(0, min(int(math.Round(share*float64(cells*n))), cells*n))
+// hbar is a bar of whole cells, share (0 to 1) of cells. Any share above zero shows.
+func (t Theme) hbar(share float64, cells int) seg {
+	n := max(0, min(int(math.Round(share*float64(cells))), cells))
 	if share > 0 {
-		filled = max(1, filled)
+		n = max(1, n)
 	}
-	s := strings.Repeat(g.parts[n-1], filled/n)
-	if rest := filled % n; rest > 0 {
-		s += g.parts[rest-1]
-	}
-	return s
+	g := t.chartGlyphs()
+	return t.blue(strings.Repeat(string(g.levels[len(g.levels)-1]), n))
 }

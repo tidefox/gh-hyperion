@@ -4,7 +4,7 @@
 // three columns (window.go), and each view is a pane drawn from its own file (keys.go).
 //
 // The model is a plain value that takes messages (keys, mouse, a new View) and draws a
-// string, so a test drives it without a terminal. Only Run starts a program. Nothing outside
+// screen, so a test drives it without a terminal. Only Run starts a program. Nothing outside
 // cmd/gh-hyperion imports this package, so a build of the rest of the binary carries none of
 // its dependencies (ADR 0027, "The first UI dependency").
 package tui
@@ -15,9 +15,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
-	zone "github.com/lrstanley/bubblezone"
+	tea "charm.land/bubbletea/v2"
+	zone "github.com/lrstanley/bubblezone/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
@@ -52,6 +51,10 @@ type Options struct {
 	Getenv func(string) string
 	// Talk is the conductor (talk.go). It is nil while [lab] conversation is off.
 	Talk Talker
+	// Slots is how many lanes the project may run at once; 0 when not known.
+	Slots int
+	// Verify is the project's verify command, to know a call of it in a lane's stream.
+	Verify string
 }
 
 // Model is the UI's state. It is a value: Update returns the next one. A view keeps its own
@@ -82,6 +85,9 @@ type Model struct {
 
 	trends trendsState // the Telemetry view in place of both (telemetry.go)
 
+	slots  int    // Options.Slots
+	verify string // Options.Verify
+
 	quota quotaState // the top line's quota readings (topline.go)
 	help  helpState  // the ? overlay (help.go)
 
@@ -98,6 +104,9 @@ type Model struct {
 	conductor conductorState // Rex, and the bottom line's note (conductor.go)
 	talk      talkState      // the conductor's conversations (talk.go)
 	note      noteState      // the box under a lane's conversation (note.go)
+
+	asked  heldAsk       // what a yes would be to (yes.go)
+	settle time.Duration // how long it must have been so
 }
 
 type (
@@ -136,6 +145,7 @@ func New(o Options) Model {
 		conductor: conductorState{rex: o.Rex, getenv: o.Getenv},
 		talk:      newTalkState(o.Talk),
 		dir:       o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace,
+		slots: o.Slots, verify: o.Verify,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
 	}
@@ -170,16 +180,19 @@ func (m Model) reload() tea.Cmd {
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := m.update(msg)
 	m = next.(Model)
-	follow := m.follow()
+	m.follow()
 	m.syncCard()
 	m.syncNote()
+	m.syncTalkRows()
 	m.followTalk()
+	m.syncAsked()
 	var read tea.Cmd
-	if m.pane.log != nil && !m.pane.read { // one a card opened; nothing while a read runs
+	// One just shown is read at once. A read that failed waits for the clock.
+	if m.pane.log != nil && !m.pane.read && m.pane.err == nil {
 		read = m.pollStream()
 	}
 	m.markOpened()
-	return m, tea.Batch(cmd, follow, read)
+	return m, tea.Batch(cmd, read)
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -187,6 +200,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 		m.reveal()
+	case tea.ModeReportMsg:
+		m.measure(msg)
 	case viewMsg:
 		m.loading = false
 		m.err = msg.err
@@ -234,9 +249,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd := m.reload()
 		m.loading = cmd != nil
 		return m, tea.Batch(cmd, lane, m.tick())
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.key(msg)
-	case tea.MouseMsg:
+	case tea.PasteMsg:
+		m.paste(msg.Content)
+	case tea.MouseClickMsg:
+		return m, m.mouse(msg)
+	case tea.MouseWheelMsg:
 		return m, m.mouse(msg)
 	}
 	return m, nil
@@ -272,17 +291,20 @@ func (m *Model) reveal() {
 	m.revealList()
 }
 
-// listHeight is the lines the body has: all but the top and bottom lines.
-func (m Model) listHeight() int { return max(1, m.h-2) }
+// listHeight is the lines the body has: all but those above it and the bottom line.
+func (m Model) listHeight() int { return max(1, m.h-bodyTop-1) }
 
 // Collapsed says whether the named group is folded.
 func (m Model) Collapsed(group string) bool { return m.collapsed[group] }
 
-// Selected is the item under the cursor, and false when the cursor is on a group header (or
-// there is nothing).
+// Selected is the item the keys act on: the one whose conversation was entered, else the one
+// under the cursor. It is false when the cursor is on a group header (or there is nothing).
 func (m Model) Selected() (view.Item, bool) {
 	if m.trends.open {
 		return view.Item{}, false
+	}
+	if m.entered() {
+		return m.viewItem(m.pane.log.item), true
 	}
 	if m.board {
 		return m.boardSelected()
@@ -333,8 +355,8 @@ func padTo(s string, w int, tail string) string {
 	if w <= 0 {
 		return ""
 	}
-	s = ansi.Truncate(s, w, tail)
-	if n := w - ansi.StringWidth(s); n > 0 {
+	s = cells.Truncate(s, w, tail)
+	if n := w - cells.StringWidth(s); n > 0 {
 		s += strings.Repeat(" ", n)
 	}
 	return s

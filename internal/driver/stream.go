@@ -39,6 +39,7 @@ type TokenUsage struct {
 type StreamEvent struct {
 	Kind    StreamKind
 	Session string          // StreamSession
+	Model   string          // StreamSession: the model that answers, as the harness names it
 	Text    string          // StreamText; StreamPermissionDenied: the harness's message; StreamToolResult: the content
 	Tool    string          // StreamToolCall, StreamPermissionDenied: the tool's name
 	ToolID  string          // StreamToolCall, StreamToolResult, StreamPermissionDenied: the call's id
@@ -151,7 +152,11 @@ func parseClaudeLine(line []byte, denied map[string]bool) ([]StreamEvent, error)
 	}
 	switch {
 	case h.Type == "system" && h.Subtype == "init":
-		return []StreamEvent{{Kind: StreamSession, Session: h.SessionID}}, nil
+		var init struct {
+			Model string `json:"model"`
+		}
+		_ = json.Unmarshal(line, &init) // a name that cannot be read is a name not known
+		return []StreamEvent{{Kind: StreamSession, Session: h.SessionID, Model: init.Model}}, nil
 	case h.Type == "system" && h.Subtype == "permission_denied":
 		var d claudeDenied
 		if err := json.Unmarshal(line, &d); err != nil {

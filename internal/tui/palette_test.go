@@ -6,10 +6,10 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
-var ctrlP = tea.KeyMsg{Type: tea.KeyCtrlP}
+var ctrlP = keyMsg("ctrl+p")
 
 // fakeHyp records the commands the palette runs.
 type fakeHyp struct {
@@ -39,11 +39,15 @@ func paletteOn(t *testing.T, f *fakeHyp, src *fakeSource) Model {
 // model does next.
 func yes(t *testing.T, m Model) (Model, tea.Cmd) {
 	t.Helper()
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	next, cmd := m.Update(keyMsg("y"))
 	if cmd == nil {
 		t.Fatalf("y ran nothing:\n%s", plain(next.(Model)))
 	}
-	next, cmd = next.(Model).Update(cmd())
+	msg := cmd()
+	if batch, ok := msg.(tea.BatchMsg); ok { // with a read of the open lane
+		msg = batch[0]()
+	}
+	next, cmd = next.(Model).Update(msg)
 	return next.(Model), cmd
 }
 
@@ -118,7 +122,7 @@ func TestPaletteRunsNothingWhenItShouldNot(t *testing.T) {
 	// A command that does not fit on the screen cannot be confirmed.
 	long := press(m, "say", "enter", strings.Repeat("word ", 90), "enter")
 	long = send(long, tea.WindowSizeMsg{Width: 40, Height: 8})
-	if _, cmd := long.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")}); cmd != nil {
+	if _, cmd := long.Update(keyMsg("y")); cmd != nil {
 		t.Error("y ran a command that was cut off")
 	}
 	if len(f.calls) != 0 {

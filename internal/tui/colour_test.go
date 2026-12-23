@@ -3,11 +3,9 @@ package tui
 import (
 	"math/rand/v2"
 	"testing"
-
-	"github.com/charmbracelet/lipgloss"
 )
 
-func hexRGB(t *testing.T, c lipgloss.Color) rgb {
+func hexRGB(t *testing.T, c Colour) rgb {
 	t.Helper()
 	v, ok := parseColour(string(c))
 	if !ok {
@@ -27,7 +25,7 @@ func checkContrast(t *testing.T, name string, p Palette) {
 	}
 }
 
-func colours(t *testing.T, bg, fg lipgloss.Color, ansi ...lipgloss.Color) termColours {
+func colours(t *testing.T, bg, fg Colour, ansi ...Colour) termColours {
 	t.Helper()
 	c := termColours{bg: hexRGB(t, bg), fg: hexRGB(t, fg)}
 	for i, a := range ansi {
@@ -61,7 +59,7 @@ func TestDerivedTextReachesContrast(t *testing.T) {
 func TestDeriveMixesFromTheAnswer(t *testing.T) {
 	c := colours(t, "#000000", "#ffffff", "#ff0000", "#00ff00", "#ffff00", "#0000ff", "#ff00ff", "#00ffff")
 	p := derive(c)
-	for name, got := range map[string][2]lipgloss.Color{
+	for name, got := range map[string][2]Colour{
 		"background": {p.Background, "#000000"},
 		"panel":      {p.Panel, "#080808"},
 		"raised":     {p.Raised, "#121212"},

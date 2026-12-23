@@ -3,11 +3,11 @@ package tui
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -38,12 +38,13 @@ const maxChoices = 8
 // choiceCard is the card of the conversation on screen; item is empty when it has none.
 type choiceCard struct {
 	item, name   string
-	focus        bool   // its letters answer
-	lane         bool   // the item holds a lane
-	review       bool   // the item is in review
-	kind, reason string // of the pending needs_you entry; both empty when there is none
-	answer       string // the ruling already given, while the snapshot still shows the item
-	asked        string // the question that ruling answered
+	focus        bool      // its letters answer
+	lane         bool      // the item holds a lane
+	review       bool      // the item is in review
+	kind, reason string    // of the pending needs_you entry; both empty when there is none
+	answer       string    // the ruling already given, while the snapshot still shows the item
+	asked        string    // the question that ruling answered
+	since        time.Time // when the item came to wait
 	pr           *foreman.SnapshotPR
 	err          error
 }
@@ -136,8 +137,9 @@ func (m Model) readCard(it view.Item) choiceCard {
 		return c
 	}
 	c.kind, c.reason, c.answer = pendingAsk(entries)
-	for i := len(entries) - 1; c.answer != "" && i >= 0; i-- {
+	for i := len(entries) - 1; c.kind+c.reason+c.answer != "" && i >= 0; i-- {
 		if entries[i].Kind == lanerec.KindNeedsYou {
+			c.since = entries[i].Time
 			c.asked, _ = entries[i].Fields["reason"].(string)
 			break
 		}
@@ -158,8 +160,7 @@ func (m *Model) syncCard() {
 		}
 	}
 	m.choice = c
-	n := len(m.pane.entries)
-	if (c.item != "") != (n > 0 && m.pane.entries[n-1].card) {
+	if m.pane.log != nil && len(m.pane.entries) == 0 {
 		m.regroup()
 	}
 }
@@ -210,145 +211,261 @@ func (c choiceCard) overridable() bool {
 		foreman.IsWakeable(c.kind) && strings.Contains(c.reason, "same failure twice"))
 }
 
-// cardLine is one drawn line of the card; key is what a click on it presses.
-type cardLine struct{ s, key string }
+// cardLine is one drawn line of the conversation's end: of the card, or the line under it. key is
+// what a click on it presses.
+type cardLine struct {
+	s, key string
+	card   bool
+}
 
-// choiceBody is the card at w cells: a blank line, then its lines on the needs-you surface.
-// Only the text colours made to be read on that surface are used on it.
-func (m Model) choiceBody(w int) []cardLine {
-	t, c := m.theme, m.choice
-	on := func(s lipgloss.Style) lipgloss.Style {
-		if bg := t.Colours.NeedsYouSurface; bg != "" {
-			return s.Background(bg)
-		}
-		return s
-	}
-	text, muted := on(lipgloss.NewStyle()), on(t.Muted)
-	w = max(8, w-1)
-	room := w - 4
-	out := []cardLine{{}}
-	// put adds one line: s is already styled, and is filled to the card's width.
-	put := func(key, s string) {
-		s = ansi.Truncate(s, w, t.Glyphs.Ellipsis)
-		out = append(out, cardLine{s + text.Render(strings.Repeat(" ", max(0, w-ansi.StringWidth(s)))), key})
-	}
-	add := func(key, mark, s string, style lipgloss.Style) {
-		for _, l := range wrapped(mark, s, room) {
-			put(key, text.Render("   ")+style.Render(l))
+// asking says whether a question waits for a letter now. The note's box gives way to it: what is
+// written there would not answer.
+func (m Model) asking() bool {
+	c := m.choice
+	return c.focus && m.pane.log != nil && c.item == m.pane.log.item && c.kind == foreman.KindRuling && c.answer == "" && c.err == nil
+}
+
+// splitQuestion is what a card asks, up to its first question mark, and what is said after it.
+// With no question mark it is all the question.
+func splitQuestion(s string) (question, more string) {
+	for i, r := range s {
+		if r == '?' && (i+1 == len(s) || s[i+1] == ' ') {
+			return s[:i+1], strings.TrimSpace(s[i+1:])
 		}
 	}
+	return s, ""
+}
 
-	title := "Needs you"
+// words is a choice as the card says it: its title, and what it means.
+func (c choice) words() (title, means string) {
+	title, means, _ = strings.Cut(c.text, ": ")
+	if !c.recommended {
+		return title, means
+	}
+	if means != "" && !strings.ContainsAny(means[len(means)-1:], ".!?") {
+		means += "."
+	}
+	return title, strings.TrimSpace(means + " Recommended.")
+}
+
+// offer is one thing a letter does on the card.
+type offer struct{ key, title, means string }
+
+// offers is what the card offers, in its order.
+func (c choiceCard) offers() (out []offer) {
 	switch {
-	case c.review:
-		title = "In review: approval is on GitHub"
-	case c.kind == foreman.KindRuling || c.answer != "":
-		title = "Question for you"
-	case c.kind == foreman.KindGate:
-		title = "Waits for your approval"
-	}
-	cur := " "
-	if c.focus {
-		cur = t.Glyphs.Cursor
-	}
-	put("", on(t.Title).Render(cur)+on(t.NeedsYou).Render(t.Glyphs.NeedsYou+" "+title))
-
-	// hint says how the letters come to answer, and what they then do.
-	hint := func() {
-		if c.focus {
-			add("", "", "a letter shows the hyp command, which runs on a yes", muted)
-			return
-		}
-		add("", "", "enter or a click gives this card the focus; then a letter answers", muted)
-	}
-	switch {
-	case c.err != nil:
-		add("", "", "cannot read the journal: "+c.err.Error(), text)
-	case c.answer != "":
-		if ask, _ := parseChoices(c.asked); ask != "" {
-			add("", "", ask, text)
-		}
-		add("", t.Glyphs.Pass+" ", "answered: "+c.answer, text.Bold(true))
-		add("", "", "the board moves on screen at the foreman's next tick", muted)
+	case c.item == "" || c.err != nil || c.answer != "":
+		return nil
 	case c.kind == foreman.KindRuling:
-		ask, opts := parseChoices(c.reason)
-		add("", "", ask, text)
+		_, opts := parseChoices(c.reason)
 		for i, o := range opts {
-			key := string(rune('a' + i))
-			if !o.recommended {
-				add(key, key+") ", o.text, text)
-				continue
+			title, means := o.words()
+			out = append(out, offer{string(rune('a' + i)), title, means})
+		}
+		free := "Something else"
+		if len(opts) == 0 {
+			free = "Answer"
+		}
+		return append(out, offer{string(rune('a' + len(opts))), free, "Write your own answer."})
+	}
+	if c.overridable() {
+		out = append(out, offer{"o", "Override", "Let the lane go on, with your reason."})
+	}
+	if c.lane && !c.review {
+		out = append(out, offer{"x", "Stop the lane", "End it, and send the item back to the board."})
+	}
+	return out
+}
+
+// waitTitles say why an item waits, for the kinds with more to say than their name.
+var waitTitles = map[string]string{
+	"":                           "This needs you",
+	reportedKind:                 "The lane is blocked",
+	foreman.KindGate:             "Ready for your approval",
+	foreman.KindVerifyFailed:     "The full verify fails",
+	foreman.KindChoked:           "The lane stopped giving signs",
+	foreman.KindPermissionPrompt: "The lane waits for a permission",
+	foreman.KindPushFailed:       "The push failed",
+}
+
+// choiceBody is the end of the conversation at w cells: the card, when the item has one, and what
+// an idle lane waits for. Each follows an empty line. A card higher than the screen gives up the
+// empty lines in it.
+func (m Model) choiceBody(w int) []cardLine {
+	var out []cardLine
+	if m.pane.log != nil && m.choice.item == m.pane.log.item {
+		out = m.choiceCard(w, false)
+		if len(out)+3 > m.bodyHeight() {
+			out = m.choiceCard(w, true)
+		}
+		out = append([]cardLine{{}}, out...)
+	}
+	if mark, words := m.closing(); words != "" {
+		out = append(out, cardLine{})
+		t := m.theme
+		for i, l := range wrapText(words, w-mark.width()-1) {
+			if i > 0 {
+				mark = t.text(strings.Repeat(" ", mark.width()))
 			}
-			// wrapped collapses runs of spaces, so the mark is set off after it.
-			const mark = " (recommended)"
-			for _, l := range wrapped(key+") ", o.text+mark, room) {
-				before, after, found := strings.Cut(l, mark)
-				s := text.Render("   " + before)
-				if found {
-					s += text.Render("  ") + muted.Render(strings.TrimSpace(mark)) + text.Render(after)
-				}
-				put(key, s)
-			}
-		}
-		free := string(rune('a' + len(opts)))
-		add(free, free+") ", "something else: type your own answer", text)
-		hint()
-	default:
-		switch {
-		case c.review:
-		case c.kind == "" && c.reason == "":
-			add("", "", "no record on this host of why it needs you", muted)
-		default:
-			add("", "", c.kind+": "+c.reason, text)
-		}
-		if p := c.pr; p != nil {
-			m.checkLines(p, func(mark, s string) { add("", mark, s, text) })
-			link := orElse(clean(p.URL), fmt.Sprintf("pull request #%d, with no link recorded", p.PR))
-			add("", "", link, text)
-		}
-		if c.review {
-			break
-		}
-		offers := false
-		if c.overridable() {
-			add("o", "o) ", "override, with a reason", text)
-			offers = true
-		}
-		if c.lane {
-			add("x", "x) ", "stop the lane", text)
-			offers = true
-		}
-		if offers {
-			hint()
+			left := []seg{mark, t.second(" " + l)}
+			out = append(out, cardLine{s: t.line(w, t.Colours.Background, left, nil)})
 		}
 	}
 	return out
 }
 
+// choiceCard is the card's lines at w cells, tight without the empty ones.
+func (m Model) choiceCard(w int, tight bool) []cardLine {
+	t, g, c := m.theme, m.theme.Glyphs, m.choice
+	on := t.Colours.NeedsYouSurface
+	if c.review || c.answer != "" { // it asks nothing of the operator here
+		on = t.Colours.Raised
+	}
+	room := max(1, w-4)
+	var out []cardLine
+	empty := false // the last line is
+	put := func(key string, left, right []seg) {
+		empty = left == nil
+		s := t.inset(w, 2, on, left, right)
+		if on == "" { // no surface shows where the card is
+			s = t.line(w, on, append([]seg{t.orange(g.Rule), t.text(" ")}, left...), right)
+		}
+		out = append(out, cardLine{s: s, key: key, card: true})
+	}
+	gap := func() {
+		if !tight && !empty {
+			put("", nil, nil)
+		}
+	}
+	// add says s after mark, wrapped under it.
+	add := func(key string, mark []seg, s string, style func(string) seg, right []seg) {
+		in, end := segsWidth(mark), 0
+		if len(right) > 0 {
+			end = segsWidth(right) + 2
+		}
+		for i, l := range wrapText(clean(s), room-in-end) {
+			if i > 0 {
+				mark, right = []seg{t.text(strings.Repeat(" ", in))}, nil
+			}
+			put(key, append(slices.Clone(mark), style(l)), right)
+		}
+	}
+	title := func(s string) {
+		mark, style := []seg{t.orange(g.NeedsYou + " ").strong()}, func(s string) seg { return t.orange(s).strong() }
+		if on != t.Colours.NeedsYouSurface || c.review || c.answer != "" {
+			mark, style = nil, t.bold
+		}
+		var age []seg
+		if !c.since.IsZero() && c.answer == "" {
+			age = []seg{t.second(formatAge(m.now().Sub(c.since)))}
+		}
+		add("", mark, s, style, age)
+	}
+	// say draws an offer. Its chip is lit only while the letter does it.
+	say := func(o offer) {
+		chip := t.chip(strings.ToUpper(o.key), c.focus)
+		add(o.key, []seg{chip, t.text("  ")}, o.title, t.bold, nil)
+		if o.means != "" {
+			add(o.key, []seg{t.text(strings.Repeat(" ", chip.width()+2))}, o.means, t.second, nil)
+		}
+		gap()
+	}
+	foot := func(s, verb string) {
+		if !c.focus {
+			s = "Press enter, or click here, to " + verb + "."
+		}
+		add("", nil, s, t.second, nil)
+	}
+
+	gap()
+	switch {
+	case c.err != nil:
+		title("This needs you")
+		gap()
+		add("", nil, "Cannot read the journal: "+c.err.Error(), t.text, nil)
+	case c.answer != "":
+		ask, _ := parseChoices(c.asked)
+		ask, _ = splitQuestion(ask)
+		title(orElse(ask, "Your answer"))
+		gap()
+		add("", []seg{t.green(g.Pass + " ").strong()}, "Answered: "+c.answer, t.text, nil)
+		gap()
+		add("", nil, "The board moves on screen at the foreman's next tick.", t.second, nil)
+	case c.kind == foreman.KindRuling:
+		ask, _ := parseChoices(c.reason)
+		ask, more := splitQuestion(ask)
+		title(orElse(ask, "The lane asks for your ruling"))
+		gap()
+		if more != "" {
+			add("", nil, more, t.text, nil)
+			gap()
+		}
+		for _, o := range c.offers() {
+			say(o)
+		}
+		foot("The lane carries on as soon as you answer.", "answer")
+	default:
+		if c.review {
+			title("In review: approval is on GitHub")
+		} else {
+			title(orElse(waitTitles[c.kind], "Needs you: "+strings.ReplaceAll(c.kind, "_", " ")))
+		}
+		gap()
+		switch {
+		case c.review:
+		case c.reason != "":
+			add("", nil, c.reason, t.text, nil)
+			gap()
+		case c.kind == "":
+			add("", nil, "There is no record on this host of why.", t.text, nil)
+			gap()
+		}
+		if p := c.pr; p != nil {
+			m.checkLines(p, func(mark []seg, s string, right []seg) { add("", mark, s, t.text, right) })
+			link := clean(p.URL)
+			add("", nil, orElse(link, fmt.Sprintf("Pull request #%d, with no link recorded.", p.PR)),
+				func(s string) seg { l := t.text(s); l.url = link; return l }, nil)
+			gap()
+		}
+		offers := c.offers()
+		for _, o := range offers {
+			say(o)
+		}
+		if c.kind == foreman.KindGate && !c.review {
+			add("", nil, "Approve and merge on GitHub; nothing here does.", t.second, nil)
+		}
+		if len(offers) > 0 {
+			foot("A letter shows its command first, and a yes runs it.", "choose")
+		}
+	}
+	gap()
+	return out
+}
+
 // checkLines says a pull request's checks as the snapshot last saw them: the count, then each
 // that is not green.
-func (m Model) checkLines(p *foreman.SnapshotPR, add func(mark, s string)) {
-	g, n := m.theme.Glyphs, p.Checks
-	sum := fmt.Sprintf("checks: %d of %d passed", n.Passed, n.Counted)
-	mark := ""
+func (m Model) checkLines(p *foreman.SnapshotPR, add func(mark []seg, s string, right []seg)) {
+	t, g, n := m.theme, m.theme.Glyphs, p.Checks
+	var seen []seg
+	if age := m.now().Sub(p.Seen); !p.Seen.IsZero() && age >= time.Minute {
+		seen = []seg{t.second("seen " + formatAge(age) + " ago")}
+	}
 	switch {
 	case n.Counted == 0:
-		sum = "checks: none reported"
+		add(nil, "No checks reported", seen)
 	case n.Passed == n.Counted:
-		mark = g.Pass + " "
+		add([]seg{t.green(g.Pass + " ").strong()}, fmt.Sprintf("%d of %d checks passed", n.Passed, n.Counted), seen)
+	default:
+		add(nil, fmt.Sprintf("%d of %d checks passed", n.Passed, n.Counted), seen)
 	}
-	if !p.Seen.IsZero() {
-		sum += ", seen " + formatAge(m.now().Sub(p.Seen)) + " ago"
-	}
-	add(mark, sum)
 	for _, s := range n.Failing {
-		add("  "+g.Fail+" ", s+" failed")
+		add([]seg{t.red(g.Fail + " ").strong()}, s+" failed", nil)
 	}
 	for _, s := range n.Pending {
-		add("  "+g.Pending+" ", s)
+		add([]seg{t.blue(g.Pending + " ").strong()}, s, nil)
 	}
 	for _, s := range n.NotStarted {
-		add("  - ", s+" not started")
+		add([]seg{t.dim(g.Open + " ")}, s+" not started", nil)
 	}
 }
 
@@ -359,12 +476,7 @@ type cardView struct{ conversationView }
 // own is the letters the card offers, which come before the conversation's keys and the
 // table's.
 func (v cardView) own(m Model) []binding {
-	var keys []string
-	for _, l := range m.choiceBody(m.mainWidth()) {
-		if l.key != "" {
-			keys = append(keys, l.key)
-		}
-	}
+	keys := m.choice.letters()
 	out := v.conversationView.own(m)
 	if len(keys) > 0 {
 		out = append([]binding{{actPick, keys, "letter"}}, out...)
@@ -372,8 +484,26 @@ func (v cardView) own(m Model) []binding {
 	return out
 }
 
+// letters are the keys the card offers, in its order.
+func (c choiceCard) letters() (keys []string) {
+	for _, o := range c.offers() {
+		keys = append(keys, o.key)
+	}
+	return keys
+}
+
+func (cardView) hinted(m Model) []named {
+	out := []named{{act: actPick, key: strings.Join(m.choice.letters(), " ")}, {act: actBack}}
+	if !m.asking() {
+		out = append(out, named{act: actDiff})
+	}
+	return append(out, named{act: actNext}, named{act: actConductor}, named{act: actCommands})
+}
+
 func (v cardView) does(m Model, a action) string {
 	switch {
+	case a == actPick && m.asking():
+		return "answer"
 	case a == actPick:
 		return "choose"
 	case a == actOpen && m.selected() == "": // the card is what is open
@@ -393,11 +523,7 @@ func (v cardView) run(m *Model, a action, key string) tea.Cmd {
 // pick takes the card's choice or act under key, if it offers one: the palette then shows the
 // command, or asks for its text first.
 func (m *Model) pick(key string) {
-	offered := false
-	for _, l := range m.choiceBody(m.mainWidth()) {
-		offered = offered || l.key == key
-	}
-	if !offered || key == "" {
+	if key == "" || !slices.Contains(m.choice.letters(), key) {
 		return
 	}
 	c := m.choice
@@ -419,14 +545,4 @@ func (m *Model) pick(key string) {
 			m.confirm()
 		}
 	}
-}
-
-// onBoardCursor says whether msg is over the board's selected card.
-func (m Model) onBoardCursor(msg tea.MouseMsg) bool {
-	for line := 0; line < cardLines; line++ {
-		if z := m.zone.Get(cardID(m.bd.col, m.bd.row, line)); z != nil && z.InBounds(msg) {
-			return true
-		}
-	}
-	return false
 }

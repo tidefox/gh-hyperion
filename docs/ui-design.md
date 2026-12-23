@@ -18,52 +18,84 @@ see its numbers on the right. What needs the operator is always in sight.
 | 120 to 159 | Lane list and conversation; `t` swaps telemetry in |
 | Under 120 | One at a time; `esc` goes back to the list |
 
-A key means the same at every width. At 160 and up, where the telemetry is already on screen,
-`t` hides and shows it. The board takes the list's and the conversation's room, with the
-telemetry beside it at 160 and up.
+A key means the same at every width. At 160 and up, where the telemetry is already on screen, `t`
+hides and shows it. Swapped in over a conversation, `t`, `esc` and `enter` go back to that
+conversation, and the arrows choose nothing under it. The board and the Telemetry view take the
+whole width; on the board `t` puts the selected card's telemetry beside it at 160 and up.
 
 The top line names only the views that are built. What is not known is left out; an old quota or
 CI reading, or an old snapshot, shows its age. As the terminal narrows the quota bars shorten,
-then the snapshot's age goes while it is fresh, then the other views' names and the project.
+then the facts go, then the project, then the names of the views that are not on screen. An old
+snapshot's age stays.
 
 ## Lanes (home)
 
-- **List.** Conductor first, then Needs you, Working, Up next. Two lines a lane: state, title
-  and age, then the latest line, lines changed. Opens on the first item that needs you. A lane
-  that finished since you last looked says `new`.
-- **Conversation.** The path on one line (Claimed, Building, Verify, Push, CI, Approval,
-  Merged), then blocks:
+- **List.** Conductor first, then Needs you, Working, Up next, each with its count; a folded
+  group has a mark. Two lines an item and an empty one: state, title and age, then what it does
+  now and the lines changed (`+35 −10`). Opens on the first item that needs you.
+  - The second line, by the first that holds: `Asks: <question>`; `Ready for your approval`;
+    any other wait's reason; `Running the full verify`; `Reading …`, `Editing …` or
+    `Running …` for the call still running; the last thing said. A Ready item says
+    `Waits on #41` or `Ready for a free lane`.
+  - The age counts from the question or wait, else from the claim. A lane that finished or
+    asked since you last looked says `new` in its place.
+  - `v` and `d` work from the list on the conversation beside it.
+  - An item whose conversation was entered stays the selected one until it is left: the highlight,
+    the telemetry and the acts are its. The wheel over the list then moves nothing; a click on a
+    row leaves the conversation.
+- **Conversation.** Above it: the item and the detail level, what the operator must know (it
+  cannot be read, it is scrolled up, the lane has given no sign of life), and the path (Claimed,
+  Building, Verify, Push, CI, Approval, Merged). Where the path does not fit, only the step the
+  lane is on is named. Then blocks, text at most 72 cells wide:
 
   | Block | Drawn as |
   |---|---|
-  | Text | Plain text, no frame |
-  | Reading, searching, thinking | One folded line with counts and time |
-  | Edit | File name, lines changed, the diff |
+  | Text | Plain text, no frame, an empty line around it |
+  | Reading, searching | One folded line: the folders by name, counts and time |
+  | Thinking | A line of its own, with its time |
+  | Edit | A raised box: file, lines changed, the diff. A new file is one line that opens |
   | Command or test | One line: result, summary, time. Opens to its output |
-  | Running now | Live line with elapsed time, and a bar only where the total is known |
+  | Commit | One line with its subject |
+  | Running now | Live line with elapsed time |
+  | The full verify | The same line whether the lane or its Stop hook runs it, and a bar against the time it last took, where that is known |
   | Question for you | A card with lettered answers |
 
+  A command counts as reading only by its parts (`internal/view`, `ParseCommand`). A test, a
+  build or the full verify has passed or failed only as its answer shows (`internal/view`,
+  `Tested`): output that names a failure is one, whatever the exit code, and so is a file
+  `gofmt -l` lists. Where a pipe or a later command hides the exit code and the output says
+  neither, or the command went to the background, the line has the plain mark of any command. A
+  commit is drawn as one only when it was made. Of the harness's Stop hooks only
+  `hyp hook verify` is the full verify, known by the line it signs its answer with.
+  The path shows a failed Verify until the lane goes on to fix it; a turn that broke off for
+  another reason is a failed Building. The end of a turn is drawn only when it ended badly, or in
+  Verbose.
   The card is the last thing in the conversation, on the needs-you surface. Its letters answer
   only while it has the focus, which `enter` on the item or a click on the card gives it. After
   an answer it shows what was chosen. An item waiting for approval has a card too, with its
-  checks and the pull request's link, and nothing that approves or merges.
-  `v` sets the detail, the same for every lane. Summary folds every call but the running, failed
-  and refused ones. Normal is the table above. Verbose folds nothing and opens commands.
-  `↑` `↓` go to the next line that opens, and scroll where there is none; `enter` or a click
-  opens it. Scrolled up, the view stays put; at the bottom, or on `G`, it follows again.
-- **Note box.** Only with `[lab] conversation = true`, at the foot of the conversation of an
-  item that holds a lane. `m` or a click gives it the keys, `esc` takes them back; it takes
-  several lines, sent as one. `enter` shows the `hyp lane say` command, `y` runs it and `n` goes
-  back to the text; leaving the box drops a waiting yes. A refusal is shown above the box, and
-  the text is kept. Each note of the lane's run stands in the conversation where it was said,
-  marked `sent`, then `seen` once the journal says a brief carried it to the lane.
+  checks and the pull request's link, and nothing that approves or merges. The question is what
+  the lane asked up to its first question mark, and a choice "a) Title: what it means" is split
+  at the colon. Under the card, or alone, one line says what an idle lane waits for; an item
+  that needs you is "Paused" only once its lane's turn has ended.
+  `v` or a click on the level sets the detail, the same for every lane. Summary folds every call
+  but the running, failed and refused ones. Normal is the table above. Verbose folds nothing and
+  opens commands. `↑` `↓` go to the next line that opens, and scroll where there is none;
+  `enter` or a click opens it. Scrolled up, the view stays put; at the bottom, or on `G`, it
+  follows again.
+- **Note box.** Only with `[lab] conversation = true`, at the foot of the conversation of an item
+  that holds a lane, and not while a question has the focus. `m` or a click gives it the keys,
+  `esc` takes them back; it takes several lines, sent as one. `enter` shows the `hyp lane say`
+  command, `y` runs it and `n` goes back to the text; leaving the box drops a waiting yes. Text
+  pasted while it asks goes back to the box with it. When the lane ends the box keeps the keys,
+  says so and sends nothing, until `esc`. A refusal is shown above the box, and the text is kept.
+  Each note of the lane's run stands in the conversation where it was said, marked `sent`, then
+  `seen` once the journal says a brief carried it to the lane.
 
   ```text
    before the note
 
-   note: mind the cache  (sent)
+  > mind the cache                                          sent
 
-  ---------------------------------------------------------------
    > start with the CSV writer
    hyp lane say -C /work/acme-widgets -- PVTI_w1 'start with the CSV writer'
    run it? y/n
@@ -72,12 +104,24 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
   The diff is the stream's own patch: an edit without one is its file name alone. `d` shows the
   lane's commits against its base, read-only, until `d` or `esc`; uncommitted changes are not
   in it, since comparing them could run the worktree's filters.
-- **Telemetry.** This lane's cost, time, tokens, context, activity, done-when list, files,
-  model, effort, refused commands and wakes.
+- **Telemetry.** For the selected item, in sections; one with nothing known is left out.
+  - This lane: cost, time, tokens out, context. The context has a meter while it can still
+    fill, so not while the lane waits or is closed. An old figure shows its age.
+  - Activity: tool calls from the first to now, and what each third of that time was mostly
+    spent on.
+  - Done when, Files (`none yet` for a headless lane that changed none), Setup (model, effort,
+    refused commands, wakes).
+  - Below these, when there is something to say: the pull request with its checks and the
+    issue's link, proof, paths, and More (tier, a harness other than claude, parked, a quiet
+    heartbeat, the last journal entry, time in turns, tokens in and cached). The heading This
+    lane links to the issue too.
+  - Where neither the list nor the conversation is beside it, the item's title heads it.
 
 ## Conductor: where the plan is discussed
 
-One conversation per goal, listed under the Conductor row; an old one can be reopened.
+One conversation per goal. The Conductor row says when a proposal waits for your yes. The
+conversations are listed under it, to reopen an old one, only while the cursor or the keys are
+the conductor's, and not while the one on screen is the only one.
 
 1. **Discuss.** Say what you want. It reads the board and the code, asks, and argues trade-offs.
    This can take as many turns as it needs, and no card appears until it has a proposal.
@@ -92,24 +136,73 @@ conversation nothing until that pane is closed. In any other terminal it takes t
 and the UI returns when it closes. What was said there is not drawn in the UI. `o` is hinted
 only on a conversation that has started.
 
+- **Head.** What it is, or the title of a conversation that was reopened, and the model that
+  answers. Without the side panel it has the cost too.
 - **Box.** Takes several lines and pasted text. `enter` sends, `ctrl+j` or `alt+enter` starts a
-  line, `esc` leaves the box to scroll, `ctrl+x` stops a running turn.
-- **Card.** It has the focus after `enter` on an empty box, or a click. Then `y` runs its
-  command, `e` goes back to the box for a new card, `n` drops it, and a digit opens that
-  slice's lane. `y` counts only while the command is on screen. Sending a message retires the
-  card.
+  line, `esc` leaves the box to scroll. A running turn is the conversation's last line, with its
+  time; `ctrl+x` stops it, in the box or out of it.
+- **Card.** On the needs-you surface while it waits: what the set adds, splits, changes and
+  promotes, counted at the end of its first line, then each item with its priority, size and class,
+  the words a promotion records as yours, what the diff says beyond that, a warning of
+  `hyp board apply`'s, the exact command, and the answers. Verbose shows the whole diff. Answered, it is on
+  the raised surface: applied, with its slices linked to their lanes, failed, with what the command
+  said, or in two lines when dropped or set aside.
+- **Answering it.** `y` runs the command, `e` asks for what to change, `n` drops the card.
+  - In the empty box the letter only lights its answer, and `enter` gives it. Any other key makes
+    the letter the first of a message, and `esc` takes it back. One key cannot be enough here: a
+    message may start with y, e or n, and a yes must be to that card and that exact command
+    (ADR 0031, point 4). Once the box holds text, the letters are letters. `o` works the same way.
+  - With the focus on the card, which `enter` on an empty box or a click gives it, one key or one
+    click answers, and a digit opens that slice's lane.
+  - The focus is one card's. A turn may end with several: only one shows its answers, `enter`
+    goes to the latest that waits and a click to any. A card that arrives does not take the focus.
+  - Sending a message sets the card aside. Pasted text goes to the box, whatever has the focus.
+- **Side panel.** What it can see, what the conversation has cost and holds, and what it may do,
+  only after your yes, and never. Under 160 columns `t` swaps it in, out of the box.
+
+What a model writes is markdown: prose in lines of at most 72 cells, tables in columns with their
+cells wrapped (as a list of each row where even the words do not fit), code on the raised surface.
+A link shows the host it goes to, and the whole address where its words read as another one, unless
+its words are where it goes. Characters that show nothing or turn the direction of the text are
+left out of all that is drawn, typed and pasted.
 
 ## Board and Telemetry
 
-- **Board.** Columns Inbox, Ready, Working, In review and Done today; items in Needs you sit in
-  the column they came from, marked. A card has its number, priority, size, title, live step or
-  what it waits on, cost and age. Long columns end in "5 more". A card moves only by an act:
-  `ctrl+p`, promote, shows the `hyp board apply` diff and applies it on a yes.
-- **Telemetry.** Weekly quota against even pace, lanes over time, today's numbers with a
-  seven-day trend, cost by lane, and recent events. A number that was not measured is left out,
-  never guessed; an old one shows its age. `T` opens it (`t` is the sidebar). Days are UTC.
-  Merges are those lanes made, as the journals tell: one made outside any lane is not counted.
-  In a chart a gap is blank and a measured zero is a baseline.
+- **Board.** Columns Inbox, Ready, Working, In review and Done today; an item in Needs you sits in
+  the column it came from. A card is filled by its state: Inbox and Done on a panel, the others
+  raised, needs you and the selected one on their own surfaces. Its lines are the number (or
+  `draft`) with priority and size, the title, the state, and the facts that are known and fit:
+  lane or pull request with its checks, lines changed, cost, time.
+
+  | Column | State |
+  |---|---|
+  | Inbox | `idea` without a contract, else what the contract lacks, or `ready to promote` |
+  | Ready | `waits on #41`, `next free lane`, or `waits for the foreman` while that is held |
+  | Working | Reading, Editing, Testing and so on, from the lane's running call; a full verify has a bar of its time against the last one's |
+  | In review | Checks running, passed or failed |
+  | Done | Cost and time |
+
+  A long column ends in "5 more". Inbox and Done show two and four cards until the cursor or the
+  wheel goes there. The board opens on the lane list's selection. A card changes only by an act:
+  `p` promotes it and `e` changes its priority or size, each a `hyp board apply` whose diff is
+  shown first and applied on a yes. The diff is read again at the yes: if the board has moved, the
+  new one is shown and nothing is written without another yes. `/` narrows the cards to those whose
+  number, priority or title has every word typed: `enter` keeps the filter, `esc` clears it. `p` is
+  not the pacing panel here; `ctrl+p` has it.
+- **Telemetry.** Panels, side by side as the width allows (150: two over three; 110: two; else
+  one), which scroll where they do not fit:
+  - *Weekly quota*, one chart per pool: the share used, under the dots of an even pace to the
+    pool's target. A reading stands until it is stale, then the chart has a gap; a stale last
+    reading shows its age and is not compared with the pace.
+  - *Lanes, last hour*: a cell a minute, by state, with the item's number under its bar.
+  - *Today* (UTC, as `hyp stats`): each number beside its trend. A gap was not measured, a zero is
+    a baseline. Merges are those lanes made: one made outside any lane is not counted.
+  - *Cost by lane*, the dearest first, and *What just happened*, newest first.
+
+  `T` opens it (`t` is the sidebar). `1` to `7` set how many days the trends and the costs cover;
+  a lane that ran in them keeps its whole cost. `↑` `↓` choose an event and scroll to it, `enter`
+  or a click opens its lane, or its card on the board. `p` opens the pacing panel, a panel for
+  each pool with the controls on the selected one's.
 
 ## Colour
 
@@ -127,7 +220,7 @@ alone.
   and tints from them. Text is adjusted until it reaches 4.5:1 on the surface it sits on.
 - **No answer from the terminal:** the 16 ANSI colours, with yellow for
   needs you, and no filled panels.
-- **`NO_COLOR`:** marks and bold only.
+- **`NO_COLOR`:** marks and bold only; a bar's empty cells are `·`.
 - **Tidefox Blue surfaces:** background `#141414`, panel `#1b1b1b`, raised `#232323`, selected
   `#252d3c`, needs you `#3a2d25`, added `#2d3725`, removed `#3a2524`, border `#3b3b3b`; text
   `#f2f2f2`, secondary `#d9d9d9`, dim `#979797`.
@@ -145,11 +238,16 @@ Everything a click does has a key.
 | `v` | Detail | `ctrl+p` | All commands |
 | `d` | Diff | `o` | Open in the full harness (conductor) |
 | `?` | All keys here | `q` | Quit |
-| `p` | Pacing | `T` | The Telemetry view, and back |
+| `p` | Pacing; on the board, promote | `T` | The Telemetry view, and back |
+| `e` | Edit a card (board) | `/` | Filter the cards (board) |
+| `1` to `7` | Days (Telemetry view) | | |
 | `m` | Write the lane a note (conversation) | | |
 
-A letter answers a question only while its card has the focus. Every act shows its `hyp`
-command first and runs on a yes. Approving and merging stay on GitHub; the UI links there.
+A letter answers a question only while its card has the focus. Every act shows its `hyp` command
+first and runs on a yes. A yes is taken in one place (`internal/tui/yes.go`), by one rule: the
+command it is to has the keys and is on screen in full, and has been so for 0.4 seconds, so that a
+double press or a word being typed answers nothing. Else the bottom line says that nothing ran, and
+why. Approving and merging stay on GitHub; the UI links there.
 
 ## Build order
 

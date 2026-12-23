@@ -2,32 +2,39 @@ package tui
 
 import (
 	"fmt"
+	"image/color"
 	"maps"
 	"os"
 	"slices"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
+
+// Colour is a palette colour as written: "#rrggbb", or an ANSI number. "" is no colour.
+type Colour string
+
+// Color is c as lipgloss draws it.
+func (c Colour) Color() color.Color { return lipgloss.Color(string(c)) }
 
 // Palette is the design's named colours (docs/ui-design.md, "Colour"). A colour has one
 // meaning. An empty one is not drawn.
 type Palette struct {
 	// Surfaces, and the border.
-	Background, Panel, Raised, Selected, NeedsYouSurface, Added, Removed, Border lipgloss.Color
+	Background, Panel, Raised, Selected, NeedsYouSurface, Added, Removed, Border Colour
 	// Text.
-	Text, Secondary, Dim lipgloss.Color
+	Text, Secondary, Dim Colour
 	// Blue is Hyperion's own, Orange is what needs the operator and nothing else, Green passed
 	// or added, Red failed or removed.
-	Blue, Orange, Green, Red lipgloss.Color
+	Blue, Orange, Green, Red Colour
 }
 
 // drawnOn pairs each text colour with the surfaces it is drawn on, where it reaches
 // minContrast. A view that draws one on another surface adds the pair here and in derive.
-func (p Palette) drawnOn() map[lipgloss.Color][]lipgloss.Color {
-	plain := []lipgloss.Color{p.Background, p.Panel, p.Raised, p.Selected}
-	on := map[lipgloss.Color][]lipgloss.Color{}
-	add := func(text lipgloss.Color, extra ...lipgloss.Color) {
+func (p Palette) drawnOn() map[Colour][]Colour {
+	plain := []Colour{p.Background, p.Panel, p.Raised, p.Selected}
+	on := map[Colour][]Colour{}
+	add := func(text Colour, extra ...Colour) {
 		on[text] = append(append(on[text], plain...), extra...)
 	}
 	add(p.Text, p.NeedsYouSurface, p.Added, p.Removed)
@@ -35,7 +42,7 @@ func (p Palette) drawnOn() map[lipgloss.Color][]lipgloss.Color {
 	add(p.Dim, p.NeedsYouSurface)
 	add(p.Blue)
 	add(p.Orange, p.NeedsYouSurface)
-	add(p.Green, p.Added)
+	add(p.Green, p.NeedsYouSurface, p.Added)
 	add(p.Red, p.Removed)
 	return on
 }
@@ -110,10 +117,14 @@ type Glyphs struct {
 	Stale     string
 	Rule      string
 	Ellipsis  string
-	Move      string // the hint for the arrow keys
+	Move      string // the hint for the arrow keys up and down
+	MoveAll   string // ...for all four
 	// The top line's marks: items that need the operator, CI passed, failed and running, and
 	// the parts of a quota bar with its mark at even pace.
 	NeedsYou, Pass, Fail, Pending, BarFull, BarEmpty, Pace string
+	// Open is a step not begun or something at rest, Back the way to the view before, Line a
+	// ruled line's cell, and Minus stands before a count of removed lines.
+	Open, Back, Line, Minus string
 	// Group maps a view group's name to its mark; Other is for a name it does not know.
 	Group map[string]string
 	Other string
@@ -123,21 +134,26 @@ type Glyphs struct {
 func NerdGlyphs() Glyphs {
 	return Glyphs{
 		Name:      "nerd",
-		Expanded:  "\uf078", //
-		Collapsed: "\uf054", //
+		Expanded:  "\u25be", // ▾
+		Collapsed: "\u25b8", // ▸
 		Cursor:    "\u258c", // ▌
 		Alarm:     "\uf071", //
 		Stale:     "\uf017", //
 		Rule:      "\u2502", // │
 		Ellipsis:  "\u2026", // …
 		Move:      "\u2191\u2193",
+		MoveAll:   "\u2190\u2192\u2191\u2193",
 		NeedsYou:  "\u25c6", // ◆
 		Pass:      "\u2713", // ✓
 		Fail:      "\u2715", // ✕
 		Pending:   "\u25cf", // ●
 		BarFull:   "\u2501", // ━
-		BarEmpty:  "\u2500", // ─
+		BarEmpty:  "\u2501", // ━, in the border's colour
 		Pace:      "\u2503", // ┃
+		Open:      "\u25cb", // ○
+		Back:      "\u2039", // ‹
+		Line:      "\u2500", // ─
+		Minus:     "\u2212", // −
 		Group: map[string]string{
 			"Needs you": "\uf0f3", //
 			"Working":   "\uf013", //
@@ -161,6 +177,7 @@ func PlainGlyphs() Glyphs {
 		Rule:      "|",
 		Ellipsis:  "~",
 		Move:      "up/down",
+		MoveAll:   "arrows",
 		NeedsYou:  "!",
 		Pass:      "ok",
 		Fail:      "FAIL",
@@ -168,6 +185,10 @@ func PlainGlyphs() Glyphs {
 		BarFull:   "#",
 		BarEmpty:  ".",
 		Pace:      "|",
+		Open:      "o",
+		Back:      "<",
+		Line:      "-",
+		Minus:     "-",
 		Group: map[string]string{
 			"Needs you": "!",
 			"Working":   "*",
@@ -204,20 +225,36 @@ func GlyphsFor(plain bool, getenv func(string) string) Glyphs {
 	return NerdGlyphs()
 }
 
+// cell is a mark in one cell: the plain set says a result in a word, which a run of marks has
+// no room for.
+func (g Glyphs) cell(mark string) string {
+	if g.Name == "plain" {
+		switch mark {
+		case g.Pass:
+			return "+"
+		case g.Fail:
+			return "x"
+		case g.Pending:
+			return "*"
+		}
+	}
+	return mark
+}
+
 // NewTheme builds the theme of the 16 ANSI colours around a glyph set.
 func NewTheme(g Glyphs) Theme { return themeFrom(ansiPalette(), g) }
 
 // themeFrom builds the styles from a palette. An empty palette leaves marks and bold only.
 func themeFrom(p Palette, g Glyphs) Theme {
-	fg := func(c lipgloss.Color) lipgloss.Style {
+	fg := func(c Colour) lipgloss.Style {
 		if c == "" {
 			return lipgloss.NewStyle()
 		}
-		return lipgloss.NewStyle().Foreground(c)
+		return lipgloss.NewStyle().Foreground(c.Color())
 	}
 	selected := fg(p.Blue).Bold(true)
 	if p.Selected != "" {
-		selected = selected.Background(p.Selected)
+		selected = selected.Background(p.Selected.Color())
 	}
 	return Theme{
 		Colours:  p,

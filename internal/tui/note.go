@@ -4,8 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
+	tea "charm.land/bubbletea/v2"
 )
 
 // The box under a lane's conversation (docs/ui-design.md, "Lanes"): a note for the lane, sent
@@ -29,7 +28,6 @@ type noteDraft struct {
 	step    noteStep
 	args    []string
 	refused string // what hyp lane say answered, when it refused the text now in the box
-	warn    bool   // a yes was given to a command that is not on screen in full
 }
 
 type noteState struct {
@@ -43,7 +41,7 @@ type noteMsg struct {
 	err error
 }
 
-const noteHint = "m writes a note to this lane"
+const noteHint = "Say something to this lane"
 
 // noteable says whether the conversation on screen has a box.
 func (m Model) noteable() bool {
@@ -60,9 +58,10 @@ func (m Model) noteable() bool {
 	return false
 }
 
-// noting says whether the keys go to the box.
+// noting says whether the keys go to the box. They do until the operator leaves it, also once
+// the lane has ended: what is being typed must not turn into commands.
 func (m Model) noting() bool {
-	return m.reading() && m.note.on == m.pane.log.item && m.overlay() == nil && m.noteable()
+	return m.reading() && m.note.on == m.pane.log.item && m.overlay() == nil
 }
 
 // draft is the pane's, made when there is none.
@@ -92,20 +91,27 @@ func (m *Model) enterNote() {
 // never given to a command read a while ago.
 func (m *Model) leaveNote() {
 	if d := m.note.drafts[m.note.on]; d != nil && d.step == noteConfirm {
-		d.step, d.warn = noteEdit, false
+		d.step = noteEdit
 	}
 	m.note.on = ""
 }
 
-// syncNote drops the box's keys when its conversation is no longer the one being read.
+// syncNote drops the box's keys when its conversation is no longer the one being read, and a yes
+// that was waiting when the lane has ended.
 func (m *Model) syncNote() {
-	if m.note.on != "" && !(m.reading() && m.pane.log.item == m.note.on && m.noteable()) {
+	switch {
+	case m.note.on == "":
+	case !m.reading() || m.pane.log.item != m.note.on:
 		m.leaveNote()
+	case !m.noteable():
+		if d := m.draft(); d.step == noteConfirm {
+			d.step = noteEdit
+		}
 	}
 }
 
 // noteKey takes a key while the box has the keys.
-func (m Model) noteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) noteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	d := m.draft()
 	key := msg.String()
 	switch key {
@@ -124,18 +130,17 @@ func (m Model) noteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Only y runs: an enter typed twice must not.
 		switch key {
 		case "y":
-			if _, cut := m.noteRows(m.mainWidth()); cut {
-				d.warn = true
+			if !m.takeYes(noteAsk) {
 				return m, nil
 			}
-			d.step, d.warn = noteRunning, false
+			d.step = noteRunning
 			run, args := m.exec, d.args
 			return m, func() tea.Msg {
 				out, err := run(args)
 				return noteMsg{d: d, out: out, err: err}
 			}
 		case "n", "esc":
-			d.step, d.warn = noteEdit, false
+			d.step = noteEdit
 		}
 	case noteRunning:
 		if key == "esc" {
@@ -150,7 +155,7 @@ func (m Model) noteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		case "enter":
 			// As hyp lane say journals it, so what is shown is what the lane reads.
 			note := strings.Join(strings.Fields(d.box.String()), " ")
-			if note == "" {
+			if note == "" || !m.noteable() {
 				return m, nil
 			}
 			d.args = actNamed("say").args(m.dir, m.pane.log.item, note)
@@ -185,65 +190,62 @@ func (m *Model) takeNote(msg noteMsg) tea.Cmd {
 	return m.pollStream()
 }
 
-// noteRows is the box and what is said above it, at w cells; cut says that not all of it fits
-// the pane. It is nil when the conversation has no box.
-func (m Model) noteRows(w int) (rows []string, cut bool) {
-	if !m.noteable() {
-		return nil, false
+// noteRows is the box and what is said above it, at w cells. It is nil when the conversation has
+// no box; one that has the keys stays when its lane ends.
+func (m Model) noteRows(w int) (rows []string) {
+	ended := !m.noteable()
+	if m.pane.log == nil || ended && m.note.on != m.pane.log.item || m.asking() {
+		return nil
 	}
-	t := m.theme
+	t, bg := m.theme, m.theme.Colours.Background
 	d := m.note.drafts[m.pane.log.item]
 	if d == nil {
 		d = &noteDraft{}
 	}
 	on := m.note.on == m.pane.log.item && m.pane.focus
-	add := func(s string) {
-		for _, l := range strings.Split(ansi.Wrap(s, max(1, w-2), ""), "\n") {
-			rows = append(rows, " "+l)
+	add := func(style func(string) seg, s string) {
+		for _, l := range wrapText(s, w) {
+			rows = append(rows, t.line(w, bg, []seg{style(l)}, nil))
 		}
 	}
-	rows = []string{t.Rule.Render(strings.Repeat("-", max(0, w-1)))}
+	rows = append(rows, "") // an empty line between it and the conversation
 	if d.refused != "" {
-		add(t.Alarm.Render("refused by hyp lane say:"))
+		add(t.red, "refused by hyp lane say:")
 		for _, l := range strings.Split(d.refused, "\n") {
-			add(cleanOutput(l))
+			add(t.text, cleanOutput(l))
 		}
 	}
-	cursor := ""
-	if on && d.step == noteEdit {
-		cursor = t.Glyphs.Cursor
+	if ended {
+		add(t.bold, "The lane has ended: a note reaches nobody now. The text is kept until esc.")
 	}
-	hint := noteHint
-	switch {
-	case !m.pane.focus: // beside the list, where m is not yet its key
-		hint = "enter then m, or a click, writes a note"
-	case on:
-		hint = "a note for this lane"
-	}
-
-	rows = append(rows, d.box.view(w-1, cursor, t.Muted.Render(hint))...)
+	rows = append(rows, t.composer(&d.box, w, on && d.step == noteEdit, noteHint, m.sendHint())...)
 	switch d.step {
 	case noteConfirm:
-		add(commandLine(d.args))
-		add(t.Warn.Render("run it? y/n"))
-		if d.warn {
-			add(t.Alarm.Render("enlarge the terminal to read the whole command"))
-		}
+		from := len(rows)
+		add(t.text, commandLine(d.args))
+		add(t.bold, "run it? y/n")
+		markAsk(noteAsk, rows[from:])
 	case noteRunning:
-		add(commandLine(d.args))
-		add(t.Muted.Render("running" + t.Glyphs.Ellipsis))
+		add(t.text, commandLine(d.args))
+		add(t.dim, "running"+t.Glyphs.Ellipsis)
 	}
 	// One line of the conversation stays above the box.
-	if room := max(1, m.listHeight()-m.headRows()-1); len(rows) > room {
-		more := t.Warn.Render(" " + t.Glyphs.Ellipsis + " enlarge the terminal to read the rest")
-		return append(rows[:room-1:room-1], more), true
+	room := max(1, m.listHeight()-len(m.headLines(w))-1)
+	if len(rows) > room {
+		rows = rows[1:]
 	}
-	return rows, false
+	if len(rows) > room {
+		more := t.line(w, bg, []seg{t.bold(t.Glyphs.Ellipsis + " enlarge the terminal to read the rest")}, nil)
+		return append(rows[:room-1:room-1], more)
+	}
+	return rows
 }
 
 // noteHints is the footer while the box has the keys.
 func (m Model) noteHints() [][2]string {
 	switch d := m.note.drafts[m.note.on]; {
+	case !m.noteable():
+		return [][2]string{{"esc", "leave the box"}}
 	case d != nil && d.step == noteConfirm:
 		return [][2]string{{"y", "run"}, {"n", "back to the box"}}
 	case d != nil && d.step == noteRunning:
@@ -254,9 +256,9 @@ func (m Model) noteHints() [][2]string {
 
 // clickNote takes a click at row y of the screen, and says whether it was on the box.
 func (m *Model) clickNote(y int) bool {
-	rows, _ := m.noteRows(m.mainWidth())
-	top := 1 + m.headRows() + m.bodyHeight()
-	if len(rows) == 0 || y < top || y >= top+len(rows) {
+	rows := m.noteRows(m.mainWidth())
+	top := bodyTop + m.headRows() + m.bodyHeight()
+	if len(rows) == 0 || y < top || y >= top+len(rows) || y == top && rows[0] == "" {
 		m.leaveNote()
 		return false
 	}
@@ -300,16 +302,25 @@ func withNotes(entries []entry, o LaneOutput) []entry {
 	return entries
 }
 
-// noteLines is a note as the conversation draws it.
+// noteLines is a note as the conversation draws it: raised, as what the operator says to the
+// conductor is, with how far it has come at its end.
 func (m Model) noteLines(n LaneNote, w int) []string {
-	t := m.theme
-	state := t.Muted.Render("(sent)")
+	t, on := m.theme, m.theme.Colours.Raised
+	state := t.dim("sent")
 	if n.Seen {
-		state = t.Good.Render("(seen)")
+		state = t.green("seen")
 	}
-	out := []string{""}
-	for _, l := range strings.Split(ansi.Wrap("note: "+n.Text+"  "+state, max(1, w-2), ""), "\n") {
-		out = append(out, " "+l)
+	lead := "  "
+	if on == "" { // no surface tells it from the lane's own words
+		lead = "> "
 	}
-	return out
+	out := []string{"", t.fill(w, on)}
+	for i, l := range wrapText(n.Text, min(proseCells, w-10)) {
+		if i == 0 {
+			out = append(out, t.line(w, on, []seg{t.text(lead + l)}, []seg{state, t.text("  ")}))
+			continue
+		}
+		out = append(out, t.line(w, on, []seg{t.text("  " + l)}, nil))
+	}
+	return append(out, t.fill(w, on))
 }

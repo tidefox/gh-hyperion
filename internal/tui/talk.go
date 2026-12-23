@@ -1,28 +1,24 @@
 package tui
 
 import (
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/driver"
-	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
 // The conductor's conversations (docs/ui-design.md, "Conductor"; docs/adr/0031): discuss,
 // propose, yes, follow. The harness runs behind Talker and can only read and propose. A
-// proposal is drawn as a card with its exact command, and the UI runs that command only on y
-// to that card while the card has the focus and its command is on screen. A card is checked
-// again at the yes, and a message sent after it retires it.
+// proposal is drawn as a card with its exact command, and the UI runs that command only on a yes
+// to that card (yes.go). A card is checked again at the yes, and a message sent after it retires
+// it.
 
 // Talker is the conductor as the UI reaches it; cmd/gh-hyperion adapts internal/conductor,
 // whose imports this package must not take on (ADR 0027, rule 2).
@@ -61,6 +57,7 @@ type TalkProposal struct {
 // TalkResult is what a turn did, as far as it got.
 type TalkResult struct {
 	Session                      string
+	Model                        string // the one that answered; "" when not known
 	CostUSD                      float64
 	ContextTokens, ContextWindow int
 	Proposals                    []TalkProposal
@@ -71,8 +68,12 @@ const (
 	// talksShown is how many conversations are listed before "N more".
 	talksShown = 5
 	pulseEvery = 200 * time.Millisecond
-	// cardBlock begins the id of the block that stands for a card in a conversation.
+	// cardBlock begins the id of the block that stands for a card in a conversation, and
+	// saidBlock is the id of one that holds a message of the operator's.
 	cardBlock = "card:"
+	saidBlock = "said"
+	// talkHead is the pane's lines above the conversation: an empty one, its head and a rule.
+	talkHead = 3
 	// proposalFence is the fenced block a proposal arrives in; the card says it better.
 	proposalFence = "hyperion-changes"
 )
@@ -87,38 +88,14 @@ const (
 	rowMore                     // the ones not listed
 )
 
-// cardState is where a proposal's card stands.
-type cardState int
-
-const (
-	cardOpen cardState = iota // waits for a yes
-	cardChecking
-	cardApplying
-	cardApplied
-	cardFailed
-	cardDropped
-	cardReplaced
-)
-
-type slice struct {
-	ref                   string // the item's reference in the set; "" for one the set adds
-	key                   string // the name the set's other changes use for it
-	title, size, doneWhen string
-	files, after          []string
-}
-
-type proposal struct {
-	p      TalkProposal
-	slices []slice
-	state  cardState
-	out    string          // the command's answer, or why nothing ran
-	known  map[string]bool // the items there were when it was applied
-}
-
 // talk is one conversation as this run of the UI has it.
 type talk struct {
 	session string // "" until the harness has one
 	title   string
+	model   string    // the one that answers, as the harness names it
+	old     bool      // reopened: what was said before is not here
+	sent    time.Time // when the running turn was
+	editing *proposal // the box is for what to change in it
 	blocks  []LaneBlock
 	cards   []*proposal
 	usage   *driver.StreamEvent
@@ -138,13 +115,22 @@ type talkState struct {
 	cur    *talk
 	draft  *talk // the new conversation of the Conductor row
 	byID   map[string]*talk
-	focus  bool // the keys are the conversation's
-	typing bool // and go to the text box
-	card   bool // or answer the card
+	focus  bool      // the keys are the conversation's
+	typing bool      // and go to the text box
+	card   *proposal // or to this card, and to no other
+	arm    armed
 
 	running *talk
 	live    *liveEvents
 	err     error
+}
+
+// armed is a letter pressed in the empty box that may be an answer or the start of a message:
+// enter makes it the answer, any other key makes it text (docs/ui-design.md, "Conductor"). card
+// is the card it would answer, nil for o.
+type armed struct {
+	key  string
+	card *proposal
 }
 
 // liveEvents takes a running turn's events until the UI draws them.
@@ -276,7 +262,7 @@ func (m Model) talkRowKey(r row) string {
 func (m *Model) conversation(ref TalkRef) *talk {
 	t := m.talk.byID[ref.ID]
 	if t == nil {
-		t = &talk{session: ref.ID, title: ref.Title}
+		t = &talk{session: ref.ID, title: ref.Title, old: true}
 		t.note("earlier turns are kept by the harness, not here: o shows them in full")
 		m.talk.byID[ref.ID] = t
 	}
@@ -287,7 +273,7 @@ func (m *Model) conversation(ref TalkRef) *talk {
 // one.
 func (m *Model) followTalk() {
 	r, ok := m.cursorRow()
-	if m.talk.api == nil || m.talk.focus || !ok {
+	if m.talk.api == nil || m.talk.focus || m.entered() || !ok {
 		return
 	}
 	switch {
@@ -299,8 +285,12 @@ func (m *Model) followTalk() {
 }
 
 // onTalk says whether the conversation on screen is the conductor's.
-func (m Model) onTalk() bool {
-	if m.talk.api == nil || m.swapped() || m.board {
+func (m Model) onTalk() bool { return m.talkChosen() && !m.swapped() }
+
+// talkChosen says whether the conductor's is the conversation chosen, on screen or under the
+// telemetry. It is not once a lane's was entered, whatever row the cursor is left on.
+func (m Model) talkChosen() bool {
+	if m.talk.api == nil || m.board || m.trends.open || m.entered() {
 		return false
 	}
 	r, ok := m.cursorRow()
@@ -316,7 +306,7 @@ func (m Model) typing() bool {
 func (m *Model) enterTalk(t *talk) {
 	m.board, m.detail, m.peek, m.trends.open = false, false, "", false
 	m.pane, m.choice = streamPane{}, choiceCard{}
-	m.talk.cur, m.talk.focus, m.talk.typing, m.talk.card = t, true, true, false
+	m.talk.cur, m.talk.focus, m.talk.typing, m.talk.card, m.talk.arm = t, true, true, nil, armed{}
 	key := "t:"
 	if t.session != "" {
 		key += t.session
@@ -324,7 +314,9 @@ func (m *Model) enterTalk(t *talk) {
 	m.relist(key)
 }
 
-func (m *Model) leaveTalk() { m.talk.focus, m.talk.typing, m.talk.card = false, false, false }
+func (m *Model) leaveTalk() {
+	m.talk.focus, m.talk.typing, m.talk.card, m.talk.arm = false, false, nil, armed{}
+}
 
 // openTalkRow is enter, or a second click, on one of the conductor's rows.
 func (m *Model) openTalkRow(r row) {
@@ -345,9 +337,13 @@ func (m *Model) openConductor() tea.Cmd {
 	return nil
 }
 
-// note adds a line of the UI's own to a conversation.
+// note adds a line of the UI's own to a conversation, and failed one that says what went wrong.
 func (t *talk) note(s string) {
 	t.blocks = append(t.blocks, LaneBlock{Kind: BlockEvent, Text: s})
+}
+
+func (t *talk) failed(s string) {
+	t.blocks = append(t.blocks, LaneBlock{Kind: BlockEvent, Text: s, Status: ToolError})
 }
 
 // add takes one event of a turn, as a lane's stream does (stream.go), so that both are drawn
@@ -359,6 +355,8 @@ func (t *talk) add(e driver.StreamEvent, now time.Time) {
 		})
 	}
 	switch e.Kind {
+	case driver.StreamSession:
+		t.model = orElse(e.Model, t.model)
 	case driver.StreamText:
 		if s := strings.TrimSpace(withoutProposals(cleanOutput(e.Text))); s != "" {
 			t.blocks = append(t.blocks, LaneBlock{Kind: BlockText, Text: s})
@@ -369,15 +367,7 @@ func (t *talk) add(e driver.StreamEvent, now time.Time) {
 		t.blocks = append(t.blocks, b)
 	case driver.StreamToolResult:
 		if i := call(); i >= 0 {
-			b := &t.blocks[i]
-			b.Ended = now
-			b.Output, b.Earlier = outputTail(e.Text)
-			if b.Status != ToolDenied {
-				b.Status = ToolOK
-				if e.IsError {
-					b.Status = ToolError
-				}
-			}
+			t.blocks[i].answered(e.Text, e.IsError, now)
 		}
 	case driver.StreamPermissionDenied:
 		if i := call(); i >= 0 {
@@ -406,7 +396,7 @@ func (t *talk) unanswered() {
 	}
 }
 
-// withoutProposals is text with each change-set fence named instead of shown.
+// withoutProposals is text without its change-set fences: a card says what is in them.
 func withoutProposals(text string) string {
 	var out []string
 	in := ""
@@ -419,7 +409,6 @@ func withoutProposals(text string) string {
 			}
 		case strings.HasPrefix(s, "```") && strings.TrimSpace(strings.TrimLeft(s, "`")) == proposalFence:
 			in = s[:len(s)-len(strings.TrimLeft(s, "`"))]
-			out = append(out, "(a change set: see its card)")
 		default:
 			out = append(out, line)
 		}
@@ -444,15 +433,8 @@ func (m *Model) send() tea.Cmd {
 	t.retire()
 	t.box = textBox{}
 	t.pane.held, t.pane.sel = false, ""
-	var said []string
-	for _, l := range strings.Split(message, "\n") {
-		if len(said) == 0 {
-			said = append(said, "you: "+l)
-			continue
-		}
-		said = append(said, "     "+l)
-	}
-	t.blocks = append(t.blocks, LaneBlock{Kind: BlockEvent, Text: "\n" + strings.Join(said, "\n")})
+	t.sent, t.editing = m.now(), nil
+	t.blocks = append(t.blocks, LaneBlock{Kind: BlockEvent, id: saidBlock, Text: message})
 	if t.title == "" {
 		t.title, _, _ = strings.Cut(message, "\n")
 	}
@@ -518,6 +500,7 @@ func (msg talkDoneMsg) take(m *Model) tea.Cmd {
 	if res.ContextTokens > 0 {
 		t.context, t.window = res.ContextTokens, res.ContextWindow
 	}
+	t.model = orElse(res.Model, t.model)
 	// A turn that failed before the harness answered started no session to resume.
 	if res.Session != "" && (msg.err == nil || len(res.Proposals) > 0 || t.answered()) {
 		t.session = res.Session
@@ -527,14 +510,18 @@ func (msg talkDoneMsg) take(m *Model) tea.Cmd {
 		}
 	}
 	if msg.err != nil {
-		t.note("the turn did not end: " + clean(msg.err.Error()))
+		why := clean(msg.err.Error())
+		if !strings.HasPrefix(why, "nothing sent") {
+			why = "the turn did not end: " + why
+		}
+		t.failed(why)
 		// What never reached a session, or started none, goes back to the box.
 		if (t.session == "" || res.Session == "") && t.box.String() == "" {
 			t.box.insert(msg.message)
 		}
 	}
 	for _, why := range res.Refused {
-		t.note("no card: " + clean(why))
+		t.failed("no card: " + clean(why))
 	}
 	for _, p := range res.Proposals {
 		m.addCard(t, p)
@@ -557,7 +544,9 @@ func (t *talk) answered() bool {
 
 func (m *Model) addCard(t *talk, p TalkProposal) {
 	t.blocks = append(t.blocks, LaneBlock{Kind: BlockEvent, id: cardBlock + strconv.Itoa(len(t.cards))})
-	t.cards = append(t.cards, &proposal{p: p, slices: m.slicesOf(p.Set)})
+	c := &proposal{p: p, slices: m.slicesOf(p.Set)}
+	m.tellRest(c)
+	t.cards = append(t.cards, c)
 }
 
 // open is the card a yes would answer, nil when there is none.
@@ -570,13 +559,50 @@ func (t *talk) open() *proposal {
 	return nil
 }
 
-// focusable says whether there is a card to give the keys to: one that waits for a yes, or
-// the latest one applied, for its links.
-func (t *talk) focusable() bool {
-	return t.open() != nil || t.last() != nil && t.last().state == cardApplied
+// cardKeys is what the card answers to while it has the keys: its letters while it waits for a
+// yes, and after it the digits of its slices whose lane opens.
+func (m Model) cardKeys(c *proposal) (keys []string) {
+	if c == nil {
+		return nil
+	}
+	if c.state == cardOpen {
+		return []string{"y", "e", "n", "Y", "E", "N"}
+	}
+	for i, s := range c.slices[:min(9, len(c.slices))] {
+		if it, ok := m.became(c, s); ok && m.streamable(it) {
+			keys = append(keys, strconv.Itoa(i+1))
+		}
+	}
+	return keys
 }
 
-// last is the latest card, whose links the digits open.
+// nextCard is the card enter gives the keys to: the latest that waits for a yes, else the latest
+// one, for its links. It is nil when there is none, or that card has them.
+func (m Model) nextCard() *proposal {
+	c := m.talk.cur.open()
+	if c == nil {
+		c = m.talk.cur.last()
+	}
+	if c == m.talk.card || len(m.cardKeys(c)) == 0 {
+		return nil
+	}
+	return c
+}
+
+// answering is the card that waits for a yes and would get it now: the one with the keys, or
+// from the empty box the latest.
+func (m Model) answering() *proposal {
+	t := m.talk.cur
+	switch {
+	case m.talk.card != nil && m.talk.card.state == cardOpen:
+		return m.talk.card
+	case m.talk.typing && t.editing == nil && t.box.String() == "":
+		return t.open()
+	}
+	return nil
+}
+
+// last is the latest card.
 func (t *talk) last() *proposal {
 	if len(t.cards) == 0 {
 		return nil
@@ -584,156 +610,12 @@ func (t *talk) last() *proposal {
 	return t.cards[len(t.cards)-1]
 }
 
-// slicesOf reads a change set into the slices a card shows, in the order they can be worked.
-// The set passed `hyp board apply`; what cannot be read here is still in the card's diff.
-func (m Model) slicesOf(set []byte) []slice {
-	type part struct {
-		Key, Title, Body, Size string
+// linked is the card whose slices are links: the one with the keys, else the latest.
+func (m Model) linked() *proposal {
+	if m.talk.card != nil {
+		return m.talk.card
 	}
-	var s struct {
-		Changes []struct {
-			Op, Item, Key, By string
-			Title, Body, Size *string
-			Parts             []part
-		}
-	}
-	if json.Unmarshal(set, &s) != nil {
-		return nil
-	}
-	var out []slice
-	fill := func(sl *slice, title, body, size *string) {
-		if title != nil {
-			sl.title = *title
-		}
-		if size != nil {
-			sl.size = *size
-		}
-		if body != nil {
-			if spec, _, err := lane.ParseSpec(*body); err == nil {
-				sl.files, sl.doneWhen = spec.Paths, spec.DoneWhen
-			}
-		}
-	}
-	// named is the slice a change means: by its key, or by the item's reference.
-	named := func(ref string) int {
-		if i := slices.IndexFunc(out, func(sl slice) bool { return ref != "" && (sl.key == ref || sl.ref == ref) }); i >= 0 {
-			return i
-		}
-		sl := slice{ref: ref, key: ref, title: ref}
-		if it, ok := m.itemNamed(ref); ok {
-			sl.title, sl.size = it.Title, it.Size
-			if c := it.Contract; c != nil {
-				sl.files, sl.doneWhen = c.Paths, c.DoneWhen
-			}
-		}
-		out = append(out, sl)
-		return len(out) - 1
-	}
-	added := func(p part) {
-		sl := slice{key: p.Key}
-		fill(&sl, &p.Title, &p.Body, &p.Size)
-		out = append(out, sl)
-	}
-	var blocks [][2]string
-	for _, c := range s.Changes {
-		switch c.Op {
-		case "add":
-			p := part{Key: c.Key}
-			if c.Title != nil {
-				p.Title = *c.Title
-			}
-			if c.Body != nil {
-				p.Body = *c.Body
-			}
-			if c.Size != nil {
-				p.Size = *c.Size
-			}
-			added(p)
-		case "split":
-			for _, p := range c.Parts {
-				added(p)
-			}
-		case "edit":
-			i := named(c.Item)
-			fill(&out[i], c.Title, c.Body, c.Size)
-		case "promote":
-			named(c.Item)
-		case "block":
-			blocks = append(blocks, [2]string{c.Item, c.By})
-		}
-	}
-	for _, b := range blocks {
-		i := named(b[0])
-		out[i].after = append(out[i].after, b[1])
-	}
-	return ordered(out)
-}
-
-// ordered puts each slice after the ones it waits on, else as it came, and names what it
-// waits on by number.
-func ordered(in []slice) []slice {
-	at := func(list []slice, ref string) int {
-		return slices.IndexFunc(list, func(s slice) bool { return ref != "" && (s.key == ref || s.ref == ref) })
-	}
-	var out []slice
-	done := make([]bool, len(in))
-	for len(out) < len(in) {
-		next := slices.IndexFunc(in, func(s slice) bool {
-			i := at(in, s.key)
-			if i >= 0 && done[i] {
-				return false
-			}
-			return !slices.ContainsFunc(s.after, func(ref string) bool { j := at(in, ref); return j >= 0 && !done[j] })
-		})
-		if next < 0 || done[next] { // no order holds: keep what is left as it came
-			next = slices.Index(done, false)
-		}
-		done[next] = true
-		out = append(out, in[next])
-	}
-	for i := range out {
-		var after []string
-		for _, ref := range out[i].after {
-			if j := at(out, ref); j >= 0 {
-				ref = strconv.Itoa(j + 1)
-			}
-			after = append(after, ref)
-		}
-		out[i].after = after
-	}
-	return out
-}
-
-// itemNamed is the item on the board that a change set names by ID, #N or owner/name#N.
-func (m Model) itemNamed(ref string) (view.Item, bool) {
-	for _, g := range m.v.Groups {
-		for _, it := range g.Items {
-			if ref != "" && (it.ID == ref || it.Ref == ref || strings.HasPrefix(ref, "#") && strings.HasSuffix(it.Ref, ref)) {
-				return it, true
-			}
-		}
-	}
-	return view.Item{}, false
-}
-
-// became is the item a slice of an applied card is now. A new one is known by its title among
-// the items that were not there at the yes, so it is found once the foreman's next tick
-// shows it.
-func (m Model) became(c *proposal, s slice) (view.Item, bool) {
-	if c.state != cardApplied {
-		return view.Item{}, false
-	}
-	if s.ref != "" {
-		return m.itemNamed(s.ref)
-	}
-	for _, g := range m.v.Groups {
-		for _, it := range g.Items {
-			if it.Title == s.title && !c.known[it.ID] {
-				return it, true
-			}
-		}
-	}
-	return view.Item{}, false
+	return m.talk.cur.last()
 }
 
 func (m Model) talkMark() string {
@@ -743,96 +625,83 @@ func (m Model) talkMark() string {
 	return "\u25c8" // ◈
 }
 
-// cardText is a card at w cells, and how many of its last lines must be on screen for a yes
-// to count: the command and the keys.
-func (m Model) cardText(c *proposal, latest bool, w int) (out []string, must int) {
+// drawn is a block of the conductor's own, drawn as text is.
+func drawn(f func(w int) []string) LaneBlock { return LaneBlock{Kind: BlockText, drawn: f} }
+
+// said is a message of the operator's: on the raised surface, or after a mark where there is
+// none. An empty line sets it apart from what is above.
+func (m Model) said(message string, w int) []string {
 	t := m.theme
-	room := max(8, w-3)
-	add := func(mark, s string) { out = append(out, wrapped(mark, s, room)...) }
-	n := fmt.Sprintf("%d slices", len(c.slices))
-	if len(c.slices) == 1 {
-		n = "1 slice"
+	on, lead := t.Colours.Raised, "  "
+	if on == "" {
+		lead = "> "
 	}
-	head := t.NeedsYou.Render(t.Glyphs.NeedsYou + " Proposal: " + n)
-	if c.state != cardOpen {
-		head = t.Group.Render("Proposal: " + n)
-	}
-	out = append(out, "", head)
-	for i, s := range c.slices {
-		num := fmt.Sprintf("%d. ", i+1)
-		title := s.title
-		if s.size != "" {
-			title += "  (size " + s.size + ")"
+	out := []string{t.fill(w, t.Colours.Background), t.fill(w, on)}
+	for i, l := range wrapText(cleanOutput(message), w-4) {
+		if i > 0 {
+			lead = "  "
 		}
-		add(num, title)
-		add("   files: ", orElse(strings.Join(s.files, ", "), "not said"))
-		add("   done when: ", orElse(s.doneWhen, "not said"))
-		if len(s.after) > 0 {
-			add("   after: ", strings.Join(s.after, ", "))
+		out = append(out, t.line(w, on, []seg{t.text(lead + l)}, nil))
+	}
+	return append(out, t.fill(w, on))
+}
+
+// event is a line of the UI's own in the conversation.
+func (m Model) event(b LaneBlock, w int) []string {
+	t := m.theme
+	lead, words := seg{}, t.dim(b.Text)
+	if b.Status == ToolError {
+		lead, words = t.red(m.crossMark()+" "), t.second(b.Text)
+	}
+	out := []string{t.fill(w, t.Colours.Background)}
+	for i, l := range wrapText(cleanOutput(b.Text), min(w, proseCells)-lead.width()) {
+		if words.s = l; i > 0 {
+			lead.s = strings.Repeat(" ", lead.width())
 		}
-		if it, ok := m.became(c, s); ok {
-			where := it.Status
-			if it.Lane != "" {
-				where = "lane " + it.Lane + ", " + it.Status
-			}
-			link := clean("-> " + orElse(it.Ref, it.ID) + " " + where)
-			if latest && m.streamable(it) && i < 9 {
-				link += fmt.Sprintf("  (%d opens)", i+1)
-			}
-			link = t.Title.Render(ansi.Truncate(link, room-3, t.Glyphs.Ellipsis))
-			if latest {
-				link = m.zone.Mark("talk-link-"+strconv.Itoa(i), link)
-			}
-			out = append(out, "   "+link)
+		out = append(out, t.line(w, t.Colours.Background, []seg{lead, words}, nil))
+	}
+	return out
+}
+
+// working is the running turn: the time so far, and what stops it.
+func (m Model) working(c *talk, w int) []string {
+	t := m.theme
+	on := t.Colours.Background
+	left := []seg{t.blue(m.workingMark() + " "), t.bold("Working")}
+	if d := m.now().Sub(c.sent); !c.sent.IsZero() && d >= time.Second {
+		left = append(left, t.blue(fmt.Sprintf("  %d:%02d", int(d/time.Minute), int(d/time.Second)%60)))
+	}
+	return []string{t.fill(w, on), t.line(w, on, left, []seg{t.dim("ctrl+x stops it")})}
+}
+
+// invite is a conversation with nothing said yet.
+func (m Model) invite(w int) []string {
+	t := m.theme
+	on := t.Colours.Background
+	out := []string{t.fill(w, on)}
+	add := func(s seg) {
+		for _, l := range wrapText(s.s, min(w, proseCells)) {
+			s.s = l
+			out = append(out, t.line(w, on, []seg{s}, nil))
 		}
 	}
-	out = append(out, "", t.Muted.Render("it would write:"))
-	// The diff's indent is kept; the titles in it are other people's text.
-	for _, l := range strings.Split(strings.TrimRight(c.p.Diff, "\n"), "\n") {
-		l = strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) {
-				return ' '
-			}
-			return r
-		}, ansi.Strip(l))
-		out = append(out, strings.Split(ansi.Wrap("  "+l, room, ""), "\n")...)
-	}
-	out = append(out, "")
-	command := strings.Split(ansi.Wrap(c.p.CommandLine, room, ""), "\n")
-	out = append(out, command...)
-	var foot string
-	switch c.state {
-	case cardOpen:
-		if m.talk.card && c == m.talk.cur.open() {
-			foot = m.zone.Mark("talk-y", t.Key.Render("y")+" run it") + "   " +
-				m.zone.Mark("talk-e", t.Key.Render("e")+" edit") + "   " +
-				m.zone.Mark("talk-n", t.Key.Render("n")+" drop")
-		} else {
-			foot = m.zone.Mark("talk-card", t.Muted.Render("enter on an empty box, or a click, then y, e or n"))
+	add(t.bold("What should we work on?"))
+	add(t.second("Say it in your own words. I read the board and the code, ask what is not clear, and propose small slices. " +
+		"Nothing is written until you say yes."))
+	out = append(out, t.fill(w, on))
+	add(t.second(m.canAsk()))
+	return out
+}
+
+// canAsk names two things the conductor answers without a proposal.
+func (m Model) canAsk() string {
+	first := `"what should I do next?"`
+	for _, g := range m.v.Groups {
+		if g.Name == view.GroupWorking && len(g.Items) > 0 && strings.Contains(g.Items[0].Ref, "#") {
+			first = `"why is ` + numOf(g.Items[0].Ref) + ` slow?"`
 		}
-	case cardChecking:
-		foot = t.Muted.Render("checking the board again" + t.Glyphs.Ellipsis)
-	case cardApplying:
-		foot = t.Muted.Render("running" + t.Glyphs.Ellipsis)
-	case cardApplied:
-		foot = t.Good.Render(t.Glyphs.Pass + " applied")
-	case cardFailed:
-		foot = t.Alarm.Render(t.Glyphs.Fail + " refused or failed")
-	case cardDropped:
-		foot = t.Muted.Render("dropped: nothing was written")
-	case cardReplaced:
-		foot = t.Muted.Render("replaced: nothing was written")
 	}
-	out = append(out, ansi.Truncate(foot, room, t.Glyphs.Ellipsis))
-	must = len(command) + 1
-	if c.out != "" {
-		before := len(out)
-		for _, l := range strings.Split(strings.TrimRight(c.out, "\n"), "\n") {
-			add("  ", l)
-		}
-		must += len(out) - before
-	}
-	return out, must
+	return "I can also answer things like " + first + ` or "hold everything".`
 }
 
 // talkModel is the Model with the current conversation as its stream pane, sized to the room
@@ -842,28 +711,39 @@ func (m Model) talkModel(w int) (Model, []string) {
 	box := m.boxLines(w)
 	blocks := slices.Clone(t.blocks)
 	for i, b := range blocks {
-		if n, ok := strings.CutPrefix(b.id, cardBlock); ok && b.Kind == BlockEvent {
+		if b.Kind != BlockEvent {
+			continue
+		}
+		if n, ok := strings.CutPrefix(b.id, cardBlock); ok {
 			at, _ := strconv.Atoi(n)
-			lines, _ := m.cardText(t.cards[at], at == len(t.cards)-1, w)
-			blocks[i].Text = strings.Join(lines, "\n")
+			blocks[i] = drawn(func(w int) []string {
+				c := t.cards[at]
+				lines, must := m.cardLines(c, c == m.linked(), w)
+				markAsk(cardAsk(c), lines[len(lines)-must:])
+				return lines
+			})
+		} else if b.id == saidBlock {
+			blocks[i] = drawn(func(w int) []string { return m.said(b.Text, w) })
+		} else {
+			blocks[i] = drawn(func(w int) []string { return m.event(b, w) })
 		}
 	}
 	if len(blocks) == 0 {
-		blocks = []LaneBlock{{Kind: BlockEvent, Text: "Say what you want. It reads the board and the code, asks, and proposes."}}
+		blocks = []LaneBlock{drawn(m.invite)}
 	}
 	if m.talk.running == t {
-		blocks = append(blocks, LaneBlock{Kind: BlockEvent, Text: m.theme.Muted.Render(m.workingMark() + " working, ctrl+x stops it")})
+		blocks = append(blocks, drawn(func(w int) []string { return m.working(t, w) }))
+	}
+	if t.pane.cache == nil {
+		t.pane.cache, t.pane.toggled = &lineCache{}, map[string]bool{}
 	}
 	p := t.pane
 	p.out = LaneOutput{Headless: true, Blocks: blocks}
-	p.entries, p.read, p.cache = group(p.out, m.level), true, &lineCache{}
+	p.entries, p.read = group(p.out, m.level), true
 	p.focus = m.talk.focus && !m.talk.typing
-	if p.toggled == nil {
-		p.toggled = map[string]bool{}
-		t.pane.toggled = p.toggled
-	}
 	m.pane, m.board = p, false
-	m.h -= len(box)
+	// The pane counts the head of a lane's conversation; this one's own takes its place.
+	m.h -= len(box) + talkHead - m.headRows()
 	return m, box
 }
 
@@ -875,35 +755,44 @@ func (m *Model) inTalk(f func(tm *Model)) {
 	p.held, p.top, p.sel = tm.pane.held, tm.pane.top, tm.pane.sel
 }
 
-// boxLines is the text box with the rule above it.
+// boxLines is the text box. An armed letter is shown as typed: it is text unless enter follows.
 func (m Model) boxLines(w int) []string {
-	t := m.theme
-	cursor, hint := "", "enter here, or on the row, to type"
+	b, hint, end := &m.talk.cur.box, "Ask the conductor", m.sendHint()
+	on := m.talk.focus && m.talk.typing
 	switch {
-	case m.talk.focus && m.talk.typing:
-		cursor, hint = t.Glyphs.Cursor, "say what you want; enter sends, ctrl+j starts a line"
-	case m.talk.focus:
-		hint = "enter, or a click, to type"
+	case on && m.talk.arm.key != "":
+		b = &textBox{}
+		b.insert(m.talk.arm.key)
+	case m.talk.cur.editing != nil:
+		hint = "Say what to change"
 	}
-	out := []string{t.Rule.Render(strings.Repeat("-", max(0, w)))}
-	if t.Glyphs.Name != "plain" {
-		out[0] = t.Rule.Render(strings.Repeat("\u2500", max(0, w)))
+	if !on && end != "" {
+		end = "enter to write"
 	}
-	for _, l := range m.talk.cur.box.view(w, cursor, hint) {
-		out = append(out, m.zone.Mark("talk-box-"+strconv.Itoa(len(out)), padTo(l, w, "")))
+	out := m.theme.composer(b, w, on, hint, end)
+	for i := range out {
+		out[i] = m.zone.Mark("talk-box-"+strconv.Itoa(i), out[i])
 	}
 	return out
+}
+
+// sendHint is what a text box says at its end; a narrow terminal has no room for it.
+func (m Model) sendHint() string {
+	if m.w < twoFrom {
+		return ""
+	}
+	return "enter to send"
 }
 
 // spent is what the conversation has cost and holds, "" for what is not known.
 func (t *talk) spent() (cost, context string) {
 	if t.cost > 0 {
-		cost = fmt.Sprintf("$%.2f estimate", t.cost)
+		cost = fmt.Sprintf("$%.2f", t.cost)
 	}
 	if t.context > 0 {
 		context = formatTokens(t.context)
 		if t.window > 0 {
-			context += fmt.Sprintf(" of %s (%d%%)", formatTokens(t.window), t.context*100/t.window)
+			context += " of " + formatTokens(t.window)
 		}
 	}
 	return cost, context
@@ -911,31 +800,81 @@ func (t *talk) spent() (cost, context string) {
 
 type talkView struct{}
 
-func (talkView) lines(m Model, w int) []string {
+// talkTop is the head of the conversation: what it is, the model that answers and, where the
+// side panel is not there to say it, the cost.
+func (m Model) talkTop(w int) string {
 	t, c := m.theme, m.talk.cur
+	var left, right []seg
+	if !m.sideBySide() {
+		left = append(left, t.second(m.oneCell("\u2039", "<")+" Lanes   "))
+	}
+	left = append(left, t.bold("Conductor"))
+	what := "your own Claude Code session"
+	if c.old && c.title != "" {
+		what = clean(c.title)
+	}
+	if err := m.talk.err; err != nil {
+		left = append(left, t.red("  "+m.crossMark()+" "+clean(err.Error())))
+	} else {
+		left = append(left, t.second("  "+what))
+	}
+	add := func(s seg) {
+		if s.s == "" {
+			return
+		}
+		if len(right) > 0 {
+			right = append(right, seg{s: "   "})
+		}
+		right = append(right, s)
+	}
+	if c.pane.held {
+		add(t.bold("scrolled up"))
+	}
+	if cost, _ := c.spent(); !m.teleBeside() {
+		add(t.second(cost))
+	}
+	add(t.second(shortModel(clean(c.model))))
+	return t.line(w, t.Colours.Background, left, right)
+}
+
+func (talkView) lines(m Model, w int) []string {
+	t, on := m.theme, m.theme.Colours.Background
 	tm, box := m.talkModel(w)
-	title := t.Title.Render(m.talkMark()+" Conductor") + "  " + t.Group.Render(clean(orElse(c.title, "new conversation")))
-	if m.talk.focus && !m.talk.typing {
-		title = t.Title.Render(t.Glyphs.Cursor) + title
-	}
-	cost, _ := c.spent()
-	switch {
-	case c.pane.held:
-		title += t.Warn.Render("  scrolled up")
-	case cost != "":
-		title += t.Muted.Render("  " + cost)
-	}
-	if m.talk.err != nil {
-		title = t.Alarm.Render("conductor: " + clean(m.talk.err.Error()))
-	}
-	out := []string{title}
+	out := []string{t.fill(w, on), m.talkTop(w), t.line(w, on, []seg{t.border(strings.Repeat(t.dash(), w))}, nil)}
 	for _, r := range tm.visible(w) {
 		out = append(out, r.text)
 	}
-	for len(out) < m.listHeight()-len(box) {
-		out = append(out, "")
+	room := max(0, m.listHeight()-len(box))
+	// Under an open card, what else can be said, where there is room for it.
+	if m.talk.cur.open() != nil && m.talk.running != m.talk.cur {
+		also := wrapText(m.canAsk(), min(w, proseCells))
+		for _, gap := range []int{3, 1} {
+			if len(out)+gap+len(also) < room {
+				for range gap {
+					out = append(out, t.fill(w, on))
+				}
+				for _, l := range also {
+					out = append(out, t.line(w, on, []seg{t.second(l)}, nil))
+				}
+				break
+			}
+		}
 	}
-	return append(out[:max(0, min(len(out), m.listHeight()-len(box)))], box...)
+	return append(t.panel(out, w, room, on), box...)
+}
+
+// hinted is the bottom line while the keys are the conversation's and not the box's.
+func (talkView) hinted(m Model) []named {
+	var out []named
+	if keys := m.cardKeys(m.talk.card); m.answering() != nil {
+		out = []named{{actPick, "y", "accept"}, {actPick, "e", "edit"}, {actPick, "n", "drop"}}
+	} else if len(keys) > 0 {
+		out = []named{{actPick, strings.Join(keys, " "), "open its lane"}}
+	}
+	for _, a := range []action{actOpen, actStop, actBack, actHarness, actMove, actDetail, actTelemetry, actCommands} {
+		out = append(out, named{act: a})
+	}
+	return out
 }
 
 func (talkView) own(m Model) []binding {
@@ -945,10 +884,14 @@ func (talkView) own(m Model) []binding {
 		{actHarness, []string{"o"}, "o"},
 		{actBack, []string{"esc"}, "esc"},
 		{actBack, []string{"left", "h"}, ""},
+		{actStop, []string{"ctrl+x"}, "ctrl+x"},
 	}
-	if m.talk.card {
-		keys := []string{"y", "e", "n", "Y", "E", "N", "1", "2", "3", "4", "5", "6", "7", "8", "9"}
-		out = append([]binding{{actPick, keys, "y/e/n"}}, out...)
+	if keys := m.cardKeys(m.talk.card); len(keys) > 0 {
+		label := strings.Join(keys, " ")
+		if m.answering() != nil {
+			label = "y/e/n"
+		}
+		out = append([]binding{{actPick, keys, label}}, out...)
 	}
 	return out
 }
@@ -971,16 +914,23 @@ func (talkView) does(m Model, a action) string {
 		switch tm, _ := m.talkModel(m.mainWidth()); {
 		case tm.selected() != "":
 			return "open"
-		case !m.talk.card && m.talk.cur.focusable():
+		case m.nextCard() != nil:
 			return "card"
 		}
-		return "type"
+		return "write"
+	case actStop:
+		if m.talk.running != nil {
+			return "stop"
+		}
 	case actHarness:
 		if m.talk.cur.session != "" {
-			return "full harness"
+			return "open in full Claude Code"
 		}
 	case actPick:
-		return "answer"
+		if m.answering() != nil {
+			return "answer"
+		}
+		return "open its lane"
 	}
 	return ""
 }
@@ -1002,8 +952,8 @@ func (talkView) run(m *Model, a action, key string) tea.Cmd {
 	case actDetail:
 		m.level = (m.level + 1) % detailLevels
 	case actBack:
-		if m.talk.card {
-			m.talk.card = false
+		if len(m.cardKeys(m.talk.card)) > 0 {
+			m.talk.card = nil
 			return nil
 		}
 		m.leaveTalk()
@@ -1017,23 +967,84 @@ func (talkView) run(m *Model, a action, key string) tea.Cmd {
 		})
 		switch {
 		case sel != "":
-		case !m.talk.card && m.talk.cur.focusable():
-			m.focusCard()
+		case m.nextCard() != nil:
+			m.focusCard(m.nextCard())
 		default:
-			m.talk.typing, m.talk.card = true, false
+			m.enterBox()
 		}
 	case actHarness:
 		return m.openHarness(m.talk.cur.session)
+	case actStop:
+		m.talk.api.Stop()
 	case actPick:
 		return m.answer(key)
 	}
 	return nil
 }
 
-// focusCard gives the open card the keys, at the end of the conversation.
-func (m *Model) focusCard() {
-	m.talk.typing, m.talk.card = false, true
-	m.talk.cur.pane.held, m.talk.cur.pane.sel = false, ""
+// enterBox gives the text box the keys.
+func (m *Model) enterBox() { m.talk.typing, m.talk.card = true, nil }
+
+// focusCard gives the card the keys, with its command on screen: at the end of the conversation
+// where it is there, else scrolled to.
+func (m *Model) focusCard(c *proposal) {
+	t := m.talk.cur
+	m.talk.typing, m.talk.card, m.talk.arm, t.editing = false, c, armed{}, nil
+	t.pane.sel = ""
+	if m.shown(cardAsk(c)) {
+		return
+	}
+	if t.pane.held = false; m.shown(cardAsk(c)) {
+		return
+	}
+	block := slices.IndexFunc(t.blocks, func(b LaneBlock) bool { return b.id == cardBlock+strconv.Itoa(slices.Index(t.cards, c)) })
+	m.inTalk(func(tm *Model) {
+		w := tm.mainWidth()
+		i := tm.pane.at(block)
+		l := len(tm.entryLines(i, w)) - tm.bodyHeight()
+		for l < 0 && i > 0 {
+			i--
+			l += len(tm.entryLines(i, w))
+		}
+		tm.hold(i, max(0, l))
+	})
+}
+
+// arms is the answer key would be in the box, which is one only while the box is empty and what
+// it answers is on screen.
+func (m Model) arms(key string) (armed, bool) {
+	t := m.talk.cur
+	switch key {
+	case "y", "e", "n", "Y", "E", "N":
+		if c := m.answering(); c != nil && m.shown(cardAsk(c)) {
+			return armed{key: key, card: c}, true
+		}
+	case "o":
+		if t.box.String() == "" && t.editing == nil && t.session != "" && m.talk.running != t {
+			return armed{key: key}, true
+		}
+	}
+	return armed{}, false
+}
+
+// typeOn makes an armed letter the text it would else have been.
+func (m *Model) typeOn() {
+	if m.talk.arm.key != "" {
+		m.talk.cur.box.insert(m.talk.arm.key)
+		m.talk.arm = armed{}
+	}
+}
+
+// fire does what the armed letter answers, if the card it was pressed for still waits.
+func (m *Model) fire(a armed) tea.Cmd {
+	switch {
+	case a.card == nil:
+		return m.openHarness(m.talk.cur.session)
+	case a.card != m.answering():
+		m.conductor.note = "nothing run: that card no longer waits"
+		return nil
+	}
+	return m.reply(a.card, a.key)
 }
 
 // answer is a letter or a digit on the card.
@@ -1041,50 +1052,30 @@ func (m *Model) answer(key string) tea.Cmd {
 	if n, err := strconv.Atoi(key); err == nil {
 		return m.follows(n - 1)
 	}
-	c := m.talk.cur.open()
-	if c == nil || !m.talk.card {
-		return nil
-	}
-	switch strings.ToLower(key) {
-	case "y":
-		return m.yes(c)
-	case "e":
-		m.talk.typing, m.talk.card = true, false
-		m.conductor.note = "say what to change: a new card follows"
-	case "n":
-		c.state, m.talk.card, m.talk.typing = cardDropped, false, true
+	if c := m.talk.card; c != nil && c.state == cardOpen {
+		return m.reply(c, key)
 	}
 	return nil
 }
 
-// onScreen says whether the end of the card, with its command, is in view.
-func (m Model) onScreen(c *proposal) bool {
-	if m.swapped() || m.board || m.overlay() != nil {
-		return false
+// reply is the operator's y, e or n to a card.
+func (m *Model) reply(c *proposal, key string) tea.Cmd {
+	switch strings.ToLower(key) {
+	case "y":
+		return m.yes(c)
+	case "e":
+		m.enterBox()
+		m.talk.cur.editing = c
+	case "n":
+		c.state = cardDropped
+		m.enterBox()
 	}
-	w := m.mainWidth()
-	tm, _ := m.talkModel(w)
-	at := slices.Index(m.talk.cur.cards, c)
-	block := slices.IndexFunc(m.talk.cur.blocks, func(b LaneBlock) bool { return b.id == cardBlock+strconv.Itoa(at) })
-	if at < 0 || block < 0 {
-		return false
-	}
-	_, must := m.cardText(c, at == len(m.talk.cur.cards)-1, w)
-	rows := 0
-	for i, l := tm.first(w); i < len(tm.pane.entries) && rows < tm.bodyHeight(); i, l = i+1, 0 {
-		n := len(tm.entryLines(i, w)) - l
-		if tm.pane.entries[i].from == block {
-			return n >= must && rows+n <= tm.bodyHeight()
-		}
-		rows += n
-	}
-	return false
+	return nil
 }
 
 // yes checks the card again and, when it is still what was shown, runs its command.
 func (m *Model) yes(c *proposal) tea.Cmd {
-	if !m.onScreen(c) {
-		m.conductor.note = "nothing run: bring the card's command on screen first (G, or a larger terminal)"
+	if !m.takeYes(cardAsk(c)) {
 		return nil
 	}
 	c.state = cardChecking
@@ -1106,7 +1097,9 @@ func (msg talkCheckedMsg) take(m *Model) tea.Cmd {
 		return nil
 	case !msg.same:
 		c.state = cardReplaced
-		m.talk.card = false
+		if m.talk.card == c {
+			m.talk.card = nil
+		}
 		msg.t.note("the board changed since that card: nothing was written; read the new one")
 		m.addCard(msg.t, msg.now)
 		return nil
@@ -1150,9 +1143,9 @@ func (msg talkAppliedMsg) take(m *Model) tea.Cmd {
 	return cmd
 }
 
-// follows opens the lane of the i-th slice of the latest card.
+// follows opens the lane of the i-th slice of the card that has links.
 func (m *Model) follows(i int) tea.Cmd {
-	c := m.talk.cur.last()
+	c := m.linked()
 	if c == nil || i < 0 || i >= len(c.slices) {
 		return nil
 	}
@@ -1180,9 +1173,25 @@ func (m Model) harnessLabel(session string) string {
 }
 
 // talkKey takes a key while the text box has the keys.
-func (m Model) talkKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) talkKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	t := m.talk.cur
-	switch key := msg.String(); key {
+	key := msg.String()
+	if arm := m.talk.arm; arm.key != "" {
+		switch key {
+		case "enter":
+			m.talk.arm = armed{}
+			cmd := m.fire(arm)
+			return m, cmd
+		case "esc":
+			m.talk.arm = armed{}
+			return m, nil
+		}
+		m.typeOn()
+	} else if arm, ok := m.arms(key); ok {
+		m.talk.arm = arm
+		return m, nil
+	}
+	switch key {
 	case "ctrl+c":
 		m.talk.api.Stop()
 		return m, tea.Quit
@@ -1191,14 +1200,14 @@ func (m Model) talkKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+x":
 		m.talk.api.Stop()
 	case "esc":
-		m.talk.typing = false
+		m.talk.typing, t.editing = false, nil
 	case "enter":
 		switch {
 		case strings.TrimSpace(t.box.String()) != "":
 			cmd := m.send()
 			return m, cmd
-		case t.focusable():
-			m.focusCard()
+		case m.nextCard() != nil:
+			m.focusCard(m.nextCard())
 		}
 	case "pgup", "pgdown":
 		d := 1
@@ -1220,26 +1229,43 @@ func (m Model) talkKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 // talkHints is the footer while the box has the keys.
 func (m Model) talkHints() [][2]string {
-	out := [][2]string{{"enter", "send"}, {"ctrl+j", "new line"}, {"esc", "leave the box"}}
-	if strings.TrimSpace(m.talk.cur.box.String()) == "" && m.talk.cur.focusable() {
-		out[0] = [2]string{"enter", "card"}
+	t := m.talk.cur
+	if a := m.talk.arm; a.key != "" {
+		does := map[string]string{"y": "runs it", "e": "says what to change", "n": "drops the card", "o": "opens full Claude Code"}
+		return [][2]string{{"enter", does[strings.ToLower(a.key)]}, {"any other key", "types on"}, {"esc", "takes it back"}}
+	}
+	out := [][2]string{{"enter", "send"}}
+	if strings.TrimSpace(t.box.String()) != "" {
+		out = append(out, [2]string{"ctrl+j", "new line"})
+	} else if t.open() == nil && m.nextCard() != nil {
+		out[0][1] = "card"
 	}
 	if m.talk.running != nil {
 		out = append(out, [2]string{"ctrl+x", "stop"})
 	}
-	return append(out, [2]string{"ctrl+p", "acts"})
+	letters := func(hs ...[2]string) {
+		if _, ok := m.arms(hs[0][0]); ok {
+			out = append(out, hs...)
+		}
+	}
+	letters([2]string{"y", "accept"}, [2]string{"e", "edit"}, [2]string{"n", "drop"})
+	harness, back := [2]string{"o", "open in full Claude Code"}, [2]string{"esc", "back"}
+	if m.w < twoFrom { // where not all fit, the way back is among those that do
+		out = append(out, back, [2]string{"ctrl+p", "commands"})
+		letters(harness)
+		return out
+	}
+	letters(harness)
+	return append(out, back, [2]string{"ctrl+p", "all commands"})
 }
 
 func (talkView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress {
-		return nil
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch msg.Mouse().Button {
+	case tea.MouseWheelUp:
 		m.inTalk(func(tm *Model) { tm.scrollStream(1) })
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.inTalk(func(tm *Model) { tm.scrollStream(-1) })
-	case tea.MouseButtonLeft:
+	case tea.MouseLeft:
 		return m.talkClick(msg)
 	}
 	return nil
@@ -1251,89 +1277,164 @@ func (m *Model) talkClick(msg tea.MouseMsg) tea.Cmd {
 		m.enterTalk(m.talk.cur)
 		m.talk.typing = false
 	}
-	switch {
-	case m.talk.card && m.over(msg, "talk-y"):
-		return m.answer("y")
-	case m.talk.card && m.over(msg, "talk-e"):
-		return m.answer("e")
-	case m.talk.card && m.over(msg, "talk-n"):
-		return m.answer("n")
-	case m.over(msg, "talk-card") && m.talk.cur.open() != nil:
-		m.focusCard()
-		return nil
-	}
+	m.talk.arm = armed{}
 	for i := range 9 {
 		if m.over(msg, "talk-link-"+strconv.Itoa(i)) {
 			return m.follows(i)
 		}
 	}
-	for i := 1; i <= boxRows; i++ {
+	for i := range boxRows + 2 {
 		if m.over(msg, "talk-box-"+strconv.Itoa(i)) {
-			m.talk.typing, m.talk.card = true, false
+			m.enterBox()
 			return nil
 		}
 	}
-	m.talk.typing, m.talk.card = false, false
+	card, onCard := m.proposalAt(msg.Mouse().Y)
+	switch {
+	case !onCard:
+	case card == m.talk.card && card.state == cardOpen:
+		for _, k := range []string{"y", "e", "n"} {
+			if m.over(msg, "talk-"+k) {
+				return m.answer(k)
+			}
+		}
+		return nil
+	case len(m.cardKeys(card)) > 0:
+		m.focusCard(card) // a second click answers
+		return nil
+	}
+	m.talk.typing, m.talk.card = false, nil
 	m.inTalk(func(tm *Model) {
 		rows := tm.visible(tm.mainWidth())
-		if i := msg.Y - 2; i >= 0 && i < len(rows) && rows[i].key != "" {
+		if i := msg.Mouse().Y - bodyTop - talkHead; i >= 0 && i < len(rows) && rows[i].key != "" {
 			tm.toggle(rows[i].key)
 		}
 	})
 	return nil
 }
 
-// talkSide is the telemetry column beside a conversation: what was measured of it.
+// proposalAt is the card drawn at line y of the screen.
+func (m Model) proposalAt(y int) (*proposal, bool) {
+	w := m.mainWidth()
+	tm, _ := m.talkModel(w)
+	rows := tm.visible(w)
+	i := y - bodyTop - talkHead
+	if i < 0 || i >= len(rows) {
+		return nil, false
+	}
+	from := tm.pane.entries[rows[i].entry].from
+	if from < 0 || from >= len(m.talk.cur.blocks) {
+		return nil, false
+	}
+	n, ok := strings.CutPrefix(m.talk.cur.blocks[from].id, cardBlock)
+	at, err := strconv.Atoi(n)
+	if !ok || err != nil {
+		return nil, false
+	}
+	return m.talk.cur.cards[at], true
+}
+
+// talkSide is the side panel beside a conversation: what it can see, what it has used, and what
+// it may do, which its launch settings hold it to (internal/conductor).
 type talkSide struct{ telemetryView }
 
 func (talkSide) lines(m Model, w int) []string {
-	t, c := m.theme, m.talk.cur
-	out := []string{"", " " + t.Group.Render("conversation")}
-	cost, context := c.spent()
-	if cost != "" {
-		out = append(out, " "+t.Muted.Render("cost ")+cost)
+	t, on := m.theme, m.theme.Colours.Panel
+	var out []string
+	add := func(left, right []seg) { out = append(out, t.line(w, on, left, right)) }
+	head := func(s string) { add(nil, nil); add([]seg{t.bold(s)}, nil) }
+	fact := func(k, v string) {
+		if v != "" {
+			add([]seg{t.second(k)}, []seg{t.text(v)})
+		}
 	}
-	if context != "" {
-		out = append(out, " "+t.Muted.Render("context ")+context)
+
+	head("What it can see")
+	if s := m.v.Snapshot; m.haveV && s.Present {
+		open := 0
+		for _, g := range m.v.Groups {
+			open += len(g.Items)
+		}
+		board := fmt.Sprintf("%d open", open)
+		if _, old := m.snapshotNote(); old {
+			board += ", " + formatAge(m.now().Sub(s.Taken)) + " old"
+		}
+		fact("Board", board)
 	}
-	for i := range out {
-		out[i] = ansi.Truncate(out[i], w, t.Glyphs.Ellipsis)
+	if m.haveV {
+		lanes := strconv.Itoa(len(m.v.Lanes))
+		if m.slots > 0 {
+			lanes += fmt.Sprintf(" of %d", m.slots)
+		}
+		fact("Lanes", lanes)
+	}
+	selected := "nothing"
+	if it, ok := m.Selected(); ok {
+		selected = orElse(numOf(it.Ref), clean(it.Title))
+	}
+	fact("Selected", selected)
+
+	if cost, context := m.talk.cur.spent(); cost != "" || context != "" {
+		head("This conversation")
+		fact("Cost", cost)
+		fact("Context", context)
+	}
+	for _, l := range []struct {
+		name  string
+		mark  seg
+		items []string
+	}{
+		{"It may", t.green(m.tickMark()), []string{"Read the board and lanes", "Propose board changes"}},
+		{"Only after your yes", t.orange(t.Glyphs.NeedsYou), []string{"Write to the board", "Pass a note to a lane", "Hold or stop a lane"}},
+		{"Never", t.red(m.crossMark()), []string{"Approve or merge", "Pass a human gate"}},
+	} {
+		head(l.name)
+		for _, s := range l.items {
+			add([]seg{l.mark, t.second(" " + s)}, nil)
+		}
 	}
 	return out
 }
 
-// talkListRow is one of the conductor's rows of the list, at w cells.
-func (m Model) talkListRow(i, w int) string {
+// talkListRow is one of the conductor's rows of the list, at w cells: the Conductor's two
+// lines, or one of its conversations.
+func (m Model) talkListRow(i, w int) []string {
 	t, r := m.theme, m.rows[i]
-	cur := " "
-	if i == m.cursor {
-		cur = t.Glyphs.Cursor
-	}
-	var left, right string
-	style := t.Item
+	sel := m.marked(i)
 	switch r.talk {
 	case rowConductor:
-		left, style = cur+m.talkMark()+" Conductor", t.Title
-	case rowMore:
-		left, style = cur+"    "+fmt.Sprintf("%d more", len(m.talk.list)-talksShown), t.Muted
-	default:
-		ref := m.talk.list[r.conv]
-		mark := " "
-		if c := m.talk.byID[ref.ID]; c != nil {
-			switch {
-			case m.talk.running == c:
-				mark = m.workingMark()
-			case c.open() != nil:
-				mark = t.Glyphs.NeedsYou
+		state := t.second("Ask, plan, or hand over work")
+		waiting, changes := 0, 0
+		for _, c := range m.talk.byID {
+			if p := c.open(); p != nil {
+				waiting, changes = waiting+1, changes+len(p.slices)
 			}
 		}
-		left = cur + "  " + mark + " " + clean(ref.Title)
-		right = " " + formatAge(m.now().Sub(ref.Updated))
+		switch {
+		case changes > 0:
+			state = t.orange(plural(changes, "change waits", "changes wait") + " for your yes")
+		case waiting > 0:
+			state = t.orange("A card waits for your yes")
+		case m.talk.running != nil:
+			state = t.second("Working on your message")
+		}
+		return []string{
+			m.listLine(w, sel, []seg{t.blue(m.talkMark()).strong(), t.text(" "), t.bold("Conductor")}, []seg{t.dim("c")}),
+			m.listLine(w, sel, []seg{t.text("  "), state}, nil),
+		}
+	case rowMore:
+		return []string{m.listLine(w, sel, []seg{t.dim(fmt.Sprintf("    %d more", len(m.talk.list)-talksShown))}, nil)}
 	}
-	room := max(0, w-ansi.StringWidth(right))
-	line := padTo(ansi.Truncate(left, room, t.Glyphs.Ellipsis), room, "")
-	if i == m.cursor {
-		return t.Selected.Render(padTo(line+right, w, ""))
+	ref := m.talk.list[r.conv]
+	mark := t.text(" ")
+	if c := m.talk.byID[ref.ID]; c != nil {
+		switch {
+		case m.talk.running == c:
+			mark = t.blue(m.workingMark())
+		case c.open() != nil:
+			mark = t.orange(t.Glyphs.NeedsYou)
+		}
 	}
-	return padTo(style.Render(line)+t.Muted.Render(right), w, t.Glyphs.Ellipsis)
+	return []string{m.listLine(w, sel, []seg{t.text("  "), mark, t.text(" "), t.second(clean(ref.Title))},
+		[]seg{t.dim(formatAge(m.now().Sub(ref.Updated)))})}
 }

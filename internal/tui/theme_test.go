@@ -1,28 +1,29 @@
 package tui
 
 import (
+	"image/color"
 	"os"
 	"reflect"
-	"strconv"
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // themeColours is every colour a theme's styles draw with, as text and as filling.
-func themeColours(th Theme) (fg, bg map[lipgloss.Color]bool) {
-	fg, bg = map[lipgloss.Color]bool{}, map[lipgloss.Color]bool{}
+func themeColours(th Theme) (fg, bg map[color.Color]bool) {
+	fg, bg = map[color.Color]bool{}, map[color.Color]bool{}
 	v := reflect.ValueOf(th)
 	for i := 0; i < v.NumField(); i++ {
 		st, ok := v.Field(i).Interface().(lipgloss.Style)
 		if !ok {
 			continue
 		}
-		if c, ok := st.GetForeground().(lipgloss.Color); ok {
+		if c := st.GetForeground(); c != (lipgloss.NoColor{}) {
 			fg[c] = true
 		}
-		if c, ok := st.GetBackground().(lipgloss.Color); ok {
+		if c := st.GetBackground(); c != (lipgloss.NoColor{}) {
 			bg[c] = true
 		}
 	}
@@ -33,8 +34,8 @@ func TestNoAnswerThemeIsAnsiWithNoFilledSurfaces(t *testing.T) {
 	th := NewTheme(NerdGlyphs())
 	fg, bg := themeColours(th)
 	for c := range fg {
-		if n, err := strconv.Atoi(string(c)); err != nil || n < 0 || n > 15 {
-			t.Errorf("colour %q is not one of the 16 ANSI colours", c)
+		if _, ok := c.(ansi.BasicColor); !ok {
+			t.Errorf("colour %v is not one of the 16 ANSI colours", c)
 		}
 	}
 	p := th.Colours
@@ -81,7 +82,7 @@ func TestNamedTheme(t *testing.T) {
 func TestPlainGlyphsAreASCIIAndNerdAreNot(t *testing.T) {
 	ascii := func(g Glyphs) bool {
 		all := []string{g.Expanded, g.Collapsed, g.Cursor, g.Alarm, g.Stale, g.Rule, g.Ellipsis, g.Move, g.Other,
-			g.NeedsYou, g.Pass, g.Fail, g.Pending, g.BarFull, g.BarEmpty, g.Pace}
+			g.NeedsYou, g.Pass, g.Fail, g.Pending, g.BarFull, g.BarEmpty, g.Pace, g.Open, g.Back, g.Line, g.Minus}
 		for _, s := range g.Group {
 			all = append(all, s)
 		}
@@ -153,7 +154,11 @@ func TestNerdGlyphsDrawInTheList(t *testing.T) {
 	defer m.Close()
 	m = send(m, viewMsg{v: testView(), changed: true})
 	out := plain(m)
-	if !strings.Contains(out, NerdGlyphs().NeedsYou+" Needs you") || !strings.Contains(out, NerdGlyphs().Expanded) {
+	g := NerdGlyphs()
+	if !strings.Contains(out, g.NeedsYou+" fix: widget cache") || !strings.Contains(out, g.Open+" docs: widget guide") {
 		t.Errorf("the nerd set is not drawn:\n%s", out)
+	}
+	if strings.Contains(out, g.Expanded) || !strings.Contains(plain(press(m, "g", "enter")), g.Collapsed+" Needs you") {
+		t.Errorf("only a folded group has a mark:\n%s", out)
 	}
 }

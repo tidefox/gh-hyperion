@@ -110,16 +110,19 @@ type SnapshotContract struct {
 	Acceptance []string `json:"acceptance,omitempty"`
 	Paths      []string `json:"paths,omitempty"`
 	DoneWhen   string   `json:"done_when,omitempty"`
+	// DependsOn are the IDs of the items that must be Done before this one is claimed. A
+	// snapshot written before the field existed has none.
+	DependsOn []string `json:"depends_on,omitempty"`
 }
 
 // contractOf is the contract in an item's body; nil for a body with no block, a block that
-// cannot be read, or one that says none of the three.
+// cannot be read, or one that says none of the four.
 func contractOf(body string) *SnapshotContract {
 	s, _, err := lane.ParseSpec(body)
-	if err != nil || len(s.Acceptance) == 0 && len(s.Paths) == 0 && s.DoneWhen == "" {
+	if err != nil || len(s.Acceptance) == 0 && len(s.Paths) == 0 && s.DoneWhen == "" && len(s.DependsOn) == 0 {
 		return nil
 	}
-	return &SnapshotContract{Acceptance: s.Acceptance, Paths: s.Paths, DoneWhen: s.DoneWhen}
+	return &SnapshotContract{Acceptance: s.Acceptance, Paths: s.Paths, DoneWhen: s.DoneWhen, DependsOn: s.DependsOn}
 }
 
 // SnapshotPR is a lane's open pull request as its tick last saw it.

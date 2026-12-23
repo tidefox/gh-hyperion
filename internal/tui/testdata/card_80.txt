@@ -1,24 +1,24 @@
-acme-widgets  [Lanes] Board Telemetry  1 lane  snapshot 0s old     ! 1 needs you
->acme/widgets#13  Normal  no heartbeat yet
+ hyperion  acme-widgets    [Lanes]  Board   Telemetry   1 lane  [! 1 needs you]
 
- turn: claim
 
- I'll add sizes to the widget list, then run the tests.
+ < Lanes   feat: widget sizes #13
 
- > thought, read 2 files, searched once                                     24s
-   ok edit widgets/list.go +2 -1                                             1s
-     12   a
-     13 - b
-     13 + B
-     14 + B2
-     15   c
+ -----------------------------------------------------------------------------
+  Edited /w/widgets/list.go                                             +2 -1
+  12   a
+  13 - b
+  13 + B
+  14 + B2
+  15   c
 
->! Question for you
-   Which cache should widgets use?
-   a) an LRU of 100 entries
-   b) a TTL of one minute  (recommended)
-   c) none
-   d) something else: type your own answer
-   a letter shows the hyp command, which runs on a yes
+ | ! Which cache should widgets use?                                        0s
+ | [A]  an LRU of 100 entries
+ | [B]  a TTL of one minute
+ |      Recommended.
+ | [C]  none
+ | [D]  Something else
+ |      Write your own answer.
+ | The lane carries on as soon as you answer.
 
-letter choose  v detail  G follow  esc back  up/down scroll  n next  ? keys
+ o Paused. Nothing is being spent while this waits.
+ a b c d answer   esc back   n next   ctrl+p commands

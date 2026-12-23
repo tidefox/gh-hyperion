@@ -3,7 +3,7 @@ package tui
 import (
 	"slices"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // Every key is routed here (docs/ui-design.md, "Keys"): keyTable says which key asks for which
@@ -40,7 +40,12 @@ const (
 	actFor
 	actClear
 	actReload
+	actPromote // the board's acts on a card, and its filter
+	actEdit
+	actFilter
+	actDays // the days the Telemetry view's trends cover
 	actNote // a note to the lane whose conversation is read
+	actStop // the conductor's running turn
 )
 
 // binding is one row of a key table. label is how the bottom line names the key; a row with
@@ -81,7 +86,7 @@ func keyTable(g Glyphs) []binding {
 		{actPage, []string{"pgup", "pgdown", "ctrl+u", "ctrl+d"}, ""},
 		{actTop, []string{"home", "g"}, ""},
 		{actBottom, []string{"end", "G"}, ""},
-		{actPeek, []string{" "}, "space"},
+		{actPeek, []string{"space"}, "space"},
 		{actDetail, []string{"v"}, "v"},
 		{actDiff, []string{"d"}, "d"},
 		{actHarness, []string{"o"}, "o"},
@@ -120,7 +125,9 @@ func (m Model) focused() pane {
 	switch {
 	case m.trends.open:
 		return trendsView{}
-	case m.talk.focus && !m.swapped():
+	case m.swapped() && (m.talk.focus || m.entered()):
+		return coveredView{}
+	case m.talk.focus:
 		return talkView{}
 	case m.reading() && m.choice.focus:
 		return cardView{}
@@ -163,7 +170,7 @@ func (m Model) bindings() []bound {
 	return out
 }
 
-func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	m.conductor.note = ""
 	// The palette is typed into: it takes every key itself.
 	if m.palette.step != paletteClosed {
@@ -174,6 +181,9 @@ func (m Model) key(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.noting() {
 		return m.noteKey(msg)
+	}
+	if m.filtering() {
+		return m.filterKey(msg)
 	}
 	key := msg.String()
 	for _, b := range m.bindings() {

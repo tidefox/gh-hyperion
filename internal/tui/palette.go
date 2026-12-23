@@ -7,10 +7,7 @@ import (
 	"strings"
 	"unicode"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
-
-	"github.com/tidefox/gh-hyperion/internal/view"
+	tea "charm.land/bubbletea/v2"
 )
 
 // The command palette (ADR 0027, "Command palette"): ctrl+p lists the operator's acts
@@ -56,19 +53,18 @@ func (paletteView) does(Model, action) string          { return "" }
 func (paletteView) run(*Model, action, string) tea.Cmd { return nil }
 func (paletteView) mouse(*Model, tea.MouseMsg) tea.Cmd { return nil }
 
-// actMsg is a finished act's answer.
+// actMsg is a finished act's answer, or a change set's diff, which was read and wrote nothing.
 type actMsg struct {
-	out string
-	err error
+	out  string
+	diff bool
+	err  error
 }
 
 func (m *Model) openPalette() {
 	p := palette{step: paletteList}
-	var it view.Item
-	var ok bool
-	if m.reading() { // the item whose output is being read
+	if m.entered() { // the item whose output is being read
 		p.item, p.name = m.pane.log.item, m.pane.name
-	} else if it, ok = m.Selected(); ok {
+	} else if it, ok := m.Selected(); ok {
 		p.item, p.name = it.ID, orElse(it.Ref, it.ID)
 	}
 	m.palette = p
@@ -91,29 +87,51 @@ func (p palette) matches() []act {
 	return out
 }
 
-// typed applies an editing key to s. Control characters in a paste become spaces, so what is
-// shown is what is sent.
-func typed(s string, msg tea.KeyMsg) string {
-	switch msg.Type {
-	case tea.KeyRunes, tea.KeySpace:
-		return s + strings.Map(func(r rune) rune {
-			if !unicode.IsPrint(r) {
-				return ' '
-			}
-			return r
-		}, string(msg.Runes))
-	case tea.KeyBackspace:
+// printable is s with each control character as a space, so what is shown is what is sent.
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
+		if !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, s)
+}
+
+// typed applies an editing key to s.
+func typed(s string, msg tea.KeyPressMsg) string {
+	if t := keyText(msg); t != "" {
+		return s + printable(t)
+	}
+	switch msg.String() {
+	case "backspace", "shift+backspace", "alt+backspace":
 		if r := []rune(s); len(r) > 0 {
 			return string(r[:len(r)-1])
 		}
-	case tea.KeyCtrlU:
+	case "ctrl+u":
 		return ""
 	}
 	return s
 }
 
+// pastePalette adds pasted text to the filter or the answer being typed.
+func (m *Model) pastePalette(s string) {
+	p := &m.palette
+	switch p.step {
+	case paletteList:
+		if s != "" {
+			p.filter, p.cursor = p.filter+printable(s), 0
+		}
+	case paletteAsk:
+		p.text += printable(s)
+	default:
+		m.conductor.note = notPasted
+		return
+	}
+	p.note = ""
+}
+
 // paletteKey takes a key while the palette is open.
-func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m Model) paletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	key := msg.String()
 	if key == "ctrl+c" {
 		m.palette.dropFile()
@@ -128,7 +146,9 @@ func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.palette = palette{}
 		return m, nil
 	}
-	p.note = ""
+	if p.step != paletteConfirm { // there it is part of what is being asked
+		p.note = ""
+	}
 	switch p.step {
 	case paletteList:
 		list := p.matches()
@@ -172,14 +192,11 @@ func (m Model) paletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		// Only y runs: an enter typed twice must not.
 		switch key {
 		case "y":
-			// Never run a command the operator could not read in full.
-			if len(m.paletteLines()) > m.listHeight() {
-				p.note = "enlarge the terminal to read the whole command"
+			if !m.takeYes(actAsk) {
 				return m, nil
 			}
 			p.step = paletteRunning
-			cmd := m.runPalette()
-			return m, cmd
+			return m, m.runPalette()
 		case "n":
 			p.dropFile()
 			m.palette = palette{}
@@ -203,15 +220,35 @@ func (m *Model) confirm() tea.Cmd {
 		return nil
 	}
 	p.file, p.diff = file, ""
-	p.args = []string{"board", "apply", "-C", m.dir, file}
+	p.args = p.readDiff(m.dir)
 	p.step = paletteRunning
-	return m.runPalette()
-}
-
-func (m Model) runPalette() tea.Cmd {
-	run, args := m.exec, m.palette.args
+	run, args := m.exec, p.args
 	return func() tea.Msg {
 		out, err := run(args)
+		return actMsg{out: orElse(out, noDiff), diff: true, err: err}
+	}
+}
+
+// noDiff stands for the diff of a set that `hyp board apply` said nothing about.
+const noDiff = "(no diff)"
+
+// readDiff is the command that says what the change set would do, and writes nothing.
+func (p palette) readDiff(dir string) []string {
+	return []string{"board", "apply", "-C", dir, p.file}
+}
+
+// runPalette runs the act that was said yes to. The board may have moved since a change set's
+// diff was read, so that is read again first; another diff needs a yes of its own.
+func (m Model) runPalette() tea.Cmd {
+	run, p, read := m.exec, m.palette, m.palette.readDiff(m.dir)
+	return func() tea.Msg {
+		if p.file != "" {
+			out, err := run(read)
+			if out = orElse(out, noDiff); err != nil || out != p.diff {
+				return actMsg{out: out, diff: true, err: err}
+			}
+		}
+		out, err := run(p.args)
 		return actMsg{out: out, err: err}
 	}
 }
@@ -240,8 +277,11 @@ func (p *palette) dropFile() {
 // takeAct shows an act's answer and reads the state again, since the act may have changed it.
 // The diff of a change set, read without a refusal, goes to the yes instead.
 func (m *Model) takeAct(msg actMsg) tea.Cmd {
-	if p := &m.palette; p.file != "" && p.diff == "" && msg.err == nil {
-		p.diff = orElse(msg.out, "(no diff)")
+	if p := &m.palette; msg.diff && msg.err == nil {
+		if p.diff != "" {
+			p.note = "The board changed since you read this: nothing was written. This is what it would do now."
+		}
+		p.diff = msg.out
 		p.args = []string{"board", "apply", "--yes", "-C", m.dir, p.file}
 		p.step = paletteConfirm
 		return nil
@@ -262,7 +302,7 @@ func (m Model) paletteLines() []string {
 	t, p := m.theme, m.palette
 	var out []string
 	add := func(s string) {
-		for _, l := range strings.Split(ansi.Wrap(s, max(1, m.w-1), ""), "\n") {
+		for _, l := range strings.Split(cells.Wrap(s, max(1, m.w-1), ""), "\n") {
 			out = append(out, " "+l)
 		}
 	}
@@ -303,13 +343,11 @@ func (m Model) paletteLines() []string {
 		if p.diff != "" {
 			// The diff's indent is kept; the titles in it are other people's text.
 			for _, l := range strings.Split(strings.TrimRight(p.diff, "\n"), "\n") {
-				add(strings.Map(func(r rune) rune {
-					if unicode.IsControl(r) {
-						return ' '
-					}
-					return r
-				}, ansi.Strip(l)))
+				add(cleanOutput(l))
 			}
+		}
+		if p.note != "" {
+			add(t.Alarm.Render(p.note))
 		}
 		add(commandLine(p.args))
 		if p.step == paletteRunning {
@@ -317,9 +355,7 @@ func (m Model) paletteLines() []string {
 			break
 		}
 		add(t.Warn.Render("run it? y/n"))
-		if p.note != "" {
-			add(t.Alarm.Render(p.note))
-		}
+		markAsk(actAsk, out)
 	case paletteDone:
 		add(t.Group.Render(label(p.act)))
 		add(t.Muted.Render(commandLine(p.args)))

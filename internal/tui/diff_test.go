@@ -9,9 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	"charm.land/lipgloss/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -48,9 +46,11 @@ func TestAnEditIsItsFileItsCountsAndItsNumberedDiff(t *testing.T) {
 		patchLine(17, "w1", map[string]any{"type": "create", "filePath": "/w/widgets/new.go", "content": "package widgets\n\nvar Size int\n", "structuredPatch": []any{}}),
 	)
 	has(t, plain(m), []string{
-		"ok edit widgets/list.go +2 -2", " 7   func List() {", " 8 -     old()", " 8 +     sized()", " 9 +     sorted()", "10   }", "40 - gone",
-		"ok edit widgets/new.go +3", " 1 + package widgets", " 3 + var Size int",
-	}, nil)
+		"Edited /w/widgets/list.go", "+2 -2", " 7   func List() {", " 8 -     old()", " 8 +     sized()", " 9 +     sorted()", "10   }", "40 - gone",
+		"+ Wrote /w/widgets/new.go", "+3 -0",
+	}, []string{"package widgets"})
+	// A new file is one line, and opens to what is in it.
+	has(t, plain(press(m, "enter")), []string{" 1 + package widgets", " 3 + var Size int"}, nil)
 }
 
 // The risk: a diff made up from what the call asked for, when the file may not say that.
@@ -63,7 +63,7 @@ func TestAnEditTheStreamDoesNotDescribeIsOnlyItsName(t *testing.T) {
 	} {
 		screen := plain(conversationOn(t, 80, 20, append([]string{lineTurn}, stream...)...))
 		t.Run(name, func(t *testing.T) {
-			has(t, screen, []string{"edit widgets/list.go"}, []string{"uno", "two", "+1", "-2"})
+			has(t, screen, []string{"dit", " /w/widgets/list.go"}, []string{"uno", "two", "+1", "-2"})
 		})
 	}
 }
@@ -82,12 +82,9 @@ func TestALongDiffShowsItsFirstLinesAndOpensFully(t *testing.T) {
 }
 
 func TestAddedAndRemovedLinesAreOnTheirSurfaces(t *testing.T) {
-	was := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.TrueColor)
-	defer lipgloss.SetColorProfile(was)
 	th := themeFrom(tidefoxBlue(), PlainGlyphs())
-	for kind, want := range map[byte]lipgloss.Color{'+': th.Colours.Added, '-': th.Colours.Removed} {
-		on := lipgloss.NewStyle().Background(want).Render("x")
+	for kind, want := range map[byte]Colour{'+': th.Colours.Added, '-': th.Colours.Removed} {
+		on := lipgloss.NewStyle().Background(want.Color()).Render("x")
 		escape, _, _ := strings.Cut(strings.TrimPrefix(on, "\x1b["), "m")
 		if got := diffRows(th, diffLine{kind, 1, "a"}, 40, 2)[0]; !strings.Contains(got, escape) {
 			t.Errorf("%c is not on %s: %q", kind, want, got)
@@ -154,8 +151,8 @@ func TestTheWholeDiffRunsNothingOfTheWorktrees(t *testing.T) {
 	m.v.Lanes = []view.Lane{{Item: streamItem, Worktree: wt}}
 	// On a narrow bottom line it gives way to the keys before it; ? lists it.
 	has(t, plain(press(m, "?")), []string{"diff"}, nil)
-	m = deliver(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("d")})
-	has(t, plain(m), []string{"+1 -0", "1 file, commits against origin/main", "sizes.txt  +1 -0", " 1   small", " 2 + medium", " 3   large", "esc close"}, []string{"not committed"})
+	m = deliver(m, keyMsg("d"))
+	has(t, plain(m), []string{"+1 -0", "1 file, commits against origin/main", "sizes.txt", " 1   small", " 2 + medium", " 3   large", "esc close"}, []string{"not committed"})
 	if got := countDiff(wt, "main"); got == nil || *got != (diffStat{added: 1}) {
 		t.Errorf("counted %+v", got)
 	}
@@ -210,12 +207,12 @@ func TestTheWholeDiffScrollsAndSaysWhatItCannotRead(t *testing.T) {
 	d, files := unifiedDiff(out.String())
 	m := start(t, 80, 20, testView())
 	m.whole = wholeDiff{open: true, read: true, base: "origin/main", diff: d, files: files, digits: 2}
-	has(t, plain(m), []string{"2 files", "a.go  +60 -0", "line 01"}, []string{"logo.png"})
+	has(t, plain(m), []string{"2 files", "a.go", "+60 -0", "line 01"}, []string{"logo.png"})
 	m = press(m, "G")
-	has(t, plain(m), []string{"line 60", "logo.png  +0 -0", "Binary files"}, []string{"line 01"})
+	has(t, plain(m), []string{"line 60", "logo.png", "+0 -0", "Binary files"}, []string{"line 01"})
 	has(t, plain(press(m, "g")), []string{"line 01"}, nil)
 
 	gone := readWhole(wholeDiff{open: true, base: "origin/main"}, filepath.Join(t.TempDir(), "gone"))
 	m.whole = gone
-	has(t, plain(m), []string{"cannot read the diff"}, []string{"no committed changes"})
+	has(t, plain(m), []string{"cannot read the diff"}, []string{"No committed changes"})
 }

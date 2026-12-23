@@ -1,11 +1,15 @@
 package tui
 
 import (
-	"regexp"
+	"fmt"
+	"slices"
 	"strings"
+	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
@@ -15,13 +19,12 @@ import (
 
 // streamPane is the model's state for it. There is one when log is not nil.
 type streamPane struct {
-	log     *LaneLog
-	name    string // the item's reference
-	out     LaneOutput
-	err     error
-	read    bool // out has been read at least once
-	loading bool // a Poll is running: the log takes one at a time
-	focus   bool // the operator entered it: the keys scroll it
+	log   *LaneLog
+	name  string // the item's reference
+	out   LaneOutput
+	err   error
+	read  bool // out has been read at least once
+	focus bool // the operator entered it: the keys scroll it
 
 	entries []entry         // out's blocks as they are drawn at the detail level (blocks.go)
 	held    bool            // scrolled up: top stays on screen; else the end is followed
@@ -43,7 +46,7 @@ func (m Model) streamable(it view.Item) bool {
 	return m.lanes != nil && (it.Lane != "" || it.Status == view.GroupNeedsYou)
 }
 
-// openStream enters the lane of the selected item, when it has one.
+// openStream enters the lane of the selected item, when it has one. Update reads what is new.
 func (m *Model) openStream() (tea.Cmd, bool) {
 	it, ok := m.Selected()
 	if !ok || !m.streamable(it) {
@@ -61,30 +64,34 @@ func (m *Model) openStream() (tea.Cmd, bool) {
 	}
 	m.pane = newStreamPane(log, it)
 	m.pane.focus = true
-	return m.pollStream(), true
+	return nil, true
 }
 
 // follow keeps the conversation beside the list on the selected item. One the operator has
-// entered stays where it is.
-func (m *Model) follow() tea.Cmd {
-	if m.pane.focus {
-		return nil
+// entered stays where it is, and the cursor on its item.
+func (m *Model) follow() {
+	if m.entered() {
+		at := slices.IndexFunc(m.rows, func(r row) bool { return m.keyOf(r) == "i:"+m.pane.log.item })
+		if !m.board && at >= 0 && at != m.cursor {
+			m.cursor = at
+			m.reveal()
+		}
+		return
 	}
 	it, ok := m.Selected()
 	if !ok || !m.sideBySide() || !m.streamable(it) {
 		m.pane = streamPane{}
-		return nil
+		return
 	}
 	if m.pane.log != nil && m.pane.log.item == it.ID {
-		return nil
+		return
 	}
 	log, err := m.lanes(it.ID)
 	if err != nil {
 		m.pane, m.err = streamPane{}, err
-		return nil
+		return
 	}
 	m.pane = newStreamPane(log, it)
-	return m.pollStream()
 }
 
 // leaveStream gives the keys back to the view the conversation was entered from.
@@ -96,14 +103,18 @@ func (m *Model) leaveStream() {
 	m.reveal()
 }
 
-// pollStream reads the open lane, unless a read is still running.
+// pollStream reads the open lane. While a read runs another does nothing: the log takes one at a
+// time, and the clock asks again.
 func (m *Model) pollStream() tea.Cmd {
 	log := m.pane.log
-	if log == nil || m.pane.loading {
+	if log == nil {
 		return nil
 	}
-	m.pane.loading = true
 	return func() tea.Msg {
+		if !log.busy.CompareAndSwap(false, true) {
+			return nil
+		}
+		defer log.busy.Store(false)
 		out, err := log.Poll()
 		return laneMsg{log: log, out: out, err: err}
 	}
@@ -114,7 +125,7 @@ func (m *Model) takeStream(msg laneMsg) {
 	if msg.log != m.pane.log {
 		return // a pane since closed
 	}
-	m.pane.loading, m.pane.err = false, msg.err
+	m.pane.err = msg.err
 	if msg.err != nil {
 		return
 	}
@@ -132,11 +143,12 @@ func (conversationView) lines(m Model, w int) []string {
 	if m.pane.log != nil {
 		return m.streamView(w)
 	}
-	why := "select an item in a lane to read its work"
+	why := "Select an item in a lane to read its work."
 	if it, ok := m.Selected(); ok && m.opens(it) == "card" {
-		why = "waits for you: enter opens its card"
+		why = "This waits for you: enter opens its card."
 	}
-	return []string{m.theme.Muted.Render(" " + why)}
+	t := m.theme
+	return []string{"", t.line(w, t.Colours.Background, []seg{t.second(why)}, nil)}
 }
 
 func (conversationView) own(Model) []binding {
@@ -147,6 +159,14 @@ func (conversationView) own(Model) []binding {
 		{actBack, []string{"esc"}, "esc"},
 		{actBack, []string{"left", "h"}, ""},
 	}
+}
+
+// hinted is the line of keys: alone on a narrow screen, the ways to the other views.
+func (conversationView) hinted(m Model) []named {
+	if m.w < twoFrom {
+		return []named{{act: actBack, what: strings.ToLower(m.from())}, {act: actTelemetry}, {act: actDiff}, {act: actNext}, {act: actCommands}}
+	}
+	return []named{{act: actMove}, {act: actOpen}, {act: actDetail}, {act: actDiff}, {act: actNote}, {act: actBack}, {act: actNext}, {act: actCommands}}
 }
 
 func (conversationView) does(m Model, a action) string {
@@ -218,87 +238,206 @@ func (conversationView) run(m *Model, a action, key string) tea.Cmd {
 }
 
 func (conversationView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress || m.pane.log == nil {
+	if m.pane.log == nil {
 		return nil
 	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch mouse := msg.Mouse(); mouse.Button {
+	case tea.MouseWheelUp:
 		m.scrollStream(1)
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.scrollStream(-1)
-	case tea.MouseButtonLeft:
-		if !m.clickNote(msg.Y) {
-			m.clickStream(msg.Y)
+	case tea.MouseLeft:
+		switch {
+		case m.over(msg, zoneDetail) && m.sideBySide():
+			return conversationView{}.run(m, actDetail, "")
+		case m.over(msg, zoneBack) && !m.sideBySide():
+			m.leaveStream()
+			return nil
+		}
+		if !m.clickNote(mouse.Y) {
+			m.clickStream(mouse.Y)
 		}
 	}
 	return nil
 }
 
-// streamView is the pane at width w: a title line, then the end of the output, or the part
-// the operator scrolled to.
-func (m Model) streamView(w int) []string {
-	t := m.theme
-	head := t.Group.Render(clean(m.pane.name)) + t.Muted.Render("  "+m.level.String()+"  ")
-	title := head + t.Muted.Render(BeatLine(m.pane.out.Beat, m.now()))
-	if m.pane.held {
-		title = head + t.Warn.Render("scrolled up, G follows")
-	}
-	if m.pane.focus {
-		title = t.Title.Render(t.Glyphs.Cursor) + title
-	}
-	if m.pane.err != nil {
-		title = t.Alarm.Render("cannot read the lane: " + clean(m.pane.err.Error()))
-	}
-	out := []string{title}
-	if p := m.pathLine(w); p != "" {
-		out = append(out, p)
-	}
-	for _, r := range m.visible(w) {
-		out = append(out, r.text)
-	}
-	if box, _ := m.noteRows(w); box != nil {
-		// The box stays at the foot of the pane.
-		for len(out) < m.listHeight()-len(box) {
-			out = append(out, "")
+// The mouse zones of the head: the detail level, and the way back.
+const (
+	zoneDetail = "conversation-detail"
+	zoneBack   = "conversation-back"
+)
+
+// shortBody is the body's height under which the head gives up its empty lines.
+const shortBody = 16
+
+// headLines is what stands above the conversation at w cells: an empty line, the title, a line
+// for what is wrong or unusual, empty when nothing is, the path when it is known, and a rule.
+func (m Model) headLines(w int) []string {
+	title, path := m.titleLine(w), m.pathLine(w)
+	t, on := m.theme, m.theme.Colours.Background
+	var note []seg
+	for _, s := range m.headNotes() {
+		if note != nil {
+			note = append(note, t.text("   "))
 		}
-		out = append(out, box...)
+		note = append(note, s)
+	}
+	if m.listHeight() < shortBody {
+		if note != nil || path == "" {
+			path = t.line(w, on, note, nil)
+		}
+		return []string{title, path}
+	}
+	out := []string{"", title, t.line(w, on, note, nil)}
+	if path != "" {
+		out = append(out, path)
+	}
+	return append(out, t.line(w, on, []seg{t.border(strings.Repeat(t.Glyphs.Line, w))}, nil))
+}
+
+// titleLine is the item's title and number. Beside the list it ends in the detail level; where
+// the conversation has the screen to itself it begins with the way back, and ends in what the
+// item has cost and taken.
+func (m Model) titleLine(w int) string {
+	t, on := m.theme, m.theme.Colours.Background
+	it := m.viewItem(m.pane.log.item)
+	name, number := clean(it.Title), clean(shortRef(it))
+	switch {
+	case name == "":
+		name, number = clean(m.pane.name), ""
+	case it.Ref == "": // a draft has no number
+		number = ""
+	}
+	zone, back := zoneDetail, ""
+	var end string
+	if m.sideBySide() {
+		name += " "
+		end = m.level.String() + " " + t.Glyphs.Expanded
+	} else {
+		zone, back = "", t.Glyphs.Back+" "+m.from()
+		end = m.spentLine(it)
+	}
+	// The title gives way to the rest of the line, down to its first words.
+	if ansi.StringWidth(back)+3+20+ansi.StringWidth(number+end)+2 > w {
+		end = ""
+	}
+	room := w - ansi.StringWidth(number) - 1
+	if back != "" {
+		room -= ansi.StringWidth(back) + 3
+	}
+	if end != "" {
+		room -= ansi.StringWidth(end) + 1
+	}
+	out := ""
+	used := 0
+	if back != "" {
+		out = m.zone.Mark(zoneBack, t.second(back).draw(on)) + t.fill(3, on)
+		used = ansi.StringWidth(back) + 3
+	}
+	left := append(t.cutSegs([]seg{t.bold(name)}, max(1, room)), t.text(" "), t.second(number))
+	out += t.line(max(0, w-used-ansi.StringWidth(end)), on, left, nil)
+	if zone != "" && end != "" {
+		return out + m.zone.Mark(zone, t.second(end).draw(on))
+	}
+	return out + t.second(end).draw(on)
+}
+
+// from is the view the conversation was entered from.
+func (m Model) from() string {
+	if m.board {
+		return "Board"
+	}
+	return "Lanes"
+}
+
+// spentLine is what the item's run has cost and how long it has taken, as far as is known. A
+// cost measured a while ago says so.
+func (m Model) spentLine(it view.Item) string {
+	r := it.Telemetry
+	if r == nil {
+		return ""
+	}
+	var parts []string
+	if r.CostUSD > 0 {
+		cost := fmt.Sprintf("$%.2f", r.CostUSD)
+		if age := m.now().Sub(r.MeasuredAt); !r.MeasuredAt.IsZero() && age > view.DefaultStaleAfter {
+			cost += ", " + formatAge(age) + " old"
+		}
+		parts = append(parts, cost)
+	}
+	if !r.Claimed.IsZero() {
+		end := m.now()
+		if !r.Closed.IsZero() {
+			end = r.Closed
+		}
+		parts = append(parts, formatAge(end.Sub(r.Claimed)))
+	}
+	return strings.Join(parts, "   ")
+}
+
+// headNotes is what the operator must know of the conversation itself: that it cannot be read,
+// that its end is not on screen, that the lane has stopped giving signs, and, where the title has
+// no room for it, a detail level that is not the usual one.
+func (m Model) headNotes() (out []seg) {
+	t := m.theme
+	if m.pane.err != nil {
+		out = append(out, t.red("cannot read the lane: "+clean(m.pane.err.Error())))
+	}
+	if m.pane.held {
+		out = append(out, t.bold("scrolled up, G follows"))
+	}
+	if s := m.silence(); s != "" {
+		out = append(out, t.bold(s))
+	}
+	if !m.sideBySide() && m.level != detailNormal {
+		out = append(out, t.second(m.level.String()))
 	}
 	return out
 }
 
-var (
-	mdHeading = regexp.MustCompile(`^#{1,6}\s+(.*)$`)
-	mdBullet  = regexp.MustCompile(`^(\s*)[-*+]\s+(.*)$`)
-	mdSpan    = regexp.MustCompile("`([^`]+)`|\\*\\*([^*]+)\\*\\*")
-)
-
-// markdown styles the markdown a model writes most: headings, bullets, fenced and inline code
-// and bold. The rest is shown as written.
-func markdown(t Theme, text string) []string {
-	var out []string
-	code := false
-	spans := func(s string) string {
-		return mdSpan.ReplaceAllStringFunc(s, func(m string) string {
-			if m[0] == '`' {
-				return t.Key.Render(strings.Trim(m, "`"))
-			}
-			return t.Group.Render(strings.Trim(m, "*"))
-		})
+// silence says that a lane that should be at work has given no sign of it for a while, or none at
+// all: no heartbeat, and nothing new in its stream.
+func (m Model) silence() string {
+	o := m.pane.out
+	if !m.pane.read || m.viewItem(m.pane.log.item).Status != statusWorking || foreman.Operator(o.Journal) {
+		return ""
 	}
-	for _, l := range strings.Split(text, "\n") {
-		switch {
-		case strings.HasPrefix(strings.TrimSpace(l), "```"):
-			code = !code
-		case code:
-			out = append(out, "    "+t.Muted.Render(l))
-		case mdHeading.MatchString(l):
-			out = append(out, t.Title.Render(mdHeading.FindStringSubmatch(l)[1]))
-		case mdBullet.MatchString(l):
-			g := mdBullet.FindStringSubmatch(l)
-			out = append(out, g[1]+"- "+spans(g[2]))
-		default:
-			out = append(out, spans(l))
+	if _, words := m.closing(); words != "" {
+		return "" // it waits, and the end of the conversation says for what
+	}
+	var last time.Time
+	if o.Beat != nil {
+		last = o.Beat.Time
+	}
+	if n := len(o.Blocks); n > 0 && o.Headless {
+		b := o.Blocks[n-1]
+		for _, at := range []time.Time{b.at, b.Ended} {
+			if at.After(last) {
+				last = at
+			}
 		}
+	}
+	switch age := m.now().Sub(last); {
+	case last.IsZero() && !o.Headless:
+		return "no heartbeat yet"
+	case !last.IsZero() && age >= foreman.DefaultFrozen:
+		return "no sign of life for " + formatAge(age)
+	}
+	return ""
+}
+
+// streamView is the pane at width w: its head, then the end of the output, or the part the
+// operator scrolled to, and the note's box at the foot.
+func (m Model) streamView(w int) []string {
+	out := m.headLines(w)
+	for _, r := range m.visible(w) {
+		out = append(out, r.text)
+	}
+	if box := m.noteRows(w); box != nil {
+		for len(out) < m.listHeight()-len(box) {
+			out = append(out, "")
+		}
+		out = append(out, box...)
 	}
 	return out
 }

@@ -3,11 +3,13 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
@@ -70,28 +72,40 @@ func send(m Model, msg tea.Msg) Model {
 
 func press(m Model, keys ...string) Model {
 	for _, k := range keys {
-		var msg tea.KeyMsg
-		switch k {
-		case "up":
-			msg = tea.KeyMsg{Type: tea.KeyUp}
-		case "down":
-			msg = tea.KeyMsg{Type: tea.KeyDown}
-		case "enter":
-			msg = tea.KeyMsg{Type: tea.KeyEnter}
-		case "tab":
-			msg = tea.KeyMsg{Type: tea.KeyTab}
-		case "esc":
-			msg = tea.KeyMsg{Type: tea.KeyEsc}
-		default:
-			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
-		}
-		m = send(m, msg)
+		m = send(m, keyMsg(k))
 	}
 	return m
 }
 
+// keyMsg is the press of the key named k; any other string is typed as it is.
+func keyMsg(k string) tea.KeyPressMsg {
+	named := map[string]tea.KeyPressMsg{
+		"up":     {Code: tea.KeyUp},
+		"down":   {Code: tea.KeyDown},
+		"enter":  {Code: tea.KeyEnter},
+		"tab":    {Code: tea.KeyTab},
+		"esc":    {Code: tea.KeyEscape},
+		"pgup":   {Code: tea.KeyPgUp},
+		"ctrl+c": {Code: 'c', Mod: tea.ModCtrl},
+		"ctrl+j": {Code: 'j', Mod: tea.ModCtrl},
+		"ctrl+p": {Code: 'p', Mod: tea.ModCtrl},
+	}
+	if msg, ok := named[k]; ok {
+		return msg
+	}
+	if k == "" {
+		return tea.KeyPressMsg{}
+	}
+	return tea.KeyPressMsg{Code: []rune(k)[0], Text: k}
+}
+
+// leftClick is the left button pressed at x, y.
+func leftClick(x, y int) tea.MouseClickMsg {
+	return tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft}
+}
+
 // plain is the drawn screen without its styling.
-func plain(m Model) string { return ansi.Strip(m.View()) }
+func plain(m Model) string { return ansi.Strip(m.View().Content) }
 
 // click presses the left button on the middle of the zone of the row at index i. The zone
 // manager records zones in the background after a View, so wait for it.
@@ -105,7 +119,7 @@ func click(t *testing.T, m Model, i int) Model {
 	if z == nil {
 		t.Fatalf("row %d has no mouse zone on screen:\n%s", i, plain(m))
 	}
-	return send(m, tea.MouseMsg{X: z.StartX + 2, Y: z.StartY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	return send(m, leftClick(z.StartX+2, z.StartY))
 }
 
 func selectedID(t *testing.T, m Model) string {
@@ -118,9 +132,9 @@ func selectedID(t *testing.T, m Model) string {
 }
 
 func TestQuitKeys(t *testing.T) {
-	for _, k := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune("q")},
-		{Type: tea.KeyCtrlC},
+	for _, k := range []tea.KeyPressMsg{
+		keyMsg("q"),
+		keyMsg("ctrl+c"),
 	} {
 		m := start(t, 100, 24, testView())
 		_, cmd := m.Update(k)
@@ -132,16 +146,25 @@ func TestQuitKeys(t *testing.T) {
 		}
 	}
 	m := start(t, 100, 24, testView())
-	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyDown}); cmd != nil {
+	if _, cmd := m.Update(keyMsg("down")); cmd != nil {
 		t.Error("a move key returned a command")
 	}
 }
 
 func TestListShowsTheViewsGroupsWithCounts(t *testing.T) {
-	out := plain(start(t, 100, 24, testView()))
-	for _, want := range []string{"Needs you  1", "Working  2", "Up next  1", "acme/widgets#13 feat: widget sizes", "snapshot 30s old", "q quit"} {
+	m := start(t, 100, 24, testView())
+	if help := plain(press(m, "?")); !strings.Contains(help, "snapshot 30s old") {
+		t.Errorf("? does not say how old the board is:\n%s", help)
+	}
+	out := plain(m)
+	for _, want := range []string{"feat: widget sizes", "ctrl+p commands"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("screen lacks %q:\n%s", want, out)
+		}
+	}
+	for name, n := range map[string]int{"Needs you": 1, "Working": 2, "Up next": 1} {
+		if !hasHeader(out, name, n) {
+			t.Errorf("screen lacks the header %q with %d:\n%s", name, n, out)
 		}
 	}
 }
@@ -192,7 +215,7 @@ func TestEnterCollapsesAndExpandsAGroup(t *testing.T) {
 	if strings.Contains(out, "widget sizes") || strings.Contains(out, "widget colours") {
 		t.Errorf("a collapsed group still lists its items:\n%s", out)
 	}
-	if !strings.Contains(out, "Working  2") || !strings.Contains(out, "widget guide") {
+	if !hasHeader(out, "Working", 2) || !strings.Contains(out, "widget guide") {
 		t.Errorf("collapsing hid more than the group's items:\n%s", out)
 	}
 	if g, _ := m.SelectedGroup(); g.Name != view.GroupWorking {
@@ -235,8 +258,9 @@ func TestClickSelectsAnItem(t *testing.T) {
 	if got := selectedID(t, m); got != "PVTI_w2" {
 		t.Fatalf("click selected %q", got)
 	}
-	if !strings.Contains(plain(m), "PVTI_w2") && !strings.Contains(plain(m), "acme/widgets#14") {
-		t.Error("the sidebar does not show the clicked item")
+	// Where there are no surfaces the selected row has the cursor's mark.
+	if !strings.Contains(plain(m), ">* feat: widget colours") {
+		t.Errorf("the clicked item is not marked:\n%s", plain(m))
 	}
 	m = click(t, m, 1)
 	if got := selectedID(t, m); got != "PVTI_n1" {
@@ -263,8 +287,8 @@ func TestClickOutsideTheRowsDoesNothing(t *testing.T) {
 	m := start(t, 100, 24, testView())
 	m.View()
 	before := m.cursor
-	m = send(m, tea.MouseMsg{X: 90, Y: 0, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
-	m = send(m, tea.MouseMsg{X: 3, Y: 2, Button: tea.MouseButtonLeft, Action: tea.MouseActionRelease})
+	m = send(m, leftClick(90, 0))
+	m = send(m, tea.MouseReleaseMsg{X: 3, Y: 2, Button: tea.MouseLeft})
 	if m.cursor != before || len(m.collapsed) != 0 {
 		t.Errorf("a click off the rows changed the state: cursor %d, collapsed %v", m.cursor, m.collapsed)
 	}
@@ -272,11 +296,11 @@ func TestClickOutsideTheRowsDoesNothing(t *testing.T) {
 
 func TestWheelMovesTheSelection(t *testing.T) {
 	m := start(t, 100, 24, testView())
-	m = send(m, tea.MouseMsg{Button: tea.MouseButtonWheelDown, Action: tea.MouseActionPress})
+	m = send(m, tea.MouseWheelMsg{Button: tea.MouseWheelDown})
 	if got := selectedID(t, m); got != "PVTI_n1" {
 		t.Errorf("wheel down: %q", got)
 	}
-	m = send(m, tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+	m = send(m, tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 	if _, ok := m.Selected(); ok {
 		t.Error("wheel up did not go back to the header")
 	}
@@ -332,10 +356,14 @@ func TestKeyHintLineIsTheLastLine(t *testing.T) {
 	for _, w := range []int{100, 60} {
 		lines := strings.Split(plain(start(t, w, 24, testView())), "\n")
 		last := lines[len(lines)-1]
-		for _, want := range []string{"enter", "fold", "q", "quit"} {
+		for _, want := range []string{"enter", "fold", "ctrl+p"} {
 			if !strings.Contains(last, want) {
 				t.Errorf("width %d: hint line %q lacks %q", w, last, want)
 			}
+		}
+		// What the line leaves out is in ?.
+		if help := plain(press(start(t, w, 24, testView()), "?")); !strings.Contains(help, "quit") {
+			t.Errorf("width %d: ? does not say how to quit:\n%s", w, help)
 		}
 	}
 }
@@ -407,11 +435,11 @@ func TestSnapshotAgeIsDrawnAndStaleIsNamed(t *testing.T) {
 func TestFirstLoadAndErrors(t *testing.T) {
 	m := New(Options{})
 	defer m.Close()
-	if !strings.Contains(plain(m), "reading the state directory") {
+	if !strings.Contains(plain(m), "Reading the state directory") {
 		t.Errorf("before the first View:\n%s", plain(m))
 	}
 	m = send(m, viewMsg{err: os.ErrPermission})
-	if !strings.Contains(plain(m), "cannot read the state directory") {
+	if !strings.Contains(plain(m), "Cannot read the state directory") {
 		t.Errorf("after a failed first load:\n%s", plain(m))
 	}
 	m = send(m, viewMsg{v: testView(), changed: true})
@@ -486,4 +514,10 @@ func TestItemsFromBuildFixture(t *testing.T) {
 			}
 		}
 	}
+}
+
+// hasHeader says whether the screen has a group's header: its name and, at the end of the
+// list, its count.
+func hasHeader(screen, name string, n int) bool {
+	return regexp.MustCompile(regexp.QuoteMeta(name) + ` +` + strconv.Itoa(n) + `\b`).MatchString(screen)
 }

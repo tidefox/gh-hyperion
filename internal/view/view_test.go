@@ -212,7 +212,7 @@ func TestBuildEventsNewestFirstAndMarkedNewSinceTheBrief(t *testing.T) {
 			t.Fatalf("events are not newest first: %+v", v.Events)
 		}
 	}
-	if len(v.Events) != 9 || v.Events[0].Item != "PVTI_v2" || v.Events[0].Kind != "claimed" || v.Events[0].Detail != "operator-run" {
+	if len(v.Events) != 12 || v.Events[0].Item != "PVTI_v3" || v.Events[0].Kind != EventParked || v.Events[2].Kind != "claimed" || v.Events[2].Detail != "operator-run" {
 		t.Fatalf("events = %+v", v.Events)
 	}
 	for _, e := range v.Events {

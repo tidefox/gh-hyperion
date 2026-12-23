@@ -3,8 +3,6 @@ package tui
 import (
 	"fmt"
 	"math"
-
-	"github.com/charmbracelet/lipgloss"
 )
 
 // minContrast is the WCAG contrast every text colour reaches on each surface it is drawn on.
@@ -18,8 +16,8 @@ var (
 	white = rgb{255, 255, 255}
 )
 
-func (c rgb) hex() lipgloss.Color {
-	return lipgloss.Color(fmt.Sprintf("#%02x%02x%02x", c.r, c.g, c.b))
+func (c rgb) hex() Colour {
+	return Colour(fmt.Sprintf("#%02x%02x%02x", c.r, c.g, c.b))
 }
 
 // linear is one sRGB channel as linear light, 0 to 1.
@@ -127,7 +125,7 @@ func derive(t termColours) Palette {
 	removed := surface(red, 0.18)
 
 	plain := []rgb{bg, panel, raised, selected}
-	text := func(c rgb, extra ...rgb) lipgloss.Color {
+	text := func(c rgb, extra ...rgb) Colour {
 		on := append(append([]rgb(nil), plain...), extra...)
 		return towards(c, end, func(f rgb) bool {
 			for _, s := range on {
@@ -148,7 +146,7 @@ func derive(t termColours) Palette {
 		Dim:       text(mix(t.fg, bg, 0.41), needsYou),
 		Blue:      text(blue),
 		Orange:    text(orange, needsYou),
-		Green:     text(green, added),
+		Green:     text(green, needsYou, added),
 		Red:       text(red, removed),
 	}
 }

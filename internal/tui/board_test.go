@@ -4,12 +4,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
@@ -46,7 +47,7 @@ func manyCards(n int) view.View {
 }
 
 func wheel(m Model, x int, b tea.MouseButton) Model {
-	return send(m, tea.MouseMsg{X: x, Y: 5, Button: b, Action: tea.MouseActionPress})
+	return send(m, tea.MouseWheelMsg{X: x, Y: 5, Button: b})
 }
 
 func TestBKeySwitchesBetweenListAndBoard(t *testing.T) {
@@ -55,7 +56,7 @@ func TestBKeySwitchesBetweenListAndBoard(t *testing.T) {
 		t.Fatalf("the list showed a board column:\n%s", plain(m))
 	}
 	m = press(m, "b")
-	for _, want := range []string{"Inbox  0", "Ready  1", "Working  3", "In review  0", "Done today  1"} {
+	for _, want := range []string{"Inbox 0", "Ready 1", "Working 3", "In review 0", "Done today 1"} {
 		if !strings.Contains(plain(m), want) {
 			t.Errorf("board lacks the column header %q:\n%s", want, plain(m))
 		}
@@ -69,7 +70,7 @@ func TestBKeySwitchesBetweenListAndBoard(t *testing.T) {
 func TestCardShowsWhatIsKnown(t *testing.T) {
 	m := press(start(t, 200, 24, boardView()), "b")
 	s := plain(m)
-	for _, want := range []string{"#12 ", "2h", "fix: widget cache", "! needs you", "#9 S", "2d", "fix: widget crash"} {
+	for _, want := range []string{"#12 ", "fix: widget cache", "! Needs you", "lane 1", "#9 ", "ok done", "fix: widget crash"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board lacks %q:\n%s", want, s)
 		}
@@ -132,7 +133,7 @@ func TestEnterOpensTheSelectedCardAndEscCloses(t *testing.T) {
 }
 
 func TestSidebarFollowsTheBoardSelection(t *testing.T) {
-	m := press(start(t, 200, 24, boardView()), "b", "right", "right", "down", "down")
+	m := press(start(t, 200, 24, boardView()), "b", "t", "right", "right", "down", "down")
 	if !strings.Contains(plain(m), "acme/widgets#14") {
 		t.Errorf("sidebar does not show the selected card:\n%s", plain(m))
 	}
@@ -149,7 +150,7 @@ func TestClickOnACardSelectsAndOpensIt(t *testing.T) {
 		t.Fatalf("no zone for the Ready card:\n%s", plain(m))
 	}
 	m = press(m, "left") // the cursor elsewhere first
-	m = send(m, tea.MouseMsg{X: z.StartX + 1, Y: z.StartY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+	m = send(m, leftClick(z.StartX+1, z.StartY))
 	if id := selectedID(t, m); id != "PVTI_r1" || !m.detail {
 		t.Errorf("click: selected %q, opened %v", id, m.detail)
 	}
@@ -161,7 +162,7 @@ func TestNarrowTerminalsShowFewerColumns(t *testing.T) {
 	count := func(m Model) int {
 		n := 0
 		for _, st := range []string{"Inbox", "Ready", "Working", "In review", "Done today"} {
-			if strings.Contains(plain(m), st+"  ") {
+			if regexp.MustCompile(st + ` \d`).MatchString(plain(m)) {
 				n++
 			}
 		}
@@ -184,14 +185,14 @@ func TestNarrowTerminalsShowFewerColumns(t *testing.T) {
 func TestBoardScrollsAcrossColumnsToKeepTheCursorOnScreen(t *testing.T) {
 	m := press(start(t, 60, 24, boardView()), "b")
 	m = press(m, "right", "right", "right", "right")
-	if m.bd.col != 4 || !strings.Contains(plain(m), "Done today  1") || !strings.Contains(plain(m), "fix: widget crash") {
+	if m.bd.col != 4 || !strings.Contains(plain(m), "Done today 1") || !strings.Contains(plain(m), "fix: widget crash") {
 		t.Errorf("the last column is not on screen:\n%s", plain(m))
 	}
 	if !strings.Contains(plain(m), "<") {
 		t.Errorf("no sign of the columns scrolled off to the left:\n%s", plain(m))
 	}
 	m = press(m, "h", "h", "h", "h")
-	if !strings.Contains(plain(m), "Inbox  0") || !strings.Contains(plain(m), ">") {
+	if !strings.Contains(plain(m), "Inbox 0") || !strings.Contains(plain(m), ">") {
 		t.Errorf("back on the first column:\n%s", plain(m))
 	}
 }
@@ -204,7 +205,7 @@ func TestWheelScrollsTheColumnUnderThePointer(t *testing.T) {
 		t.Fatalf("unexpected start:\n%s", plain(m))
 	}
 	for i := 0; i < 20; i++ {
-		m = wheel(m, x, tea.MouseButtonWheelDown)
+		m = wheel(m, x, tea.MouseWheelDown)
 	}
 	s := plain(m)
 	if strings.Contains(s, "card 0 ") || !strings.Contains(s, "card 20") {
@@ -214,19 +215,19 @@ func TestWheelScrollsTheColumnUnderThePointer(t *testing.T) {
 		t.Errorf("the wheel scrolled another column:\n%s", s)
 	}
 	for i := 0; i < 100; i++ {
-		m = wheel(m, x, tea.MouseButtonWheelDown)
+		m = wheel(m, x, tea.MouseWheelDown)
 	}
 	if !strings.Contains(plain(m), "card 29") {
 		t.Errorf("the last card cannot be reached:\n%s", plain(m))
 	}
 	for i := 0; i < 100; i++ {
-		m = wheel(m, x, tea.MouseButtonWheelUp)
+		m = wheel(m, x, tea.MouseWheelUp)
 	}
 	if !strings.Contains(plain(m), "card 0") {
 		t.Errorf("the first card cannot be reached:\n%s", plain(m))
 	}
 	// A wheel off the columns (over the sidebar) scrolls nothing and does not panic.
-	wheel(m, 190, tea.MouseButtonWheelDown)
+	wheel(m, 190, tea.MouseWheelDown)
 }
 
 func TestKeysScrollALongColumn(t *testing.T) {
@@ -247,10 +248,10 @@ func TestKeysScrollALongColumn(t *testing.T) {
 
 func TestLongColumnCountsWhatIsHidden(t *testing.T) {
 	m := press(start(t, 160, 12, manyCards(30)), "b", "right")
-	if s := plain(m); !strings.Contains(s, "27 more") || strings.Contains(s, "above") {
+	if s := plain(m); !strings.Contains(s, "28 more") || strings.Contains(s, "above") {
 		t.Errorf("at the top:\n%s", s)
 	}
-	if s := plain(press(m, "G")); !strings.Contains(s, "27 above") || strings.Contains(s, "more") || !strings.Contains(s, "card 29") {
+	if s := plain(press(m, "G")); !strings.Contains(s, "28 above") || strings.Contains(s, "above, ") || !strings.Contains(s, "card 29") {
 		t.Errorf("at the end:\n%s", s)
 	}
 }
@@ -277,7 +278,7 @@ func TestBoardSurvivesAViewWithNoColumns(t *testing.T) {
 	if s := plain(m); s == "" {
 		t.Error("nothing drawn")
 	}
-	m = wheel(m, 3, tea.MouseButtonWheelDown)
+	m = wheel(m, 3, tea.MouseWheelDown)
 	if _, ok := m.Selected(); ok {
 		t.Error("a card is selected on a board with no columns")
 	}
@@ -285,17 +286,17 @@ func TestBoardSurvivesAViewWithNoColumns(t *testing.T) {
 
 func TestBoardQuitsAndHintsItsKeys(t *testing.T) {
 	m := press(start(t, 200, 24, boardView()), "b")
-	if !strings.Contains(plain(m), "b lanes") || strings.Contains(plain(m), "enter open") {
+	if !strings.Contains(plain(m), "b back to lanes") || strings.Contains(plain(m), "enter open") {
 		t.Errorf("an empty column has nothing to open:\n%s", plain(m))
 	}
 	if m = press(m, "right"); !strings.Contains(plain(m), "enter open") {
 		t.Errorf("no board hints:\n%s", plain(m))
 	}
-	if _, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("q")}); cmd == nil {
+	if _, cmd := m.Update(keyMsg("q")); cmd == nil {
 		t.Error("q did not quit from the board")
 	}
-	if !strings.Contains(plain(press(m, "b")), "b board") {
-		t.Error("the list has no hint for the board")
+	if !regexp.MustCompile(`\n +b +board`).MatchString(plain(press(m, "b", "?"))) {
+		t.Error("? on the list does not say how to reach the board")
 	}
 }
 
@@ -360,8 +361,9 @@ func TestPromoteShowsTheDiffAndAppliesOnlyOnYes(t *testing.T) {
 			if s := plain(m); !strings.Contains(s, "    status: Inbox -> Ready") || !strings.Contains(s, "board apply --yes") {
 				t.Fatalf("the diff and command are not shown:\n%s", s)
 			}
-			m = deliver(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
-			if len(f.calls) != 2 || !slices.Equal(f.calls[1], []string{"board", "apply", "--yes", "-C", "/w", f.calls[0][4]}) {
+			m = deliver(m, keyMsg("y"))
+			// The diff is read once more before the write (acts_yes_test.go).
+			if len(f.calls) != 3 || !slices.Equal(f.calls[1], f.calls[0]) || !slices.Equal(f.calls[2], []string{"board", "apply", "--yes", "-C", "/w", f.calls[0][4]}) {
 				t.Errorf("after the yes: %q", f.calls)
 			}
 		case "n":

@@ -4,8 +4,6 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
-
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
@@ -18,14 +16,14 @@ func TestAClickPicksTheChoiceUnderThePathLine(t *testing.T) {
 	}
 	ask(t, jr, question)
 	m = run(m, m.pollStream())
-	if m.headRows() != 2 {
+	if !strings.Contains(plain(m), "+ Claimed - ") {
 		t.Fatalf("no path line:\n%s", plain(m))
 	}
 	for y, l := range strings.Split(plain(m), "\n") {
-		if !strings.Contains(l, "b) a TTL of one minute") {
+		if !strings.Contains(l, "[B]  a TTL of one minute") {
 			continue
 		}
-		got := send(m, tea.MouseMsg{X: 50, Y: y, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+		got := send(m, leftClick(50, y))
 		if got.palette.step != paletteConfirm || !strings.Contains(plain(got), "TTL of one minute") {
 			t.Fatalf("a click on b:\n%s", plain(got))
 		}

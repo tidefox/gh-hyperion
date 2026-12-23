@@ -4,11 +4,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/gittest"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -40,12 +41,12 @@ func TestListGroupsAreNeedsYouWorkingAndUpNext(t *testing.T) {
 	v.Groups[4].Items = []view.Item{{ID: "PVTI_i1", Ref: "acme/widgets#17", Title: "feat: only an idea", Status: "Inbox"}}
 	out := plain(opened(t, v, Options{}))
 	at := func(s string) int { return strings.Index(out, s) }
-	for _, want := range []string{"Needs you  1", "Working  3", "Up next  1"} {
-		if at(want) < 0 {
-			t.Errorf("screen lacks %q:\n%s", want, out)
+	for name, n := range map[string]int{"Needs you": 1, "Working": 3, "Up next": 1} {
+		if !hasHeader(out, name, n) {
+			t.Errorf("screen lacks the header %q with %d:\n%s", name, n, out)
 		}
 	}
-	if !(at("Needs you") < at("Working") && at("Working") < at("#16") && at("#16") < at("Up next")) {
+	if !(at("Needs you") < at("Working") && at("Working") < at("feat: in review") && at("feat: in review") < at("Up next")) {
 		t.Errorf("wrong order:\n%s", out)
 	}
 	if at("only an idea") >= 0 {
@@ -53,7 +54,7 @@ func TestListGroupsAreNeedsYouWorkingAndUpNext(t *testing.T) {
 	}
 
 	v.Groups[0].Items = nil
-	if out := plain(opened(t, v, Options{})); strings.Contains(out, "Needs you  ") {
+	if out := plain(opened(t, v, Options{})); hasHeader(out, "Needs you", 0) || hasHeader(out, "Needs you", 1) {
 		t.Errorf("an empty group is drawn:\n%s", out)
 	}
 }
@@ -106,26 +107,26 @@ func TestNewStaysUntilTheOperatorOpensTheLane(t *testing.T) {
 	file := filepath.Join(cfg, "ui-seen-acme-widgets.json")
 
 	m := asked(t, cfg, at)
-	for _, want := range []string{"new 2h", "which cache"} {
-		if !strings.Contains(plain(m), want) {
-			t.Fatalf("screen lacks %q:\n%s", want, plain(m))
-		}
+	// "new" stands where the age would until the lane is opened; then the age is the wait's.
+	isNew := func(m Model) bool { return regexp.MustCompile(`fix: widget cache +new\b`).MatchString(plain(m)) }
+	if !isNew(m) || !strings.Contains(plain(m), "which cache") {
+		t.Fatalf("not new, or no question:\n%s", plain(m))
 	}
 	// Selecting, peeking and moving away are not opening.
 	m = press(m, " ", " ", "down", "down", "up", "up")
-	if _, err := os.Stat(file); err == nil || !strings.Contains(plain(m), "new 2h") {
+	if _, err := os.Stat(file); err == nil || !isNew(m) {
 		t.Fatalf("seen without being opened:\n%s", plain(m))
 	}
 	m = press(m, "enter", "esc")
-	if strings.Contains(plain(m), "new 2h") {
-		t.Fatalf("still new after it was opened:\n%s", plain(m))
+	if isNew(m) || !regexp.MustCompile(`fix: widget cache +1h\b`).MatchString(plain(m)) {
+		t.Fatalf("still new after it was opened, or no age:\n%s", plain(m))
 	}
 	// The next UI remembers it, and news later than the opening is new again.
-	if out := plain(asked(t, cfg, at)); strings.Contains(out, "new 2h") {
-		t.Errorf("new again after a restart:\n%s", out)
+	if got := asked(t, cfg, at); isNew(got) {
+		t.Errorf("new again after a restart:\n%s", plain(got))
 	}
-	if out := plain(asked(t, cfg, testNow.Add(time.Minute))); !strings.Contains(out, "new 2h") {
-		t.Errorf("later news is not new:\n%s", out)
+	if got := asked(t, cfg, testNow.Add(time.Minute)); !isNew(got) {
+		t.Errorf("later news is not new:\n%s", plain(got))
 	}
 }
 
@@ -139,7 +140,7 @@ func TestSpacePeeksWithoutMovingOrMarking(t *testing.T) {
 	if !strings.Contains(plain(m), "|which cache should widgets use?") {
 		t.Errorf("the peek does not show the question:\n%s", plain(m))
 	}
-	if len(m.seen.at) != 0 || !strings.Contains(plain(m), "new 2h") {
+	if len(m.seen.at) != 0 || !regexp.MustCompile(`widget cache +new\b`).MatchString(plain(m)) {
 		t.Error("a peek marked the lane seen")
 	}
 	if m = press(m, "esc"); m.peeking() {

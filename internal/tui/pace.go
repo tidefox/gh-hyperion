@@ -10,8 +10,7 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/x/ansi"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/usage"
@@ -438,15 +437,12 @@ func (m *Model) revealPace() {
 }
 
 func (m *Model) paceMouse(msg tea.MouseMsg) tea.Cmd {
-	if msg.Action != tea.MouseActionPress {
-		return nil
-	}
-	switch msg.Button {
-	case tea.MouseButtonWheelUp:
+	switch msg.Mouse().Button {
+	case tea.MouseWheelUp:
 		m.scrollPace(-1)
-	case tea.MouseButtonWheelDown:
+	case tea.MouseWheelDown:
 		m.scrollPace(1)
-	case tea.MouseButtonLeft:
+	case tea.MouseLeft:
 		body := m.paceBody()
 		// Only what is on screen: the zone of a line scrolled away may linger.
 		for i := m.pace.top; i < len(body) && i < m.pace.top+m.listHeight(); i++ {
@@ -479,118 +475,169 @@ func (m Model) paceLines() []string {
 	return out
 }
 
-// paceBody is the whole panel.
+// paceDraft collects the panel's lines, each laid on the surface of its pool's own panel.
+type paceDraft struct {
+	t    Theme
+	w    int // of a line, the panel's sides counted in
+	on   Colour
+	pool string
+	out  []paceLine
+}
+
+func (d *paceDraft) add(left ...seg) { d.ends(left, nil) }
+
+func (d *paceDraft) ends(left, right []seg) {
+	d.out = append(d.out, paceLine{text: d.t.inset(d.w, 2, d.on, left, right), pool: d.pool})
+}
+
+func (d *paceDraft) wrap(style func(string) seg, s string) {
+	for _, l := range wrapText(clean(s), d.w-4) {
+		d.add(style(l))
+	}
+}
+
+// controls adds a line of pieces, already drawn, with the controls on it.
+func (d *paceDraft) controls(pieces string, controls []string) {
+	line := d.t.fill(2, d.on) + d.t.pad(pieces, max(0, d.w-4), d.on) + d.t.fill(2, d.on)
+	d.out = append(d.out, paceLine{text: line, pool: d.pool, controls: controls})
+}
+
+// paceWidth is the width of the panel's lines: the screen's, less the window's margins.
+func (m Model) paceWidth() int { return max(1, m.w-2) }
+
+// paceButton is a control to press. The one in force has a mark, so that it does not depend on
+// its colour.
+func (m Model) paceButton(control, label string, on bool, surface Colour) string {
+	t := m.theme
+	s := t.chip(label, false)
+	switch {
+	case on && t.Colours.Selected == "":
+		s = t.blue("[*" + label + "]").strong()
+	case on && t.Glyphs.Name == "plain":
+		s = t.chip("*"+label, false)
+	case on:
+		s = t.chip(t.Glyphs.Pass+" "+label, false)
+	case t.Colours.Raised != "":
+		s.on = t.Colours.Raised
+	}
+	if on && s.on != "" {
+		s.fg, s.bold = t.Colours.Blue, true
+	}
+	return m.zone.Mark(paceID(control), s.draw(surface))
+}
+
+// paceBody is the whole panel: a name, then each pool on a panel of its own, with the controls
+// on the selected one's.
 func (m Model) paceBody() []paceLine {
 	t, p := m.theme, m.pace
-	var out []paceLine
-	pool := ""
-	add := func(s string, controls ...string) {
-		out = append(out, paceLine{text: " " + s, pool: pool, controls: controls})
+	d := &paceDraft{t: t, w: m.paceWidth(), on: t.Colours.Background}
+	if m.roomy() {
+		d.add()
 	}
-	wrap := func(style func(...string) string, s string) {
-		for _, l := range strings.Split(ansi.Wrap(clean(s), max(1, m.w-4), ""), "\n") {
-			add("  " + style(l))
-		}
-	}
-	button := func(control, label string, on bool) string {
-		s := "[" + label + "]"
-		switch {
-		case on:
-			s = t.Selected.Render("[*" + label + "]")
-		default:
-			s = t.Key.Render(s)
-		}
-		return m.zone.Mark(paceID(control), s)
-	}
-	add(t.Group.Render("pacing"))
+	d.add(t.bold("Pacing"), t.dim("   how fast the lanes may use each quota"))
 	switch {
 	case m.pools == nil:
-		add(t.Warn.Render("no pool reader: pacing is not known"))
+		d.add(t.bold("no pool reader: pacing is not known"))
 	case p.err != nil:
-		wrap(t.Alarm.Render, "cannot read the pools: "+p.err.Error())
+		d.wrap(t.red, "cannot read the pools: "+p.err.Error())
 	case p.read.IsZero():
-		add(t.Muted.Render("reading the pools" + t.Glyphs.Ellipsis))
+		d.add(t.dim("reading the pools" + t.Glyphs.Ellipsis))
 	case len(p.pools) == 0:
-		add(t.Muted.Render("no pool in pools.toml: claims run unpaced"))
+		d.add(t.dim("no pool in pools.toml: claims run unpaced"))
 	}
 	for _, pp := range p.pools {
-		pool = ""
-		add("")
-		pool = pp.Name
-		sel := pp.Name == p.sel
-		cur := " "
-		if sel {
-			cur = t.Glyphs.Cursor
+		d.pool, d.on = "", t.Colours.Background
+		d.add()
+		d.pool, d.on = pp.Name, t.Colours.Panel
+		if m.roomy() {
+			d.add()
 		}
-		c := "pool:" + pp.Name
-		add(cur+m.zone.Mark(paceID(c), t.Group.Render("pool "+pp.Name))+t.Muted.Render(" ("+pp.Harness+")"), c)
-		enforce := t.Good.Render("enforcing")
+		m.pacePool(d, pp)
+		if m.roomy() {
+			d.add()
+		}
+	}
+	return d.out
+}
+
+// pacePool is one pool's panel.
+func (m Model) pacePool(d *paceDraft, pp PacePool) {
+	t, p := m.theme, m.pace
+	sel := pp.Name == p.sel
+	cur := t.text("  ")
+	if sel {
+		cur = t.blue(t.Glyphs.Cursor + " ")
+	}
+	c := "pool:" + pp.Name
+	d.controls(cur.draw(d.on)+m.zone.Mark(paceID(c), t.bold("pool "+clean(pp.Name)).draw(d.on))+t.dim(" ("+clean(pp.Harness)+")").draw(d.on), []string{c})
+	if pp.Unknown != "" {
+		d.wrap(t.red, "mode unknown, claims are refused: "+pp.Unknown)
+	} else {
+		line := "mode " + pp.Mode
+		if pp.Mode != usage.ModeOff {
+			line += fmt.Sprintf(", target %s of %s", paceWhole(pp.Target), pp.Window)
+		}
+		enforce := t.green("enforcing")
 		if pp.Shadow {
-			enforce = t.Warn.Render("shadow (not enforced)")
+			enforce = t.bold("shadow (not enforced)")
 		}
-		if pp.Unknown != "" {
-			wrap(t.Alarm.Render, "mode unknown, claims are refused: "+pp.Unknown)
-		} else {
-			line := "  mode " + pp.Mode
-			if pp.Mode != usage.ModeOff {
-				line += fmt.Sprintf(", target %s of %s", paceWhole(pp.Target), pp.Window)
-			}
-			add(line + "  " + enforce)
-			if !pp.Until.IsZero() {
-				if left := pp.Until.Sub(m.now()); left > 0 {
-					add("  " + t.Warn.Render(fmt.Sprintf("override for %s more; pools.toml has %s", formatAge(left), pp.ConfigMode)))
-				} else {
-					add("  " + t.Muted.Render("override lapsed; reading again"))
-				}
-			}
-			if pp.Schedule != "" {
-				add("  " + t.Muted.Render("schedule "+pp.Schedule))
+		d.add(t.text("  "+line+"  "), enforce)
+		if !pp.Until.IsZero() {
+			if left := pp.Until.Sub(m.now()); left > 0 {
+				d.add(t.bold(fmt.Sprintf("  override for %s more; pools.toml has %s", formatAge(left), pp.ConfigMode)))
+			} else {
+				d.add(t.dim("  override lapsed; reading again"))
 			}
 		}
-		for _, r := range pp.Readings {
-			add("  " + m.paceReading(pp, r))
+		if pp.Schedule != "" {
+			d.add(t.dim("  schedule " + clean(pp.Schedule)))
 		}
-		if !sel {
-			continue
-		}
-		mode, target := p.draft()
-		line, ctl := "  set ", []string{}
-		for _, md := range paceModes {
-			line += " " + button("mode:"+md, md, md == mode)
-			ctl = append(ctl, "mode:"+md)
-		}
-		add(line, ctl...)
-		if mode != usage.ModeOff {
-			line, ctl = "  to  "+button("step:-1", "-", false)+" ", []string{"step:-1", "step:1"}
-			for v := paceStep; v <= 100; v += paceStep {
-				cell := "-"
-				if float64(v) <= target {
-					cell = "#"
-				}
-				c := "to:" + strconv.Itoa(v)
-				line += m.zone.Mark(paceID(c), cell)
-				ctl = append(ctl, c)
+	}
+	for _, r := range pp.Readings {
+		d.add(m.paceReading(pp, r)...)
+	}
+	if !sel {
+		return
+	}
+	d.add()
+	label := func(s string) string { return t.second(padTo("  "+s, 7, "")).draw(d.on) }
+	mode, target := p.draft()
+	line, ctl := label("set"), []string{}
+	for _, md := range paceModes {
+		line += m.paceButton("mode:"+md, md, md == mode, d.on) + t.fill(1, d.on)
+		ctl = append(ctl, "mode:"+md)
+	}
+	d.controls(line, ctl)
+	if mode != usage.ModeOff {
+		line, ctl = label("to")+m.paceButton("step:-1", "-", false, d.on)+t.fill(1, d.on), []string{"step:-1", "step:1"}
+		for v := paceStep; v <= 100; v += paceStep {
+			cell := t.border(t.barEmpty())
+			if float64(v) <= target {
+				cell = t.blue(t.Glyphs.BarFull)
 			}
-			line += " " + button("step:1", "+", false) + " " + strconv.FormatFloat(target, 'f', -1, 64) + "%"
-			add(line, ctl...)
-		}
-		line, ctl = "  for ", nil
-		for i, d := range paceDurations {
-			c := "for:" + strconv.Itoa(i)
-			line += " " + button(c, d, i == p.dur)
+			c := "to:" + strconv.Itoa(v)
+			line += m.zone.Mark(paceID(c), cell.draw(d.on))
 			ctl = append(ctl, c)
 		}
-		add(line, ctl...)
-		line, ctl = "       "+button("set", "apply", false), []string{"set"}
-		if !pp.Until.IsZero() || pp.Unknown != "" {
-			line += " " + button("clear", "clear override", false)
-			ctl = append(ctl, "clear")
-		}
-		line += " " + button("reload", "reload", false)
-		add(line, append(ctl, "reload")...)
-		m.paceCurve(pp, mode, add, wrap)
+		line += t.fill(1, d.on) + m.paceButton("step:1", "+", false, d.on) + t.bold(" "+strconv.FormatFloat(target, 'f', -1, 64)+"%").draw(d.on)
+		d.controls(line, ctl)
 	}
-	return out
+	line, ctl = label("for"), nil
+	for i, dur := range paceDurations {
+		c := "for:" + strconv.Itoa(i)
+		line += m.paceButton(c, dur, i == p.dur, d.on) + t.fill(1, d.on)
+		ctl = append(ctl, c)
+	}
+	d.controls(line, ctl)
+	line, ctl = label("")+m.paceButton("set", "apply", false, d.on), []string{"set"}
+	if !pp.Until.IsZero() || pp.Unknown != "" {
+		line += t.fill(1, d.on) + m.paceButton("clear", "clear override", false, d.on)
+		ctl = append(ctl, "clear")
+	}
+	line += t.fill(1, d.on) + m.paceButton("reload", "reload", false, d.on)
+	d.controls(line, append(ctl, "reload"))
+	d.add()
+	m.paceCurve(d, pp, mode)
 }
 
 func paceWhole(f float64) string {
@@ -599,36 +646,45 @@ func paceWhole(f float64) string {
 
 // paceReading is one window's line. Only a reading that is current has its figure drawn as the
 // pool's use.
-func (m Model) paceReading(pp PacePool, r PaceReading) string {
+func (m Model) paceReading(pp PacePool, r PaceReading) []seg {
 	t, now := m.theme, m.now()
-	name := padTo(r.Window, 10, t.Glyphs.Ellipsis) + " "
+	name := t.second("  " + padTo(clean(r.Window), 10, t.Glyphs.Ellipsis) + " ")
 	if r.Missing {
-		return name + t.Alarm.Render(t.Glyphs.Alarm+" no reading: use is unknown")
+		return []seg{name, t.red(t.Glyphs.Alarm + " no reading: use is unknown")}
 	}
 	age := r.Age + max(0, now.Sub(m.pace.read))
 	switch {
 	case r.ResetPassed || !r.ResetsAt.IsZero() && !now.Before(r.ResetsAt):
-		return name + t.Warn.Render(t.Glyphs.Stale+" reset since it was read "+formatAge(age)+" ago: use is unknown")
+		return []seg{name, t.bold(t.Glyphs.Stale + " reset since it was read " + formatAge(age) + " ago: use is unknown")}
 	case r.Stale || pp.MaxAge > 0 && age > pp.MaxAge:
-		return name + t.Warn.Render(fmt.Sprintf("%s stale, %s old: last read %s used", t.Glyphs.Stale, formatAge(age), paceWhole(r.Used)))
+		return []seg{name, t.bold(fmt.Sprintf("%s stale, %s old: last read %s used", t.Glyphs.Stale, formatAge(age), paceWhole(r.Used)))}
 	}
-	s := fmt.Sprintf("%s used, read %s ago", paceWhole(r.Used), formatAge(age))
+	// The mark is where an even pace to the target would be, as on the top line.
+	mark := -1.0
+	if !r.Short && r.Period > 0 && !r.ResetsAt.IsZero() {
+		mark = 1 - float64(r.ResetsAt.Sub(now))/float64(r.Period)
+		if pp.Target > 0 {
+			mark *= pp.Target
+		}
+	}
+	s := fmt.Sprintf(", read %s ago", formatAge(age))
 	if !r.ResetsAt.IsZero() {
 		s += ", resets in " + formatAge(r.ResetsAt.Sub(now))
 	}
-	return name + s
+	line := append([]seg{name}, t.meter(12, r.Used, t.Colours.Blue, mark)...)
+	return append(line, t.text("  "+paceWhole(r.Used)+" used"), t.dim(s))
 }
 
 // paceCurve draws what `hyp pace simulate` says mode would have done with the pool's claims.
 // It is a replay of the past, and at the replay's target, not the slider's.
-func (m Model) paceCurve(pp PacePool, mode string, add func(string, ...string), wrap func(func(...string) string, string)) {
+func (m Model) paceCurve(d *paceDraft, pp PacePool, mode string) {
 	t, p := m.theme, m.pace
 	switch {
 	case p.simBusy || !p.simmed:
-		add("  " + t.Muted.Render("replaying the claims"+t.Glyphs.Ellipsis))
+		d.add(t.dim("  replaying the claims" + t.Glyphs.Ellipsis))
 		return
 	case p.simErr != nil:
-		wrap(t.Alarm.Render, "no curve: hyp pace simulate failed: "+p.simErr.Error())
+		d.wrap(t.red, "no curve: hyp pace simulate failed: "+p.simErr.Error())
 		return
 	}
 	for _, sp := range p.sim.Pools {
@@ -639,12 +695,12 @@ func (m Model) paceCurve(pp PacePool, mode string, add func(string, ...string), 
 			if r.Mode != mode || len(r.Curve) == 0 {
 				continue
 			}
-			title := "replay of past claims under " + r.Mode
+			title := "  replay of past claims under " + r.Mode
 			if r.Mode != usage.ModeOff {
 				title += " at " + paceWhole(r.Target)
 			}
-			add("  " + t.Group.Render(title))
-			add("  " + t.Muted.Render(fmt.Sprintf("%s: %d allowed, %d refused; as it would have been (as read)", sp.Window, r.Allowed, r.Refused)))
+			d.add(t.bold(title))
+			d.add(t.dim(fmt.Sprintf("  %s: %d allowed, %d refused; as it would have been (as read)", sp.Window, r.Allowed, r.Refused)))
 			n := len(r.Curve)
 			shown := min(n, paceCurveAt)
 			for i := range shown {
@@ -653,12 +709,11 @@ func (m Model) paceCurve(pp PacePool, mode string, add func(string, ...string), 
 					at = i * (n - 1) / (shown - 1)
 				}
 				pt := r.Curve[at]
-				full := max(0, min(int(math.Round(pt.Simulated*20)), 20))
-				add(fmt.Sprintf("  %s %s%s %s (%s)", pt.Time.Local().Format("Jan 02 15:04"),
-					strings.Repeat("#", full), strings.Repeat(".", 20-full), paceWhole(pt.Simulated), paceWhole(pt.Actual)))
+				line := append([]seg{t.dim("  " + pt.Time.Local().Format("Jan 02 15:04") + " ")}, t.meter(20, pt.Simulated, t.Colours.Blue, -1)...)
+				d.add(append(line, t.text(" "+paceWhole(pt.Simulated)), t.dim(" ("+paceWhole(pt.Actual)+")"))...)
 			}
 			return
 		}
 	}
-	add("  " + t.Muted.Render("no curve: no claims or readings to replay"))
+	d.add(t.dim("  no curve: no claims or readings to replay"))
 }

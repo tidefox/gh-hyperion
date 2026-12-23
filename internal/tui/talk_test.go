@@ -3,13 +3,14 @@ package tui
 import (
 	"errors"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tidefox/gh-hyperion/internal/driver"
@@ -110,23 +111,10 @@ func talkDeliver(m Model, cmd tea.Cmd) Model {
 // do presses keys, delivering what each asks for.
 func do(m Model, keys ...string) Model {
 	for _, k := range keys {
-		var msg tea.KeyMsg
-		switch k {
-		case "up":
-			msg = tea.KeyMsg{Type: tea.KeyUp}
-		case "down":
-			msg = tea.KeyMsg{Type: tea.KeyDown}
-		case "enter":
-			msg = tea.KeyMsg{Type: tea.KeyEnter}
-		case "esc":
-			msg = tea.KeyMsg{Type: tea.KeyEsc}
-		case "newline":
-			msg = tea.KeyMsg{Type: tea.KeyCtrlJ}
-		case "pgup":
-			msg = tea.KeyMsg{Type: tea.KeyPgUp}
-		default:
-			msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)}
+		if k == "newline" {
+			k = "ctrl+j"
 		}
+		msg := keyMsg(k)
 		next, cmd := m.Update(msg)
 		m = talkDeliver(next.(Model), cmd)
 	}
@@ -171,27 +159,30 @@ func TestDiscussProposeYesFollow(t *testing.T) {
 	}}
 	m := talking(t, 160, 44, f, r, Options{})
 	m = do(m, "c", "I want widget sizes", "enter")
-	has(t, plain(m), []string{"you: I want widget sizes", "read 1 file", "Which unit?", "$0.12 estimate"}, []string{"Proposal"})
+	has(t, plain(m), []string{"> I want widget sizes", "Read the widget code   1 file", "Which unit?", "$0.12"}, []string{"Change the board"})
 
 	m = do(m, "millimetres", "enter")
 	if f.sent[1] != [2]string{"s-1", "millimetres"} {
 		t.Fatalf("sent %q", f.sent)
 	}
 	has(t, plain(m), []string{
-		"Proposal: 2 slices",
-		"1. feat(widgets): store sizes (size M)", "files: internal/widget/store.go", "done when: go test ./internal/widget",
-		"2. feat(widgets): show sizes (size S)", "after: 1",
+		"! Change the board", "2 to add",
+		"+ feat(widgets): store sizes", "Files       internal/widget/store.go", "Done when   go test ./internal/widget",
+		"+ feat(widgets): show sizes", "Waits on    slice 1",
 		"/bin/hyp board apply -C /work/acme-widgets --yes /state/aaaa.json",
 	}, []string{`"changes"`})
+	if out := plain(m); strings.Index(out, "store sizes") > strings.Index(out, "show sizes") {
+		t.Errorf("the slice that waits is not after the one it waits on:\n%s", out)
+	}
 
 	m = do(m, "enter")
-	has(t, plain(m), []string{"y run it", "e edit", "n drop"}, nil)
+	has(t, plain(m), []string{"[Y  Add]", "[E  Edit]", "[N  Drop it]", "y accept   e edit   n drop"}, nil)
 	m = do(m, "y")
 	want := []string{"board", "apply", "-C", "/work/acme-widgets", "--yes", "/state/aaaa.json"}
 	if len(r.calls) != 1 || !slices.Equal(r.calls[0], want) {
 		t.Fatalf("ran %q", r.calls)
 	}
-	has(t, plain(m), []string{"ok applied"}, []string{"y run it"})
+	has(t, plain(m), []string{"+ Changed the board", "2 added", "Applied."}, []string{"[Y  Add]", "y accept"})
 
 	// The foreman's next tick shows the items, one of them claimed.
 	v := testView()
@@ -199,7 +190,7 @@ func TestDiscussProposeYesFollow(t *testing.T) {
 		Title: "feat(widgets): store sizes", Status: "In progress", Lane: "4"})
 	m.lanes = LaneLogs(t.TempDir(), "acme-widgets")
 	m = send(m, viewMsg{v: v, changed: true})
-	has(t, plain(m), []string{"-> acme/widgets#21 lane 4, In progress  (1 opens)"}, nil)
+	has(t, plain(m), []string{"> #21  lane 4, In progress", "1 opens it"}, nil)
 
 	// Leaving the card and coming back gives it the keys again, for its links.
 	m = do(m, "esc", "enter", "1")
@@ -213,10 +204,10 @@ func TestNothingIsWrittenWithoutAYesToTheCardOnScreen(t *testing.T) {
 	r := &ran{}
 	m, f := proposed(t, 100, 40, r)
 
-	// In the box every letter is text.
-	m = do(m, "y")
-	if m.talk.cur.box.String() != "y" || len(r.calls) != 0 {
-		t.Fatalf("y in the box: %q, ran %q", m.talk.cur.box.String(), r.calls)
+	// In the box a letter is text; a first y waits for enter to be a yes (talk_keys_test.go).
+	m = do(m, "y", "e")
+	if m.talk.cur.box.String() != "ye" || len(r.calls) != 0 {
+		t.Fatalf("ye in the box: %q, ran %q", m.talk.cur.box.String(), r.calls)
 	}
 	m.talk.cur.box = textBox{}
 	// Out of the box, the card does not have the focus yet.
@@ -256,7 +247,7 @@ func TestNothingIsWrittenWithoutAYesToTheCardOnScreen(t *testing.T) {
 	m, f = proposed(t, 100, 40, r)
 	f.results = []TalkResult{{Session: "s-1", Proposals: []TalkProposal{proposalOf("cccc")}}}
 	m = do(m, "enter", "e", "smaller slices", "enter")
-	if m.talk.cur.cards[0].state != cardReplaced || m.talk.cur.cards[1].state != cardOpen || m.talk.card {
+	if m.talk.cur.cards[0].state != cardReplaced || m.talk.cur.cards[1].state != cardOpen || m.talk.card != nil {
 		t.Fatalf("after more talk: %+v", m.talk.cur.cards)
 	}
 	if m = do(m, "y"); len(r.calls) != 0 {
@@ -283,18 +274,23 @@ func TestTheConductorRowIsFirstAndCOpensIt(t *testing.T) {
 	f := &fakeTalker{list: []TalkRef{{ID: "s-old", Title: "widget colours", Updated: testNow.Add(-3 * time.Hour)}}}
 	m := talking(t, 100, 30, f, nil, Options{})
 	out := plain(m)
-	at := func(s string) int { return strings.Index(out, s) }
-	if at("Conductor") < 0 || !(at("Conductor") < at("widget colours") && at("widget colours") < at("Needs you  1")) {
-		t.Fatalf("order:\n%s", out)
-	}
+	// The conversations are listed only while the cursor is the conductor's.
+	has(t, out, []string{"Conductor", "Ask, plan, or hand over work"}, []string{"widget colours 3h"})
 	if selectedID(t, m) != "PVTI_n1" {
 		t.Errorf("did not open on what needs you")
 	}
-	// The bottom line holds what fits whole: the hint needs more than 100 cells.
-	has(t, plain(send(m, tea.WindowSizeMsg{Width: 120, Height: 30})), []string{"c conductor"}, nil)
+	out = plain(do(m, "g"))
+	at := func(s string) int { return strings.Index(out, s) }
+	if at("Conductor") < 0 || !(at("Conductor") < at("widget colours") && at("widget colours") < at("Needs you")) {
+		t.Fatalf("order:\n%s", out)
+	}
+	// The row says its key.
+	if !regexp.MustCompile(`Conductor +c\b`).MatchString(out) {
+		t.Errorf("the Conductor row does not say c:\n%s", out)
+	}
 
 	got := do(m, "c")
-	has(t, plain(got), []string{"new conversation", "say what you want; enter sends"}, []string{"Needs you  1"})
+	has(t, plain(got), []string{"your own Claude Code session", "What should we work on?", "Ask the conductor", "enter send"}, []string{"Needs you  1"})
 
 	// An old one is reopened from its row, and what is sent resumes it.
 	f.results = []TalkResult{{Session: "s-old"}}
@@ -309,7 +305,7 @@ func TestTheBoxTakesSeveralLinesAndPastedText(t *testing.T) {
 	f := &fakeTalker{results: []TalkResult{{Session: "s-1"}}}
 	m := talking(t, 100, 30, f, nil, Options{})
 	m = do(m, "c", "first", "newline")
-	m = send(m, tea.KeyMsg{Type: tea.KeyRunes, Paste: true, Runes: []rune("two\r\nthree\x1b[31m q\x03")})
+	m = send(m, tea.PasteMsg{Content: "two\r\nthree\x1b[31m q\x03"})
 	has(t, plain(m), []string{"> first", "two", "three q"}, nil)
 	if len(f.sent) != 0 {
 		t.Fatal("a paste or a new line sent")
@@ -321,7 +317,7 @@ func TestTheBoxTakesSeveralLinesAndPastedText(t *testing.T) {
 
 	b := textBox{}
 	b.insert("abc\nde")
-	b.key(tea.KeyMsg{Type: tea.KeyUp})
+	b.key(keyMsg("up"))
 	b.insert("X")
 	if b.String() != "abXc\nde" {
 		t.Errorf("up then type: %q", b.String())
@@ -357,7 +353,7 @@ func TestAClickDoesWhatItsKeyDoes(t *testing.T) {
 		m.View()
 		for n := 0; n < 500; n++ {
 			if z := m.zone.Get(id); z != nil && !z.IsZero() {
-				next, cmd := m.Update(tea.MouseMsg{X: z.StartX, Y: z.StartY, Button: tea.MouseButtonLeft, Action: tea.MouseActionPress})
+				next, cmd := m.Update(leftClick(z.StartX, z.StartY))
 				return talkDeliver(next.(Model), cmd)
 			}
 			time.Sleep(time.Millisecond)
@@ -365,8 +361,8 @@ func TestAClickDoesWhatItsKeyDoes(t *testing.T) {
 		t.Fatalf("%s is not on screen:\n%s", id, plain(m))
 		return m
 	}
-	if m = on(m, "talk-card"); !m.talk.card {
-		t.Fatalf("a click did not focus the card:\n%s", plain(m))
+	if m = on(m, "talk-y"); m.talk.card == nil || len(r.calls) != 0 {
+		t.Fatalf("the first click on the card focuses it and runs nothing: ran %q\n%s", r.calls, plain(m))
 	}
 	if m = on(m, "talk-y"); len(r.calls) != 1 {
 		t.Fatalf("a click on y ran %q:\n%s", r.calls, plain(m))
@@ -382,7 +378,7 @@ func TestScreensAt160And80(t *testing.T) {
 		m, _ := proposed(t, w, 36, &ran{})
 		m = do(m, "enter")
 		out := plain(m)
-		has(t, out, []string{"Proposal: 2 slices", "y run it", "acme-widgets"}, nil)
+		has(t, out, []string{"Change the board", "[Y  Add]", "acme-widgets"}, nil)
 		for _, l := range strings.Split(out, "\n") {
 			if n := ansi.StringWidth(l); n > w {
 				t.Errorf("at %s a line is %d cells: %q", strconv.Itoa(w), n, l)
@@ -398,8 +394,8 @@ func TestTelemetryAndTheConductorReplaceEachOther(t *testing.T) {
 	m := talking(t, 160, 30, &fakeTalker{}, nil, Options{})
 
 	got := do(m, "T", "c", "hello")
-	has(t, plain(got), []string{"[Lanes]", "new conversation", "hello"}, []string{"[Telemetry]"})
+	has(t, plain(got), []string{"[Lanes]", "your own Claude Code session", "hello"}, []string{"[Telemetry]"})
 
 	got = do(got, "esc", "T") // out of the box, still in the conversation
-	has(t, plain(got), []string{"[Telemetry]"}, []string{"new conversation"})
+	has(t, plain(got), []string{"[Telemetry]"}, []string{"your own Claude Code session"})
 }

@@ -8,6 +8,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/stats"
 	"github.com/tidefox/gh-hyperion/internal/usage"
@@ -36,6 +39,9 @@ type Trends struct {
 	Since time.Time `json:"since,omitzero"`
 	// Active are the spans in which the project's lanes were working, one per lane and span.
 	Active []Span `json:"active,omitempty"`
+	// Lanes are what each lane slot did in the hour before the build, in slot order; a slot
+	// that did nothing in it is left out.
+	Lanes []LaneTrack `json:"lanes,omitempty"`
 	// Days are the last TrendDays UTC days, oldest first, the last the day of the build; nil
 	// if there is no journal.
 	Days []DayNumbers `json:"days,omitempty"`
@@ -68,6 +74,30 @@ type Span struct {
 	End   time.Time `json:"end"`
 }
 
+// The states of a LaneBar.
+const (
+	BarWorking  = "working"
+	BarNeedsYou = "needs-you" // it waits for the operator, or for an approval
+	BarFailed   = "failed"    // the lane was stopped, its claim taken back, or its try budget ran out
+	BarMerged   = "merged"    // the whole of a run that ended with its pull request merged
+)
+
+// LaneTrack is one lane slot over the last hour.
+type LaneTrack struct {
+	Slot string `json:"slot"`
+	// Bars are oldest first. They do not overlap, but for one case: a failure during a run that
+	// merged, until the lane went on, is a BarFailed over that run's BarMerged, and comes after it.
+	Bars []LaneBar `json:"bars"`
+}
+
+// LaneBar is a stretch of one item's run in one state, cut to the hour.
+type LaneBar struct {
+	Span
+	Item  string `json:"item"`
+	Ref   string `json:"ref,omitempty"`
+	State string `json:"state"`
+}
+
 // DayNumbers is one UTC day's numbers.
 type DayNumbers struct {
 	Day time.Time `json:"day"` // its midnight
@@ -84,17 +114,24 @@ type DayNumbers struct {
 	// estimate, not a bill).
 	Measured int     `json:"measured"`
 	CostUSD  float64 `json:"cost_usd"`
+	// ClaimToMerge is the median time from the claim to the merge of the day's merges; zero
+	// when there were none. The journals date a merge by the close of its lane.
+	ClaimToMerge time.Duration `json:"claim_to_merge,omitempty"`
+	// Refused counts the refused tool calls the journals hold: a few of each turn, at most.
+	Refused int `json:"refused"`
 }
 
 // ItemCost is what one item's measured turns cost over the trend's days.
 type ItemCost struct {
 	Item    string    `json:"item"`
+	Ref     string    `json:"ref,omitempty"`   // empty when the snapshot does not have the item
+	Title   string    `json:"title,omitempty"` // likewise
 	CostUSD float64   `json:"cost_usd"`
 	Last    time.Time `json:"last"` // the latest measured turn
 }
 
-// trends fills v.Trends from the journals and the pools' latest readings.
-func (b builder) trends(v *View) {
+// trends fills v.Trends from the journals and the pools' latest readings; snap names the items.
+func (b builder) trends(v *View, snap foreman.Snapshot) {
 	journals, err := stats.ReadJournals(b.jr.Root, b.o.Project, b.now)
 	if err != nil {
 		v.Trends.Unread = true
@@ -121,26 +158,38 @@ func (b builder) trends(v *View) {
 		return
 	}
 	v.Trends.Days, v.Trends.Cost = days(b.o.Project, journals, v.Trends.Since, b.now)
+
+	items := map[string]foreman.SnapshotItem{}
+	for _, it := range snap.Items {
+		items[it.ID] = it
+	}
+	for i := range v.Trends.Cost {
+		c := &v.Trends.Cost[i]
+		c.Ref, c.Title = items[c.Item].Ref, items[c.Item].Title
+	}
+	v.Trends.Lanes = laneTracks(runs, items, b.now)
+}
+
+// merged says whether the run ended with its pull request merged.
+func merged(r stats.LaneRun) bool {
+	return r.Closed && slices.ContainsFunc(r.Entries, closedMerged)
+}
+
+// closedMerged says whether the entry closed a lane on a merged pull request, as far as the
+// journals say: `hyp lane done` then moves the item to Done, or records why it could not.
+func closedMerged(e journal.Entry) bool {
+	forced, _ := e.Fields["forced"].(bool)
+	_, done := e.Fields["status"]
+	_, failed := e.Fields["status_error"]
+	return e.Kind == lanerec.KindClose && !forced && (done || failed)
 }
 
 // days works out each day's numbers and what each item cost over them.
 func days(project string, journals stats.JournalData, since, now time.Time) ([]DayNumbers, []ItemCost) {
-	// What GitHub would call merged, as far as the journals say: a lane closed on a merged
-	// pull request moves its item to Done, or records why it could not.
 	var prs []stats.PR
 	for _, r := range journals.ProjectRuns {
-		if !r.Closed || r.ForcedClose {
-			continue
-		}
-		for _, e := range r.Entries {
-			if e.Kind != lanerec.KindClose {
-				continue
-			}
-			_, done := e.Fields["status"]
-			_, failed := e.Fields["status_error"]
-			if done || failed {
-				prs = append(prs, stats.PR{Number: r.PR, MergedAt: r.ClosedAt, HeadBranch: r.Branch})
-			}
+		if merged(r) {
+			prs = append(prs, stats.PR{Number: r.PR, MergedAt: r.ClosedAt, HeadBranch: r.Branch})
 		}
 	}
 
@@ -157,9 +206,19 @@ func days(project string, journals stats.JournalData, since, now time.Time) ([]D
 		rep := stats.Build(stats.Options{Project: project, Since: day, Until: end}, prs, journals, stats.QuotaStats{}, stats.QuotaSharePair{})
 		d.Merged, d.Wakes = rep.Merged.Total, rep.Wakes.Total
 		d.Green, d.Evaluated = rep.FirstPush.Green, rep.FirstPush.Evaluated
+		var took []time.Duration
 		for _, r := range journals.ProjectRuns {
+			if merged(r) && !r.ClaimedAt.IsZero() && !r.ClosedAt.Before(day) && !r.ClosedAt.After(end) {
+				took = append(took, r.ClosedAt.Sub(r.ClaimedAt))
+			}
 			for _, e := range r.Entries {
-				if e.Kind != usage.KindTurnUsage || e.Time.Before(day) || e.Time.After(end) {
+				if e.Time.Before(day) || e.Time.After(end) {
+					continue
+				}
+				if e.Kind == lane.KindPermissionDenied {
+					d.Refused++
+				}
+				if e.Kind != usage.KindTurnUsage {
 					continue
 				}
 				// The sum of one entry: it reads the figures as every lane cost does.
@@ -179,6 +238,10 @@ func days(project string, journals stats.JournalData, since, now time.Time) ([]D
 					ic.Last = e.Time.UTC()
 				}
 			}
+		}
+		if n := len(took); n > 0 {
+			slices.Sort(took)
+			d.ClaimToMerge = (took[(n-1)/2] + took[n/2]) / 2
 		}
 		out[i] = d
 	}

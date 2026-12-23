@@ -105,7 +105,7 @@ func say(text string) string {
 
 // stream is what the fake claude prints: a session, the given lines and a result.
 func (f *fixture) stream(lines ...string) {
-	all := append([]string{line(map[string]any{"type": "system", "subtype": "init", "session_id": "s"})}, lines...)
+	all := append([]string{line(map[string]any{"type": "system", "subtype": "init", "session_id": "s", "model": "acme-model"})}, lines...)
 	all = append(all, line(map[string]any{"type": "result", "total_cost_usd": 0.25,
 		"usage":      map[string]any{"input_tokens": 5000},
 		"modelUsage": map[string]any{"acme-model": map[string]any{"contextWindow": 200000}}}))
@@ -395,8 +395,8 @@ func TestResumeKeepsOnlyIDAndTitle(t *testing.T) {
 	f := newFixture(t)
 	c := f.open()
 	first := f.run(c, Turn{Message: "plan the widgets\nsecret details"})
-	if first.CostUSD != 0.25 || first.ContextTokens != 1000 || first.ContextWindow != 200000 {
-		t.Errorf("cost %v, context %d of %d", first.CostUSD, first.ContextTokens, first.ContextWindow)
+	if first.Model != "acme-model" || first.CostUSD != 0.25 || first.ContextTokens != 1000 || first.ContextWindow != 200000 {
+		t.Errorf("model %q, cost %v, context %d of %d", first.Model, first.CostUSD, first.ContextTokens, first.ContextWindow)
 	}
 	f.run(c, Turn{Message: "more secret details", Session: first.Session})
 	args := f.args()

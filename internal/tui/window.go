@@ -4,9 +4,7 @@ import (
 	"slices"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
@@ -20,102 +18,177 @@ const (
 	twoFrom   = 120 // the list and the conversation; telemetry swaps in
 	listCols  = 40
 	teleCols  = 38
+
+	bodyTop = 2 // the screen's line at which the body starts: the top line and an empty one
 )
 
+// column is one pane's place: w cells from x, the empty ones at its sides counted in, all on one
+// surface. The pane draws only what is between them.
 type column struct {
-	p    pane
-	x, w int
+	p           pane
+	x, w        int
+	left, right int
+	on          Colour
+}
+
+func (c column) inner() int { return max(1, c.w-c.left-c.right) }
+
+// margins are the empty cells beside the conversation: fewer where it is alone on the screen.
+func (m Model) margins() (left, right int) {
+	if m.sideBySide() {
+		return 3, 3
+	}
+	return 1, 2
 }
 
 // teleBeside says whether the telemetry has its own column; swapped, whether it was swapped
 // in where there is no room for one.
-func (m Model) teleBeside() bool { return m.w >= threeFrom && !m.sideOff && !m.trends.open }
-func (m Model) swapped() bool    { return m.w < threeFrom && m.detail }
+func (m Model) teleBeside() bool {
+	if m.board && !m.entered() { // the board has the whole width until asked
+		return m.w >= threeFrom && m.bd.side && !m.trends.open
+	}
+	return m.w >= threeFrom && !m.sideOff && !m.trends.open
+}
+func (m Model) swapped() bool { return m.w < threeFrom && m.detail }
 
-// reading says whether the keys go to the conversation: the operator entered it, and no
-// telemetry covers it.
-func (m Model) reading() bool { return m.pane.focus && m.pane.log != nil && !m.swapped() }
+// entered says whether the operator is in a lane's conversation, on screen or under the
+// telemetry. Until they leave it, it is what is selected.
+func (m Model) entered() bool { return m.pane.focus && m.pane.log != nil }
+
+// reading says whether the keys go to that conversation: no telemetry covers it.
+func (m Model) reading() bool { return m.entered() && !m.swapped() }
 
 // sideBySide says whether the lane list and the conversation are both on screen.
 func (m Model) sideBySide() bool { return !m.board && !m.trends.open && m.w >= twoFrom }
 
-// mainWidth is the width of the conversation's column, or the board's on the board view.
+// mainWidth is the width the conversation is drawn at, or the board on the board view.
 func (m Model) mainWidth() int {
 	w := m.w
 	if m.sideBySide() {
-		w -= listCols + 1
+		w -= listCols
 	}
 	if m.teleBeside() {
-		w -= teleCols + 1
+		w -= teleCols
 	}
-	return w
+	if m.board && !m.entered() {
+		return w
+	}
+	left, right := m.margins()
+	return max(1, w-left-right)
 }
 
-// columns is what the body holds, left to right, with a rule between two.
+// columns is what the body holds, left to right. The lists beside the conversation are on
+// panels; it and the views that fill the screen are on the background.
 func (m Model) columns() []column {
-	var main pane = laneListView{}
+	c := m.theme.Colours
+	left, right := m.margins()
+	main := column{p: laneListView{}, left: 1, right: 1, on: c.Panel}
 	switch {
 	case m.trends.open:
-		main = trendsView{}
+		main = column{p: trendsView{}, on: c.Background}
 	case m.swapped():
-		main = telemetryView{}
-	case m.pane.focus && m.pane.log != nil:
-		main = conversationView{}
+		main = column{p: telemetryView{}, left: 2, right: 2, on: c.Panel}
+		if m.talkChosen() {
+			main.p = talkSide{}
+		}
+	case m.entered():
+		main = column{p: conversationView{}, left: left, right: right, on: c.Background}
 	case m.board:
-		main = kanbanView{}
+		main = column{p: kanbanView{}, on: c.Background}
 	}
 	var side pane = telemetryView{}
 	if m.onTalk() {
-		main, side = talkView{}, talkSide{}
+		main, side = column{p: talkView{}, left: left, right: right, on: c.Background}, talkSide{}
 	}
 	var out []column
 	x := 0
-	add := func(p pane, w int) {
-		out = append(out, column{p, x, w})
-		x += w + 1
+	add := func(c column, w int) {
+		c.x, c.w = x, w
+		out = append(out, c)
+		x += w
 	}
 	if m.sideBySide() {
-		add(laneListView{}, listCols)
+		add(column{p: laneListView{}, left: 1, right: 1, on: c.Panel}, listCols)
 		if !m.swapped() && !m.onTalk() {
-			main = conversationView{}
+			main = column{p: conversationView{}, left: left, right: right, on: c.Background}
 		}
 	}
 	w := m.w - x
 	if m.teleBeside() {
-		w -= teleCols + 1
+		w -= teleCols
 	}
 	add(main, w)
 	if m.teleBeside() {
-		add(side, teleCols)
+		add(column{p: side, left: 2, right: 2, on: c.Panel}, teleCols)
 	}
 	return out
 }
 
-// View draws the screen.
-func (m Model) View() string {
+// draw is a column's lines, h high.
+func (m Model) draw(c column, h int) []string {
+	t := m.theme
+	out := t.panel(c.p.lines(m, c.inner()), c.inner(), h, c.on)
+	for i := range out {
+		out[i] = t.fill(c.left, c.on) + out[i] + t.fill(c.right, c.on)
+	}
+	return out
+}
+
+func (m Model) View() tea.View {
+	screen, cursor := m.screen()
+	v := tea.NewView(screen)
+	v.AltScreen, v.MouseMode, v.Cursor = true, tea.MouseModeCellMotion, cursor
+	return v
+}
+
+// body is the lines between the top line and the bottom one.
+func (m Model) body() []string {
 	h := m.listHeight()
-	var body string
+	on := m.theme.Colours.Background
+	var cols []column
 	switch p := m.overlay(); {
 	case p != nil:
-		body = fit(p.lines(m, m.w), m.w, h)
+		cols = []column{{p: p, w: m.w, left: 1, right: 1, on: on}}
 	case !m.haveV:
-		msg := "reading the state directory" + m.theme.Glyphs.Ellipsis
-		if m.err != nil {
-			msg = "cannot read the state directory: " + m.err.Error()
-		}
-		body = fit([]string{msg}, m.w, h)
+		cols = []column{{p: loadingView{}, w: m.w, left: 1, right: 1, on: on}}
 	default:
-		rule := m.theme.Rule.Render(strings.TrimSuffix(strings.Repeat(m.theme.Glyphs.Rule+"\n", h), "\n"))
-		var parts []string
-		for i, c := range m.columns() {
-			if i > 0 {
-				parts = append(parts, rule)
-			}
-			parts = append(parts, fit(c.p.lines(m, c.w), c.w, h))
-		}
-		body = lipgloss.JoinHorizontal(lipgloss.Top, parts...)
+		cols = m.columns()
 	}
-	return m.zone.Scan(m.topLine() + "\n" + body + "\n" + m.footer())
+	body := make([]string, h)
+	for _, c := range cols {
+		for i, l := range m.draw(c, h) {
+			body[i] += l
+		}
+	}
+	return body
+}
+
+// screen draws it, and finds the cursor when a text box has the keys.
+func (m Model) screen() (string, *tea.Cursor) {
+	top := m.topLine() + "\n" + m.theme.fill(m.w, m.theme.Colours.Background)
+	// The marks go before the zones are read: bubblezone would count them as text.
+	screen, cursor := takeCursor(dropAsks(top + "\n" + strings.Join(m.body(), "\n") + "\n" + m.footer()))
+	return m.zone.Scan(screen), cursor
+}
+
+// coveredView is the telemetry swapped in over a conversation the operator is in: the keys go
+// back to it, and choose nothing under it.
+type coveredView struct{ telemetryView }
+
+func (coveredView) does(_ Model, a action) string {
+	if a == actOpen {
+		return "back"
+	}
+	return ""
+}
+
+func (coveredView) run(m *Model, _ action, _ string) tea.Cmd {
+	m.detail = false
+	return nil
+}
+
+func (coveredView) hinted(Model) []named {
+	return []named{{act: actBack, what: "back to the conversation"}, {act: actCommands}}
 }
 
 // mouse gives the message to the view under the pointer.
@@ -125,57 +198,109 @@ func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
 	}
 	cols := m.columns()
 	// A position off every column, as a wheel without one may report, goes to the last.
-	i := slices.IndexFunc(cols, func(c column) bool { return msg.X < c.x+c.w })
+	i := slices.IndexFunc(cols, func(c column) bool { return msg.Mouse().X < c.x+c.w })
 	if i < 0 {
 		i = len(cols) - 1
 	}
 	return cols[i].p.mouse(m, msg)
 }
 
+// loadingView is the body before the first View.
+type loadingView struct{ laneListView }
+
+func (loadingView) mouse(*Model, tea.MouseMsg) tea.Cmd { return nil }
+
+func (loadingView) lines(m Model, w int) []string {
+	msg := "Reading the state directory" + m.theme.Glyphs.Ellipsis
+	if m.err != nil {
+		msg = "Cannot read the state directory: " + m.err.Error()
+	}
+	return []string{m.theme.line(w, m.theme.Colours.Background, []seg{m.theme.text(msg)}, nil)}
+}
+
+// hinter is a pane that says which of its actions the bottom line names, the most useful first;
+// ? lists them all. A pane that does not has every one with a label named, in the key table's
+// order.
+type hinter interface{ hinted(m Model) []named }
+
+// named is an action the bottom line names, if it does something here. key and what replace the
+// words of the key table and of the pane's does.
+type named struct {
+	act       action
+	key, what string
+}
+
+// hint is a key and what it does here.
+type hint struct{ key, what string }
+
+// hints is what the bottom line names.
+func (m Model) hints() []hint {
+	var out []hint
+	own := func(pairs [][2]string) []hint {
+		for _, p := range pairs {
+			out = append(out, hint{p[0], p[1]})
+		}
+		return out
+	}
+	switch {
+	case m.palette.step != paletteClosed:
+		return own(m.paletteHints())
+	case m.typing():
+		return own(m.talkHints())
+	case m.noting():
+		return own(m.noteHints())
+	}
+	all := m.bindings()
+	add := func(b bound, n named) {
+		what := b.what
+		switch narrow := m.w < twoFrom; {
+		case b.act == actNext && narrow:
+			what = "next"
+		case b.act == actNext:
+			what = "next that needs you"
+		case b.act == actCommands && narrow:
+			what = "commands"
+		case b.act == actCommands:
+			what = "all commands"
+		}
+		out = append(out, hint{orElse(n.key, b.label), orElse(n.what, what)})
+	}
+	p, ok := m.focused().(hinter)
+	if !ok {
+		for _, b := range all {
+			if b.label != "" {
+				add(b, named{})
+			}
+		}
+		return out
+	}
+	for _, n := range p.hinted(m) {
+		if i := slices.IndexFunc(all, func(b bound) bool { return b.act == n.act }); i >= 0 {
+			add(all[i], n)
+		}
+	}
+	return out
+}
+
 // footer is the bottom line: the keys that work here, the most useful first, as many as fit
 // whole.
 func (m Model) footer() string {
-	t := m.theme
+	t, on := m.theme, m.theme.Colours.Background
 	if m.conductor.note != "" {
-		return padTo(t.Warn.Render(m.conductor.note), m.w, t.Glyphs.Ellipsis)
+		return t.line(m.w, on, []seg{t.bold(" " + m.conductor.note)}, nil)
 	}
-	type hint struct{ key, what string }
-	var hints []hint
-	if m.palette.step != paletteClosed {
-		for _, h := range m.paletteHints() {
-			hints = append(hints, hint{h[0], h[1]})
-		}
-	} else if m.typing() {
-		for _, h := range m.talkHints() {
-			hints = append(hints, hint{h[0], h[1]})
-		}
-	} else if m.noting() {
-		for _, h := range m.noteHints() {
-			hints = append(hints, hint{h[0], h[1]})
-		}
-	} else {
-		for _, b := range m.bindings() {
-			if b.label != "" {
-				what := b.what
-				if b.act == actNext {
-					what = "next"
-				}
-				hints = append(hints, hint{b.label, what})
-			}
-		}
-	}
-	line := ""
-	for _, h := range hints {
-		s := t.Key.Render(h.key) + " " + t.Muted.Render(h.what)
-		if line != "" {
-			s = line + "  " + s
-			if ansi.StringWidth(s) > m.w {
+	line := []seg{t.dim(" ")}
+	for i, h := range m.hints() {
+		more := []seg{t.bold(h.key), t.dim(" " + h.what)}
+		if i > 0 {
+			more = append([]seg{t.dim("   ")}, more...)
+			if segsWidth(line)+segsWidth(more) > m.w {
 				break
 			}
 		}
-		line = s
+		line = append(line, more...)
 	}
-	return padTo(line, m.w, t.Glyphs.Ellipsis)
+	return t.line(m.w, on, line, nil)
 }
 
 // needsYou is the items that wait on the operator.

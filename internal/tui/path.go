@@ -1,9 +1,10 @@
 package tui
 
 import (
+	"fmt"
+	"slices"
 	"strings"
-
-	"github.com/charmbracelet/x/ansi"
+	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -46,7 +47,7 @@ func lanePath(entries []journal.Entry, it view.Item, working bool) (step pathSte
 	if at < 0 {
 		return 0, false, false
 	}
-	pushed := ""
+	pushed, tries := "", 0
 	str := func(e journal.Entry, k string) string { s, _ := e.Fields[k].(string); return s }
 	to := func(s pathStep, f bool) { step, failed = s, f }
 	for _, e := range entries[at+1:] {
@@ -55,12 +56,16 @@ func lanePath(entries []journal.Entry, it view.Item, working bool) (step pathSte
 			return 0, false, false
 		case usage.KindHeadlessTurn, lanerec.KindWake, lanerec.KindReviewWake, lanerec.KindResumed, lanerec.KindEscalate:
 			to(stepBuilding, false)
+			tries = 0
 		case lanerec.KindVerifyFailed:
 			to(stepVerify, true)
+			n, _ := e.Fields["try"].(float64)
+			tries = int(n)
 		case lanerec.KindFailure:
-			// With a failure kind or a head it is CI's, which the snapshot says.
-			if str(e, "failure_kind") == "" && str(e, "head") == "" {
-				to(stepVerify, true)
+			// With a failure kind or a head it is CI's, which the snapshot says. After the last try
+			// it is the verify's, whose step it leaves as it is. Any other says that the turn broke off.
+			if endsTurn(e) && tries < lanerec.MaxVerifyTries {
+				to(stepBuilding, true)
 			}
 		case lanerec.KindVerifyPassed:
 			// The same commit verified again after its push does not go back.
@@ -117,48 +122,208 @@ func (m Model) viewItem(id string) view.Item {
 	return view.Item{ID: id}
 }
 
-// pathLine is the open lane's path in w cells, "" when not known. Each step passed and the one
-// the lane is on has a mark, so none depends on its colour. Where the whole path does not fit,
-// only the step it is on is named.
-func (m Model) pathLine(w int) string {
+// lanePathNow is the open lane's step, and whether it failed; ok is false when that is not known.
+func (m Model) lanePathNow() (step pathStep, failed, ok bool) {
 	if m.pane.log == nil || !m.pane.read {
-		return ""
+		return 0, false, false
 	}
-	it := m.viewItem(m.pane.log.item)
 	working := m.pane.out.Beat != nil || m.pane.out.Headless && len(m.pane.out.Blocks) > 0
-	step, failed, ok := lanePath(m.pane.out.Journal, it, working)
+	step, failed, ok = lanePath(m.pane.out.Journal, m.viewItem(m.pane.log.item), working)
+	switch {
+	case !ok || step > stepVerify:
+	case m.runs(m.isVerify):
+		step, failed = stepVerify, false // the journal has it only once it ends
+	case step == stepVerify && failed && m.wentOn():
+		step, failed = stepBuilding, false // the first failure hands the turn back to the lane
+	}
+	return step, failed, ok
+}
+
+// endsTurn says whether a journal entry is of a turn that ended as failed: the Stop hook's, or the
+// headless runner's. One with a failure kind or a head is of CI.
+func endsTurn(e journal.Entry) bool {
+	kind, _ := e.Fields["failure_kind"].(string)
+	head, _ := e.Fields["head"].(string)
+	return e.Kind == lanerec.KindFailure && kind == "" && head == ""
+}
+
+// inTurn says whether the lane's turn goes on. A headless lane's has ended with its card, or as
+// the journal says; a pane lane's, as its heartbeat says: at a permission prompt it waits.
+func (m Model) inTurn() bool {
+	o := m.pane.out
+	if !o.Headless {
+		return o.Beat != nil && o.Beat.Event != "Stop" && o.Beat.NotificationType != "permission_prompt"
+	}
+	if n := len(o.Blocks); n > 0 && o.Blocks[n-1].Kind == BlockCard {
+		return false
+	}
+	for _, e := range slices.Backward(o.Journal) {
+		switch {
+		case e.Kind == usage.KindHeadlessTurn:
+			return true
+		case e.Kind == usage.KindTurnUsage, e.Kind == lanerec.KindClaim, endsTurn(e):
+			return false
+		}
+	}
+	return false
+}
+
+// wentOn says whether the lane's turn went on after the verify that failed last.
+func (m Model) wentOn() bool {
+	o := m.pane.out
+	var failed time.Time
+	for _, e := range o.Journal {
+		if e.Kind == lanerec.KindVerifyFailed {
+			failed = e.Time
+		}
+	}
+	if !m.inTurn() {
+		return false
+	}
+	if !o.Headless {
+		return o.Beat.Time.After(failed)
+	}
+	n := len(o.Blocks)
+	return n > 0 && !o.Blocks[n-1].hook && o.Blocks[n-1].at.After(failed)
+}
+
+// runs says whether a call that is as told runs now.
+func (m Model) runs(as func(LaneBlock) bool) bool {
+	return slices.ContainsFunc(m.pane.out.Blocks[m.lastTurn():], func(b LaneBlock) bool {
+		return b.Kind == BlockTool && b.Status == ToolRunning && as(b)
+	})
+}
+
+// pathLine is the open lane's path in w cells, "" when not known. Every step has a mark, so none
+// depends on its colour. Where the conversation has the screen to itself, or the whole path does
+// not fit, only the step the lane is on is named, and what is done of the item stands at the end.
+func (m Model) pathLine(w int) string {
+	step, failed, ok := m.lanePathNow()
 	if !ok {
 		return ""
 	}
-	t := m.theme
-	pick := func(mark, ascii string) string {
-		if t.Glyphs.Name == "plain" {
-			return ascii
+	t, g, on := m.theme, m.theme.Glyphs, m.theme.Colours.Background
+	it := m.viewItem(m.pane.log.item)
+	mark := t.blue(g.cell(g.Pending))
+	switch {
+	case step == stepMerged:
+		mark = t.green(g.cell(g.Pass))
+	case it.Status == view.GroupNeedsYou:
+		mark = t.orange(g.NeedsYou)
+	case failed:
+		mark = t.red(g.cell(g.Fail))
+	}
+	if m.sideBySide() {
+		var whole []seg
+		for i, name := range stepNames {
+			if i > 0 {
+				whole = append(whole, t.border(" "+g.Line+" "))
+			}
+			switch s := pathStep(i); {
+			case s == step:
+				whole = append(whole, mark, t.bold(" "+name))
+			case s < step:
+				whole = append(whole, t.green(g.cell(g.Pass)), t.second(" "+name))
+			default:
+				whole = append(whole, t.dim(g.Open+" "+name))
+			}
 		}
-		return mark
-	}
-	draw := func(s pathStep) string {
-		name := stepNames[s]
-		switch {
-		case s < step || step == stepMerged:
-			return t.Good.Render(pick(t.Glyphs.Pass, "+") + " " + name)
-		case s > step:
-			return t.Muted.Render(name)
-		case it.Status == view.GroupNeedsYou:
-			return t.NeedsYou.Render(t.Glyphs.NeedsYou + " " + name)
-		case failed:
-			return t.Alarm.Render(pick(t.Glyphs.Fail, "x") + " " + name)
-		}
-		return t.Title.Render(m.workingMark() + " " + name)
-	}
-	parts := make([]string, len(stepNames))
-	for i := range parts {
-		parts[i] = draw(pathStep(i))
-	}
-	for _, sep := range []string{" " + pick("\u203a", ">") + " ", " "} {
-		if s := " " + strings.Join(parts, t.Muted.Render(sep)); ansi.StringWidth(s) <= w {
-			return s
+		if segsWidth(whole) <= w {
+			return t.line(w, on, whole, nil)
 		}
 	}
-	return ansi.Truncate(" "+draw(step), w, t.Glyphs.Ellipsis)
+	name := mark
+	name.s = " " + stepNames[step]
+	left := []seg{t.green(strings.Repeat(g.cell(g.Pass), int(step))), t.text(" "), mark.strong(), name.strong(),
+		t.dim(" " + strings.Repeat(g.Open, len(stepNames)-1-int(step)))}
+	if step == 0 {
+		left = left[2:]
+	}
+	var right []seg
+	if n := len(it.Checks); n > 0 {
+		met := 0
+		for _, c := range it.Checks {
+			if c.State == view.CheckMet {
+				met++
+			}
+		}
+		right = []seg{t.second(fmt.Sprintf("%d of %d done", met, n))}
+	}
+	return t.line(w, on, left, right)
+}
+
+// closing is what an idle lane waits for, with its mark; "" while it works, and where the journal
+// does not say. It is the last line of the conversation.
+func (m Model) closing() (mark seg, words string) {
+	t, g, now := m.theme, m.theme.Glyphs, m.now()
+	mark = t.dim(g.Open)
+	if m.pane.log == nil || !m.pane.read {
+		return mark, ""
+	}
+	entries := m.pane.out.Journal
+	// What the operator's own session spends meanwhile is not known here.
+	idle := " Nothing is being spent while this waits."
+	if foreman.Operator(entries) {
+		idle = ""
+	}
+	it := m.viewItem(m.pane.log.item)
+	if it.Status == view.GroupNeedsYou {
+		if m.choice.answer != "" {
+			return mark, ""
+		}
+		if m.inTurn() {
+			return t.blue(g.cell(g.Pending)), "Its turn has not ended yet."
+		}
+		return mark, "Paused." + idle
+	}
+	if m.runs(func(LaneBlock) bool { return true }) {
+		return mark, ""
+	}
+	if p, ok := foreman.ActivePark(entries); ok {
+		words = "Parked at a usage limit."
+		if p.ResetAt.After(now) {
+			words += " It goes on after the reset, " + localTime(p.ResetAt, now) + "."
+		}
+		return mark, words
+	}
+	if foreman.Held(entries) {
+		return mark, "Held by you, until you release it."
+	}
+	step, failed, ok := m.lanePathNow()
+	switch {
+	case !ok:
+	case step == stepMerged:
+		return t.green(g.Pass), "Merged."
+	case step == stepApproval:
+		return mark, "Waiting for approval, on GitHub." + idle
+	case step == stepCI && failed:
+		return t.red(g.Fail), "CI failed. The foreman takes it from here."
+	case step == stepCI:
+		if p := it.PR; p != nil && p.Head != "" && p.Head == foreman.Pushed(entries) && p.Checks.Counted > 0 {
+			return mark, fmt.Sprintf("Waiting for CI, %d of %d checks passed.%s", p.Checks.Passed, p.Checks.Counted, idle)
+		}
+		return mark, "Waiting for CI." + idle
+	case step == stepPush && !failed:
+		return mark, "Verified. The push comes next."
+	}
+	return mark, ""
+}
+
+// lastTurn is the first block of the latest turn.
+func (m Model) lastTurn() int {
+	for i := len(m.pane.out.Blocks) - 1; i >= 0; i-- {
+		if m.pane.out.Blocks[i].Kind == BlockTurn {
+			return i
+		}
+	}
+	return 0
+}
+
+// localTime is a time as the operator's clock has it, with its date when that is another day.
+func localTime(at, now time.Time) string {
+	at, now = at.Local(), now.Local()
+	if at.YearDay() != now.YearDay() || at.Year() != now.Year() {
+		return at.Format("Jan 2 15:04")
+	}
+	return at.Format("15:04")
 }

@@ -13,6 +13,7 @@ import (
 
 	"github.com/mattn/go-isatty"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/conductor"
 	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/tui"
@@ -37,8 +38,9 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       conversation = true the list starts with the Conductor, your own Claude Code in the main
       checkout, which reads and proposes only: c opens it, Enter sends and Ctrl+J starts a
       line. A proposal is a card with its hyp board apply
-      command: with the card focused (Enter on an empty box, or a click) y runs it, e asks for
-      another and n drops it. o opens the conversation in Claude Code itself: in Rex beside the
+      command: in the empty box y runs it, e asks for another and n drops it, each once Enter
+      follows; any other key makes the letter text. With the card focused (Enter on an empty
+      box, or a click) the letter alone does. o opens the conversation in Claude Code itself: in Rex beside the
       UI, else in place of the UI until you close it.
       A lane's conversation then has a text box: m or a click writes a note, Enter shows its
       hyp lane say command and y runs it.
@@ -81,7 +83,7 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "ui:", err)
 		return 1
 	}
-	vo := view.Options{Project: a.Project.Name}
+	vo := uiViewOptions(a, filepath.Dir(adapterPath))
 	cfgDir, err := configDir()
 	if err == nil {
 		if cfg, err := quota.LoadConfig(cfgDir); err == nil {
@@ -90,7 +92,8 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: cfgDir, Pace: tui.PaceReader(vo.Root, cfgDir)}
+	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: cfgDir, Pace: tui.PaceReader(vo.Root, cfgDir),
+		Slots: a.Project.MaxLanes, Verify: vo.Verify}
 	if a.Lab.Conversation {
 		talk := openTalker(ctx, dir, filepath.Dir(adapterPath), stderr)
 		// A turn runs in its own process group: quitting must not leave it behind.
@@ -102,6 +105,15 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// uiViewOptions is what the UI builds its view from, for the project whose main checkout is root.
+func uiViewOptions(a *adapter.Adapter, root string) view.Options {
+	o := view.Options{Project: a.Project.Name}
+	if cmd, err := adapter.ExpandRoot(a.Commands.Verify, root); err == nil { // else the lane's hook says so
+		o.Verify = cmd
+	}
+	return o
 }
 
 // talker is internal/conductor as the UI reaches it (tui.Talker). err is why there is no
@@ -159,7 +171,7 @@ func (t *talker) Turn(session, message string, on func(driver.StreamEvent)) (tui
 	t.turns.Add(1)
 	defer t.turns.Done()
 	res, err := t.c.Run(t.ctx, conductor.Turn{Message: message, Session: session, OnEvent: on})
-	out := tui.TalkResult{Session: res.Session, CostUSD: res.CostUSD, ContextTokens: res.ContextTokens,
+	out := tui.TalkResult{Session: res.Session, Model: res.Model, CostUSD: res.CostUSD, ContextTokens: res.ContextTokens,
 		ContextWindow: res.ContextWindow, Refused: res.Refused}
 	for _, p := range res.Proposals {
 		shown, perr := shownProposal(p)

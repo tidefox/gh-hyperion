@@ -1,9 +1,10 @@
 package tui
 
 import (
+	"github.com/charmbracelet/x/ansi"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -35,7 +36,7 @@ func TestEveryPathStep(t *testing.T) {
 		{"claimed", []journal.Entry{claim}, view.Item{}, stepClaimed, false},
 		{"building", []journal.Entry{claim, turn}, view.Item{}, stepBuilding, false},
 		{"verify failed", []journal.Entry{claim, turn, entry("verify_failed")}, view.Item{}, stepVerify, true},
-		{"gave up", []journal.Entry{claim, turn, entry("failure", "reason", "tries")}, view.Item{}, stepVerify, true},
+		{"gave up", []journal.Entry{claim, turn, {Kind: "verify_failed", Fields: map[string]any{"try": 2.0}}, entry("failure", "reason", "tries")}, view.Item{}, stepVerify, true},
 		{"woken", []journal.Entry{claim, entry("verify_failed"), entry("wake")}, view.Item{}, stepBuilding, false},
 		{"verified", []journal.Entry{claim, turn, entry("verify_passed", "sha", "aaa")}, view.Item{}, stepPush, false},
 		{"push failed", []journal.Entry{claim, entry("push_failed")}, view.Item{}, stepPush, true},
@@ -75,20 +76,25 @@ func pathOn(t *testing.T, w, h int, stream ...string) Model {
 
 func TestThePathLineIsDrawnAndFitsItsColumn(t *testing.T) {
 	m := pathOn(t, 80, 24, recorded()...)
-	has(t, plain(m), []string{"+ Claimed > * Building > Verify > Push > CI > Approval > Merged"}, nil)
+	has(t, plain(m), []string{"+ * Building ooooo"}, nil)
 	// A click lands on the line it is over, under the path.
 	m = press(m, "up")
 	rows := m.visible(m.mainWidth())
 	for i, r := range rows {
 		if r.key == "c2" {
-			m.clickStream(i + 1 + m.headRows())
+			m.clickStream(i + bodyTop + m.headRows())
 		}
 	}
-	if m.headRows() != 2 || !m.pane.toggled["c2"] {
+	if !m.pane.toggled["c2"] {
 		t.Errorf("%d head rows, toggled %v", m.headRows(), m.pane.toggled)
 	}
+	// Beside the list it is whole where it fits, and else names the step the lane is on.
+	m = pathOn(t, 120, 24, recorded()...)
+	for w, want := range map[int]string{76: "+ Claimed - * Building - o Verify - o Push - o CI - o Approval - o Merged", 60: "+ * Building ooooo"} {
+		has(t, ansi.Strip(m.pathLine(w)), []string{want}, nil)
+	}
 	m.theme = NewTheme(NerdGlyphs())
-	for w, want := range map[int]string{100: "› Merged", 60: "✓ Claimed ● Building Verify", 30: "● Building"} {
-		has(t, m.pathLine(w), []string{want}, nil)
+	for w, want := range map[int]string{76: "✓ Claimed ─ ● Building ─ ○ Verify", 30: "✓ ● Building ○○○○○"} {
+		has(t, ansi.Strip(m.pathLine(w)), []string{want}, nil)
 	}
 }
