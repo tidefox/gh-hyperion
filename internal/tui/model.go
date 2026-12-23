@@ -107,6 +107,8 @@ type Model struct {
 
 	asked  heldAsk       // what a yes would be to (yes.go)
 	settle time.Duration // how long it must have been so
+
+	footYes time.Time // the last click on the bottom line that said yes (window.go)
 }
 
 type (

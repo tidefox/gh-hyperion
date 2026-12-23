@@ -127,10 +127,12 @@ type talkState struct {
 
 // armed is a letter pressed in the empty box that may be an answer or the start of a message:
 // enter makes it the answer, any other key makes it text (docs/ui-design.md, "Conductor"). card
-// is the card it would answer, nil for o.
+// is the card it would answer, nil for o. One a click on the bottom line armed was never typed, so
+// it does not become text.
 type armed struct {
-	key  string
-	card *proposal
+	key     string
+	card    *proposal
+	clicked bool
 }
 
 // liveEvents takes a running turn's events until the UI draws them.
@@ -760,7 +762,7 @@ func (m Model) boxLines(w int) []string {
 	b, hint, end := &m.talk.cur.box, "Ask the conductor", m.sendHint()
 	on := m.talk.focus && m.talk.typing
 	switch {
-	case on && m.talk.arm.key != "":
+	case on && m.talk.arm.key != "" && !m.talk.arm.clicked:
 		b = &textBox{}
 		b.insert(m.talk.arm.key)
 	case m.talk.cur.editing != nil:
@@ -1027,12 +1029,12 @@ func (m Model) arms(key string) (armed, bool) {
 	return armed{}, false
 }
 
-// typeOn makes an armed letter the text it would else have been.
+// typeOn makes an armed letter the text it would else have been, and drops one that was clicked.
 func (m *Model) typeOn() {
-	if m.talk.arm.key != "" {
+	if m.talk.arm.key != "" && !m.talk.arm.clicked {
 		m.talk.cur.box.insert(m.talk.arm.key)
-		m.talk.arm = armed{}
 	}
+	m.talk.arm = armed{}
 }
 
 // fire does what the armed letter answers, if the card it was pressed for still waits.

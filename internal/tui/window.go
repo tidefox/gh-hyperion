@@ -3,6 +3,7 @@ package tui
 import (
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -191,11 +192,16 @@ func (coveredView) hinted(Model) []named {
 	return []named{{act: actBack, what: "back to the conversation"}, {act: actCommands}}
 }
 
-// mouse gives the message to the view under the pointer. A click on the top line is the line's
-// own (topline.go): no view under it sees one.
+// mouse gives the message to the view under the pointer. A click on the top or the bottom line is
+// that line's own (topline.go, footClick): no view under it sees one.
 func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
-	if _, click := msg.(tea.MouseClickMsg); click && msg.Mouse().Y == 0 {
-		return m.topClick(msg.Mouse())
+	if _, click := msg.(tea.MouseClickMsg); click {
+		switch msg.Mouse().Y {
+		case 0:
+			return m.topClick(msg.Mouse())
+		case bodyTop + m.listHeight():
+			return m.footClick(msg.Mouse())
+		}
 	}
 	if p := m.overlay(); p != nil {
 		return p.mouse(m, msg)
@@ -286,6 +292,34 @@ func (m Model) hints() []hint {
 	return out
 }
 
+// footHint is a hint as the bottom line draws it: in the cells from x up to end.
+type footHint struct {
+	hint
+	x, end int
+}
+
+// footHints is the hints the bottom line has room for, the first always, and where each is.
+func (m Model) footHints() []footHint {
+	var out []footHint
+	x := 1 // after the empty cell
+	for i, h := range m.hints() {
+		w := segsWidth(m.hintSegs(h))
+		if i > 0 {
+			x += 3 // the gap
+			if x+w > m.w {
+				break
+			}
+		}
+		out = append(out, footHint{h, x, x + w})
+		x += w
+	}
+	return out
+}
+
+func (m Model) hintSegs(h hint) []seg {
+	return []seg{m.theme.bold(h.key), m.theme.dim(" " + h.what)}
+}
+
 // footer is the bottom line: the keys that work here, the most useful first, as many as fit
 // whole.
 func (m Model) footer() string {
@@ -294,17 +328,65 @@ func (m Model) footer() string {
 		return t.line(m.w, on, []seg{t.bold(" " + m.conductor.note)}, nil)
 	}
 	line := []seg{t.dim(" ")}
-	for i, h := range m.hints() {
-		more := []seg{t.bold(h.key), t.dim(" " + h.what)}
+	for i, h := range m.footHints() {
 		if i > 0 {
-			more = append([]seg{t.dim("   ")}, more...)
-			if segsWidth(line)+segsWidth(more) > m.w {
-				break
-			}
+			line = append(line, t.dim("   "))
 		}
-		line = append(line, more...)
+		line = append(line, m.hintSegs(h.hint)...)
 	}
 	return t.line(m.w, on, line, nil)
+}
+
+// footClick presses the key of the hint clicked, so that it does what the key does there. A hint
+// of several keys takes no click, and nor does the rest of the line.
+func (m *Model) footClick(at tea.Mouse) tea.Cmd {
+	if at.Button != tea.MouseLeft || m.conductor.note != "" {
+		return nil
+	}
+	hints := m.footHints()
+	i := slices.IndexFunc(hints, func(h footHint) bool { return at.X >= h.x && at.X < h.end })
+	if i < 0 {
+		return nil
+	}
+	press, ok := hintPress(hints[i].key)
+	// A yes changes the line under the pointer: the second click of a double one must not press
+	// what has just come there.
+	if !ok || m.now().Sub(m.footYes) < m.settle {
+		return nil
+	}
+	armed := m.talk.arm
+	if strings.EqualFold(hints[i].key, "y") || strings.EqualFold(armed.key, "y") && press.Code == tea.KeyEnter {
+		m.footYes = m.now()
+	}
+	next, cmd := m.key(press)
+	*m = next.(Model)
+	if m.talk.arm != armed && m.talk.arm.key != "" {
+		m.talk.arm.clicked = true // a click types nothing
+	}
+	return cmd
+}
+
+// hintPress is the press of the key a hint names, false when it names none or several.
+func hintPress(name string) (tea.KeyPressMsg, bool) {
+	switch name {
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}, true
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}, true
+	case "tab":
+		return tea.KeyPressMsg{Code: tea.KeyTab}, true
+	case "space":
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}, true
+	}
+	key, ctrl := strings.CutPrefix(name, "ctrl+")
+	r, n := utf8.DecodeRuneInString(key)
+	switch {
+	case n == 0 || n != len(key):
+		return tea.KeyPressMsg{}, false
+	case ctrl:
+		return tea.KeyPressMsg{Code: r, Mod: tea.ModCtrl}, true
+	}
+	return tea.KeyPressMsg{Code: r, Text: key}, true
 }
 
 // needsYou is the items that wait on the operator.
