@@ -528,7 +528,9 @@ a running turn.
   turn with a marker line of its own:
   `{"type":"hyperion","subtype":"turn","session_id":...,"wake":...,"resume":...}`. The token is replaced by `<redacted>` in any line that holds it whole.
   It is for viewers: nothing judges a lane from it. It stays after `hyp lane done`, as the
-  journal does. The pane shows the model's text, each tool call and a line every 10 seconds.
+  journal does, but without its `stream_event` lines (partial messages): once the journal is
+  closed, `lane done` rewrites it through a temporary file and a rename, every other line byte
+  for byte. A failure, or a turn still running, leaves the file and is a warning. The pane shows the model's text, each tool call and a line every 10 seconds.
 - **Watching.** `hyp lane tail <item> [--follow]` prints the stream in plain text, and `hyp ui`
   shows it for the selected item on Enter as a conversation (docs/ui-design.md): the text,
   reading and searching folded to counts, a line per command or edit, and a line when a turn
@@ -1097,7 +1099,7 @@ be taking it from the agent. What constrains a lane lives in the state directory
 |---|---|
 | `<item>.lane.json` | The lane's record, as `hyp claim` printed it (`mode` is `operator` for a `--self` lane), with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
 | `<item>.push.lock` | Held by `hyp push` for as long as it pushes the lane (**What may run beside a tick**, below). Empty |
-| `<item>.stream.jsonl` | A headless lane's stream, every turn's (`[lab] lane_runner`, above). Mode 0600; kept after `hyp lane done` |
+| `<item>.stream.jsonl` | A headless lane's stream, every turn's (`[lab] lane_runner`, above). Mode 0600; kept after `hyp lane done`, without partial messages |
 | `<item>.runner.log` | The output of a headless lane's runner started by `hyp lane start`, every turn's. Mode 0600; kept after `hyp lane done` |
 | `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done`. An operator-run lane has none |
 | `<item>.claude/` | A Claude Code lane's private config directory (`CLAUDE_CONFIG_DIR`, "What a lane inherits" below). Mode 0700; holds `.claude.json`, which `hyp claim` seeds, and what Claude Code adds while the lane runs. Removed by `hyp lane done`, `hyp lane sweep` and the undo of a failed claim. A `--self` lane and an `agy` lane have none |

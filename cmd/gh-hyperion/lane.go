@@ -31,7 +31,9 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       local branch when the lane's pull request merged at its tip or it has no commits
       beyond the base (anything else stays and says why; never force-deleted, never touches
       a remote branch), appends a "close" line to the journal, and clears the item's Lane
-      on the board, which frees the slot, and then deletes the item's claim lock on GitHub
+      on the board, which frees the slot (once the journal is closed, a headless lane's
+      stream is rewritten without its partial messages; a failure there is a warning and
+      leaves the file), and then deletes the item's claim lock on GitHub
       (refs/hyperion/claims/<item>, ADR 0019; one already gone is not an error, and a failed
       delete is a warning and a lock_release_failed journal line, not a failed close). It can
       be run again: a step already done is skipped, and a rerun retries a delete that failed.
@@ -697,6 +699,10 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 			return doneResult{}, err
 		}
 		step("journal closed")
+		if err := lane.TrimStream(jr, a.Project.Name, item.ID); err != nil {
+			step("stream not trimmed: %v", err)
+			fmt.Fprintf(stderr, "lane done: warning: the stream was left as it was: %v\n", err)
+		}
 		// The record and settings go with the lane; a record left behind would still name its
 		// worktree to the hooks, and a later lane of the same item starts from its own.
 		if err := lanerec.RemoveState(jr, a.Project.Name, item.ID); err != nil {
