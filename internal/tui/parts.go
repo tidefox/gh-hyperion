@@ -4,6 +4,7 @@ import (
 	"math"
 	"strings"
 
+	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -35,7 +36,22 @@ func (t Theme) green(s string) seg  { return seg{s: s, fg: t.Colours.Green} }
 func (t Theme) red(s string) seg    { return seg{s: s, fg: t.Colours.Red} }
 func (t Theme) border(s string) seg { return seg{s: s, fg: t.Colours.Border} }
 func (s seg) strong() seg           { s.bold = true; return s }
-func (s seg) width() int            { return ansi.StringWidth(s.s) }
+func (s seg) width() int            { return cells.StringWidth(s.s) }
+
+// cells is how many cells a text takes, counted as the renderer counts: by wcwidth until the
+// terminal reports mode 2027, then by whole characters. The two differ on the Thai sara am and on
+// joined emoji. Only Update sets it.
+var cells = ansi.WcWidth
+
+// measure takes the terminal's report, on which Bubble Tea's renderer changes its own count.
+func (m *Model) measure(msg tea.ModeReportMsg) {
+	if msg.Mode == ansi.ModeUnicodeCore && (msg.Value == ansi.ModeReset || msg.Value == ansi.ModeSet || msg.Value == ansi.ModePermanentlySet) {
+		cells = ansi.GraphemeWidth
+		if m.pane.cache != nil {
+			m.pane.cache.lines = nil
+		}
+	}
+}
 
 // chip is a filled label: a key to press or a count. An orange one asks something of the
 // operator; any other is on the selected surface.
@@ -96,7 +112,7 @@ func (t Theme) cutSegs(segs []seg, w int) []seg {
 				continue
 			}
 		}
-		s.s = ansi.Truncate(s.s+" ", max(0, w), t.Glyphs.Ellipsis)
+		s.s = cells.Truncate(s.s+" ", max(0, w), t.Glyphs.Ellipsis)
 		return append(out, s)
 	}
 	return out
@@ -148,9 +164,9 @@ func (t Theme) panel(lines []string, w, h int, on Colour) []string {
 
 // pad cuts or fills a drawn line to w cells of a surface.
 func (t Theme) pad(s string, w int, on Colour) string {
-	n := ansi.StringWidth(s)
+	n := cells.StringWidth(s)
 	if n > w {
-		return ansi.Truncate(s, w, t.Glyphs.Ellipsis)
+		return cells.Truncate(s, w, t.Glyphs.Ellipsis)
 	}
 	return s + t.fill(w-n, on)
 }
@@ -178,7 +194,7 @@ func (t Theme) meter(cells int, share float64, colour Colour, mark float64) []se
 
 // wrapText is words cut into lines of at most w cells, with no spaces at their ends.
 func wrapText(s string, w int) []string {
-	out := strings.Split(ansi.Wrap(s, max(1, w), ""), "\n")
+	out := strings.Split(cells.Wrap(s, max(1, w), ""), "\n")
 	for i := range out {
 		out[i] = strings.TrimRight(out[i], " ")
 	}

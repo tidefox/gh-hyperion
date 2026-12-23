@@ -208,7 +208,7 @@ func diffRows(t Theme, l diffLine, w, digits int) []string {
 		ink = func(s string) seg { return seg{s: s, fg: mark.fg} }
 	}
 	var out []string
-	for i, part := range strings.Split(ansi.Hardwrap(l.text, max(1, w-digits-5), true), "\n") {
+	for i, part := range strings.Split(cells.Hardwrap(l.text, max(1, w-digits-5), true), "\n") {
 		if i > 0 {
 			num, mark = "", t.text(" ")
 		}
@@ -219,9 +219,9 @@ func diffRows(t Theme, l diffLine, w, digits int) []string {
 
 // fileHead is the line a file's diff stands under.
 func (t Theme) fileHead(w int, on Colour, lead []seg, name, counts string) string {
-	room := w - 2 - segsWidth(lead) - ansi.StringWidth(counts) - 1
-	if n := ansi.StringWidth(name); n > room && room > 4 { // the end of a path says the most
-		name = ansi.TruncateLeft(name, n-room+ansi.StringWidth(t.Glyphs.Ellipsis), t.Glyphs.Ellipsis)
+	room := w - 2 - segsWidth(lead) - cells.StringWidth(counts) - 1
+	if n := cells.StringWidth(name); n > room && room > 4 { // the end of a path says the most
+		name = cells.TruncateLeft(name, n-room+cells.StringWidth(t.Glyphs.Ellipsis), t.Glyphs.Ellipsis)
 	}
 	return t.inset(w, 1, on, append(lead, t.bold(name)), []seg{t.second(counts)})
 }

@@ -176,7 +176,7 @@ func (d mdDrawer) list(n *ast.List, w int, st seg) [][]seg {
 			out = append(out, nil)
 		}
 		lead := []seg{t.second(mark)}
-		under := []seg{{s: strings.Repeat(" ", ansi.StringWidth(mark))}}
+		under := []seg{{s: strings.Repeat(" ", cells.StringWidth(mark))}}
 		out = append(out, hang(lead, under, w, func(w int) [][]seg { return d.blocks(it, w, st) })...)
 		i++
 	}
@@ -195,11 +195,11 @@ func (d mdDrawer) code(lines []string, w int) [][]seg {
 	room := max(1, w-4)
 	var out [][]seg
 	put := func(s string) {
-		pad := max(0, w-2-ansi.StringWidth(s))
+		pad := max(0, w-2-cells.StringWidth(s))
 		out = append(out, []seg{lead, {s: s, fg: t.Colours.Text, on: on}, {s: strings.Repeat(" ", pad), on: on}})
 	}
 	for _, l := range lines {
-		if ansi.StringWidth(l) <= room {
+		if cells.StringWidth(l) <= room {
 			put(l)
 			continue
 		}
@@ -519,10 +519,11 @@ func wrapSegs(segs []seg, w int) [][]seg {
 				p.space, wide = one, false
 				return
 			}
-			if (wide || n > 1) && !strings.Contains(noStart, c) {
+			now := n > 1 && isWide(c)
+			if (wide || now) && !strings.Contains(noStart, c) {
 				p.endWord()
 			}
-			wide = n > 1
+			wide = now
 			p.word, p.wordW = appendSeg(p.word, one), p.wordW+n
 		})
 	}
@@ -533,6 +534,10 @@ func wrapSegs(segs []seg, w int) [][]seg {
 	return p.lines
 }
 
+// isWide says whether a character is a wide one, beside which a line may break. By wcwidth a Thai
+// letter with its sara am takes two cells too, in the middle of a word.
+func isWide(c string) bool { return ansi.StringWidth(c) > 1 }
+
 // eachCluster calls f with each character of s, its marks included, and its cells.
 func eachCluster(s string, f func(c string, w int)) {
 	for len(s) > 0 {
@@ -541,7 +546,7 @@ func eachCluster(s string, f func(c string, w int)) {
 			s = s[1:]
 			continue
 		}
-		c, n := ansi.FirstGraphemeCluster(s, ansi.GraphemeWidth)
+		c, n := ansi.FirstGraphemeCluster(s, cells)
 		if c == "" {
 			return
 		}
@@ -572,8 +577,8 @@ func longestPiece(segs []seg) int {
 		for _, f := range strings.Fields(s.s) {
 			for _, p := range pieces(f) {
 				run := 0
-				eachCluster(p, func(_ string, n int) {
-					if n > 1 {
+				eachCluster(p, func(c string, n int) {
+					if n > 1 && isWide(c) {
 						run = 0
 					}
 					run += n

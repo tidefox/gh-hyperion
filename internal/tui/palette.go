@@ -283,7 +283,7 @@ func (m Model) paletteLines() []string {
 	t, p := m.theme, m.palette
 	var out []string
 	add := func(s string) {
-		for _, l := range strings.Split(ansi.Wrap(s, max(1, m.w-1), ""), "\n") {
+		for _, l := range strings.Split(cells.Wrap(s, max(1, m.w-1), ""), "\n") {
 			out = append(out, " "+l)
 		}
 	}
