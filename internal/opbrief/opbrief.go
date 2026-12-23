@@ -115,10 +115,16 @@ func Events(j *journal.Journal, project string, since, until time.Time) ([]Event
 	return EventsWith(j, project, since, until, nil)
 }
 
+// Journals reads a project's journals, as *journal.Journal does.
+type Journals interface {
+	Items(project string) ([]string, error)
+	Read(project, item string) ([]journal.Entry, error)
+}
+
 // EventsWith is Events for a viewer that lists more than the brief: name is asked first what an
 // entry is, and an entry it does not know is the brief's to name. The item, the time and the
 // pull request are filled in for both.
-func EventsWith(j *journal.Journal, project string, since, until time.Time, name func(journal.Entry) (Event, bool)) ([]Event, error) {
+func EventsWith(j Journals, project string, since, until time.Time, name func(journal.Entry) (Event, bool)) ([]Event, error) {
 	items, err := j.Items(project)
 	if err != nil {
 		return nil, err

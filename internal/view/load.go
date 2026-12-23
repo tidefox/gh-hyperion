@@ -32,7 +32,8 @@ type Loader struct {
 	last View
 	have bool
 
-	streams streamCache
+	streams  streamCache
+	journals journalCache
 }
 
 // NewLoader returns a Loader for the options.
@@ -56,9 +57,9 @@ func (l *Loader) Reload() (v View, changed bool, err error) {
 		return l.last, false, nil
 	}
 	if l.streams == nil {
-		l.streams = streamCache{}
+		l.streams, l.journals = streamCache{}, journalCache{}
 	}
-	nv, err := buildView(l.Options, l.streams)
+	nv, err := buildView(l.Options, l.streams, l.journals)
 	if err != nil {
 		return l.last, false, err
 	}

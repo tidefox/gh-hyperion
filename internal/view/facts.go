@@ -103,7 +103,7 @@ type streamSum struct {
 }
 
 func (b builder) proof(v *View, it foreman.SnapshotItem) []string {
-	entries, err := b.jr.Read(b.o.Project, it.ID)
+	entries, err := b.journals().Read(b.o.Project, it.ID)
 	if err != nil {
 		if it.Lane == "" && b.o.Events < 0 { // else the lane or the events report it
 			b.problem(v, "journal of %s: %v", it.ID, err)
@@ -121,7 +121,7 @@ func (b builder) proof(v *View, it foreman.SnapshotItem) []string {
 
 // telemetry is what was measured of the item's latest run; nil if no lane ever claimed it.
 func (b builder) telemetry(v *View, item string) *Telemetry {
-	entries, err := b.jr.Read(b.o.Project, item)
+	entries, err := b.journals().Read(b.o.Project, item)
 	if err != nil {
 		return nil // proof or the lane reports it
 	}

@@ -114,7 +114,7 @@ func (b builder) checks(it Item) []Check {
 
 // verifyState is the state of a check that the full verify passes, in the item's open run.
 func (b builder) verifyState(it Item) string {
-	entries, err := b.jr.Read(b.o.Project, it.ID)
+	entries, err := b.journals().Read(b.o.Project, it.ID)
 	if err != nil || foreman.LastClaim(entries) < 0 {
 		return CheckOpen // proof or the lane reports a journal that cannot be read
 	}

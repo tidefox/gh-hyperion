@@ -238,10 +238,11 @@ type Event struct {
 
 // Build reads the state directory and returns the View. It fails only when the project name
 // or the root cannot be used; any state it cannot read is named in Problems.
-func Build(o Options) (View, error) { return buildView(o, nil) }
+func Build(o Options) (View, error) { return buildView(o, nil, nil) }
 
-// buildView is Build with what a Loader remembers of the streams it has read; nil reads them all.
-func buildView(o Options, streams streamCache) (View, error) {
+// buildView is Build with what a Loader remembers of the streams and journals it has read; nil
+// reads them all.
+func buildView(o Options, streams streamCache, journals journalCache) (View, error) {
 	jr, err := journal.New(o.Root)
 	if err != nil {
 		return View{}, err
@@ -265,7 +266,7 @@ func buildView(o Options, streams streamCache) (View, error) {
 	}
 	jr.Now = func() time.Time { return now }
 
-	b := builder{o: o, jr: jr, now: now, streams: streams}
+	b := builder{o: o, jr: jr, now: now, streams: streams, cache: journals}
 	v := View{Project: o.Project, Built: now, Groups: []Group{}, Columns: []Column{}, Lanes: []Lane{}, Events: []Event{},
 		BaseCI: BaseCI{Verdict: foreman.BaseCIUnknown}}
 	snap, haveSnap := b.snapshot(&v)
@@ -283,7 +284,11 @@ type builder struct {
 	now time.Time
 
 	streams streamCache
+	cache   journalCache
 }
+
+// journals reads jr's journals: every journal entry of a build comes through it.
+func (b builder) journals() cachedJournals { return cachedJournals{b.jr, b.cache} }
 
 func (b builder) problem(v *View, format string, args ...any) {
 	v.Problems = append(v.Problems, fmt.Sprintf(format, args...))
@@ -422,7 +427,7 @@ func (b builder) history(it *Item) {
 	if it.Status != board.NeedsYou && it.Status != board.Done {
 		return
 	}
-	entries, err := b.jr.Read(b.o.Project, it.ID)
+	entries, err := b.journals().Read(b.o.Project, it.ID)
 	if err != nil {
 		return
 	}
@@ -467,7 +472,7 @@ func (b builder) lane(v *View, it Item) Lane {
 	} else if !errors.Is(err, fs.ErrNotExist) {
 		b.problem(v, "heartbeat of %s: %v", it.ID, err)
 	}
-	entries, err := b.jr.Read(b.o.Project, it.ID)
+	entries, err := b.journals().Read(b.o.Project, it.ID)
 	if err != nil {
 		b.problem(v, "journal of %s: %v", it.ID, err)
 	}
@@ -529,7 +534,7 @@ func (b builder) events(v *View) {
 	if b.o.Events < 0 {
 		return
 	}
-	evs, err := opbrief.EventsWith(b.jr, b.o.Project, time.Time{}, b.now, eventOf)
+	evs, err := opbrief.EventsWith(b.journals(), b.o.Project, time.Time{}, b.now, eventOf)
 	if err != nil {
 		b.problem(v, "journals: %v", err)
 		return

@@ -68,10 +68,22 @@ type JournalData struct {
 	Shadow []ShadowDecision
 }
 
+// Journals reads the journals under one state directory, as *journal.Journal does.
+type Journals interface {
+	Items(project string) ([]string, error)
+	Read(project, item string) ([]journal.Entry, error)
+}
+
 // ReadJournals reads every journal under stateRoot (across all projects for host-wide pool
 // accounting) and extracts lane runs up to until. A missing stateRoot or project directory
 // yields empty data and no error; a damaged journal file returns an error.
 func ReadJournals(stateRoot, project string, until time.Time) (JournalData, error) {
+	return ReadJournalsFrom(&journal.Journal{Root: stateRoot}, stateRoot, project, until)
+}
+
+// ReadJournalsFrom is ReadJournals with the journals of stateRoot read through jr, by which a
+// caller may keep what it has read. It does not change the entries jr returns.
+func ReadJournalsFrom(jr Journals, stateRoot, project string, until time.Time) (JournalData, error) {
 	if stateRoot == "" {
 		return JournalData{}, nil
 	}
@@ -82,7 +94,6 @@ func ReadJournals(stateRoot, project string, until time.Time) (JournalData, erro
 	if err != nil {
 		return JournalData{}, fmt.Errorf("stats: read state directory %s: %w", stateRoot, err)
 	}
-	jr := &journal.Journal{Root: stateRoot}
 	var out JournalData
 	for _, e := range ents {
 		if !e.IsDir() || strings.HasPrefix(e.Name(), ".") {
