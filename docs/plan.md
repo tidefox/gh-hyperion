@@ -21,12 +21,12 @@ file in the project and calls the project's own commands.
 
 | Choice | Pick | Why |
 |---|---|---|
-| Process model | Stateless CLI + one Rex event script | No daemon to supervise; anything can crash and restart, and the foreman rebuilds its view from GitHub |
+| Process model | Stateless CLI + one foreman loop (`hyp foreman run`, ADR 0034; a Rex script until it is built) | No daemon that holds state; anything can crash and restart, and the foreman rebuilds its view from GitHub |
 | State | GitHub (board, issues, PRs) and git, plus a local journal | Humans and every harness can read it; nothing hidden |
 | Coordinator | None. Deterministic code | An LLM coordinator spends budget on bookkeeping that code does for free |
 | LLM role | Planner only: proposes in checked JSON | It can't act, so it can't advance a gate |
-| UI | Board (web, mobile), Rex panes, `hyp status`, and a minimal terminal UI (`hyp ui`) | The TUI keeps no state, reads only the state directory and the foreman's snapshot, and acts only through `hyp` commands (ADR 0027); its design is `docs/ui-design.md` (ADR 0031) |
-| Language | Go (CLI), Lua 5.1 (Rex scripts) | One static binary; Rex scripts are Lua |
+| UI | Board (web, mobile), `hyp status`, and a minimal terminal UI (`hyp ui`) | The TUI keeps no state, reads only the state directory and the foreman's snapshot, and acts only through `hyp` commands (ADR 0027); its design is `docs/ui-design.md` (ADR 0031) |
+| Language | Go; Lua 5.1 only in `rex/`, until it is removed (ADR 0034) | One static binary |
 
 Other shapes considered: event-driven in CI (agent runs in Actions; good later for small items),
 session managers (tmux + worktrees; attended only), local daemon with its own database (more to
@@ -378,6 +378,13 @@ and the planner each name a harness, a model and a pacing pool, so the scarcest 
 the short, rare work (the front door, review) and lanes spread across subscriptions. Skills stay
 in the open `SKILL.md` form, installed into each harness, so the front door runs wherever there
 is a shell.
+
+## Processes, not terminals
+
+Status: accepted (`docs/adr/0034-foreman-and-lanes-without-rex.md`), not built yet. The foreman
+is `hyp foreman run` and a lane is a detached process, so Hyperion needs no Rex and no
+multiplexer. The ADR gives the order of work. Until `rex/` is removed, the rest of this plan's
+Rex and pane text, and the section below, describe what runs.
 
 ## Rex as the driver
 
