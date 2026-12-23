@@ -320,7 +320,9 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	cmd.Dir = rec.Worktree
 	cmd.Env = headlessEnv(t.Environ, rec, token)
 	errTail := &lastWrites{max: stderrTail}
-	cmd.Stdout, cmd.Stderr = s, io.MultiWriter(errTail, out)
+	// The output may be a file (hyp lane start), which must never hold the token.
+	errOut := &redactor{w: out, token: []byte(token)}
+	cmd.Stdout, cmd.Stderr = s, io.MultiWriter(errTail, errOut)
 	cmd.WaitDelay = afterExitDelay
 	ownTree(cmd)
 
@@ -339,6 +341,7 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		ticker.Wait()
 		endGroup(cmd) // nothing claude left behind may go on writing in the worktree
 	}
+	errOut.flush()
 	if err := s.flush(); err != nil {
 		return TurnResult{}, fmt.Errorf("the stream file %s: %w", streamPath, err)
 	}
@@ -491,7 +494,12 @@ func headlessEnv(environ []string, rec Info, token string) []string {
 	}
 	set[ClaudeConfigEnv] = rec.ConfigDir
 	set[ClaudeTokenEnv] = token
-	drop := append(LaunchDrop(), rec.Launch.Drop...)
+	return launchEnv(environ, set, rec.Launch.Drop)
+}
+
+// launchEnv is environ without LaunchDrop and drop, with set on top.
+func launchEnv(environ []string, set map[string]string, drop []string) []string {
+	drop = append(LaunchDrop(), drop...)
 	var env []string
 	for _, kv := range environ {
 		name, _, _ := strings.Cut(kv, "=")
@@ -693,6 +701,30 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	defer s.mu.Unlock()
 	s.w.Write(p)
 	return len(p), nil
+}
+
+// redactor passes on whole lines with the token replaced, so one split across two writes is
+// still found.
+type redactor struct {
+	w              io.Writer
+	token, pending []byte
+}
+
+func (r *redactor) Write(p []byte) (int, error) {
+	r.pending = append(r.pending, p...)
+	if i := bytes.LastIndexByte(r.pending, '\n'); i >= 0 {
+		r.w.Write(bytes.ReplaceAll(r.pending[:i+1], r.token, []byte("<redacted>")))
+		r.pending = r.pending[i+1:]
+	}
+	return len(p), nil
+}
+
+// flush writes a last line that had no newline.
+func (r *redactor) flush() {
+	if len(r.pending) > 0 {
+		r.w.Write(bytes.ReplaceAll(r.pending, r.token, []byte("<redacted>")))
+		r.pending = nil
+	}
 }
 
 // lastWrites keeps the last max bytes written to it.

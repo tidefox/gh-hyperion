@@ -41,9 +41,21 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       reported as "status not set: ..." without undoing the close). A lane closed any other
       way, or with --force, keeps its Status: where that item goes is a person's decision.
       Exit 0 on success, 1 on a refusal or error, 2 on bad usage.
+  gh-hyperion lane start [-C dir] [claim flags] [<item>]
+  gh-hyperion lane start [-C dir] --reopen [--prompt text] [--fresh] <item>
+      Starts a headless lane with no terminal and no Rex. The first form claims as hyp claim
+      does, with its flags, then starts the lane's runner (hyp lane headless) in a session of
+      its own, so it goes on when this command or its terminal ends; its output is appended to
+      <item>.runner.log in the state directory. The second form runs the next turn of a claimed
+      lane, telling it --prompt, in a new session with --fresh; it refuses while a turn of the
+      lane is running. The runner's environment is the launch's, without the credentials claim
+      names. Pane and operator-run lanes are refused. A start that fails after the claim leaves
+      the lane claimed and says how to reopen it. Prints JSON once the turn has begun. Exit 0
+      on a start, 1 on a refusal or error, 2 on bad usage.
   gh-hyperion lane headless [-C dir] [--prompt text] <item>
       Runs one turn of a headless lane ([lab] lane_runner = "headless") as claude -p and
-      returns when claude does. It is what the lane's pane runs; rex/lane.lua starts it.
+      returns when claude does. It is what the lane's pane runs (rex/lane.lua starts it), and
+      what hyp lane start runs with no pane.
       The stream goes to <item>.stream.jsonl in the state directory. A turn past
       deadlines.lane_turn_minutes is stopped with its processes. Exit 0 when the journal
       has the turn's verify pass, 1 otherwise, 2 on bad usage.
@@ -151,6 +163,9 @@ const cleanupWait = 10 * time.Minute
 func laneCmd(args []string, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "headless" {
 		return laneHeadlessCmd(args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "start" {
+		return laneStartCmd(args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "tail" {
 		return laneTailCmd(args[1:], stdout, stderr)
