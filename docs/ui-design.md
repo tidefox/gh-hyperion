@@ -235,6 +235,11 @@ alone.
 
 Everything a click does has a key.
 
+A click on a hint in the bottom line presses its key, also while a text box or the palette has the
+keys, and types nothing into the text. A hint of several keys, such as move or a choice of letters,
+takes no click, and nor does the rest of the line. After a click that said yes, another within 0.4
+seconds does nothing, so the second of a double click does not press what has just come up there.
+
 | Key | Does | Key | Does |
 |---|---|---|---|
 | `↑` `↓` | Move | `n` | Next item that needs you |
