@@ -35,8 +35,7 @@ func cardAsked(t *testing.T, w, h int) (Model, *journal.Journal) {
 	jr, _ := streamState(t, lanerec.RunnerHeadless)
 	appendStream(t, jr, lines(recorded()[:11]...))
 	ask(t, jr, question)
-	m := New(Options{Theme: NewTheme(PlainGlyphs()), Lanes: LaneLogs(jr.Root, "acme-widgets"),
-		Getenv: func(string) string { return "" }})
+	m := New(Options{Theme: NewTheme(PlainGlyphs()), Lanes: LaneLogs(jr.Root, "acme-widgets")})
 	m.now = jr.Now
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: w, Height: h})
@@ -102,8 +101,7 @@ func TestAnItemWaitingForApprovalShowsChecksAndTheLinkAndNoAct(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		m := New(Options{Theme: NewTheme(PlainGlyphs()), Lanes: LaneLogs(jr.Root, "acme-widgets"),
-			Getenv: func(string) string { return "" }})
+		m := New(Options{Theme: NewTheme(PlainGlyphs()), Lanes: LaneLogs(jr.Root, "acme-widgets")})
 		t.Cleanup(m.Close)
 		m = send(m, tea.WindowSizeMsg{Width: 100, Height: 30})
 		m = send(m, viewMsg{v: statusView(status, approvalPR()), changed: true})

@@ -343,8 +343,7 @@ func draftOptions(t *testing.T) Options {
 		t.Fatal(err)
 	}
 	return Options{Theme: th, Now: func() time.Time { return draftNow }, Lanes: LaneLogs(draftState(t), "acme-widgets"),
-		Dir: "/work/acme-widgets", Pace: draftPools, Slots: 4, Verify: draftVerify, Talk: &draftTalker{},
-		Getenv: func(string) string { return "" }}
+		Dir: "/work/acme-widgets", Pace: draftPools, Slots: 4, Verify: draftVerify, Talk: &draftTalker{}}
 }
 
 // draftModel is the UI at w by h with v read, and every lane but #39 seen.

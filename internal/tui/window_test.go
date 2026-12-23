@@ -46,8 +46,8 @@ func windowOn(t *testing.T, w, h int, pools []PacePool) Model {
 		`{"type":"result","stop_reason":"end_turn","total_cost_usd":0.5,"usage":{"input_tokens":2,"cache_creation_input_tokens":30,"cache_read_input_tokens":40,"output_tokens":5}}`))
 	m := New(Options{
 		Theme: NewTheme(PlainGlyphs()), Now: func() time.Time { return testNow },
-		Lanes: LaneLogs(jr.Root, "acme-widgets"), Getenv: func(string) string { return "" },
-		Pace: func(time.Time) ([]PacePool, error) { return pools, nil },
+		Lanes: LaneLogs(jr.Root, "acme-widgets"),
+		Pace:  func(time.Time) ([]PacePool, error) { return pools, nil },
 	})
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: w, Height: h})

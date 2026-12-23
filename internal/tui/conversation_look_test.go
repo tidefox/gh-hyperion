@@ -42,7 +42,7 @@ func (l look) open(t *testing.T, w, h int) Model {
 		l.theme = NewTheme(PlainGlyphs())
 	}
 	m := New(Options{Theme: l.theme, Now: func() time.Time { return testNow }, Lanes: LaneLogs(jr.Root, "acme-widgets"),
-		Verify: lookVerify, Getenv: func(string) string { return "" }})
+		Verify: lookVerify})
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: w, Height: h})
 	it := l.item

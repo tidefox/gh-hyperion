@@ -427,9 +427,8 @@ func (m *Model) send() tea.Cmd {
 		m.conductor.note = "a turn is running: wait for it, or ctrl+x stops it"
 		return nil
 	}
-	// A pane being opened may not be there yet for the check below to find.
 	if m.conductor.busy {
-		m.conductor.note = "nothing sent: the full harness is opening"
+		m.conductor.note = "nothing sent: the conversation is open in the full harness"
 		return nil
 	}
 	t.retire()
@@ -442,23 +441,9 @@ func (m *Model) send() tea.Cmd {
 	}
 	m.talk.running, m.talk.live = t, &liveEvents{}
 	api, live, session := m.talk.api, m.talk.live, t.session
-	rex, inRex := m.conductor.rex, m.conductor.getenv("REX_BLOCK") != ""
-	label := m.harnessLabel(session)
 	turn := func() tea.Msg {
-		done := talkDoneMsg{t: t, message: message}
-		// The UI sends nothing to a session the full harness holds (ADR 0031, point 3).
-		if inRex && session != "" {
-			switch block, err := findBlock(rex, label); {
-			case err != nil:
-				done.err = fmt.Errorf("nothing sent: cannot list Rex panes: %w", err)
-				return done
-			case block != "":
-				done.err = fmt.Errorf("nothing sent: the conversation is open in the full harness; close it first")
-				return done
-			}
-		}
-		done.res, done.err = api.Turn(session, message, live.add)
-		return done
+		res, err := api.Turn(session, message, live.add)
+		return talkDoneMsg{t: t, message: message, res: res, err: err}
 	}
 	return tea.Batch(turn, pulse())
 }
@@ -513,10 +498,7 @@ func (msg talkDoneMsg) take(m *Model) tea.Cmd {
 	}
 	if msg.err != nil {
 		why := clean(msg.err.Error())
-		if !strings.HasPrefix(why, "nothing sent") {
-			why = "the turn did not end: " + why
-		}
-		t.failed(why)
+		t.failed("the turn did not end: " + why)
 		// What never reached a session, or started none, goes back to the box.
 		if (t.session == "" || res.Session == "") && t.box.String() == "" {
 			t.box.insert(msg.message)
@@ -1166,12 +1148,6 @@ func (m *Model) follows(i int) tea.Cmd {
 		return cmd
 	}
 	return nil
-}
-
-// harnessLabel marks the Rex pane of a conversation in the full harness. It must not start
-// with "hyp:", which the foreman reads as a lane's pane.
-func (m Model) harnessLabel(session string) string {
-	return conductorLabel + m.v.Project + ":" + session
 }
 
 // talkKey takes a key while the text box has the keys.
