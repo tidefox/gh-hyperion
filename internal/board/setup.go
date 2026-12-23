@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -79,7 +80,8 @@ type optionInput struct {
 
 // Setup makes the project's board what Hyperion needs: a Status field with the six statuses,
 // and Lane, Priority, Size and Tier fields. It changes only what is missing, so it can run again,
-// and it never removes an option an item holds.
+// and it never removes an option an item holds. An existing Tier field gains the options of
+// Tiers it lacks and keeps all it has; existing Lane, Priority and Size fields are left alone.
 //
 // Status options are matched to the six without regard to case ("In Progress" becomes
 // "In progress", keeping its ID and its items). Any other option is removed if no item holds
@@ -135,7 +137,18 @@ func Setup(ctx context.Context, cfg Config) (*Report, error) {
 	}
 	// Lane, Priority, Size and Tier.
 	for _, sp := range setupFields {
-		if _, ok := byName[sp.name]; ok {
+		if f, ok := byName[sp.name]; ok {
+			if sp.name != "Tier" {
+				continue
+			}
+			want, added := planTier(f.Options)
+			if len(added) == 0 {
+				continue
+			}
+			if err := g.do(ctx, "UpdateField", updateFieldMutation, map[string]any{"field": f.ID, "options": want}, &json.RawMessage{}); err != nil {
+				return rep, fmt.Errorf("board %s: update the Tier field: %w", g.spec, err)
+			}
+			rep.Changes = append(rep.Changes, "Tier: added "+pluralWord(len(added), "option")+" "+strings.Join(added, ", "))
 			continue
 		}
 		var opts []optionInput
@@ -152,6 +165,27 @@ func Setup(ctx context.Context, cfg Config) (*Report, error) {
 		rep.Changes = append(rep.Changes, fmt.Sprintf("%s: created (%s)", sp.name, what))
 	}
 	return rep, nil
+}
+
+// planTier returns the options an existing Tier field should have after setup: every one it
+// has, unchanged, then each of Tiers it lacks. added names the latter. A name that differs only
+// in case counts as present, as SetTier matches it.
+func planTier(have []fieldOption) (want []optionInput, added []string) {
+	for _, o := range have {
+		color := o.Color
+		if color == "" {
+			color = "GRAY"
+		}
+		want = append(want, optionInput{ID: o.ID, Name: o.Name, Color: color, Description: o.Description})
+	}
+	for i, t := range Tiers {
+		if slices.ContainsFunc(have, func(o fieldOption) bool { return strings.EqualFold(o.Name, t) }) {
+			continue
+		}
+		added = append(added, t)
+		want = append(want, optionInput{Name: t, Color: optionColors[i%len(optionColors)]})
+	}
+	return want, added
 }
 
 func hasExtra(opts []fieldOption) bool {

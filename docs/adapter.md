@@ -739,9 +739,11 @@ option.
   Status field that is missing is created with the six.
 - **Lane, Priority, Size, Tier.** Each is created when the project has no field of that name:
   Lane as text, Priority as a single select (`P0` to `P3`), Size as a single select (`XS` to
-  `XL`), Tier as a single select (`S`, `M`, `L`). A field that exists is not touched, but one
-  of a type the table above does not allow (for example a date Lane, a number Size, or a text
-  Tier) stops setup before it writes anything.
+  `XL`), Tier as a single select (`S`, `M`, `L`). An existing Tier field gains whichever of
+  `S`, `M` and `L` it lacks (matched without regard to case), at the end; every option it has
+  is kept with its ID, name, color and description. Existing Lane, Priority and Size fields are
+  not touched. A field of a type the table above does not allow (for example a date Lane, a
+  number Size, or a text Tier) stops setup before it writes anything.
 - It prints one line per change, or `nothing to change`, then a line per option it kept. A
   second run on a set-up board makes no write. Exit 0, 1 on a refusal or API error, 2 on bad
   usage. If a write fails, the lines printed so far are what was done.
@@ -2354,9 +2356,9 @@ In a lane, each push that opens or updates a pull request (including a forced pu
   before opening the pull request. An open pull request's body is not rewritten on later
   pushes; instead `hyp in-review` posts or updates one App comment on the pull request with
   the same line plus `, CI green at <sha>` when CI goes green.
-- **A board made before ADR 0023 keeps its old options.** `hyp board setup` does not touch a
-  Tier field that exists, so such a board needs `S`, `M` and `L` added as options by hand; until
-  then a write finds no option of that name and is the warning above, never a failed push.
+- **A board made before ADR 0023 needs setup run again.** `hyp board setup` adds `S`, `M` and
+  `L` to its Tier field and keeps the old options; until then a write finds no option of that
+  name and is the warning above, never a failed push.
 
 ## Checking fix commits: `hyp commits check-fix`
 
