@@ -45,7 +45,8 @@ HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion claim   # pick from Ready, make a w
 gh-hyperion brief <item>                       # write the lane's brief again
 gh-hyperion brief --me                         # brief the operator: what needs you, lanes, what changed since last time
 gh-hyperion lane done <item>                   # cleanup, remove the worktree, free the lane (a merged pull request also moves the item to Done)
-rex do rex/lane.lua model=claude-sonnet-5-5    # claim, then open the lane in a Rex tab
+HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion lane start   # claim, then start the lane with no terminal
+gh-hyperion lane tail --follow <item>          # what a lane is doing
 gh-hyperion watch 12                           # one look at a pull request's checks: a JSON verdict
 gh-hyperion status                             # the lanes, their pull request and verdict
 gh-hyperion tick --pane alive <item>           # what the foreman does next for one lane (JSON ops)
@@ -55,8 +56,19 @@ gh-hyperion needs-you --kind k --reason r <item>  # move to Needs you, post one 
 gh-hyperion choke --screen-hash h <item>       # working, turn-ended, choked or permission-prompt
 gh-hyperion plan --dry-run                     # shape Inbox and order Ready: what the planner would write
 gh-hyperion plan                               # one planner call per queue change; code checks, then writes
-rex do rex/foreman.lua project=. lane=rex/lane.lua model=claude-sonnet-5-5 --for 12h
+gh-hyperion foreman start --model claude-sonnet-5-5 --for 12h   # the watch loop, with no terminal
+gh-hyperion foreman show                       # whether it runs, since when, and with what
+gh-hyperion foreman stop                       # stop it; running lanes go on
+gh-hyperion ui                                 # lanes, board and foreman on one screen
 ```
+
+`hyp` is the short alias for `gh-hyperion`. The foreman watches the lanes and claims from Ready
+into each free slot until the `--for` window ends. `hyp foreman start` runs it as a process of
+its own, one per project on a host. In `hyp ui`, `f` opens its panel and `s` there starts or
+stops it; a start from the UI passes no flags, so it takes the model from `HYPERION_MODEL` and
+has no claiming window. Stopping the foreman leaves running lanes running, as does quitting the
+UI. `hyp lane start` and the foreman's claims need a headless lane
+(`[lab] lane_runner = "headless"`, Claude Code only).
 
 Every act on GitHub is the App's, with a token minted for that one act and repository and
 revoked after it (`docs/adr/0003-agent-credentials.md`); the App ID comes from
