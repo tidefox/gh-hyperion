@@ -4,6 +4,7 @@
 # licence file, or one whose licence is not a permissive one. With --check it writes nothing and
 # fails when the file is not up to date.
 set -eu
+export LC_ALL=C # one order on every machine
 cd "$(dirname "$0")/.."
 out=THIRD_PARTY_NOTICES.md
 new=$(mktemp)
