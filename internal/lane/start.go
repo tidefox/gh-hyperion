@@ -19,6 +19,9 @@ const RunnerLogExt = ".runner.log"
 // runner waits for a turn lock before it gives up.
 const startWait = 30 * time.Second
 
+// errNoTurnLock is what TurnRunning and StopTurn answer on a system with no turn lock.
+var errNoTurnLock = errors.New("this system has no turn lock: a headless turn cannot be seen or stopped")
+
 // Runner is a headless lane's runner that StartRunner started.
 type Runner struct {
 	PID int    `json:"pid"`
@@ -50,18 +53,14 @@ func StartRunner(jr *journal.Journal, rec Info, prompt string, environ []string,
 		return none, fmt.Errorf("another start of %s is under way", rec.Item)
 	}
 	defer release()
-	turnPath, err := file(".turn")
-	if err != nil {
+	// Not TryLock: a tick or status that looks at this moment must not read as a turn.
+	running, err := TurnRunning(jr, rec.Project, rec.Item)
+	if err != nil && !errors.Is(err, errNoTurnLock) {
 		return none, err
 	}
-	free, ok, err := TryLock(turnPath)
-	if err != nil {
-		return none, err
-	}
-	if !ok {
+	if running {
 		return none, fmt.Errorf("a headless turn of %s is already running", rec.Item)
 	}
-	free()
 	if prepare != nil {
 		if err := prepare(); err != nil {
 			return none, err

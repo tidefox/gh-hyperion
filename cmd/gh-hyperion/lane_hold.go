@@ -220,11 +220,12 @@ func laneStopCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// doLaneStop ends a running lane without losing its work: it closes the lane's pane, moves
-// the item to status, frees the slot and journals "stop" and "close". The worktree and the
-// branch stay, and so do the commits and files in them. Nothing changes if the pane cannot be
-// closed, since a lane whose session still runs must not lose its slot. Each step after the
-// pane is safe to repeat, so a run that fails part way is finished by running it again.
+// doLaneStop ends a running lane without losing its work: it ends the lane's session (a
+// headless lane's turn with its processes, else the lane's pane), moves the item to status,
+// frees the slot and journals "stop" and "close". The worktree and the branch stay, and so do
+// the commits and files in them. Nothing changes if the session cannot be ended, since a lane
+// whose session still runs must not lose its slot. Each step after that is safe to repeat, so
+// a run that fails part way is finished by running it again.
 func doLaneStop(ctx context.Context, dir, ref, status string, stderr io.Writer) (stopResult, error) {
 	h, err := openHoldTarget(ctx, dir, ref, "stop")
 	if err != nil {
@@ -238,16 +239,39 @@ func doLaneStop(ctx context.Context, dir, ref, status string, stderr io.Writer) 
 	if foreman.Operator(h.entries) {
 		step("operator-run lane: no pane to close")
 	} else {
-		if err := closeLanePane(ctx, h.item.ID); err != nil {
+		rec, err := lanerec.ReadState(h.jr, h.a.Project.Name, h.item.ID)
+		switch {
+		case err != nil && !errors.Is(err, lanerec.ErrNoState):
+			// It may be a headless lane, which closing a pane would not end.
 			return stopResult{}, fmt.Errorf("nothing was changed: %w", err)
+		case rec.Runner == lanerec.RunnerHeadless:
+			// The turn lock stays held until the slot is free, so no new turn slips in.
+			release, ended, err := lane.StopTurn(h.jr, h.a.Project.Name, h.item.ID)
+			if err != nil {
+				return stopResult{}, fmt.Errorf("nothing was changed: %w", err)
+			}
+			defer release()
+			if ended {
+				step("turn ended with its processes")
+			} else {
+				step("no turn was running")
+			}
+			// A pane that showed the turns is only tidied away: the lane needs none.
+			if err := closeLanePane(ctx, h.item.ID); err != nil && !errors.Is(err, exec.ErrNotFound) {
+				fmt.Fprintln(stderr, "lane stop: warning:", err)
+			}
+		default:
+			if err := closeLanePane(ctx, h.item.ID); err != nil {
+				return stopResult{}, fmt.Errorf("nothing was changed: %w", err)
+			}
+			step("pane closed")
 		}
-		step("pane closed")
 	}
 	if h.item.Status == status {
 		step("status already %s", status)
 	} else {
 		if _, err := h.t.Move(ctx, h.item.ID, status); err != nil {
-			return stopResult{}, fmt.Errorf("the pane is closed but the item did not move (run lane stop again): %w", err)
+			return stopResult{}, fmt.Errorf("the lane's session is ended but the item did not move (run lane stop again): %w", err)
 		}
 		step("status %s", status)
 	}

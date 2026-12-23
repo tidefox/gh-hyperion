@@ -269,11 +269,17 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 	laneByPR := map[int]int{}
 	laneByBranch := map[string]int{}
 	var localItems []string
+	turns := map[string]string{} // the headless lanes' states
 	for i, it := range running {
+		turn, terr := lane.TurnRunning(e.jr, e.a.Project.Name, it.ID) // before the journal, as in status
 		l, lerr := readLocalReadOnly(e.jr, e.a.Project.Name, it)
+		if lerr == nil && l.Headless {
+			lerr = terr
+			turns[it.ID] = turnState(turn)
+		}
 		prNum := foreman.PRNumber(l.Entries)
 		laneStates[i] = laneCtx{item: it, local: l, prNum: prNum, err: lerr}
-		if lerr == nil && l.Local && !foreman.Operator(l.Entries) {
+		if lerr == nil && l.Local && !l.Headless && !foreman.Operator(l.Entries) {
 			localItems = append(localItems, it.ID)
 		}
 		if prNum > 0 {
@@ -401,11 +407,16 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 			nl.Host = "local"
 			nl.Branch = ls.local.Branch
 			nl.Worktree = ls.local.Worktree
+			pane := panes[it.ID]
+			if ls.local.Headless {
+				pane = turns[it.ID]
+			}
 			choke := foreman.Detect(foreman.ChokeInput{
 				Beat:      ls.local.Beat,
 				Entries:   ls.local.Entries,
 				Screen:    ls.local.Screen,
-				Pane:      panes[it.ID],
+				Pane:      pane,
+				Headless:  ls.local.Headless,
 				Now:       e.now,
 				TurnLimit: turnLimit,
 			})
@@ -466,6 +477,9 @@ func readLocalReadOnly(jr *journal.Journal, project string, item board.Item) (lo
 		l.Worktree, _ = claim.Fields["worktree"].(string)
 		l.Branch, _ = claim.Fields["branch"].(string)
 		l.Base, _ = claim.Fields["base"].(string)
+		if rec, err := lanerec.ReadState(jr, project, item.ID); err == nil {
+			l.Headless = rec.Runner == lanerec.RunnerHeadless
+		}
 		switch b, err := hook.ReadBeat(jr, project, item.ID); {
 		case err == nil:
 			l.Beat = &b

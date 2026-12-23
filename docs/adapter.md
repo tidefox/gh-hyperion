@@ -509,9 +509,19 @@ message gives the reopen command.
 `--reopen` refuses a pane or operator-run lane, and refuses while the lane's turn lock is held.
 `--fresh` gives the lane a new session first, as `hyp lane fresh-session` does.
 
-A lane started this way has no pane. `hyp lane stop` and `hyp lane done` do not stop its
-runner, and the foreman, which looks for a pane, does not see that it runs: wait for the turn
-to end, or end the runner's `pid` with `SIGTERM`, which stops `claude` and what it started.
+A lane started this way has no pane, and none is needed to see or stop a headless lane,
+however it was started. `hyp status`, `hyp next` and `hyp tick` take it as alive while its turn
+lock (`<item>.turn` in the state directory) is held and as exited otherwise, whatever a
+heartbeat, a screen or `--pane` says, and they run no `rex` command for it. While the turn runs
+the foreman does nothing to the lane (a merged or closed pull request and the board still
+count). Once it has ended, the next tick acts, with no wait for a heartbeat to age; only a turn
+that was asked for and has not begun is given three minutes to take the lock.
+
+`hyp lane stop` ends the runner, `claude` and what they started, and holds the turn lock until
+the slot is free. The lock file names the runner and `claude` by process id and start time: an
+id whose start time differs is another process's by now and is never signalled. If the turn
+cannot be ended, nothing on the board or in the journal changes. `hyp lane done` does not stop
+a running turn.
 
 - **The stream** goes to `<state>/<project>/<item>.stream.jsonl` (mode 0600), one JSON object
   per line as `claude` printed it, each turn appended after the last. The runner begins each
@@ -1450,7 +1460,7 @@ to one size-capped line.
 | `hyp lane say <item> "<msg>"` | `say` | unchanged | Wakes an idle lane once, with fixed text, to read the note under Operator note in its brief; a working lane reads it next turn; shown once. No wake budget spent. An operator-run lane is not woken. Refuses an item with no lane |
 | `hyp lane hold <item>` | `hold` | unchanged | Takes no act on the lane: no wake, reopen, nudge, escalation, deadline failure or move to In review. The slot stays taken; `hyp status` shows it held; a merged pull request still closes it. Idempotent |
 | `hyp lane release <item>` | `release` | unchanged | Resumes normal ticks; deadlines and the wake budget count from the release. Idempotent; does not clear a halt |
-| `hyp lane stop <item> [--to Ready\|Inbox]` | `stop` | Ready (default) or Inbox, Lane cleared | Closes the pane and frees the slot; keeps the branch, worktree and any open pull request. A later claim refuses to overwrite the kept branch and names it |
+| `hyp lane stop <item> [--to Ready\|Inbox]` | `stop` | Ready (default) or Inbox, Lane cleared | Ends the session (a headless lane's processes, else the pane) and frees the slot; keeps the branch, worktree and any open pull request. A later claim refuses to overwrite the kept branch and names it |
 | `hyp lane override <item> --reason <text>` (built) | `override` (reason, gate, head SHA), then a `say` carrying the reason | the status it left (In progress), lane intact | The reason reaches the lane as an operator note in its next brief; the wake budget for that kind starts over, as at any Needs you. Refuses without a reason (exit 2), an item not in Needs you, or an unlisted gate, changing nothing. `hyp stats` counts overrides |
 | `hyp foreman halt [--reason text]` (built; see Halt above) | `foreman_halt`, `foreman_resume` | unchanged | Claims nothing and acts on no lane, as if all were held, until `hyp foreman resume` (which clears a pause too). No session is killed; `hyp status` and `hyp brief` show it |
 
@@ -1785,7 +1795,9 @@ directory no environment variable is set.
 
 ### What the foreman does: `hyp tick`
 
-`hyp tick [-C dir] --pane alive|exited|missing [--screen file|-] [--claims n] [--max-claims n] [--until time] <item>` prints one step as JSON.
+`hyp tick [-C dir] [--pane alive|exited|missing] [--screen file|-] [--claims n] [--max-claims n] [--until time] <item>` prints one step as JSON.
+A pane lane needs `--pane`; a headless lane needs none, and what it is given is not used
+("Headless lanes").
 The pull request it looks at is the one the latest `push` entry of this run (after the latest
 claim) names, never one found by branch name, which an earlier run or a fork may have used, and
 "pushed" is that entry's commit, not a git ref an earlier run may have left. `hyp status`, which
