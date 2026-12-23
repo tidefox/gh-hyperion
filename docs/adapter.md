@@ -1326,9 +1326,9 @@ the panes again on every tick, so it may be stopped and started at any time.
 
 **The loop without Rex.** `hyp foreman run [-C dir] [--interval 60] [--max-lanes n]
 [--claim=false] [--max-claims n] [--until time | --for dur] [--attended] [--model m]
-[--effort level] [--once] [--dry] [--logfile=false]` watches this host's headless and
-operator-run lanes and claims into its free slots
-([ADR 0034](adr/0034-foreman-and-lanes-without-rex.md)). It runs no `hyp plan` yet.
+[--effort level] [--plan=false] [--once] [--dry] [--logfile=false]` watches this host's headless
+and operator-run lanes, claims into its free slots and plans the queue
+([ADR 0034](adr/0034-foreman-and-lanes-without-rex.md)).
 
 - After the lanes, each tick fills every free slot by the rules of **Filling the slots**, **The
   base**, **Pause and per-run budget**, **Halt** and **A red default branch** here: the same
@@ -1346,8 +1346,13 @@ operator-run lanes and claims into its free slots
 - It makes each plan itself, with the code of `hyp tick`, and carries out the ops as the script
   does: in order, stopping at the first that fails, only the listed commands, never a merge. A
   `reopen` is `hyp lane start --reopen`; a `close_pane` of a headless lane stops its turn.
-- A `push` is **not** in the background yet: the other lanes wait until it ends. The lane is then
-  planned again at once, so auto-merge is armed.
+- A `push` and `hyp plan` run beside the loop, by the rules of **Pushes** and **The queue** here:
+  at most two pushes, each a `hyp push` of a different lane, and one plan, which claims wait for.
+  A lane whose push runs is not planned; one that found no free slot is planned again when a push
+  ends, and a successful push's lane at once, so auto-merge is armed. While a push runs, the loop
+  looks every 2 s whether it has ended; a finished plan is reaped at the next tick. A push has two
+  hours and five minutes, a plan eight minutes. `--plan=false` turns the plan off, and `--once`
+  waits for what it started.
 - A pane lane, and a plan that types into a pane, is logged and left.
 - It writes the board snapshot and `foreman.log` as the script does.
 - One runs per project on a host: it holds `foreman.run.lock` in the state directory, and a second
@@ -1356,8 +1361,9 @@ operator-run lanes and claims into its free slots
   `rex/foreman.lua` left running acts on no lane, pane lanes included, and claims nothing.
 - `--dry` prints each tick's ops and runs none, writes no snapshot and takes no lock (planning
   still journals what it sees, as `hyp tick` does).
-- An interrupt ends the loop and a command it was running (a push, a rebase, a reviewer). It stops
-  no lane.
+- An interrupt ends the loop and every command it was running (pushes, the plan, a rebase, a
+  reviewer). It stops no lane. A `hyp push` that is interrupted or terminated ends its
+  `commands.pre_pr` too, and journals nothing unless the branch had already been pushed.
 
 **Looking again sooner.** A harness with no Stop hook ends a turn, as far as the foreman can
 tell, when its pane has sat unchanged at the idle prompt for 30 s with a clean worktree. When

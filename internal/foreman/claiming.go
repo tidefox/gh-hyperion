@@ -160,8 +160,26 @@ func (c *Claiming) Fill(ctx context.Context, running int) {
 	}
 	armed := c.armed
 	c.fill(ctx, running)
-	// With no claim to ask for, the end of the window is still said when it comes.
-	if !armed && !c.Until.IsZero() && c.said["stop"] == "" {
+	if !armed {
+		c.windowEnd(ctx)
+	}
+}
+
+// Wait is Fill while something holds every claim: it claims nothing, and says whether a claim
+// was asked for.
+func (c *Claiming) Wait(ctx context.Context) bool {
+	if c.Off {
+		return false
+	}
+	if !c.armed {
+		c.windowEnd(ctx)
+	}
+	return c.armed
+}
+
+// windowEnd says the end of the claim window when it comes, with no claim to ask for.
+func (c *Claiming) windowEnd(ctx context.Context) {
+	if !c.Until.IsZero() && c.said["stop"] == "" {
 		c.open(ctx)
 	}
 }

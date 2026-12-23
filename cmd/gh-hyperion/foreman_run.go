@@ -29,6 +29,7 @@ const (
 	minInterval = 5 // seconds
 	opTimeout   = 10 * time.Minute
 	longTimeout = 125 * time.Minute // a push, rebase or review runs the project's own commands
+	planTimeout = 8 * time.Minute   // over the planner's own 3 minutes plus the board writes
 	stopRun     = "foreman_run"     // can-claim's stopped_by while `hyp foreman run` holds the project
 )
 
@@ -57,19 +58,27 @@ var (
 	}
 )
 
+// hypLimit is how long the hyp command may run.
+func hypLimit(command string) time.Duration {
+	switch command {
+	case "push", "rebase", "reviewer":
+		return longTimeout
+	case "plan":
+		return planTimeout
+	}
+	return opTimeout
+}
+
 // execHyp runs this binary as a process group of its own, so that an interrupt or a time limit
-// ends it with all it started. A headless runner leaves that group (it is a session of its
-// own), so no lane is touched.
+// ends it with all it started: push and plan end their own commands when asked to. A headless
+// runner leaves that group (it is a session of its own), so no lane is touched. A command that
+// fails still returns what it printed.
 func execHyp(ctx context.Context, argv []string) (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
 		return "", err
 	}
-	limit := opTimeout
-	switch argv[0] {
-	case "push", "rebase", "reviewer":
-		limit = longTimeout
-	}
+	limit := hypLimit(argv[0])
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, argv...)
@@ -88,7 +97,7 @@ func execHyp(ctx context.Context, argv []string) (string, error) {
 	case errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return "", fmt.Errorf("timed out after %s", limit)
 	}
-	return "", opError(err, errb.String(), out.String())
+	return out.String(), opError(err, errb.String(), out.String())
 }
 
 // opError is what a failed command said: standard error, else standard output, else err.
@@ -135,7 +144,7 @@ func (l *foremanLog) open(dir string) {
 func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	var dir, untilStr, forStr string
 	var interval, maxClaims int
-	var once, dry, logfile, claim bool
+	var once, dry, logfile, claim, plan bool
 	o := claimOpts{}
 	fs := flag.NewFlagSet("foreman run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -149,6 +158,7 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&o.attended, "attended", false, "let a claim take a human-gated item")
 	fs.StringVar(&o.model, "model", "", "the model for every claim (default $HYPERION_MODEL; auto routes by item)")
 	fs.StringVar(&o.effort, "effort", "", "the Claude Code effort level for every claim (default $HYPERION_EFFORT)")
+	fs.BoolVar(&plan, "plan", true, "run hyp plan beside the ticks")
 	fs.BoolVar(&once, "once", false, "run one tick and stop")
 	fs.BoolVar(&dry, "dry", false, "print what each tick would do and run nothing")
 	fs.BoolVar(&logfile, "logfile", true, "also append the log to foreman.log in the state directory")
@@ -287,6 +297,9 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 			return doTick(ctx, root, item, "", "", claiming.Budget(), stderr)
 		},
 		Hyp: func(ctx context.Context, argv []string) (string, error) { return foremanHyp(ctx, argv) },
+		Start: func(ctx context.Context, argv []string) foreman.Proc {
+			return foreman.Background(func() (string, error) { return foremanHyp(ctx, argv) })
+		},
 		Reopen: func(_ context.Context, item, prompt string, fresh bool) error {
 			return foremanReopen(root, item, prompt, fresh)
 		},
@@ -297,6 +310,9 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 			}
 			return err
 		},
+	}
+	if plan {
+		loop.PlanArgv = []string{"plan", "-C", root, "--json"}
 	}
 	if err := loop.Run(ctx); err != nil {
 		log.line("error: " + err.Error())
