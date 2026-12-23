@@ -117,8 +117,11 @@ type foremanLog struct {
 	file *os.File
 }
 
+// Each line of a message of several starts with the entry's time and mark, for whoever filters
+// the log; those after the first are indented, so that none is read as an entry of its own.
 func (l *foremanLog) line(s string) {
-	line := clock().UTC().Format("2006-01-02T15:04:05Z") + " foreman: " + s
+	mark := clock().UTC().Format("2006-01-02T15:04:05Z") + " foreman: "
+	line := mark + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n"+mark+"  ")
 	fmt.Fprintln(l.out, line)
 	if l.file == nil {
 		return
