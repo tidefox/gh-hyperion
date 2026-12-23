@@ -47,6 +47,11 @@ const (
 	afterExitDelay = 5 * time.Second  // how long a process claude left may hold its output open
 )
 
+// HeadlessParkedPrefix opens the line the runner prints once it has journaled a usage-limit
+// park. The foreman reads no limit banner above it: that limit is already in the journal, and
+// its clock time read again after the reset would name the next day.
+const HeadlessParkedPrefix = "hyperion: parked at a usage limit"
+
 // Headless turns a Claude Code lane's launch into the runner's: the pane runs
 // `hyp lane headless`, which builds claude's own command from the record at every turn, so a
 // later --model or --effort needs no rewrite of the launch.
@@ -185,6 +190,7 @@ type Turn struct {
 	Out     io.Writer // the lane's pane, nil for none
 	Binary  string    // claude, unless a test says otherwise
 	Environ []string  // the runner's own environment
+	Pool    string    // the quota pool a usage limit parks on; the harness's name when empty
 }
 
 // TurnResult is how a turn ended, as the journal has it.
@@ -198,7 +204,8 @@ type TurnResult struct {
 // Stop hook's verify entry or a failure entry written during the turn. The stream's result
 // event is never read for it, since it says success for a lane that ended as failed. A turn
 // that ends with no verdict is journaled as a failure with what is known of why, and the
-// foreman, which finds the pane exited, wakes the lane within its budget.
+// foreman, which finds the pane exited, wakes the lane within its budget. A turn that did not
+// pass and hit a usage limit is journaled as a park instead, which spends no wake.
 //
 // An error means the turn could not be run or judged at all.
 func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
@@ -282,6 +289,7 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	s := &turnStream{
 		file: f, out: out, parser: parser, token: []byte(token),
 		calls: map[string]json.RawMessage{}, denied: map[string]bool{},
+		detect: d.DetectLimit, now: t.Journal.Now,
 		journal: func(fields map[string]any) {
 			if _, err := t.Journal.Append(rec.Project, rec.Item, KindPermissionDenied, fields); err != nil {
 				fmt.Fprintln(out, "hyperion:", err)
@@ -347,7 +355,24 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	if err != nil {
 		return TurnResult{}, err
 	}
-	if res, ok := verdict(entries[min(len(before), len(entries)):]); ok {
+	res, judged := verdict(entries[min(len(before), len(entries)):])
+	// A verify that passed stands. Anything else on a turn the limit stopped is the limit's
+	// doing: the lane waits for the reset, whether or not that has passed by now.
+	if limit := s.hit(); limit != nil && !res.Passed && ctx.Err() == nil {
+		pool := t.Pool
+		if pool == "" {
+			pool = rec.Harness
+		}
+		reset := limit.ResetAt.UTC().Format(time.RFC3339)
+		if _, err := t.Journal.Append(rec.Project, rec.Item, lanerec.KindParked, map[string]any{
+			"pool": pool, "harness": rec.Harness, "reset_at": reset, "reason": limit.Reason,
+		}); err != nil {
+			return TurnResult{}, err
+		}
+		fmt.Fprintf(out, "%s until %s (pool %s)\n", HeadlessParkedPrefix, reset, pool)
+		return TurnResult{Reason: "parked at a usage limit until " + reset}, nil
+	}
+	if judged {
 		if res.Passed {
 			fmt.Fprintln(out, "hyperion: turn ended, verify passed")
 		} else {
@@ -497,6 +522,12 @@ type turnStream struct {
 	noLogin bool
 	err     error
 
+	detect func([]string, time.Time) (driver.LimitHit, bool) // the driver's limit messages
+	now    func() time.Time
+	// The limit the turn hit, as a rate_limit_event names it and as the harness's own message
+	// does. A message's clock time is read as of when it was printed, never later.
+	event, message *driver.LimitHit
+
 	spent    *usage.Tokens // the session's totals, as the latest result line has them
 	spentUSD float64
 }
@@ -511,6 +542,14 @@ func (s *turnStream) Write(p []byte) (int, error) {
 		s.line(s.pending[:i])
 		s.pending = s.pending[i+1:]
 	}
+}
+
+// hit is the usage limit the turn hit, or nil. The event's reset time is exact, so it wins.
+func (s *turnStream) hit() *driver.LimitHit {
+	if s.event != nil {
+		return s.event
+	}
+	return s.message
 }
 
 // flush writes a last line that had no newline, as a stopped claude leaves one.
@@ -540,8 +579,30 @@ func (s *turnStream) line(line []byte) {
 	if err != nil {
 		return // kept in the file; not an event
 	}
+	// Only a message the harness marks as a limit's is read for one: a model may quote it.
+	if bytes.Contains(line, []byte(`"rate_limit"`)) {
+		var h struct {
+			Type  string `json:"type"`
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(line, &h) == nil && h.Type == "assistant" && h.Error == "rate_limit" {
+			for _, e := range evs {
+				if e.Kind != driver.StreamText {
+					continue
+				}
+				if hit, ok := s.detect(strings.Split(strings.TrimSpace(e.Text), "\n"), s.now()); ok {
+					s.message = &hit
+				}
+			}
+		}
+	}
 	for _, e := range evs {
 		switch e.Kind {
+		case driver.StreamLimit:
+			// With several windows refused, the lane waits for the last to lift.
+			if s.event == nil || e.ResetAt.After(s.event.ResetAt) {
+				s.event = &driver.LimitHit{ResetAt: e.ResetAt, Reason: printable("usage limit rejected: " + e.Text)}
+			}
 		case driver.StreamUsage:
 			// A turn can print several results, and a crashed session's is zeroed.
 			if m := e.SessionTokens; m != nil {

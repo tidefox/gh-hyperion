@@ -147,6 +147,15 @@ are `internal/driver/testdata/claude-headless-{retry,fail}.jsonl`, and
   approve a prompt under `-p`: the recorded turn could not `git add` or `git commit` under
   `acceptEdits`.
 
+**A usage limit parks the turn.** A turn that did not pass and was stopped by the account's
+limit is not a failure and spends no wake: the runner journals `parked` (pool, harness,
+`reset_at`) and the foreman resumes the session after the reset, at once if it has passed.
+The reset is the `resetsAt` of a `rate_limit_event` with status `rejected` (not while overage
+is in use; `allowed` and `allowed_warning` are not limits), or else the clock time of the
+harness's own limit message, read as of when it was printed. The runner then prints
+`hyperion: parked at a usage limit`, and no banner above that line parks the lane again. No
+rejected turn has been recorded yet: the tests' streams are written by hand.
+
 What blocked a headless lane, none of it the Stop hook: it needs allow rules for the commands
 it must run (commit, the project's tests), and a login in the lane's private
 `CLAUDE_CONFIG_DIR`, where the first attempt failed with "Not logged in". The runner behind

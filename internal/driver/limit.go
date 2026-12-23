@@ -17,7 +17,7 @@ type LimitHit struct {
 var (
 	// Claude Code usage-limit messages.
 	claudeLimitPats = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)^you'?ve hit your limit\s*(?:[·•\-—.,|]\s*|\s+)resets?\s+(?:at\s+)?(.+?)\.?\s*$`),
+		regexp.MustCompile(`(?i)^you'?ve hit your (?:(?:5-hour|session|weekly|usage|opus|sonnet)\s+)*limit\s*(?:[·•\-—.,|]\s*|\s+)resets?\s+(?:at\s+)?(.+?)\.?\s*$`),
 		regexp.MustCompile(`(?i)^(?:5-hour|session|weekly|usage)\s+limit\s+reached\b.*?resets?\s+(?:at\s+)?(.+?)\.?\s*$`),
 		regexp.MustCompile(`(?i)^claude\s+usage\s+limit\s+reached\b.*?(?:will\s+)?resets?\s+(?:at\s+)?(.+?)\.?\s*$`),
 	}
