@@ -11,7 +11,8 @@ import (
 )
 
 // What a failing job's log contributes to a wake, so that the brief stays something a session
-// reads at once. The excerpt is the end of the log, where a failure is.
+// reads at once. The excerpt is the end of the log, where a failure is, after the earlier lines
+// that name a failure.
 const (
 	LogLines     = 60       // lines of one job's log
 	LogBytes     = 2800     // bytes of one job's log, after cleaning
@@ -28,11 +29,28 @@ type LogSource interface {
 var (
 	stampPat = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?Z ?`)
 	ansiPat  = regexp.MustCompile(`\x1b\[[0-9;?]*[ -/]*[@-~]`)
+	// Cleaned lines that name what failed, and those that only say why.
+	namePat    = regexp.MustCompile(`^(--- FAIL|FAIL +\S|panic:)`)
+	messagePat = regexp.MustCompile(`^[^ :]+\.go:\d+:`)
 )
+
+const cutMark = "(earlier output cut)"
+
+// failure is a line that names a failure, and where in the log it was first printed.
+type failure struct {
+	at    int // counted in cleaned lines, as skipped is
+	text  string
+	named bool // it matches namePat
+}
 
 // Tail reads a job's log as a stream and returns the end of it: at most LogLines lines and
 // LogBytes bytes, without the timestamp GitHub puts on every line, colour codes and other
-// control characters. A log runs to megabytes, so only the last lines are ever held.
+// control characters. A log runs to megabytes, so only the last lines and the first few that
+// name a failure are ever held.
+//
+// A failed test may print far more than the excerpt holds, so the lines that name a failure
+// and fall before the kept end are listed first, in log order, each once, in up to half of
+// the excerpt.
 //
 // Steps that run after the failing one (the job's cleanup) are noise: when the log has
 // "##[error]" lines, the excerpt ends at the last of them.
@@ -46,6 +64,9 @@ func Tail(r io.Reader) (string, error) {
 		lines, atError []string
 		skipped        int // lines pushed out of the window
 		skippedAtError int
+		failures       []failure
+		count          = map[bool]int{} // failures held, by named
+		seen           = map[string]bool{}
 	)
 	for {
 		raw, err := readLine(br)
@@ -54,6 +75,12 @@ func Tail(r io.Reader) (string, error) {
 			if len(lines) > LogLines {
 				lines = append(lines[:0], lines[1:]...)
 				skipped++
+			}
+			named := namePat.MatchString(line)
+			if (named || messagePat.MatchString(line)) && count[named] < LogLines && !seen[line] {
+				count[named]++
+				seen[line] = true
+				failures = append(failures, failure{skipped + len(lines) - 1, line, named})
 			}
 			if strings.HasPrefix(line, "##[error]") {
 				atError, skippedAtError = append(atError[:0], lines...), skipped
@@ -72,17 +99,73 @@ func Tail(r io.Reader) (string, error) {
 	if atError != nil {
 		lines, skipped = atError, skippedAtError
 	}
-	size := 0
-	keep := len(lines)
-	for keep > 0 && size+len(lines[keep-1])+1 <= LogBytes {
-		keep--
-		size += len(lines[keep]) + 1
+	keep := fit(lines, LogBytes, LogLines)
+	var head []string
+	// Making room for the failures shortens the end, which can push another one out of it,
+	// so this repeats until the cut stays put.
+	for {
+		head = before(failures, skipped+keep, lines[keep:])
+		if len(head) == 0 {
+			break
+		}
+		size := len(cutMark) // the mark's newline is the one the end's last line does not have
+		for _, l := range head {
+			size += len(l) + 1
+		}
+		next := fit(lines, LogBytes-size, LogLines-len(head)-1)
+		if next <= keep {
+			break
+		}
+		keep = next
 	}
 	out := strings.Join(lines[keep:], "\n")
 	if keep > 0 || skipped > 0 {
-		out = "(earlier output cut)\n" + out
+		out = cutMark + "\n" + out
+	}
+	if len(head) > 0 {
+		out = strings.Join(head, "\n") + "\n" + out
 	}
 	return out, nil
+}
+
+// fit returns where the longest end of lines within maxBytes and maxLines starts.
+func fit(lines []string, maxBytes, maxLines int) int {
+	size, keep := 0, len(lines)
+	for keep > 0 && len(lines)-keep < maxLines && size+len(lines[keep-1])+1 <= maxBytes {
+		keep--
+		size += len(lines[keep]) + 1
+	}
+	return keep
+}
+
+// before picks the failures printed ahead of line number cut and not repeated in the kept
+// end, within half of the excerpt: names first, then messages, returned in log order.
+func before(failures []failure, cut int, end []string) []string {
+	kept := map[string]bool{}
+	for _, l := range end {
+		kept[l] = true
+	}
+	take := make([]bool, len(failures))
+	size, n := 0, 0
+	for _, named := range []bool{true, false} {
+		for i, f := range failures {
+			if f.named != named || f.at >= cut || kept[f.text] {
+				continue
+			}
+			if n < LogLines/2 && size+len(f.text)+1 <= LogBytes/2 {
+				take[i] = true
+				size += len(f.text) + 1
+				n++
+			}
+		}
+	}
+	var out []string
+	for i, f := range failures {
+		if take[i] {
+			out = append(out, f.text)
+		}
+	}
+	return out
 }
 
 // readLine returns the next line without its newline, keeping at most maxLineBytes of it and
