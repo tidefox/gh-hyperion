@@ -50,12 +50,28 @@ func settle(ta *textarea.Model) {
 	ta.SetHeight(ta.Height())
 }
 
-// typedText is text as the box holds it: line ends as newlines, no escape sequences and no
-// other control characters, so what is shown is what is sent.
+// typedText is text as the box holds it: line ends as newlines and the rest as cleanOutput
+// leaves it, so what is shown is what is sent.
 func typedText(s string) string {
-	s = strings.NewReplacer("\r\n", "\n", "\r", "\n", "\t", "    ").Replace(ansi.Strip(s))
+	return cleanOutput(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s))
+}
+
+// unseen says whether r shows nothing, or turns the text around it: the controls of the text's
+// direction, the tag characters, and the spaces and joiners of no width. Text that holds one is
+// not what it looks like. The joiner and the variation selectors that emoji need are not among
+// them.
+func unseen(r rune) bool {
+	switch {
+	case r == 0x061C, r == 0x200B, r == 0x200E, r == 0x200F, r == 0xFEFF,
+		r >= 0x202A && r <= 0x202E, r >= 0x2060 && r <= 0x2069, r >= 0xE0000 && r <= 0xE007F:
+		return true
+	}
+	return false
+}
+
+func withoutUnseen(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && unicode.IsControl(r) {
+		if unseen(r) {
 			return -1
 		}
 		return r

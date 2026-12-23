@@ -146,7 +146,8 @@ only on a conversation that has started.
 What a model writes is markdown: prose in lines of at most 72 cells, tables in columns with their
 cells wrapped (as a list of each row where even the words do not fit), code on the raised surface.
 A link shows the host it goes to, and the whole address where its words read as another one, unless
-its words are where it goes.
+its words are where it goes. Characters that show nothing or turn the direction of the text are
+left out of all that is drawn, typed and pasted.
 
 ## Board and Telemetry
 

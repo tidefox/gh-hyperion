@@ -91,9 +91,9 @@ func issueURL(it view.Item) string {
 }
 
 // clean makes text from an item's body or the journal safe to draw on one line: no escape
-// sequences and no control characters.
+// sequences, no control characters and none that are unseen.
 func clean(s string) string {
-	return strings.Join(strings.FieldsFunc(ansi.Strip(s), func(r rune) bool {
+	return strings.Join(strings.FieldsFunc(withoutUnseen(ansi.Strip(s)), func(r rune) bool {
 		return unicode.IsSpace(r) || unicode.IsControl(r)
 	}), " ")
 }

@@ -572,12 +572,12 @@ func BeatLine(b *hook.Beat, now time.Time) string {
 	return "heartbeat " + formatAge(now.Sub(b.Time)) + " ago: " + oneLineText(strings.TrimSpace(b.Event+" "+b.Tool))
 }
 
-// cleanOutput drops the escape sequences and control characters of text a model or a tool
-// wrote, which goes to a terminal, and widens its tabs.
+// cleanOutput drops the escape sequences, the control characters and the unseen ones of text a
+// model or a tool wrote, which goes to a terminal, and widens its tabs.
 func cleanOutput(s string) string {
 	s = strings.ReplaceAll(ansi.Strip(s), "\t", "    ")
 	return strings.Map(func(r rune) rune {
-		if r != '\n' && unicode.IsControl(r) {
+		if r != '\n' && unicode.IsControl(r) || unseen(r) {
 			return -1
 		}
 		return r
