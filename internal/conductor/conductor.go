@@ -244,7 +244,12 @@ func (c *Conductor) Run(ctx context.Context, t Turn) (Result, error) {
 		}
 	}
 	res.Session = conv.ID
-	args, err := launchArgs(c.cfg.Hyp, conv.ID, resume, c.cfg.Model, c.cfg.Effort, c.secrets)
+	memory := memoryDir(c.cfg.Environ, c.root)
+	promptFile, err := c.writePrompt(memory)
+	if err != nil {
+		return res, err
+	}
+	args, err := launchArgs(c.cfg.Hyp, conv.ID, resume, c.cfg.Model, c.cfg.Effort, c.secrets, promptFile, memory)
 	if err != nil {
 		return res, err
 	}

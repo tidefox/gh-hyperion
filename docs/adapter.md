@@ -554,17 +554,27 @@ write. The launch settings hold that, not the prompt:
 ```
 claude -p --output-format stream-json --verbose --restricted --tools Read,Grep,Glob,Bash
   --permission-mode dontAsk --strict-mcp-config --disallowedTools 'mcp__*'
-  --disable-slash-commands --no-chrome --settings <json> --append-system-prompt <note>
-  [--model <model>] [--effort <level>] --session-id|--resume <session>
+  --disable-slash-commands --no-chrome --settings <json> --append-system-prompt-file <file>
+  [--add-dir <memory>] [--model <model>] [--effort <level>] --session-id|--resume <session>
 ```
 
 The message goes on standard input. This needs a Claude Code with `--restricted` (2.1.248 or
 later); an older one does not start.
 
 - **Settings.** `--restricted` loads no user, project or local settings, and keeps the file
-  tools inside the project. `<json>` denies `Edit`, `Write`, `NotebookEdit`, `WebFetch`,
-  `WebSearch`, any command with `--yes`, the lane deny rules and reading hyp's config
-  directory and the App key; it allows the commands below.
+  tools inside the project and the memory directory below. `<json>` denies `Edit`, `Write`,
+  `NotebookEdit`, `WebFetch`, `WebSearch`, any command with `--yes`, the lane deny rules and
+  reading hyp's config directory and the App key; it allows the commands below.
+- **What it knows at the start.** `--restricted` leaves out the project's rules and the
+  operator's memory, so the launch adds them after its note on what the session may do: the
+  project's `AGENTS.md`, else its `CLAUDE.md` (an `@` import in it is not followed), and the
+  index, `MEMORY.md`, of what the operator's Claude Code remembers of this project. At most
+  32 KiB of each goes in. The memory's directory, `<Claude config>/projects/<main
+  checkout>/memory`, is open to `Read`, `Grep` and `Glob`, so a memory is read when it is
+  needed; no tool here can change one. Without a memory, that part is left out. The text goes by a file only the operator can read,
+  `<state>/<project>/conductor/prompt.md`, since every user of a host can see a command line.
+  Claude Code keeps the prompt a conversation started with, so changed rules or a new index
+  reach the next new conversation.
 - **The guard.** Claude Code runs some read-only shell commands with no rule, and a rule
   matches only the start of a command. So a `PreToolUse` hook, `hyp hook conductor-guard`,
   refuses every tool but `Read`, `Grep`, `Glob` and `Bash`, and every command that is not one
