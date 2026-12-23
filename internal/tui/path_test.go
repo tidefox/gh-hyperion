@@ -36,7 +36,7 @@ func TestEveryPathStep(t *testing.T) {
 		{"claimed", []journal.Entry{claim}, view.Item{}, stepClaimed, false},
 		{"building", []journal.Entry{claim, turn}, view.Item{}, stepBuilding, false},
 		{"verify failed", []journal.Entry{claim, turn, entry("verify_failed")}, view.Item{}, stepVerify, true},
-		{"gave up", []journal.Entry{claim, turn, entry("failure", "reason", "tries")}, view.Item{}, stepVerify, true},
+		{"gave up", []journal.Entry{claim, turn, {Kind: "verify_failed", Fields: map[string]any{"try": 2.0}}, entry("failure", "reason", "tries")}, view.Item{}, stepVerify, true},
 		{"woken", []journal.Entry{claim, entry("verify_failed"), entry("wake")}, view.Item{}, stepBuilding, false},
 		{"verified", []journal.Entry{claim, turn, entry("verify_passed", "sha", "aaa")}, view.Item{}, stepPush, false},
 		{"push failed", []journal.Entry{claim, entry("push_failed")}, view.Item{}, stepPush, true},

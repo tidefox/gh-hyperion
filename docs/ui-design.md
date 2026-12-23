@@ -63,14 +63,16 @@ snapshot's age stays.
   neither, or the command went to the background, the line has the plain mark of any command. A
   commit is drawn as one only when it was made. Of the harness's Stop hooks only
   `hyp hook verify` is the full verify, known by the line it signs its answer with.
-  The end of a turn is drawn only when it ended badly, or in
+  The path shows a failed Verify until the lane goes on to fix it; a turn that broke off for
+  another reason is a failed Building. The end of a turn is drawn only when it ended badly, or in
   Verbose.
   The card is the last thing in the conversation, on the needs-you surface. Its letters answer
   only while it has the focus, which `enter` on the item or a click on the card gives it. After
   an answer it shows what was chosen. An item waiting for approval has a card too, with its
   checks and the pull request's link, and nothing that approves or merges. The question is what
   the lane asked up to its first question mark, and a choice "a) Title: what it means" is split
-  at the colon. Under the card, or alone, one line says what an idle lane waits for.
+  at the colon. Under the card, or alone, one line says what an idle lane waits for; an item
+  that needs you is "Paused" only once its lane's turn has ended.
   `v` or a click on the level sets the detail, the same for every lane. Summary folds every call
   but the running, failed and refused ones. Normal is the table above. Verbose folds nothing and
   opens commands. `↑` `↓` go to the next line that opens, and scroll where there is none;
