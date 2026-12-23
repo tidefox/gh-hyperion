@@ -226,6 +226,11 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		return TurnResult{}, fmt.Errorf("a headless turn of %s is already running: %w", rec.Item, err)
 	}
 	defer release()
+	// The lock file names what runs the turn, for StopTurn.
+	procs := turnProcs{Runner: procOf(os.Getpid())}
+	if err := writeTurnProcs(lockPath, procs); err != nil {
+		return TurnResult{}, err
+	}
 
 	fail := func(reason, output string) (TurnResult, error) {
 		fmt.Fprintln(out, "hyperion:", reason)
@@ -329,6 +334,10 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	start := t.Journal.Now()
 	runErr := cmd.Start()
 	if runErr == nil {
+		procs.Harness = procOf(cmd.Process.Pid)
+		if err := writeTurnProcs(lockPath, procs); err != nil {
+			fmt.Fprintln(out, "hyperion:", err)
+		}
 		done := make(chan struct{})
 		var ticker sync.WaitGroup
 		ticker.Add(1)
