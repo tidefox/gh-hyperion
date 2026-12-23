@@ -2068,7 +2068,9 @@ func formatQuotaRefusal(w quota.WindowCheck) string {
 		w.Pool, w.Window, formatPct(w.Used), formatPct(w.Limit), w.ResetsAt.UTC().Format(time.RFC3339))
 }
 
-// formatQuotaStatus formats each configured pool and its windows for hyp status.
+// formatQuotaStatus formats each configured pool and its windows for hyp status. A pool in
+// shadow mode (ADR 0026) is marked as such, and its closed gates read "would refuse", as
+// they stop no claim.
 func formatQuotaStatus(checks []quota.PoolCheck) []string {
 	if len(checks) == 0 {
 		return nil
@@ -2078,6 +2080,9 @@ func formatQuotaStatus(checks []quota.PoolCheck) []string {
 		state := "open"
 		if !c.Allowed {
 			state = "closed"
+		}
+		if c.Shadow {
+			state += ", shadow"
 		}
 		lines = append(lines, fmt.Sprintf("quota %s (%s): %s (weekly share %s, window reserve %s, cost %s for %d running)",
 			c.Pool.Name, c.Pool.Harness, state,
@@ -2091,9 +2096,13 @@ func formatQuotaStatus(checks []quota.PoolCheck) []string {
 }
 
 func formatQuotaWindowStatus(p quota.Pool, w quota.WindowCheck) string {
+	closed := "closed"
+	if p.Shadow {
+		closed = "would refuse"
+	}
 	state := "open"
 	if !w.Allowed {
-		state = "closed"
+		state = closed
 	}
 	if w.Missing {
 		detail := missingDetail(w.Reason)
@@ -2111,8 +2120,8 @@ func formatQuotaWindowStatus(p quota.Pool, w quota.WindowCheck) string {
 		reset = "reset passed (" + w.ResetsAt.UTC().Format(time.RFC3339) + ")"
 	}
 	if w.Stale {
-		return fmt.Sprintf("  %-10s %s used, %s, %s [%s: closed, stale %s > %s]",
-			w.Window, formatPct(w.Used), metric, reset, w.Gate, ago(w.Age), ago(p.MaxAge))
+		return fmt.Sprintf("  %-10s %s used, %s, %s [%s: %s, stale %s > %s]",
+			w.Window, formatPct(w.Used), metric, reset, w.Gate, closed, ago(w.Age), ago(p.MaxAge))
 	}
 	return fmt.Sprintf("  %-10s %s used, %s, %s [%s: %s]",
 		w.Window, formatPct(w.Used), metric, reset, w.Gate, state)
