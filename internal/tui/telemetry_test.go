@@ -69,7 +69,6 @@ func overviewView() view.View {
 func overview(t *testing.T, w, h int, v view.View) Model {
 	t.Helper()
 	m := start(t, w, h, v)
-	m.conductor.getenv = func(string) string { return "" }
 	return press(m, "T")
 }
 
@@ -199,7 +198,6 @@ func TestGoldenOverview(t *testing.T) {
 		}
 		m := New(Options{Theme: NewTheme(NerdGlyphs()), Now: func() time.Time { return testNow }})
 		t.Cleanup(m.Close)
-		m.conductor.getenv = func(string) string { return "" }
 		m = send(m, tea.WindowSizeMsg{Width: w, Height: h})
 		m = press(send(m, viewMsg{v: overviewView(), changed: true}), "T")
 		var got strings.Builder

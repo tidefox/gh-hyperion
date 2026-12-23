@@ -414,7 +414,6 @@ func TestCardWithoutAnIssueNumberSaysDraft(t *testing.T) {
 }
 
 func TestGoldenBoard(t *testing.T) {
-	t.Setenv("REX_BLOCK", "") // CI has none, and the conductor hints show only with one
 	for _, w := range []int{160, 80} {
 		var got strings.Builder
 		for _, l := range strings.Split(plain(press(start(t, w, 24, widgetBoard()), "b", "right", "right")), "\n") {

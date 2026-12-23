@@ -137,10 +137,9 @@ the conductor's, and not while the one on screen is the only one.
 4. **Follow.** The conversation links to its lanes. A lane's question is answered in the lane.
 
 `o` opens the same conversation in the full harness, for long design work, images, or anything
-the UI does not draw. In Rex it opens in a pane beside the UI, and the UI sends the
-conversation nothing until that pane is closed. In any other terminal it takes the UI's place,
-and the UI returns when it closes. What was said there is not drawn in the UI. `o` is hinted
-only on a conversation that has started.
+the UI does not draw. It takes the UI's place in every terminal, and the UI returns when it
+closes; nothing is sent to the conversation meanwhile. What was said there is not drawn in the
+UI. `o` is hinted only on a conversation that has started.
 
 - **Head.** What it is, or the title of a conversation that was reopened, and the model that
   answers. Without the side panel it has the cost too.

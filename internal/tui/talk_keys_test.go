@@ -87,7 +87,7 @@ func TestEditTakesTheNextWordsAsTheChange(t *testing.T) {
 }
 
 func TestOInTheEmptyBoxOpensTheHarnessWithEnter(t *testing.T) {
-	m, _ := withOld(t, &fakeRex{})
+	m, _ := withOld(t)
 	opened := 0
 	m.conductor.inPlace = func(tea.ExecCommand, tea.ExecCallback) tea.Cmd { opened++; return nil }
 	m = do(m, "g", "down", "enter", "o")

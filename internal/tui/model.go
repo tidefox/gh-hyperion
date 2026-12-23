@@ -11,7 +11,6 @@ package tui
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -45,10 +44,6 @@ type Options struct {
 	// ConfigDir is the host's config directory, where what the operator has opened is kept
 	// (seen.go); with none it is kept in memory only.
 	ConfigDir string
-	// Rex and Getenv are how the conductor is reached (conductor.go); the rex CLI and
-	// os.Getenv when nil.
-	Rex    Rex
-	Getenv func(string) string
 	// Talk is the conductor (talk.go). It is nil while [lab] conversation is off.
 	Talk Talker
 	// Slots is how many lanes the project may run at once; 0 when not known.
@@ -101,7 +96,7 @@ type Model struct {
 	pools   func(now time.Time) ([]PacePool, error)
 	pace    pacePanel // the pacing panel, when open (pace.go)
 
-	conductor conductorState // Rex, and the bottom line's note (conductor.go)
+	conductor conductorState // the full harness, and the bottom line's note (conductor.go)
 	talk      talkState      // the conductor's conversations (talk.go)
 	note      noteState      // the box under a lane's conversation (note.go)
 
@@ -137,16 +132,9 @@ func New(o Options) Model {
 	if o.Exec == nil {
 		o.Exec = execHyp
 	}
-	if o.Rex == nil {
-		o.Rex = execRexCLI
-	}
-	if o.Getenv == nil {
-		o.Getenv = os.Getenv
-	}
 	m := Model{
-		conductor: conductorState{rex: o.Rex, getenv: o.Getenv},
-		talk:      newTalkState(o.Talk),
-		dir:       o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace,
+		talk: newTalkState(o.Talk),
+		dir:  o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace,
 		slots: o.Slots, verify: o.Verify,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
@@ -225,8 +213,6 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.pace.touched = m.pace.touched && msg.err != nil // a refused act keeps what was set
 		act := m.takeAct(msg)
 		return m, tea.Batch(act, m.readPace(), m.readQuota())
-	case conductorMsg:
-		m.conductor.busy, m.conductor.note = false, msg.note
 	case noteMsg:
 		cmd := m.takeNote(msg)
 		return m, cmd

@@ -45,7 +45,7 @@ func newWalker(t *testing.T, w int) *walker {
 	}
 	k.m = New(Options{
 		Theme: NewTheme(PlainGlyphs()), Now: func() time.Time { return k.now }, Dir: "/work/acme-widgets",
-		Lanes: LaneLogs(jr.Root, "acme-widgets"), Talk: k.f, Getenv: func(string) string { return "" },
+		Lanes: LaneLogs(jr.Root, "acme-widgets"), Talk: k.f,
 		Pace: func(time.Time) ([]PacePool, error) { return testPools(), nil },
 		Exec: func(args []string) (string, error) {
 			switch {

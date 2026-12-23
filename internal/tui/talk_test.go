@@ -127,9 +127,6 @@ func talking(t *testing.T, w, h int, f *fakeTalker, r *ran, o Options) Model {
 	if r != nil {
 		o.Exec = r.exec
 	}
-	if o.Getenv == nil {
-		o.Getenv = func(string) string { return "" }
-	}
 	o.Now = func() time.Time { return testNow }
 	m := New(o)
 	t.Cleanup(m.Close)
@@ -256,16 +253,15 @@ func TestNothingIsWrittenWithoutAYesToTheCardOnScreen(t *testing.T) {
 }
 
 func TestWithTheConversationOffThereIsNoRowNoKeyAndNoBox(t *testing.T) {
-	f := &fakeRex{}
-	m := New(Options{Theme: NewTheme(PlainGlyphs()), Rex: f.run, Getenv: func(string) string { return "b0" }})
+	m := New(Options{Theme: NewTheme(PlainGlyphs())})
 	t.Cleanup(m.Close)
 	m = send(m, tea.WindowSizeMsg{Width: 160, Height: 30})
 	m = send(m, viewMsg{v: testView(), changed: true})
 	for _, keys := range [][]string{nil, {"c"}, {"a"}, {"o"}, {"g"}} {
 		got := do(m, keys...)
 		has(t, plain(got), nil, []string{"Conductor", "conductor", "c cond", "say what you want"})
-		if got.talk.focus || len(f.calls) != 0 {
-			t.Errorf("%v: focus %v, rex %v", keys, got.talk.focus, f.calls)
+		if got.talk.focus {
+			t.Errorf("%v: the conductor has the keys", keys)
 		}
 	}
 }
@@ -322,25 +318,6 @@ func TestTheBoxTakesSeveralLinesAndPastedText(t *testing.T) {
 	if b.String() != "abXc\nde" {
 		t.Errorf("up then type: %q", b.String())
 	}
-}
-
-func TestInRexOOpensTheFullHarnessBesideTheUI(t *testing.T) {
-	rex := &fakeRex{}
-	f := &fakeTalker{list: []TalkRef{{ID: "s-old", Title: "widget colours", Updated: testNow}}}
-	m := talking(t, 100, 30, f, nil, Options{Rex: rex.run, Getenv: func(string) string { return "b0" }})
-	do(m, "g", "down", "o")
-	want := []string{"split", "-b", "b0", "--split", "right", "--label", "hyp-conductor:acme-widgets:s-old",
-		"--cwd", "/work/acme-widgets", "--", "claude", "--resume", "s-old"}
-	if got := rex.ran("split"); !slices.Equal(got, want) {
-		t.Errorf("split = %q", got)
-	}
-	// While that pane is there, nothing is sent to the conversation.
-	rex.open, rex.label = true, "hyp-conductor:acme-widgets:s-old"
-	got := do(m, "g", "down", "enter", "hello", "enter")
-	if len(f.sent) != 0 || got.talk.cur.box.String() != "hello" {
-		t.Errorf("sent %q", f.sent)
-	}
-	has(t, plain(got), []string{"open in the full harness"}, nil)
 }
 
 // Clicks on the card do what its letters do; the card and the box take one too.

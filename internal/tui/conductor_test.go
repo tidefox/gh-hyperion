@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -15,71 +14,15 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// fakeRex records the rex commands run; open says a pane with the label is already there.
-type fakeRex struct {
-	calls   [][]string
-	open    bool
-	label   string
-	listErr error
-}
-
-func (f *fakeRex) run(args ...string) ([]byte, error) {
-	f.calls = append(f.calls, args)
-	switch strings.Join(args[:min(2, len(args))], " ") {
-	case "session ls":
-		return []byte(`{"sessions":[{"session_id":"s1"}]}`), f.listErr
-	case "block ls":
-		if f.open {
-			return []byte(`{"blocks":[{"block_id":"b9","label":"` + f.label + `"}]}`), nil
-		}
-		return []byte(`{"blocks":[{"block_id":"b1","label":"hyp:PVTI_n1"}]}`), nil
-	}
-	return nil, nil
-}
-
-// ran is the first call of the rex command named, nil when there was none.
-func (f *fakeRex) ran(name string) []string {
-	for _, c := range f.calls {
-		if c[0] == name || len(c) > 1 && c[0]+" "+c[1] == name {
-			return c
-		}
-	}
-	return nil
-}
-
-func TestTheFullHarnessOpensOnceAndPressesNothing(t *testing.T) {
-	argv := []string{"claude", "--resume", "s-1"}
-	f := &fakeRex{}
-	runHarness(f.run, "b0", "hyp-conductor:p:s-1", "/w", argv)
-	want := []string{"split", "-b", "b0", "--split", "right", "--label", "hyp-conductor:p:s-1", "--cwd", "/w", "--", "claude", "--resume", "s-1"}
-	if got := f.ran("split"); !slices.Equal(got, want) {
-		t.Errorf("split = %q, want %q", got, want)
-	}
-
-	f = &fakeRex{open: true, label: "hyp-conductor:p:s-1"}
-	runHarness(f.run, "b0", "hyp-conductor:p:s-1", "/w", argv)
-	if f.ran("split") != nil || !slices.Equal(f.ran("block focus"), []string{"block", "focus", "b9"}) ||
-		f.ran("send") != nil || f.ran("send-key") != nil {
-		t.Errorf("with a pane open: %v", f.calls)
-	}
-
-	f = &fakeRex{listErr: errors.New("no server")}
-	note := runHarness(f.run, "b0", "hyp-conductor:p:s-1", "/w", argv)
-	if f.ran("split") != nil || !strings.Contains(note, "no server") {
-		t.Errorf("a failed listing must open nothing: %v %q", f.calls, note)
-	}
-}
-
-// withOld is a UI outside Rex whose list has one conversation, s-old.
-func withOld(t *testing.T, rex *fakeRex) (Model, *fakeTalker) {
+// withOld is a UI whose list has one conversation, s-old.
+func withOld(t *testing.T) (Model, *fakeTalker) {
 	t.Helper()
 	f := &fakeTalker{list: []TalkRef{{ID: "s-old", Title: "widget colours", Updated: testNow}}}
-	return talking(t, 120, 30, f, nil, Options{Rex: rex.run}), f
+	return talking(t, 120, 30, f, nil, Options{}), f
 }
 
-func TestOutsideRexOTakesTheUIsPlaceAndReturns(t *testing.T) {
-	rex := &fakeRex{}
-	m, f := withOld(t, rex)
+func TestOTakesTheUIsPlaceAndReturns(t *testing.T) {
+	m, f := withOld(t)
 	var ran *exec.Cmd
 	var closed tea.ExecCallback
 	m.conductor.inPlace = func(c tea.ExecCommand, done tea.ExecCallback) tea.Cmd {
@@ -105,31 +48,26 @@ func TestOutsideRexOTakesTheUIsPlaceAndReturns(t *testing.T) {
 	has(t, plain(m), []string{"back from the full harness", "what was said there is not drawn here"}, nil)
 	f.results = []TalkResult{{Session: "s-old"}}
 	do(m, "enter")
-	if len(f.sent) != 1 || len(rex.calls) != 0 {
-		t.Errorf("after it closed: sent %q, rex %v", f.sent, rex.calls)
+	if len(f.sent) != 1 {
+		t.Errorf("after it closed: sent %q", f.sent)
 	}
 }
 
 func TestOWaitsForABusySession(t *testing.T) {
-	for name, block := range map[string]string{"in Rex": "b0", "a plain terminal": ""} {
-		rex := &fakeRex{}
-		m, _ := withOld(t, rex)
-		m.conductor.getenv = func(string) string { return block }
-		m.conductor.inPlace = func(tea.ExecCommand, tea.ExecCallback) tea.Cmd {
-			t.Errorf("%s: opened", name)
-			return nil
-		}
-		m = do(m, "g", "down", "enter", "esc")
-		m.talk.running = m.talk.cur
-		m = do(m, "o")
-		if len(rex.calls) != 0 || !strings.Contains(plain(m), "a turn is running") {
-			t.Errorf("%s: rex %v:\n%s", name, rex.calls, plain(m))
-		}
+	m, _ := withOld(t)
+	m.conductor.inPlace = func(tea.ExecCommand, tea.ExecCallback) tea.Cmd {
+		t.Error("opened")
+		return nil
+	}
+	m = do(m, "g", "down", "enter", "esc")
+	m.talk.running = m.talk.cur
+	if m = do(m, "o"); !strings.Contains(plain(m), "a turn is running") {
+		t.Errorf("no note:\n%s", plain(m))
 	}
 }
 
 func TestOIsHintedOnlyOnAConversationAndAIsGone(t *testing.T) {
-	m, _ := withOld(t, &fakeRex{})
+	m, _ := withOld(t)
 	hinted := func(m Model) bool {
 		return slices.ContainsFunc(m.bindings(), func(b bound) bool { return b.act == actHarness })
 	}
@@ -166,7 +104,7 @@ func TestTheHarnessGetsTheKeysAndTheUIGetsThemBack(t *testing.T) {
 	defer r.Close()
 	defer w.Close()
 	dir := t.TempDir()
-	m, f := withOld(t, &fakeRex{})
+	m, f := withOld(t)
 	f.argv, f.dir = []string{"sh", "-c", "touch started; head -n 1 > typed"}, dir
 	m = do(m, "g", "down")
 	in := newTermInput(r)

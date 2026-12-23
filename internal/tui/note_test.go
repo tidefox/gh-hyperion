@@ -52,7 +52,7 @@ func noteOn(t *testing.T, on bool, w int, runner string) (Model, *sayer) {
 	}
 	s := &sayer{t: t, jr: jr}
 	o := Options{Theme: NewTheme(PlainGlyphs()), Lanes: LaneLogs(jr.Root, "acme-widgets"), Exec: s.exec,
-		Dir: "/work/acme-widgets", Getenv: func(string) string { return "" }}
+		Dir: "/work/acme-widgets"}
 	if on {
 		o.Talk = &fakeTalker{}
 	}
