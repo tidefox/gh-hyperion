@@ -321,14 +321,9 @@ func (c *Client) FileAt(ctx context.Context, owner, repo, path, ref string) ([]b
 	req.Header.Set("Accept", "application/vnd.github.raw+json")
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
 	req.Header.Set("Authorization", "Bearer "+c.bearer)
-	resp, err := c.http.Do(req)
+	resp, data, err := c.send(req, 1<<20+1, false)
 	if err != nil {
 		return nil, fmt.Errorf("GET %s: %w", where, err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20+1))
-	if err != nil {
-		return nil, err
 	}
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
@@ -354,13 +349,12 @@ func (c *Client) JobLog(ctx context.Context, owner, repo string, job int64) (io.
 	}
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
 	req.Header.Set("Authorization", "Bearer "+c.bearer)
-	resp, err := c.http.Do(req)
-	if err != nil {
+	resp, data, err := c.send(req, 1<<16, true)
+	// An error answer whose body broke off is still reported by its status.
+	if resp == nil {
 		return nil, fmt.Errorf("GET %s: %w", where, err)
 	}
 	if resp.StatusCode/100 != 2 {
-		defer resp.Body.Close()
-		data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
 		return nil, fmt.Errorf("GET %s: %s: %s", where, resp.Status, apiError(data))
 	}
 	return resp.Body, nil
@@ -753,7 +747,8 @@ func (e *StatusError) Error() string {
 	return fmt.Sprintf("%s %s: %s: %s", e.Method, e.Path, e.Status, e.Message)
 }
 
-// do sends one request. Errors carry the status and GitHub's message, never the token.
+// do sends one request, a GET more than once if it fails (see send). Errors carry the status
+// and GitHub's message, never the token.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	if in != nil {
@@ -773,14 +768,9 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	resp, err := c.http.Do(req)
+	resp, data, err := c.send(req, 1<<20, false)
 	if err != nil {
 		return fmt.Errorf("%s %s: %w", method, strings.SplitN(path, "?", 2)[0], err)
-	}
-	defer resp.Body.Close()
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
 	}
 	if resp.StatusCode/100 != 2 {
 		return &StatusError{Method: method, Path: strings.SplitN(path, "?", 2)[0], Code: resp.StatusCode, Status: resp.Status, Message: apiError(data)}
