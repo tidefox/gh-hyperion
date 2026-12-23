@@ -80,6 +80,17 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       line plus CI green at that SHA (built from the journal and board, scanned with
       commands.scan); a new head appends a new line to that comment, and the same SHA is
       never duplicated. Repeating it changes nothing.
+  gh-hyperion foreman run [-C dir] [--interval seconds] [--max-lanes n] [--once] [--dry]
+                          [--logfile=false]
+      The watch loop with no Rex, for headless and operator-run lanes: every --interval seconds
+      (60; at least 5), when a headless turn on this host ends, and after a plan's
+      recheck_seconds, it plans each lane as tick does and carries the ops out in order,
+      stopping at the first that fails; only the listed hyp commands, never a merge. It claims
+      and plans nothing yet. A pane lane, or a plan that needs a pane, is logged and left. It
+      writes the board snapshot and foreman.log. One per project on a host: a second is refused,
+      naming the first, and while it runs tick and can-claim give rex/foreman.lua nothing to do.
+      --once ticks once; --dry prints what it would do, runs no op and takes no lock. An
+      interrupt ends it and stops no lane.
   gh-hyperion foreman pause [-C dir] [--reason text] [--json]
       Pauses new claims for this project by writing foreman.pause in the project's state
       directory. Running lanes are untouched and go on; hyp status shows the pause.
@@ -391,6 +402,9 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 		return printJSON(stdout, stderr, "status", rep.rows)
 	}
 	fmt.Fprintln(stdout, formatLanesHeader(len(rep.rows), rep.maxLanes))
+	if f := findForeman(rep.root, rep.project, rep.now); f.Running {
+		fmt.Fprintf(stdout, "foreman: running (pid %d)\n", f.PID)
+	}
 	if rep.halted != nil {
 		fmt.Fprintf(stdout, "foreman: %s\n", foreman.HaltNote(*rep.halted, rep.now))
 	}
@@ -428,6 +442,8 @@ type statusReport struct {
 	baseRed  *baseRed
 	quotas   []quota.PoolCheck
 	now      time.Time
+	root     string
+	project  string
 }
 
 func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChecks, snapshot bool, stderr io.Writer) (statusReport, error) {
@@ -555,7 +571,7 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 			fmt.Fprintln(stderr, "status: claim locks:", oneLine(lerr.Error(), 200))
 		}
 	}
-	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, halted: halted, baseRed: red, quotas: quotas, now: e.now}, nil
+	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, halted: halted, baseRed: red, quotas: quotas, now: e.now, root: e.root, project: e.a.Project.Name}, nil
 }
 
 func laneRank(s string) int {
@@ -633,6 +649,14 @@ func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 1
 		}
 		text = string(b)
+	}
+	held, running, err := runningForeman(dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "tick:", err)
+		return 1
+	}
+	if running {
+		return printJSON(stdout, stderr, "tick", foreman.Step{Item: rest[0], Action: foreman.ActNone, Reason: heldByRun(held)})
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), foremanWait)
 	defer cancel()
@@ -1297,6 +1321,8 @@ func foremanCmd(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch args[0] {
+	case "run":
+		return foremanRunCmd(args[1:], stdout, stderr)
 	case "pause":
 		return foremanPauseCmd(args[1:], stdout, stderr)
 	case "halt":
@@ -1528,6 +1554,16 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 		ClaimDecision: foreman.CheckClaim(foreman.ClaimGateInput{
 			Paused: paused, Halted: halted, Claims: claims, MaxClaims: maxClaims, Until: until, Now: now,
 		}),
+	}
+	if d.Allow {
+		held, running, err := foreman.RunningForeman(jr, a.Project.Name)
+		if err != nil {
+			fmt.Fprintln(stderr, "foreman can-claim:", err)
+			return 1
+		}
+		if running {
+			d.Allow, d.StoppedBy, d.Reason = false, stopRun, heldByRun(held)
+		}
 	}
 	if d.Allow {
 		ref, err := checkForemanQuota(jr, a, now)

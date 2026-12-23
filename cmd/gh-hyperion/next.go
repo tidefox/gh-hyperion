@@ -1312,10 +1312,21 @@ func nonNegSecs(d time.Duration) int {
 
 // ---- foreman process detection ----
 
-// detectForeman checks whether rex/foreman.lua is running for projectRoot (or a sibling
-// worktree of the same project). On Linux it reads /proc directly; elsewhere it falls back
-// to `ps`.
+// detectForeman checks whether a foreman runs for the project: `hyp foreman run`, by the lock
+// it holds, else rex/foreman.lua for projectRoot (or a sibling worktree of the same project).
+// For the latter it reads /proc directly on Linux; elsewhere it falls back to `ps`.
 func detectForeman(projectRoot, projectName string, now time.Time) nextForeman {
+	// A lock that cannot be read says nothing either way: the process list is still looked at.
+	if jr, err := journal.New(""); err == nil && projectName != "" {
+		if info, running, err := foreman.RunningForeman(jr, projectName); err == nil && running {
+			f := nextForeman{Running: true, PID: info.PID}
+			if !info.Since.IsZero() {
+				f.Since = info.Since.UTC().Format(time.RFC3339)
+				f.AgeSecs = nonNegSecs(now.Sub(info.Since))
+			}
+			return f
+		}
+	}
 	if _, err := os.Stat("/proc/self"); err == nil {
 		return detectForemanProc("/proc", projectRoot, projectName, os.Getpid(), now)
 	}
