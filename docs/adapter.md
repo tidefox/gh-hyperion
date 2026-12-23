@@ -130,7 +130,7 @@ habits = "ab"                            # habit block in the lane brief: "ab" (
 file = ".github/labels.yml"              # reviewed label file for hyp labels sync
 
 [lab]
-lane_runner = "pane"                     # how a Claude Code lane runs: "pane" or "headless"
+lane_runner = "headless"                 # how a Claude Code lane runs: "headless" or "pane"
 conversation = false                     # whether /hyp offers the operator intercepts
 
 [attribution]
@@ -466,11 +466,11 @@ is in neither group.
 
 ### `[lab]`
 
-Switches for what is still being tried; each is off by default.
+Switches for what is still changing.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `lane_runner` | `"pane"` or `"headless"` | `"pane"` | How a Claude Code lane runs. `pane` is the harness's terminal UI in a Rex pane. `headless` runs each turn as `claude -p` (below). Fixed for a lane at its claim, so changing it moves no running lane. An `agy` lane and an operator-run lane are not changed by it |
+| `lane_runner` | `"pane"` or `"headless"` | `"headless"` | How a Claude Code lane runs. `pane` is the harness's terminal UI in a Rex pane. `headless` runs each turn as `claude -p` (below). Fixed for a lane at its claim, so changing it moves no running lane. An `agy` lane and an operator-run lane are not changed by it |
 | `conversation` | boolean | `false` | Whether the `/hyp` skill offers the operator intercepts (`docs/adr/0024-operator-intercepts.md`), and whether the operator's conversation may run ("The conversation", below). Off, `/hyp` only routes and no conversation starts |
 
 Like the other policy-free keys the table is read from the adapter at the project's main

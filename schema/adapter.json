@@ -328,7 +328,7 @@
       }
     },
     "lab": {
-      "description": "Switches for what is still being tried; each is off by default.",
+      "description": "Switches for what is still changing.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -336,7 +336,7 @@
           "description": "How a Claude Code lane runs: \"pane\" is its terminal UI in a Rex pane; \"headless\" runs each turn as claude -p, its stream in the state directory. Fixed for a lane at its claim.",
           "type": "string",
           "enum": ["pane", "headless"],
-          "default": "pane"
+          "default": "headless"
         },
         "conversation": {
           "description": "Whether the /hyp skill offers the operator intercepts (docs/adr/0024-operator-intercepts.md). Off: /hyp only routes.",
