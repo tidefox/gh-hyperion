@@ -699,7 +699,33 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 	// The lane is free on the board; only now is its claim lock dropped, so a claim that sees
 	// the lock gone sees the lane gone too (ADR 0019).
 	releaseDoneLock(ctx, a, repo, jr, item.ID, lockReleasePending(entries), step, stderr)
+	// Last, so that nothing it does can stop the close.
+	if merged && !force {
+		archiveAfterDone(ctx, t, item.ID, step, stderr)
+	}
 	return res, nil
+}
+
+// archivePerClose is the most items one `lane done` archives, and archiveWait the longest it
+// spends on that; a backlog goes a few at a time, or at once with `board archive`.
+const (
+	archivePerClose = 5
+	archiveWait     = 30 * time.Second
+)
+
+// archiveAfterDone runs `board archive`'s step after a merge. The item just closed stays, so
+// `lane done` can be run on it again. A failure is a warning.
+func archiveAfterDone(ctx context.Context, t board.Tracker, closed string, step func(string, ...any), stderr io.Writer) {
+	ctx, cancel := context.WithTimeout(ctx, archiveWait)
+	defer cancel()
+	done, err := archiveDone(ctx, t, archiveKeep, archivePerClose, false, closed)
+	if len(done) > 0 {
+		step("archived %d old %s items", len(done), board.Done)
+	}
+	if err != nil {
+		step("old %s items not archived: %v", board.Done, err)
+		fmt.Fprintf(stderr, "lane done: warning: could not archive old %s items: %v\n", board.Done, err)
+	}
 }
 
 // releaseDoneLock drops the item's claim lock on GitHub once its lane is free. A lock that is
