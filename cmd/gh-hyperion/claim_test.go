@@ -33,7 +33,11 @@ func private(t *testing.T, path string) bool {
 	return err == nil && st.Mode().Perm() == 0o600
 }
 
-const claimAdapter = `[project]
+// claimAdapter is baseAdapter with pane lanes, which most claim and foreman tests are about.
+const claimAdapter = baseAdapter + "\n[lab]\nlane_runner = \"pane\"\n"
+
+// baseAdapter does not set lab.lane_runner, so its lanes are headless.
+const baseAdapter = `[project]
 name = "acme-widgets"
 board = "acme/3"
 max_lanes = 2

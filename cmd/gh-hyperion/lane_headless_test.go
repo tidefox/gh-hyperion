@@ -14,10 +14,10 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
-// A claim under [lab] lane_runner = "headless" launches the runner, and the runner gives
-// claude the token, the private config directory and allow rules for the adapter's commands.
+// A claim with no lab.lane_runner launches the runner, and the runner gives claude the
+// token, the private config directory and allow rules for the adapter's commands.
 func TestClaimAndRunAHeadlessLane(t *testing.T) {
-	e := effortEnv(t, claimAdapter+"\n[lab]\nlane_runner = \"headless\"\n")
+	e := effortEnv(t, headlessAdapter)
 	t.Setenv("HYPERION_MODEL", "claude-sonnet-5-5")
 	t.Setenv("HYPERION_EFFORT", "high")
 	code, out, errb := hyp("claim", "-C", e.root)
@@ -69,7 +69,7 @@ func TestClaimAndRunAHeadlessLane(t *testing.T) {
 	}
 }
 
-func TestClaimKeepsThePaneByDefault(t *testing.T) {
+func TestClaimKeepsThePaneWhenSet(t *testing.T) {
 	e := effortEnv(t, claimAdapter)
 	t.Setenv("HYPERION_MODEL", "claude-sonnet-5-5")
 	t.Setenv("HYPERION_EFFORT", "")

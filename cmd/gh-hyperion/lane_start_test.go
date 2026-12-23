@@ -27,7 +27,7 @@ func TestLaneStartHelper(t *testing.T) {
 	os.Exit(run(os.Args[i+1:], os.Stdout, os.Stderr))
 }
 
-const headlessAdapter = claimAdapter + "\n[lab]\nlane_runner = \"headless\"\n"
+const headlessAdapter = baseAdapter
 
 // startEnv is a claim environment whose hyp is a real process, with a fake claude and no Rex
 // on PATH. claude notes what it was given in dir and stays until dir/release exists.

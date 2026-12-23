@@ -227,9 +227,9 @@ type Labels struct {
 	File string `toml:"file" json:"file"` // path to the reviewed label file, relative to the project root
 }
 
-// Lab holds switches for what is still being tried. Each is off by default.
+// Lab holds switches for what is still changing.
 type Lab struct {
-	LaneRunner   string `toml:"lane_runner" json:"lane_runner"`   // how a Claude Code lane runs: "pane" (default) or "headless"
+	LaneRunner   string `toml:"lane_runner" json:"lane_runner"`   // how a Claude Code lane runs: "headless" (default) or "pane"
 	Conversation bool   `toml:"conversation" json:"conversation"` // whether /hyp offers the operator intercepts (ADR 0024); default: false
 }
 
@@ -256,7 +256,7 @@ func Defaults() Adapter {
 		Context:     Context{Extra: []string{}},
 		Brief:       Brief{Habits: "ab"},
 		Labels:      Labels{File: DefaultLabelsFile},
-		Lab:         Lab{LaneRunner: RunnerPane},
+		Lab:         Lab{LaneRunner: RunnerHeadless},
 	}
 }
 
