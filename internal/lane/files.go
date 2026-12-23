@@ -47,7 +47,7 @@ var gitHooks = map[string]bool{
 
 // StreamExt is a headless lane's stream in the state directory, beside its journal
 // (<item>.stream.jsonl): what `claude -p` printed, one turn after another, for viewers. It
-// stays after the lane is done, as the journal does.
+// stays after the lane is done, as the journal does, without its partial messages (TrimStream).
 const StreamExt = ".stream.jsonl"
 
 // IsOwnFile reports whether rel, a slash-separated path below a worktree's .hyperion

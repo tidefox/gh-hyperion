@@ -150,7 +150,8 @@ type LaneLog struct {
 	project, item string
 	busy          atomic.Bool // the UI is reading it (pollStream)
 
-	offset int64 // the bytes of the stream read: whole lines only
+	offset int64       // the bytes of the stream read: whole lines only
+	file   os.FileInfo // the stream file they were read from
 	blocks []LaneBlock
 	usage  *driver.StreamEvent // the turn's, until its card takes it
 	gen    int
@@ -273,10 +274,12 @@ func (l *LaneLog) read(path, harness string) error {
 	if err != nil {
 		return err
 	}
-	if st.Size() < l.offset { // another file in its place: start again
+	// Another file in its place, as lane.TrimStream leaves, or a shorter one: start again.
+	if l.file != nil && !os.SameFile(l.file, st) || st.Size() < l.offset {
 		l.offset, l.blocks, l.usage, l.at, l.stops = 0, nil, nil, time.Time{}, view.StopHooks{}
 		l.gen++
 	}
+	l.file = st
 	if _, err := f.Seek(l.offset, io.SeekStart); err != nil {
 		return err
 	}
