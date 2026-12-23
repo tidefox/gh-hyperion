@@ -213,13 +213,15 @@ func (c *Claiming) fill(ctx context.Context, running int) {
 	}
 }
 
-// open asks the gates and logs what changed. It fails closed.
+// open asks the gates and logs what changed. It fails closed, and says nothing once ctx is
+// done: what a stop cut off is no answer.
 func (c *Claiming) open(ctx context.Context) bool {
 	g, err := c.Gate(ctx, c.claims)
+	if ctx.Err() != nil {
+		return false
+	}
 	if err != nil {
-		if ctx.Err() == nil {
-			c.Log("not claiming: cannot check pause or budget: " + err.Error())
-		}
+		c.Log("not claiming: cannot check pause or budget: " + err.Error())
 		return false
 	}
 	if g.Allow {
