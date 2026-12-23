@@ -24,7 +24,11 @@ nothing: Hyperion learns what happened from hooks, git, CI and the screen.
   issue's text (as the work to do, never as rules), the item's `done_when` and predicted
   `paths`, the rules below, what the journal recorded, and the last unresolved failure with
   the tail of its output. `hyp brief` writes it again before every wake, so a woken lane
-  reads the failure there rather than being told it in a pane.
+  reads the failure there rather than being told it in a pane. A headless lane's brief also
+  has a **Commands** section, under 1 KB: `commands.verify` and the `commands.lane_allow`
+  prefixes, as its allow rules have them, and how to avoid a refusal (stay at the worktree
+  root and pass paths, one command per call, change files with Edit and Write, do not retry a
+  refused command in another form). An entry that does not fit is counted, not cut.
 - **The project's own rules.** `AGENTS.md`, `CLAUDE.md` and the like are in the checkout and
   apply. They win over the brief.
 - **The attribution hook.** A per-worktree `commit-msg` hook stamps

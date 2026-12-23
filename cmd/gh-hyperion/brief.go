@@ -12,6 +12,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
 func briefCmd(args []string, stdout, stderr io.Writer) int {
@@ -105,11 +106,18 @@ func doBrief(ctx context.Context, dir, ref string) (text, path string, shown fun
 		return "", "", nil, fmt.Errorf("%s: %w", lane.Describe(item), err)
 	}
 	info.Ref, info.URL = item.Ref(), item.URL
+	// A headless lane's allow rules come from the main checkout's adapter (doLaneHeadless), so
+	// the commands its brief lists do too, even when dir is the lane's worktree.
+	if info.Runner == lanerec.RunnerHeadless {
+		if a, _, err = loadProject(info.Root); err != nil {
+			return "", "", nil, err
+		}
+	}
 	verifyCmd, err := adapter.ExpandRoot(a.Commands.Verify, info.Root)
 	if err != nil {
 		return "", "", nil, fmt.Errorf("commands.verify: %w", err)
 	}
-	text = lane.Brief(lane.BriefInput{Item: item, Spec: spec, Lane: info, Verify: verifyCmd, Journal: entries, Limits: briefLimits(a)})
+	text = lane.Brief(lane.BriefInput{Item: item, Spec: spec, Lane: info, Verify: verifyCmd, LaneAllow: a.Commands.LaneAllow, Journal: entries, Limits: briefLimits(a)})
 	// shown journals that the notes of `hyp lane say` were written into the brief the caller is
 	// about to save; the count is of the entries read here, so a note that arrives meanwhile
 	// waits for the next brief.
