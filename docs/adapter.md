@@ -543,6 +543,14 @@ a running turn.
   wake's kind (`ci_failed`, `review_changes`, ...), `claim`, `escalate`, `usage_limit`, or
   `reopen` when the journal has nothing newer than the last turn. The stream marker holds the
   same.
+- **Quota.** A `rate_limit_event`'s `unifiedWindows` gives the account's `five_hour` and
+  `seven_day` utilization and reset times. The runner writes them to the snapshot of the pool a
+  limit would park on, with source `claude-stream`, so the pool is read while no interactive
+  session is open. A turn writes its first reading and then only a changed one. A reading
+  older than the one kept is dropped, whichever source either came from (a count estimate
+  still gives way to any reading). An event without `unifiedWindows`, or with a missing or
+  out-of-range value in either window, writes nothing. A turn whose values do not change for
+  longer than the pool's `max_age` leaves the pool stale until the next change or turn.
 - **Allow rules.** No one can approve a prompt under `-p`, so a command with no rule is
   refused. Each turn writes `permissions.allow` into the lane's settings: `git add`, `commit`,
   `rm`, `mv` and `rebase`, `hyp lane report`, and the adapter's `commands.verify` and

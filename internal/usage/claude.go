@@ -12,8 +12,12 @@ import (
 // ClaudeSource is the Source of a reading taken from Claude Code's status line.
 const ClaudeSource = "claude-statusline"
 
+// ClaudeStreamSource is the Source of a reading taken from a headless turn's stream.
+const ClaudeStreamSource = "claude-stream"
+
 func init() {
 	RegisterSource(Source{Name: ClaudeSource, Harness: "claude", Kind: SourcePush})
+	RegisterSource(Source{Name: ClaudeStreamSource, Harness: "claude", Kind: SourcePush})
 }
 
 // maxStatusLine bounds what ParseClaude reads: the status line JSON is a few kilobytes.

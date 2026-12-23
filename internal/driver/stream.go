@@ -27,7 +27,14 @@ const (
 	StreamPermissionDenied StreamKind = "permission_denied" // a rule or the missing prompt refused a tool
 	StreamTurnEnd          StreamKind = "turn_end"          // the harness has nothing more to say
 	StreamLimit            StreamKind = "limit"             // the account's usage limit refused a request
+	StreamQuota            StreamKind = "quota"             // how much of the account's quota windows is used
 )
+
+// QuotaWindow is one of the account's quota windows as a stream reported it.
+type QuotaWindow struct {
+	Used     float64 // 0 to 1
+	ResetsAt time.Time
+}
 
 // TokenUsage is a turn's token counts.
 type TokenUsage struct {
@@ -40,15 +47,16 @@ type TokenUsage struct {
 // StreamEvent is one thing a harness's stream said. Only the fields of its Kind are set.
 type StreamEvent struct {
 	Kind    StreamKind
-	Session string          // StreamSession
-	Model   string          // StreamSession: the model that answers, as the harness names it
-	ResetAt time.Time       // StreamLimit: when the limit lifts
-	Text    string          // StreamLimit: the limit's type; StreamText; StreamPermissionDenied: the harness's message; StreamToolResult: the content
-	Tool    string          // StreamToolCall, StreamPermissionDenied: the tool's name
-	ToolID  string          // StreamToolCall, StreamToolResult, StreamPermissionDenied: the call's id
-	Input   json.RawMessage // StreamToolCall: the tool's input, as the harness wrote it
-	IsError bool            // StreamToolResult: the tool reported an error
-	Usage   *TokenUsage     // StreamUsage
+	Session string                 // StreamSession
+	Model   string                 // StreamSession: the model that answers, as the harness names it
+	ResetAt time.Time              // StreamLimit: when the limit lifts
+	Text    string                 // StreamLimit: the limit's type; StreamText; StreamPermissionDenied: the harness's message; StreamToolResult: the content
+	Tool    string                 // StreamToolCall, StreamPermissionDenied: the tool's name
+	ToolID  string                 // StreamToolCall, StreamToolResult, StreamPermissionDenied: the call's id
+	Input   json.RawMessage        // StreamToolCall: the tool's input, as the harness wrote it
+	IsError bool                   // StreamToolResult: the tool reported an error
+	Usage   *TokenUsage            // StreamUsage
+	Quota   map[string]QuotaWindow // StreamQuota: by window name (five_hour, seven_day)
 	// SessionTokens and CostUSD (StreamUsage) are the session's running totals, a resumed
 	// session's earlier turns and every subagent included; Usage is this turn's main loop
 	// alone. CostUSD is the CLI's own estimate.
@@ -177,25 +185,57 @@ func parseClaudeLine(line []byte, denied map[string]bool) ([]StreamEvent, error)
 	return nil, nil
 }
 
-// parseClaudeRateLimit yields a limit event for a rejected status with a reset time. The
-// other statuses (allowed, allowed_warning) let the request through, and so does a rejected
-// window while the account spends overage.
+// parseClaudeRateLimit yields a quota event for the windows in unifiedWindows, and a limit
+// event for a rejected status with a reset time. The other statuses (allowed, allowed_warning)
+// let the request through, and so does a rejected window while the account spends overage.
 func parseClaudeRateLimit(line []byte) ([]StreamEvent, error) {
 	var r struct {
 		Info struct {
-			Status   string `json:"status"`
-			ResetsAt int64  `json:"resetsAt"` // Unix seconds
-			Type     string `json:"rateLimitType"`
-			Overage  bool   `json:"isUsingOverage"`
+			Status   string          `json:"status"`
+			ResetsAt int64           `json:"resetsAt"` // Unix seconds
+			Type     string          `json:"rateLimitType"`
+			Overage  bool            `json:"isUsingOverage"`
+			Windows  json.RawMessage `json:"unifiedWindows"`
 		} `json:"rate_limit_info"`
 	}
 	if err := json.Unmarshal(line, &r); err != nil {
 		return nil, err
 	}
-	if i := r.Info; i.Status == "rejected" && !i.Overage && i.ResetsAt > 0 {
-		return []StreamEvent{{Kind: StreamLimit, ResetAt: time.Unix(i.ResetsAt, 0).UTC(), Text: i.Type}}, nil
+	var evs []StreamEvent
+	if q := claudeQuota(r.Info.Windows); len(q) > 0 {
+		evs = append(evs, StreamEvent{Kind: StreamQuota, Quota: q})
 	}
-	return nil, nil
+	if i := r.Info; i.Status == "rejected" && !i.Overage && i.ResetsAt > 0 {
+		evs = append(evs, StreamEvent{Kind: StreamLimit, ResetAt: time.Unix(i.ResetsAt, 0).UTC(), Text: i.Type})
+	}
+	return evs, nil
+}
+
+// claudeQuota reads the five_hour and seven_day windows of unifiedWindows. A window that lacks
+// a value or has one out of range makes the whole reading nil: half a reading is not a reading.
+// It is decoded apart from the line, so that a bad one does not lose the limit the line names.
+func claudeQuota(raw json.RawMessage) map[string]QuotaWindow {
+	var in map[string]json.RawMessage
+	if json.Unmarshal(raw, &in) != nil {
+		return nil
+	}
+	out := map[string]QuotaWindow{}
+	for _, name := range []string{"five_hour", "seven_day"} {
+		b, ok := in[name]
+		if !ok {
+			continue
+		}
+		var w struct {
+			Utilization *float64 `json:"utilization"` // 0 to 1
+			ResetsAt    *int64   `json:"resetsAt"`    // Unix seconds
+		}
+		if json.Unmarshal(b, &w) != nil || w.Utilization == nil || w.ResetsAt == nil ||
+			*w.Utilization < 0 || *w.Utilization > 1 || *w.ResetsAt <= 0 || *w.ResetsAt > 1<<40 {
+			return nil
+		}
+		out[name] = QuotaWindow{Used: *w.Utilization, ResetsAt: time.Unix(*w.ResetsAt, 0).UTC()}
+	}
+	return out
 }
 
 func parseClaudeMessage(line []byte, typ string) ([]StreamEvent, error) {
