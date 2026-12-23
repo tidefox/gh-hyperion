@@ -109,10 +109,8 @@ type claimOpts struct {
 	lost                                    map[string]string // items another host holds, by ID, with why
 }
 
-func claimCmd(args []string, stdout, stderr io.Writer) int {
-	o := claimOpts{}
-	fs := flag.NewFlagSet("claim", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+// claimFlags registers the flags of hyp claim, which hyp lane start takes too.
+func claimFlags(fs *flag.FlagSet, o *claimOpts) {
 	fs.StringVar(&o.dir, "C", ".", "a directory in the project")
 	fs.BoolVar(&o.attended, "attended", false, "a human is here: claim human-gated items too")
 	fs.BoolVar(&o.self, "self", false, "the session running this command works the lane itself: nothing is launched and the foreman leaves the lane alone")
@@ -121,11 +119,10 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	fs.StringVar(&o.harness, "harness", "", "with --self, the harness this session runs, as the trailer spells it: claude-code or agy (default $HYPERION_HARNESS)")
 	fs.IntVar(&o.maxLanes, "max-lanes", 0, "at most this many lanes running at once (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
 	fs.StringVar(&o.repo, "repo", "", "the repository a draft becomes an issue in, owner/name (default: the remote of project.base)")
-	rest, err := parseInterspersed(fs, args)
-	if err != nil || len(rest) > 1 {
-		fmt.Fprintln(stderr, "usage:\n"+claimUsage)
-		return 2
-	}
+}
+
+// claimDefaults fills in what the parsed arguments left to the environment.
+func claimDefaults(fs *flag.FlagSet, o *claimOpts, rest []string) {
 	fs.Visit(func(f *flag.Flag) {
 		if f.Name == "max-lanes" {
 			o.maxLanesSet = true
@@ -144,6 +141,19 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	if o.effort == "" && !o.self {
 		o.effort = strings.TrimSpace(os.Getenv("HYPERION_EFFORT"))
 	}
+}
+
+func claimCmd(args []string, stdout, stderr io.Writer) int {
+	o := claimOpts{}
+	fs := flag.NewFlagSet("claim", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	claimFlags(fs, &o)
+	rest, err := parseInterspersed(fs, args)
+	if err != nil || len(rest) > 1 {
+		fmt.Fprintln(stderr, "usage:\n"+claimUsage)
+		return 2
+	}
+	claimDefaults(fs, &o, rest)
 	if err := lane.CheckEffort(o.effort); err != nil {
 		fmt.Fprintln(stderr, "claim:", err)
 		return 1
