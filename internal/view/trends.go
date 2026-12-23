@@ -132,7 +132,7 @@ type ItemCost struct {
 
 // trends fills v.Trends from the journals and the pools' latest readings; snap names the items.
 func (b builder) trends(v *View, snap foreman.Snapshot) {
-	journals, err := stats.ReadJournals(b.jr.Root, b.o.Project, b.now)
+	journals, err := stats.ReadJournalsFrom(b.journals(), b.jr.Root, b.o.Project, b.now)
 	if err != nil {
 		v.Trends.Unread = true
 		// A damaged journal of this project is already named by what read it before.
