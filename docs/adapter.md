@@ -130,7 +130,7 @@ habits = "ab"                            # habit block in the lane brief: "ab" (
 file = ".github/labels.yml"              # reviewed label file for hyp labels sync
 
 [lab]
-lane_runner = "headless"                 # how a Claude Code lane runs: "headless" or "pane"
+lane_runner = "headless"                 # how a lane runs; "headless" is the only value
 conversation = false                     # whether /hyp offers the operator intercepts
 
 [attribution]
@@ -164,7 +164,7 @@ command. Hyperion only calls them; it does not parse them.
 | `scan` | none | A filter for the text Hyperion sends to GitHub that someone or something other than Hyperion wrote: a pull request's title and body, an issue's, a comment, a draft's title and body (`hyp push`, `hyp needs-you`, `hyp in-review`, `hyp issue`, `hyp board add`, `hyp board convert`, `hyp claim`; the list below says what is and is not covered). The text arrives on standard input, whole and unchanged. `HYPERION_SCAN_KIND` says which text it is: `pr_title`, `pr_body`, `issue_title`, `issue_body` or `comment`. It runs in the project's main checkout, never a lane's worktree, so it is the project's own code and not the lane's, with no GitHub credential in its environment (the lane's environment, as `pre_pr` has it) and no `HYPERION_` variable but `HYPERION_SCAN_KIND`, and must finish within 60 seconds. A non-zero exit or a timeout means the text is not posted; the end of its output is shown. It runs before any token is minted. A project that leaves it out sees no change. **Whose filter it is:** in a lane, the adapter is the project root's, named by the lane record, so the lane cannot change it. Outside a lane, it is the adapter of the repository at `-C`, and a directory with no adapter has no filter; so outside a lane the filter is the caller's own choice, the operator's tool, and not a boundary against the caller |
 | `deliver` | none | Reserved, and **not run**: it is validated so a project may name it, but nothing in Hyperion hands a finished lane over, and what that would mean (which harness, what it may touch) is not decided. A decision to run it is its own change |
 | `cleanup` | none | Removes what a finished lane left behind. Runs in the lane's worktree; `{root}` expands to the project's main checkout (below) |
-| `lane_allow` | `[]` | Command prefixes a headless lane may run beyond its own (below). A pane lane is not changed by it |
+| `lane_allow` | `[]` | Command prefixes a headless lane may run beyond its own (below). An operator-run lane is not changed by it |
 
 A command that is present must not be empty; leave it out instead.
 
@@ -291,7 +291,7 @@ all, a class request is refused.
    claim. Pinned lanes never escalate.
 
 **Opt-in routing (`model=auto` or `[models] route = true`).** When a run opts in via
-`model=auto` (`hyp claim --model auto`, `HYPERION_MODEL=auto`, or `rex/foreman.lua model=auto`)
+`model=auto` (`hyp claim --model auto`, `HYPERION_MODEL=auto`, or `hyp foreman run --model auto`)
 or `[models] route = true` in `.hyperion.toml`, and no pin above applies, code picks the model
 class by a deterministic rule:
 
@@ -470,7 +470,7 @@ Switches for what is still changing.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `lane_runner` | `"pane"` or `"headless"` | `"headless"` | How a Claude Code lane runs. `pane` is the harness's terminal UI in a Rex pane. `headless` runs each turn as `claude -p` (below). Fixed for a lane at its claim, so changing it moves no running lane. An `agy` lane and an operator-run lane are not changed by it |
+| `lane_runner` | `"headless"` | `"headless"` | How a lane runs: each turn as `claude -p` (below). `"pane"`, a terminal UI in a multiplexer pane, was removed (`docs/adr/0035-remove-rex-now.md`) and is refused: take the key out or set `"headless"`. A harness with no headless mode is worked with `hyp claim --self` |
 | `conversation` | boolean | `false` | Whether the `/hyp` skill offers the operator intercepts (`docs/adr/0024-operator-intercepts.md`), and whether the operator's conversation may run ("The conversation", below). Off, `/hyp` only routes and no conversation starts |
 
 Like the other policy-free keys the table is read from the adapter at the project's main
@@ -479,9 +479,9 @@ rejects the adapter that sets it, so rebuild `hyp` before merging one.
 
 #### Headless lanes
 
-The lane still has its pane, and the pane runs `hyp lane headless -C <root> <item>`: one turn,
-which ends when `claude` does. A wake, a resume or an escalation reopens the lane through
-`rex/lane.lua`, which runs the next turn with `--prompt`. The turn is
+A lane's runner is `hyp lane headless -C <root> <item>`: one turn, which ends when `claude`
+does. A wake, a resume or an escalation runs the next turn with
+`hyp lane start --reopen --prompt`. The turn is
 
 ```
 claude -p --output-format stream-json --verbose --include-partial-messages --include-hook-events
@@ -489,7 +489,7 @@ claude -p --output-format stream-json --verbose --include-partial-messages --inc
   --session-id|--resume <session> [--effort <level>] -- <prompt>
 ```
 
-**With no terminal (`hyp lane start`).** A headless lane also starts without Rex:
+**With no terminal (`hyp lane start`).** A lane needs no terminal and no multiplexer:
 
 ```sh
 hyp lane start [claim flags] [<item>]                       # claim, then start the runner
@@ -497,22 +497,19 @@ hyp lane start --reopen [--prompt text] [--fresh] <item>    # the next turn of a
 ```
 
 The first form takes the flags `hyp claim` takes. It refuses before the claim when the lane it
-would make is not headless (`lane_runner` is `pane`, the harness is not Claude Code, or
-`--self`). The runner starts in a session of its own, so it goes on when the command or its
+would make is not headless (the harness is not Claude Code, or `--self`). The runner starts in a session of its own, so it goes on when the command or its
 terminal ends. Its environment is the launch's: the variables claim names are removed, and it
-reads the token file itself, so the token is in no argument. Its output, which a pane would
-show, is appended to `<item>.runner.log`, with the token replaced by `<redacted>`. The command
+reads the token file itself, so the token is in no argument. Its output is appended to `<item>.runner.log`, with the token replaced by `<redacted>`. The command
 prints `item`, `ref`, `branch`, `worktree`, `lane`, `harness`, the runner's `pid` and `log`
 once the turn has begun. If the start fails after the claim, the lane stays claimed and the
 message gives the reopen command.
 
-`--reopen` refuses a pane or operator-run lane, and refuses while the lane's turn lock is held.
+`--reopen` refuses an operator-run lane and a lane left from a pane, and refuses while the lane's turn lock is held.
 `--fresh` gives the lane a new session first, as `hyp lane fresh-session` does.
 
-A lane started this way has no pane, and none is needed to see or stop a headless lane,
-however it was started. `hyp status`, `hyp next` and `hyp tick` take it as alive while its turn
-lock (`<item>.turn` in the state directory) is held and as exited otherwise, whatever a
-heartbeat, a screen or `--pane` says, and they run no `rex` command for it. While the turn runs
+`hyp status`, `hyp next` and `hyp tick` take a lane as running while its turn lock
+(`<item>.turn` in the state directory) is held and as not running otherwise, whatever a
+heartbeat or a screen says. While the turn runs
 the foreman does nothing to the lane (a merged or closed pull request and the board still
 count). Once it has ended, the next tick acts, with no wait for a heartbeat to age; only a turn
 that was asked for and has not begun is given three minutes to take the lock.
@@ -530,15 +527,15 @@ a running turn.
   It is for viewers: nothing judges a lane from it. It stays after `hyp lane done`, as the
   journal does, but without its `stream_event` lines (partial messages): once the journal is
   closed, `lane done` rewrites it through a temporary file and a rename, every other line byte
-  for byte. A failure, or a turn still running, leaves the file and is a warning. The pane shows the model's text, each tool call and a line every 10 seconds.
+  for byte. A failure, or a turn still running, leaves the file and is a warning. The runner's output has the model's text, each tool call and a line every 10 seconds.
 - **Watching.** `hyp lane tail <item> [--follow]` prints the stream in plain text, and `hyp ui`
   shows it for the selected item on Enter as a conversation (docs/ui-design.md): the text,
   reading and searching folded to counts, a line per command or edit, and a line when a turn
-  ends. For a pane lane both show the journal events and heartbeat instead.
+  ends. For a lane with no stream both show the journal events and heartbeat instead.
 - **Sessions.** A failure wake runs its turn in a new session (`--session-id`,
   ADR 0028): the prompt names the brief and carries the failure note. A turn cut off, by a usage
-  limit once it resets or by a dead pane, is resumed (`--resume`). The limit is found in the
-  pane, as for a pane lane.
+  limit once it resets or by a runner that died, is resumed (`--resume`). The limit is found in
+  the turn's stream or the harness's own message.
 - **Turns** are journaled as `headless_turn` (`session`, `resume`, `wake`). `wake` is the
   wake's kind (`ci_failed`, `review_changes`, ...), `claim`, `escalate`, `usage_limit`, or
   `reopen` when the journal has nothing newer than the last turn. The stream marker holds the
@@ -567,7 +564,7 @@ a running turn.
   nothing, and the lane's cost says how many turns that was. `cost_usd` is the CLI's estimate
   at list price, not a bill.
 - **Lane cost** is the sum of its turns. `hyp lane done` prints it and journals it in the
-  `close` entry's `cost` (`source = "turns"`, `turns`). A pane lane's `cost` has
+  `close` entry's `cost` (`source = "turns"`, `turns`). A lane with no turns' cost (an operator-run one) has
   `source = "estimate"`: the drop in the pool's quota over the lane, your own sessions
   included. Quota pacing predicts from that estimate for both, since tokens do not convert to
   a share of a subscription's window.
@@ -579,11 +576,11 @@ a running turn.
 - **The end of a turn** is judged from the journal (`verify_passed`, or the Stop hook's
   `failure`), never from the stream's `result` event, which says `success` for a failed lane.
   A turn that ends with neither (no login, a crash, the time limit) is journaled as a
-  `failure` that says why; the foreman finds the pane exited and wakes the lane within the
+  `failure` that says why; the foreman finds no turn running and wakes the lane within the
   choke budget.
 - **The time limit** is `deadlines.lane_turn_minutes`, for the whole turn, verify included.
-  Past it `claude` is killed with every process it started. Closing the pane does the same,
-  and journals no failure.
+  Past it `claude` is killed with every process it started. Telling the runner to stop does the
+  same, and journals no failure.
 
 #### The conversation
 
@@ -1052,7 +1049,7 @@ that comes before the board's is the claim lock (step 5).
 If anything after step 7 fails, the worktree and branch are removed, the lane is freed, the
 claim lock is deleted and a `claim_aborted` line is journaled; the item is Ready again, as an
 issue if step 6 ran. The
-command prints the lane as JSON (`hyp claim` is what `rex/lane.lua` runs): item, ref, lane,
+command prints the lane as JSON: item, ref, lane,
 branch, worktree, root (the project's main checkout, where the adapter is read from), brief,
 session, settings, harness, model, `model_class` (`small`, `medium`, `large`, or `pinned`),
 `mode` (set to `operator` for a `--self` lane, else absent), and `launch` (the argument vector,
@@ -1061,7 +1058,7 @@ the environment to set, and the variables to remove).
 ### Operator-run lanes: `hyp claim --self`
 
 With `--self`, the session that runs the claim works the lane itself, in its worktree: the
-operator's own agent, not a harness `rex/lane.lua` starts in a new pane. The claim does every
+operator's own agent, not a harness Hyperion starts. The claim does every
 step above, refusals included (the model is still required, since the trailer names it), and
 then the lane is marked operator-run: `mode` is `operator` in the record and in the `claim`
 journal line, `launch.argv` is empty, no harness settings or hooks are written (nothing starts
@@ -1069,8 +1066,7 @@ a harness to read them), and `launch.env` holds the `HYPERION_HARNESS` and `HYPE
 the session's commits need, for the attribution hook. The harness is `--harness`, else
 `$HYPERION_HARNESS`, spelled as the trailer does (`claude-code` or `agy`); none, or any other
 name, refuses the claim, since a guess would put the wrong harness in every trailer. No harness
-binary has to be installed. `rex/lane.lua` refuses to
-open or reopen it.
+binary has to be installed. `hyp lane start` refuses to start or reopen it.
 
 A Claude Code lane also records the effort level its session ran at, as `effort` in the lane's
 record and the `claim` journal line: `--effort`, else `$CLAUDE_EFFORT`, which Claude Code sets
@@ -1086,8 +1082,8 @@ The brief says the lane is operator-run: the session verifies, pushes with
 `hyp push` and rebases with `hyp rebase` itself, and reads CI from `hyp status` or `hyp next`.
 
 The lane still holds its slot and its place on the board, and the foreman still watches it, but
-never acts on the session: no wake, reopen, nudge, keys, pane close, push or rebase, and no
-choke or Needs you for want of a pane or a heartbeat (`hyp status`, `hyp choke` and `hyp next`
+never acts on the session: no wake, reopen, stop, push or rebase, and no
+choke or Needs you for want of a turn or a heartbeat (`hyp status`, `hyp choke` and `hyp next`
 show it as `operator`). What the foreman still does touches the board only: it closes the lane
 after its pull request merges, moves the item to In review when CI is green on the head
 the session pushed (and no changes are requested), and sends it to Needs you when it is under
@@ -1181,7 +1177,7 @@ or the App.
 | `hyp hook verify` | Stop | Runs `commands.verify` in the worktree, within `deadlines.lane_turn_minutes`. A pass lets the turn end. The first failure blocks the stop and gives the agent the output; the second ends the turn as failed (`failure` in the journal, `failed` in the heartbeat). Tries are counted from the journal and start again at a claim or a `wake`. In a lane it signs its answer with `hyperion: hook verify` on standard error, so that a viewer of the stream can tell it from another Stop hook |
 
 `hyp claim` writes this to `<state>/hyperion/<project>/<item>.settings.json`, outside every
-worktree, and `rex/lane.lua` starts `claude --settings` with it, and again on a resume, so an
+worktree, and the lane's runner starts `claude --settings` with it, at every turn, so an
 agent cannot take its hooks out. Each command carries `--project P --item I`. A project that
 wants the same hooks without Hyperion's launcher can put the same under `hooks` in
 `.claude/settings.json`, with `hyp` on the PATH and no flags (that file is in the checkout, so
@@ -1209,11 +1205,9 @@ in `.claude.json` in its config directory, outside `--settings`; a lane's own di
 file, seeded by `hyp claim` to trust the lane's worktree alone, so nobody runs `claude` by hand
 to accept a trust prompt and the user's own `~/.claude.json` is never written
 ("What a lane inherits", below).
-The `agy` harness is started with `--settings` pointing to its state-directory settings file,
-which sets `trustedWorkspaces` to the lane's own worktree alone (per-session, never written
-to `agy`'s own `settings.json`, removed by `hyp lane done`), and without hook settings: its
-hook contract is not known here, so its heartbeat falls back to the screen (`docs/plan.md`,
-"Harnesses").
+`agy` has no headless mode, so Hyperion starts no `agy` lane
+(`docs/adr/0035-remove-rex-now.md`): its column below is what the operator's own `agy` session
+has, apart from anything Hyperion gives.
 
 ### What a lane inherits
 
@@ -1263,9 +1257,8 @@ and saves what it prints to `claude-oauth-token` in the config directory (`~/.co
 beside `board-token`), mode 0600, owned by the user running `hyp`, with nobody else able to
 read it. The token goes into the lane's environment as `CLAUDE_CODE_OAUTH_TOKEN` at launch and
 nowhere else: the lane record, the settings file, `.claude.json`, the journal, the brief and
-every error message hold none. `hyp claim` prints it in the launch's environment, which
-`rex/lane.lua` reads; `hyp lane record --with-token` does the same for a reopen, and plain
-`hyp lane record` does not. The user's own `.credentials.json` is never read, linked or copied,
+every error message hold none. The lane's runner reads the file itself at each turn;
+`hyp claim` and `hyp lane record` print no token. The user's own `.credentials.json` is never read, linked or copied,
 because Claude Code rotates a refresh token on renewal and two sessions holding one would sign
 each other out. A lane can read the token from its environment: revoke it with
 `claude setup-token` again. The lane still holds no GitHub credential.
@@ -1300,54 +1293,42 @@ run again, and skips what is done. A lane this host has no record of claiming is
 without `--force`, which only frees the slot. It does not move the item on the board: by hand,
 after a merge, run `hyp board move <item> done` as well (the foreman's close step does both).
 
-`hyp lane record [--with-token] <item>` prints a claimed lane's record from the state directory,
-as JSON; it is what `rex/lane.lua` reopens a lane from. A Claude Code lane's record holds no
-token: `--with-token`, which `rex/lane.lua` passes, adds it to the launch environment, and
-refuses when the token file is not usable.
+`hyp lane record <item>` prints a claimed lane's record from the state directory, as JSON. A
+Claude Code lane's record holds no token.
 
 ## The foreman
 
 The foreman keeps every wait outside the agent (`plan.md`, "Agents never wait"). It is
-`rex/foreman.lua` and a handful of `hyp` commands; each command below does one bounded thing
-and exits. Nothing here merges a pull request.
+`hyp foreman run`, a loop that calls a handful of `hyp` commands; each command below does one
+bounded thing and exits. Nothing here merges a pull request.
 
 ```sh
-rex do rex/foreman.lua project=DIR lane=rex/lane.lua model=MODEL|auto [max_lanes=N] [max_claims=N] [until=TIME | hours=H] --for 12h
+hyp foreman run [-C dir] [--interval 60] [--max-lanes n] [--claim=false] [--max-claims n]
+  [--until time | --for dur] [--attended] [--model m] [--effort level] [--plan=false]
+  [--once] [--dry] [--logfile=false]
 ```
 
-Every `interval` seconds (default 60), and when a harness exits, the script reads the lanes
-with `hyp status`, and for each lane this host runs it captures the pane, calls
-`hyp tick` and carries out the **ops** the answer lists, in order, stopping at the first that
-fails. All the deciding is in `hyp tick` (Go, tested); the script holds no state and runs only
-what `tick` prints, and only `hyp` commands from a short list (`brief`, `wake-decision`,
-`needs-you`, `in-review`, `board`, `lane`, `push`, `rebase`), never anything naming a merge. A
-`push` is started in the background and not waited for (**Pushes**, below). On start it
-opens and closes a throwaway pane and waits for the exit event, because a misspelled event name
-fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
-the panes again on every tick, so it may be stopped and started at any time.
+It watches this host's headless and operator-run lanes, claims into its free slots and plans
+the queue ([ADR 0034](adr/0034-foreman-and-lanes-without-rex.md)). It reads its view from
+GitHub, the journal and the turn locks again on every tick, so it may be stopped and started at
+any time.
 
-**The loop without Rex.** `hyp foreman run [-C dir] [--interval 60] [--max-lanes n]
-[--claim=false] [--max-claims n] [--until time | --for dur] [--attended] [--model m]
-[--effort level] [--plan=false] [--once] [--dry] [--logfile=false]` watches this host's headless
-and operator-run lanes, claims into its free slots and plans the queue
-([ADR 0034](adr/0034-foreman-and-lanes-without-rex.md)).
-
+- It ticks every `--interval` seconds (at least 5) and, having looked at the turn locks every 2 s,
+  as soon as a headless turn ends.
+- It makes each plan itself, with the code of `hyp tick`, and carries out the **ops** the plan
+  lists, in order, stopping at the first that fails. It runs only `hyp` commands from a short
+  list (`brief`, `wake-decision`, `needs-you`, `in-review`, `board`, `lane`, `push`, `rebase`,
+  `reviewer`, `automerge`), never anything naming a merge. A `reopen` is
+  `hyp lane start --reopen`; a `stop_turn` stops the lane's running turn.
 - After the lanes, each tick fills every free slot by the rules of **Filling the slots**, **The
   base**, **Pause and per-run budget**, **Halt** and **A red default branch** here: the same
   gates, the same backoff, the same fetch before a claim, each reason logged once and cleared by
-  itself. The flags mean what the script's `claim`, `max_claims`, `until`, `hours` (`--for`),
-  `attended`, `model` and `effort` do.
+  itself.
 - A claim is `hyp claim` followed by the start of the lane's runner, as `hyp lane start` does.
-  It claims only where the lane would be headless (`[lab] lane_runner = "headless"` and Claude
-  Code); elsewhere it says so once and claims nothing.
+  It claims only for a harness with a headless mode (Claude Code); elsewhere it says so once and
+  claims nothing.
 - When the adapter on main is newer than this binary, no tick can read the project: it says so
   once, skips its ticks, and goes on by itself once the adapter loads. Turns that run go on.
-
-- It ticks every `--interval` seconds (at least 5) and, having looked at the turn locks every 2 s,
-  as soon as a headless turn ends. A plan's `recheck_seconds` brings one look at that lane.
-- It makes each plan itself, with the code of `hyp tick`, and carries out the ops as the script
-  does: in order, stopping at the first that fails, only the listed commands, never a merge. A
-  `reopen` is `hyp lane start --reopen`; a `close_pane` of a headless lane stops its turn.
 - A `push` and `hyp plan` run beside the loop, by the rules of **Pushes** and **The queue** here:
   at most two pushes, each a `hyp push` of a different lane, and one plan, which claims wait for.
   A lane whose push runs is not planned; one that found no free slot is planned again when a push
@@ -1355,12 +1336,11 @@ and operator-run lanes, claims into its free slots and plans the queue
   looks every 2 s whether it has ended; a finished plan is reaped at the next tick. A push has two
   hours and five minutes, a plan eight minutes. `--plan=false` turns the plan off, and `--once`
   waits for what it started.
-- A pane lane, and a plan that types into a pane, is logged and left.
-- It writes the board snapshot and `foreman.log` as the script does.
+- A lane left from before the pane runner was removed (ADR 0035) is logged and left.
 - One runs per project on a host: it holds `foreman.run.lock` in the state directory, and a second
   is refused, naming the first. `hyp status`, `next` and `brief` find it by that lock. While it is
-  held, `hyp tick` plans nothing and `hyp foreman can-claim` stops with `foreman_run`, so a
-  `rex/foreman.lua` left running acts on no lane, pane lanes included, and claims nothing.
+  held, `hyp tick` plans nothing and `hyp foreman can-claim` stops with `foreman_run` for anyone
+  else.
 - `--dry` prints each tick's ops and runs none, writes no snapshot and takes no lock (planning
   still journals what it sees, as `hyp tick` does).
 - An interrupt ends the loop and every command it was running (pushes, the plan, a rebase, a
@@ -1386,26 +1366,19 @@ none. They go by the run lock alone, so they find and stop a foreman run by hand
   `pid` while it runs, and `model`, `effort` (both `""` for the harness's default) and `max_lanes`
   as it started. Nothing restarts a foreman.
 
-**Looking again sooner.** A harness with no Stop hook ends a turn, as far as the foreman can
-tell, when its pane has sat unchanged at the idle prompt for 30 s with a clean worktree. When
-a tick finds the pane at the idle prompt but not yet still that long, `hyp tick` says so with
-`recheck_seconds` (the time left, rounded up), and the script looks at that one lane again a
-second after, instead of at the next interval: a hookless lane is pushed about 30 s plus a few
-after its turn ends, not up to a whole interval later. The decision stays in `hyp tick`; the
-script only schedules the look, once per lane at a time, and it moves no interval tick. A lane
-with a Stop hook names no time and behaves as before. The default `interval` stays 60 s: the
-extra look reads the one lane, so the cost does not grow with the interval.
+**Looking again sooner.** When a plan names `recheck_seconds`, the loop looks at that one lane
+again a second after, instead of at the next interval, once per lane at a time and moving no
+interval tick. Only a screen given with `hyp tick --screen` makes a plan name a time.
 
 **Filling the slots.** After watching the lanes, each tick claims into every free lane slot, one
-claim at a time. Before each claim the script asks `hyp foreman can-claim --running N`, where N is
-the board's lanes less the ones this tick closed, and claims only when it answers `try_claim`. Go
-says yes while a slot is free; after a claim that found nothing claimable, only when a start or a
+claim at a time. Before each claim the foreman takes the decision of
+`hyp foreman can-claim --running N`, where N is the board's lanes less the ones this tick closed,
+and claims only when it says `try_claim`. It says yes while a slot is free; after a claim that found nothing claimable, only when a start or a
 closed lane arms a claim (`--armed`), when the Ready items in the board snapshot changed
 (`ready_key`, compared with `--idle-ready`), or ten minutes after that answer (`--idle-since`). So a
 run started with two free slots fills both, two lanes that close together are both replaced, and an
 idle foreman does not run `hyp claim` on every tick. The pause, halt, budget and quota gates are
-checked before each claim as before. With an older `hyp` that prints no `try_claim`, the script
-claims only when a start or a close armed it, once.
+checked before each claim.
 
 **A red default branch.** A lane started from a broken base spends quota on a failure that is not
 its own, so just before each claim (`hyp foreman can-claim` without `--running`, after every other
@@ -1423,12 +1396,12 @@ look, for example to take the item that fixes the branch. `hyp status` (not with
 `foreman.log` in the project's state directory (`$XDG_STATE_HOME/hyperion/<project>/`, created
 if needed), so the log survives the terminal and needs no redirect. If the file cannot be
 opened or written, the foreman prints one line saying so and goes on with standard output alone.
-`logfile=false` turns the file off.
+`--logfile=false` turns the file off.
 
 **The queue.** After watching the lanes, each tick polls any running `hyp plan -C DIR --json`
-process and starts the next one as its own bounded background process (`rex.exec.start`,
-`plan=false` turns it off; a `dry=true` foreman only says it would), so a tick never waits for
-the planner while watching lanes or reacting to harness exits. The script does not decide
+process and starts the next one as its own bounded background process (`--plan=false` turns it
+off; a `--dry` foreman only says it would), so a tick never waits for the planner while watching
+lanes or reacting to turns that end. The foreman does not decide
 whether the queue changed: `hyp plan` does, by the hash of the queue (see "Planning"), so a run
 on a queue it has planned makes no call, writes nothing and journals nothing, and a changed queue
 gets one call. Because a plan holds the claim lock from before the planner is asked until its
@@ -1443,22 +1416,22 @@ error, and is asked again after ten minutes at the earliest. Its time limit is 8
 the planner's own timeout and the board writes.
 
 **Pushes.** A `hyp push` the plan asks for runs `commands.pre_pr`, which may take as long as a
-lane's turn, so the script starts it as its own bounded background process (`rex.exec.start`,
-two hours) and goes on to the other lanes and to claims. At most two run at once, so that
+lane's turn, so the foreman starts it as its own bounded background process (two hours and five
+minutes) and goes on to the other lanes and to claims. At most two run at once, so that
 parallel test suites do not overload the host. A lane whose push finds no free slot is not
-queued: the script logs the wait once and looks at the lane again as soon as a push ends, and
-`hyp tick` says again what to do. While any push runs, the script checks every 5 seconds
+queued: the foreman logs the wait once and looks at the lane again as soon as a push ends, and
+the plan says again what to do. While any push runs, the foreman checks every 2 seconds
 whether one has ended. It then logs `push finished`, or the failure as `stopped: ...` (a
 timeout names the limit), and after a success looks at the lane again at once, so auto-merge is
 armed without waiting for the interval; that look never starts another push. `hyp push`
-journals the outcome itself, as it does run by hand. With `once=true` the script waits for
+journals the outcome itself, as it does run by hand. With `--once` the foreman waits for
 every push before it stops.
 
-**What may run beside a tick.** The script acts on one thing at a time, except for two kinds of
+**What may run beside a tick.** The foreman acts on one thing at a time, except for two kinds of
 background process: one `hyp plan`, and up to two `hyp push`, each of a different lane. So
 while pushes run, the ticks, wakes, rebases, claims and a plan go on beside them.
 
-- **A pushing lane gets no second act.** The script does not look at it, and `hyp push` holds
+- **A pushing lane gets no second act.** The foreman does not look at it, and `hyp push` holds
   the lane's push lock (`<item>.push.lock`, an `flock` in the state directory, so it is gone
   with the process) for as long as it runs: `hyp tick` answers `none` for the lane, without
   reading its pull request, and a second `hyp push` of it is refused, with nothing journaled.
@@ -1469,8 +1442,8 @@ while pushes run, the ticks, wakes, rebases, claims and a plan go on beside them
 - **`hyp rebase` and `hyp reviewer` still run inside the tick** and hold it until they end;
   `rebase` runs its `verify` and `pre_pr` beside any push that was already running, over the
   two-push limit. A push that ends meanwhile is logged once the tick is over.
-- **Stopping the script stops its pushes** (Rex ends a script's commands with it). A push
-  stopped that way journals nothing, and the next foreman pushes again.
+- **Stopping the foreman stops its pushes.** A push stopped that way journals nothing, and the
+  next foreman pushes again.
 
 **The base.** Before a claim, the foreman runs `hyp fetch --ff -C DIR` (the App, a read-only
 token), so `project.base` and the main checkout (which holds the adapter that governs every
@@ -1481,7 +1454,7 @@ detached `HEAD`, diverged, or in the middle of a git operation, `hyp fetch --ff`
 the reason, and the foreman logs why and claims nothing until a person fixes it (running lanes
 go on). `hyp claim` itself still does not fetch. A transient fetch failure (exit `1`: no
 network, no App) is logged as `fetch failed, claiming from the checkout as it is` and the claim
-goes ahead; a stale base costs a rebase, a skipped claim costs a lane. A `dry=true` foreman
+goes ahead; a stale base costs a rebase, a skipped claim costs a lane. A `--dry` foreman
 only says it would fetch. Its time limit is 330 seconds, over fetch's own 5 minutes.
 
 **Pause and per-run budget.** Two guards stop new claims without touching running lanes (no
@@ -1491,10 +1464,10 @@ lane's session is ever killed to enforce either):
   directory (`$XDG_STATE_HOME/hyperion/<project>/foreman.pause`, mode 0600); `hyp foreman
   resume [-C dir]` removes it. Neither needs a GitHub credential. While paused, `hyp status`
   prints a leading pause line (`--json` stays the lane array), `hyp tick` withholds
-  `claim_next` (setting `claim_blocked: "paused"`), and `rex/foreman.lua` claims nothing;
+  `claim_next` (setting `claim_blocked: "paused"`), and the foreman claims nothing;
   running lanes go on, and once the pause is cleared the foreman claims again.
-- `max_claims=N` (at most `N` successful claims in one foreman run) and `until=TIME` (RFC 3339,
-  `YYYY-MM-DDTHH:MM`, or `HH:MM`) or `hours=H` (resolved once at startup to an RFC 3339
+- `--max-claims N` (at most `N` successful claims in one foreman run) and `--until TIME` (RFC 3339,
+  `YYYY-MM-DDTHH:MM`, or `HH:MM`) or `--for DUR` (resolved once at startup to an RFC 3339
   end time) cap a run. A form without an offset is read in the host's zone, and the start line
   prints the end time in UTC and in that zone (`can-claim --json` gives `until` and
   `until_local`). An `HH:MM` that has already passed today is refused with both readings,
@@ -1502,16 +1475,16 @@ lane's session is ever killed to enforce either):
   (`max_claims` or `until`), and the foreman logs that it will claim nothing more in this run
   while continuing to watch running lanes. `hyp foreman can-claim [-C dir] [--claims n]
   [--max-claims n] [--until time | --for dur] [--json]` runs the same decision from the
-  command line and writes nothing; `rex/foreman.lua` calls it before every claim (prior to
-  fetching or launching `lane.lua`) and fails closed on a damaged pause file.
+  command line and writes nothing; the foreman takes it before every claim (prior to the
+  fetch) and fails closed on a damaged pause file.
 
 **Halt.** `hyp foreman halt [-C dir] [--reason text]` is the one stop for the whole project: it
 writes `foreman.halt` beside `foreman.pause` (same directory, mode 0600, same shape) and journals
 `foreman_halt` with the reason on the project's `foreman` journal item. While it stands,
 `hyp foreman can-claim` stops with `halted` (checked before the pause), `hyp tick` plans no act for any
-lane (action `none`, no ops, no failure record: no wake, nudge, reopen, push, rebase, escalation, park
-or Needs you), and `rex/foreman.lua`, which carries out only what `hyp tick` plans, claims nothing and
-logs why; it keeps the claim it owes, so it claims again once the halt ends. No lane is killed: panes,
+lane (action `none`, no ops, no failure record: no wake, reopen, push, rebase, escalation, park
+or Needs you), and the foreman, which carries out only what is planned, claims nothing and
+logs why; it keeps the claim it owes, so it claims again once the halt ends. No lane is killed: turns,
 worktrees and journals stay as they were. A merged pull request still closes its lane (a board fact),
 with `claim_blocked: "halted"`. `hyp status` prints a leading halt line (`--json` stays the lane
 array); `hyp next` and `hyp brief --me` show it too (`foreman.halted` in their `--json`). `hyp foreman
@@ -1530,9 +1503,9 @@ to one size-capped line.
 | Command | Journal | Status after | The foreman next |
 |---|---|---|---|
 | `hyp lane say <item> "<msg>"` | `say` | unchanged | Wakes an idle lane once, with fixed text, to read the note under Operator note in its brief; a working lane reads it next turn; shown once. No wake budget spent. An operator-run lane is not woken. Refuses an item with no lane |
-| `hyp lane hold <item>` | `hold` | unchanged | Takes no act on the lane: no wake, reopen, nudge, escalation, deadline failure or move to In review. The slot stays taken; `hyp status` shows it held; a merged pull request still closes it. Idempotent |
+| `hyp lane hold <item>` | `hold` | unchanged | Takes no act on the lane: no wake, reopen, escalation, deadline failure or move to In review. The slot stays taken; `hyp status` shows it held; a merged pull request still closes it. Idempotent |
 | `hyp lane release <item>` | `release` | unchanged | Resumes normal ticks; deadlines and the wake budget count from the release. Idempotent; does not clear a halt |
-| `hyp lane stop <item> [--to Ready\|Inbox]` | `stop` | Ready (default) or Inbox, Lane cleared | Ends the session (a headless lane's processes, else the pane) and frees the slot; keeps the branch, worktree and any open pull request. A later claim refuses to overwrite the kept branch and names it |
+| `hyp lane stop <item> [--to Ready\|Inbox]` | `stop` | Ready (default) or Inbox, Lane cleared | Ends the lane's turn with its processes and frees the slot; keeps the branch, worktree and any open pull request. A later claim refuses to overwrite the kept branch and names it |
 | `hyp lane override <item> --reason <text>` (built) | `override` (reason, gate, head SHA), then a `say` carrying the reason | the status it left (In progress), lane intact | The reason reaches the lane as an operator note in its next brief; the wake budget for that kind starts over, as at any Needs you. Refuses without a reason (exit 2), an item not in Needs you, or an unlisted gate, changing nothing. `hyp stats` counts overrides |
 | `hyp foreman halt [--reason text]` (built; see Halt above) | `foreman_halt`, `foreman_resume` | unchanged | Claims nothing and acts on no lane, as if all were held, until `hyp foreman resume` (which clears a pause too). No session is killed; `hyp status` and `hyp brief` show it |
 
@@ -1570,7 +1543,8 @@ that ran side by side share it. The report predicts nothing: pacing still bucket
 
 ### Comparing runners: `hyp stats`
 
-`hyp stats` sets headless lanes beside pane lanes (operator-run lanes are neither): lanes,
+`hyp stats` sets headless lanes beside the pane lanes of periods before ADR 0035 (operator-run
+lanes are neither): lanes,
 first-push green, wakes per lane, turn-end delay (the median time from the Stop hook's passing
 verdict to the push) and cost per merged change (what every closed lane spent, over those that
 merged). Cost is the quota estimate for both and, for headless lanes, the measured dollars and
@@ -1681,7 +1655,7 @@ Moves the item to Needs you and posts **one line** on its issue, as the App (`is
 or else with the board token: `hyperion: needs you (lane 2): ci_failed: <reason>`. The reason
 is cut to one short line and loses any `@`. It journals `needs_you` (kind, reason,
 `previous_status`, whether the line was posted) and, with `--screen`, keeps the last 100 lines
-of the lane's pane as `<item>.screen.txt` beside the journal. With `--kind ruling`, it scans
+of the screen it is given as `<item>.screen.txt` beside the journal. With `--kind ruling`, it scans
 the question with `commands.scan`, writes `ruling = <reason>` into the item's `hyperion` block
 (for drafts and issues alike) before moving the item to Needs you, and posts the one-line
 comment when the item is an issue (ADR 0020). It is safe to call on every tick: an item already
@@ -1721,9 +1695,9 @@ the history of the screen's hash, kept beside the journal in `<item>.choke`.
 
 The heartbeat of a lane that has not beaten yet is its claim; with no live pane or no sign of
 life (beat or screen sample) within the frozen window, a lane reads as `stale` with its age
-rather than `working`. A choked or stale lane is nudged (Esc, then "status?") or reopened
-within the wake budget for `choked`; past it, the screen is saved, the item goes to Needs you
-and the pane is closed.
+rather than `working`. `hyp choke` judges by what it is
+given; the foreman judges a lane by its turn lock ("Headless lanes"). A choked or stale lane is
+reopened within the wake budget for `choked`; past it, the item goes to Needs you.
 
 ### Bringing a branch up to date: `hyp rebase`
 
@@ -1732,7 +1706,7 @@ date with the base branch" without a conflict, and someone has to rebase it. `hy
 [-C dir] [--json]` is that act, run by Hyperion in a lane's worktree and never by the lane.
 When the project opts in (`[rebase] auto = true`), `hyp tick` schedules it for an open, green
 pull request (including one waiting for review) that is behind the default branch, and
-`rex/foreman.lua` carries out the op (ADR 0006). It runs only while the lane's turn has ended.
+the foreman carries out the op (ADR 0006). It runs only while the lane's turn has ended.
 
 In order:
 
@@ -1827,8 +1801,8 @@ board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, `cho
 `parked`, `operator` for an operator-run lane, or `other-host` for a lane another host
 claimed), age of the last sign of life (heartbeat, or screen last seen / claim), pull request,
 verdict, branch, title; `-` for nothing. `--json` prints lane objects (array), with the
-worktree, `last_sign_age_seconds`, and the reason. `--no-checks` reads only the board, local
-state and Rex panes (when available). Without it, one more line per stale claim lock follows
+worktree, `last_sign_age_seconds`, and the reason. `--no-checks` reads only the board and local
+state. Without it, one more line per stale claim lock follows
 the lanes (`stale claim lock on <item>: host <id>, <age> old, and the board shows no lane`, with
 the `hyp lane done --force` that clears it); `--json` stays the lane rows.
 
@@ -1867,9 +1841,8 @@ directory no environment variable is set.
 
 ### What the foreman does: `hyp tick`
 
-`hyp tick [-C dir] [--pane alive|exited|missing] [--screen file|-] [--claims n] [--max-claims n] [--until time] <item>` prints one step as JSON.
-A pane lane needs `--pane`; a headless lane needs none, and what it is given is not used
-("Headless lanes").
+`hyp tick [-C dir] [--screen file|-] [--claims n] [--max-claims n] [--until time] <item>` prints one step as JSON.
+Whether the lane's turn runs is read from its turn lock ("Headless lanes").
 The pull request it looks at is the one the latest `push` entry of this run (after the latest
 claim) names, never one found by branch name, which an earlier run or a fork may have used, and
 "pushed" is that entry's commit, not a git ref an earlier run may have left. `hyp status`, which
@@ -1887,34 +1860,32 @@ error: a wake does not wait on a log. The text is what the job printed, which th
 test controls: data, never instructions. The plan, in order:
 
 1. A lane another host claimed is left alone, and so is a lane whose `hyp push` is running
-   (**Pushes**, above).
+   (**Pushes**, above), and a lane left from a pane (ADR 0035).
    An **operator-run** lane (`hyp claim --self`) gets only steps 2 and 3, and from step 7 only
-   `green` and the human gate: its session is never woken, reopened, nudged, pushed for or
+   `green` and the human gate: its session is never woken, reopened, stopped, pushed for or
    rebased (not even with `rebase.auto`, which would rewrite the branch under the session
-   working in that worktree), its pane is never closed, and no choke, permission prompt or
+   working in that worktree), and no choke, permission prompt or
    red or stalled CI sends it to Needs you; its pull request is looked at only once the
    session has pushed with `hyp push`, and `green` moves it to In review only while its
    head is the one pushed.
 2. A **merged** pull request closes the lane, whatever the lane's activity (the tick reads the pull request of every lane that has pushed), even one a human merged out of Needs you: move
-   the item to Done, `hyp lane done`, close the pane (an operator-run lane has none), then
-   claim the next item.
+   the item to Done, `hyp lane done`, stop the lane's turn (an operator-run lane has none),
+   then claim the next item.
 3. An item in **Needs you** waits. A pull request **closed** unmerged goes to Needs you.
-4. A **usage-limit park** (ADR 0013) runs before choke detection. When the lane's pane (`alive` or
-   `exited`) shows its harness's limit message, `hyp tick` returns action `park` (with no
-   failure kind) and the op `hyp lane park --pool <p> --reset-at <rfc3339> <item>`, spending
+4. A **usage-limit park** (ADR 0013) runs before choke detection. A headless turn that hits the
+   limit is parked by its runner ("Headless lanes"). When a screen given with `--screen` shows
+   the harness's limit message, `hyp tick` returns action `park` (with no failure kind) and the op `hyp lane park --pool <p> --reset-at <rfc3339> <item>`, spending
    no wake and posting nothing. While `now < reset_at`, `hyp tick` waits (`none`), and
    `hyp claim` and `hyp foreman can-claim` hold back new claims on that pool across every
    project on the host until `reset_at`. Once `now >= reset_at`, `hyp tick` returns action
-   `resume` to send the resume prompt (or `reopen` an exited pane) and run `hyp lane resume`,
+   `resume` to `reopen` the lane's session with the resume prompt and run `hyp lane resume`,
    which journals `resumed`. The wake budget ignores `parked` and `resumed`, and `parked` is
    never a valid failure kind.
-5. A permission prompt goes to Needs you at once. A **choked** lane, or one whose pane or
-   harness is gone mid-turn, is nudged or resumed within its budget, then goes to Needs you.
-   Two things hold back a resume. A lane **claimed less than 3 minutes ago** (about three ticks) is
-   never judged for want of a pane: its first harness is starting, and a tick can land before the
-   pane carries its label. And a session is never reopened while its hooks beat within the last 3
-   minutes (a `Stop` does not count: the turn ended), whatever the pane says; the tick waits. A
-   `choked` wake journaled within 3 minutes of a claim does not count against the two wakes.
+5. A permission prompt goes to Needs you at once. A **choked** lane, or one whose turn died
+   with no Stop, is resumed within its budget, then goes to Needs you. A turn that was asked for
+   and has not begun is given 3 minutes (about three ticks) to take the turn lock before the lane
+   is judged. A `choked` wake journaled within 3 minutes of a claim does not count against the
+   two wakes.
 6. A turn that ended with verify failed twice is woken (`verify_failed`), within its budget.
 7. A turn that ended with commits not pushed — or with a non-empty `.hyperion/review-reply.md`
    written after a review wake, even with no code change — gets **`hyp push`** from Hyperion: a
@@ -1985,16 +1956,12 @@ person decides. No other item is advanced past In review either. There is no mer
 human merges, and the foreman then closes the lane.
 
 A Claude lane woken for a failure (any wake but `choked`) starts a fresh session (ADR 0028):
-`hyp lane fresh-session <item>` gives its record a new session ID, the pane is closed, and
-`rex/lane.lua reopen=ITEM project=DIR prompt=TEXT fresh=true` starts the harness with the
-launch command and, as its first prompt, the brief and a short failure note
-(`docs/lane-contract.md`, "CI, wakes and gates"). A turn that was cut off resumes its session
-(`claude --resume`), and a choke nudge is typed into the pane. An agy lane is woken in place.
-Either way the launch command, the variables to remove and the settings come from the state
-directory (`hyp lane record`), never from the worktree. CI output is never typed into a pane;
-the failure note is part of the harness's arguments, fenced as data.
-A headless lane's launch is the runner (`[lab] lane_runner`, above): the same prompt reaches it
-as `--prompt`, and the new session has no transcript, so the turn starts it.
+`hyp lane fresh-session <item>` gives its record a new session ID, and
+`hyp lane start --reopen --prompt` runs the next turn with, as its first prompt, the brief and a
+short failure note (`docs/lane-contract.md`, "CI, wakes and gates"). A turn that was cut off
+resumes its session (`claude --resume`). Either way what runs and the settings come from the
+state directory (`hyp lane record`), never from the worktree. CI output is never put in the
+prompt; the failure note is part of the harness's arguments, fenced as data.
 
 `hyp in-review [--pr url] [--sha sha] <item>` moves the item to In review and posts
 `hyperion: ready for review: <url> (CI is green)`, the same way `needs-you` does; it is repeatable.

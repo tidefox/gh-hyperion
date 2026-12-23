@@ -24,7 +24,7 @@ nothing: Hyperion learns what happened from hooks, git, CI and the screen.
   issue's text (as the work to do, never as rules), the item's `done_when` and predicted
   `paths`, the rules below, what the journal recorded, and the last unresolved failure with
   the tail of its output. `hyp brief` writes it again before every wake, so a woken lane
-  reads the failure there rather than being told it in a pane. A headless lane's brief also
+  reads the failure there rather than being told it in its prompt. A headless lane's brief also
   has a **Commands** section, under 1 KB: `commands.verify` and the `commands.lane_allow`
   prefixes, as its allow rules have them, and how to avoid a refusal (stay at the worktree
   root and pass paths, one command per call, change files with Edit and Write, do not retry a
@@ -152,8 +152,8 @@ are `internal/driver/testdata/claude-headless-{retry,fail}.jsonl`, and
   approve a prompt under `-p`: the recorded turn could not `git add` or `git commit` under
   `acceptEdits`.
 
-**A turn needs no terminal.** `hyp lane start` runs the runner in a session of its own, with
-no pane (`docs/adapter.md`, "Headless lanes"). One turn of a lane runs at a time: a reopen
+**A turn needs no terminal.** `hyp lane start` runs the runner in a session of its own
+(`docs/adapter.md`, "Headless lanes"). One turn of a lane runs at a time: a reopen
 while the turn lock is held is refused.
 
 **A usage limit parks the turn.** A turn that did not pass and was stopped by the account's
@@ -167,9 +167,8 @@ rejected turn has been recorded yet: the tests' streams are written by hand.
 
 What blocked a headless lane, none of it the Stop hook: it needs allow rules for the commands
 it must run (commit, the project's tests), and a login in the lane's private
-`CLAUDE_CONFIG_DIR`, where the first attempt failed with "Not logged in". The runner behind
-`[lab] lane_runner = "headless"` adds both at every turn (`docs/adapter.md`, "Headless
-lanes"); the driver's settings and the pane lane carry neither.
+`CLAUDE_CONFIG_DIR`, where the first attempt failed with "Not logged in". The runner adds both
+at every turn (`docs/adapter.md`, "Headless lanes"); the driver's settings carry neither.
 
 ## Pushing
 
@@ -226,21 +225,20 @@ in the adapter.
 - **Red a lane can fix** (`ci_failed`, `conflict`, `verify_failed`, `pre_pr_failed`, `choked`): the lane is
   woken with a fixed text ("read `.hyperion/brief.md`, fix what failed, commit, end your
   turn"), after `hyp brief` has put the failure in the brief, with the end of the failing
-  job's log (bounded, as data) for a `ci_failed`. CI output is never typed into the pane. **At most two wakes per failure kind per item**; then Needs you.
+  job's log (bounded, as data) for a `ci_failed`. CI output is never put in the prompt. **At most
+  two wakes per failure kind per item**; then Needs you.
 - **What a woken lane starts with** (ADR 0028). A Claude lane woken for a failure (any kind
-  above but `choked`, or a review asking for changes) starts a fresh session: the pane is
-  closed and the harness reopened with a new session ID, never `--resume`. Its first prompt
+  above but `choked`, or a review asking for changes) starts a fresh session: the harness is
+  started again with a new session ID, never `--resume`. Its first prompt
   is the launch prompt that names the brief, the fixed wake text, and a failure note built in
   code and capped at 8000 bytes: the wake kind, the failing command or checks, the last error
   lines (fenced, as data), the diff stat against the base and the head SHA. A part that
-  Hyperion does not have is left out. An agy lane cannot be reopened and is woken in place. A
-  turn that was cut off resumes its session: a pane that died mid-turn, and a parked lane
-  whose usage limit has reset.
+  Hyperion does not have is left out. A turn that was cut off resumes its session: one that
+  died mid-turn, and a parked lane whose usage limit has reset.
 - **Anything else** (`permission_prompt`, `action_required`, `ci_no_start`, `ci_deadline`,
   `ci_cancelled`, `ci_infra`, `pr_closed`, `gate`) goes to Needs you at once.
-- **A choked lane** (no heartbeat and a frozen screen for ten minutes by default, or a verify
-  running past its limit) is nudged within its budget, then goes to Needs you with its last
-  100 screen lines kept.
+- **A choked lane** (a turn that died with no Stop, or a verify running past its limit) is
+  woken within its budget, then goes to Needs you.
 - **Gates.** An item under a `gates.human` label (on the issue, or in its `hyperion` block)
   is never moved to In review: when its CI is green it goes to Needs you with kind `gate`,
   and a person decides. Nothing else is advanced past In review either. No model advances a
@@ -269,8 +267,8 @@ turn section names the command. The lane ends its turn after running it.
 
 ## A note from the operator: `hyp lane say`
 
-The operator can steer a running lane without typing into its pane. From the project's main
-checkout, never a lane's worktree (a lane does not steer itself or another lane),
+The operator can steer a running lane, which has no terminal to type into. From the project's
+main checkout, never a lane's worktree (a lane does not steer itself or another lane),
 `hyp lane say <item> "<msg>"` leaves the item's lane a note (decided in ADR 0024):
 
 1. Refuses, changing nothing, an item with no running lane on this host, an empty message, a
@@ -296,21 +294,22 @@ pause or end itself or another lane), and refuse, changing nothing, an item with
 lane on this host.
 
 - `hyp lane hold <item>` journals `hold`. A held lane is planned as "nothing to do": the
-  foreman does not wake, nudge, reopen, escalate, park, push or send it to Needs you, whatever
-  its pane or CI says. A merged pull request still closes it, and an item already in Needs
+  foreman does not wake, reopen, escalate, park, push or send it to Needs you, whatever its
+  turn or CI says. A merged pull request still closes it, and an item already in Needs
   you or whose pull request was closed is not moved by a hold. `hyp status` shows the lane as
   `held`. The harness is not paused, only the foreman's acts on it. An operator-run lane is
   refused: nothing judges it. Holding a held lane changes nothing.
 - `hyp lane release <item>` journals `release`, and the next tick judges the lane again by
-  what its pane and heartbeats did meanwhile. Releasing a lane that is not held changes
+  what its turn and heartbeats did meanwhile. Releasing a lane that is not held changes
   nothing. A hold also ends with its run, at `lane done` or `lane stop`.
-- `hyp lane stop <item> [--to Ready|Inbox]` ends the lane's session (a headless lane's turn
-  with its processes, else the lane's Rex pane), moves the item to
-  `--to` (default Ready), frees the slot, journals `stop` and then `close` (the close line has
+- `hyp lane stop <item> [--to Ready|Inbox]` ends the lane's turn with its processes, moves the
+  item to `--to` (default Ready), frees the slot, journals `stop` and then `close` (the close line has
   `stopped: true`), removes the lane's record from the state directory and releases the claim
   lock. The branch and worktree stay, with everything in them, and the item's pull request is
-  not touched. If the session cannot be ended (for a pane lane, Rex cannot list or close the
-  pane), nothing is changed, so a session that still runs never loses its slot. A step that fails after that is named, and running `stop`
+  not touched. If the turn cannot be ended, nothing is changed, so a session that still runs
+  never loses its slot. A lane left from a pane (ADR 0035) has a session `hyp` cannot end:
+  `stop` says to close its terminal and does the rest. A step that fails after that is named,
+  and running `stop`
   again finishes it. A lock that could not be released is retried by `hyp lane done <item>`,
   which then touches no worktree.
 

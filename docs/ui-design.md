@@ -299,7 +299,7 @@ why. Approving and merging stay on GitHub; the UI links there.
 Each step is its own pull request with a picture of the screen, and leaves the UI usable.
 
 1. Colours: read the terminal's palette, derive the shades, Tidefox Blue, the fallbacks. Check
-   first that the palette answer arrives inside Rex and over ssh.
+   first that the palette answer arrives inside a multiplexer and over ssh.
 2. The window: top line, bottom line, three widths.
 3. The lane list.
 4. The conversation blocks and the path line.
