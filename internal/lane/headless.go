@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -190,7 +191,7 @@ type Turn struct {
 	Out     io.Writer // the lane's pane, nil for none
 	Binary  string    // claude, unless a test says otherwise
 	Environ []string  // the runner's own environment
-	Pool    string    // the quota pool a usage limit parks on; the harness's name when empty
+	Pool    string    // the quota pool of the stream's readings and a limit's park; the harness's name when empty
 }
 
 // TurnResult is how a turn ended, as the journal has it.
@@ -291,8 +292,13 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	if !ok || !d.Caps().Headless {
 		return TurnResult{}, fmt.Errorf("harness %s has no headless mode", rec.Harness)
 	}
+	pool := t.Pool
+	if pool == "" {
+		pool = rec.Harness
+	}
 	s := &turnStream{
-		file: f, out: out, parser: parser, token: []byte(token),
+		record: func(windows map[string]usage.Window) error { return usage.Write(t.Journal.Root, pool, windows) },
+		file:   f, out: out, parser: parser, token: []byte(token),
 		calls: map[string]json.RawMessage{}, denied: map[string]bool{},
 		detect: d.DetectLimit, now: t.Journal.Now,
 		journal: func(fields map[string]any) {
@@ -371,10 +377,6 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	// A verify that passed stands. Anything else on a turn the limit stopped is the limit's
 	// doing: the lane waits for the reset, whether or not that has passed by now.
 	if limit := s.hit(); limit != nil && !res.Passed && ctx.Err() == nil {
-		pool := t.Pool
-		if pool == "" {
-			pool = rec.Harness
-		}
 		reset := limit.ResetAt.UTC().Format(time.RFC3339)
 		if _, err := t.Journal.Append(rec.Project, rec.Item, lanerec.KindParked, map[string]any{
 			"pool": pool, "harness": rec.Harness, "reset_at": reset, "reason": limit.Reason,
@@ -545,6 +547,9 @@ type turnStream struct {
 	// does. A message's clock time is read as of when it was printed, never later.
 	event, message *driver.LimitHit
 
+	record func(map[string]usage.Window) error // writes the pool's snapshot
+	quota  map[string]driver.QuotaWindow       // what this turn last wrote
+
 	spent    *usage.Tokens // the session's totals, as the latest result line has them
 	spentUSD float64
 }
@@ -615,6 +620,8 @@ func (s *turnStream) line(line []byte) {
 	}
 	for _, e := range evs {
 		switch e.Kind {
+		case driver.StreamQuota:
+			s.reading(e.Quota)
 		case driver.StreamLimit:
 			// With several windows refused, the lane waits for the last to lift.
 			if s.event == nil || e.ResetAt.After(s.event.ResetAt) {
@@ -649,6 +656,26 @@ func (s *turnStream) line(line []byte) {
 			}
 		}
 	}
+}
+
+// reading records the stream's quota windows when a value differs from what this turn last
+// wrote: claude repeats them. A turn's first reading is always written, so the pool's age is
+// that of the latest turn's news, not of the last change. A write that fails is said in the
+// pane and tried again at the next event; it is no verdict on the turn.
+func (s *turnStream) reading(q map[string]driver.QuotaWindow) {
+	if maps.Equal(q, s.quota) {
+		return
+	}
+	now := s.now().UTC()
+	windows := map[string]usage.Window{}
+	for name, w := range q {
+		windows[name] = usage.Window{Used: w.Used, ResetsAt: w.ResetsAt, SeenAt: now, Source: usage.ClaudeStreamSource}
+	}
+	if err := s.record(windows); err != nil {
+		fmt.Fprintln(s.out, "hyperion:", err)
+		return
+	}
+	s.quota = q
 }
 
 // commandOf is a Bash call's command, and any other tool's input as it was written.

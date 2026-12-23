@@ -294,7 +294,7 @@ func fillPoolDefaults(p usage.Pool) usage.Pool {
 
 func inferHarnessFromSource(poolName, source string) string {
 	switch source {
-	case usage.ClaudeSource:
+	case usage.ClaudeSource, usage.ClaudeStreamSource:
 		return "claude"
 	case usage.AgySource:
 		return "agy"

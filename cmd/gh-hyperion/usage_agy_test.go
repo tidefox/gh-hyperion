@@ -217,6 +217,14 @@ func TestClaimPollsAgyWhenMissingOrStale(t *testing.T) {
 		}
 
 		// Make snapshot stale again and claim with Claude model: polls Claude group (15% used) -> allows.
+		// Write drops a reading older than the one kept, so the polled snapshot goes first.
+		path, err := quota.Path(e.jr.Root, "agy")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Remove(path); err != nil {
+			t.Fatal(err)
+		}
 		if err := quota.Write(e.jr.Root, "agy", map[string]quota.Window{
 			"seven_day": {Used: 0.05, ResetsAt: now.Add(84 * time.Hour), SeenAt: stale, Source: quota.AgySource},
 			"five_hour": {Used: 0.05, ResetsAt: now.Add(2 * time.Hour), SeenAt: stale, Source: quota.AgySource},

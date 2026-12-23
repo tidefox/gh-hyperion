@@ -168,7 +168,7 @@ func Read(root, pool string) (Snapshot, error) {
 // Write records windows in the pool's snapshot: each replaces the window of its name, and the
 // pool's other windows stay as last seen (their SeenAt tells how old they are). A count
 // estimate never overwrites a window from a push or poll source, while a push or poll reading
-// always replaces a count window. It refuses an invalid window before touching the file, and
+// always replaces a count window. Otherwise a reading seen before the one kept is dropped. It refuses an invalid window before touching the file, and
 // replaces the file whole, so a reader sees the old snapshot or the new one, never half of one.
 //
 // There is no lock: two sessions of one account report the same quota, so of two writers
@@ -198,8 +198,12 @@ func Write(root, pool string, windows map[string]Window) error {
 	}
 	changed := false
 	for name, w := range windows {
-		if prev, ok := next.Windows[name]; ok && w.Source == CountSource && prev.Source != CountSource {
-			continue
+		if prev, ok := next.Windows[name]; ok {
+			// A count estimate and a live reading are ranked by source, two of a rank by age.
+			count, prevCount := w.Source == CountSource, prev.Source == CountSource
+			if count && !prevCount || count == prevCount && prev.SeenAt.After(w.SeenAt) {
+				continue
+			}
 		}
 		next.Windows[name] = w
 		changed = true
