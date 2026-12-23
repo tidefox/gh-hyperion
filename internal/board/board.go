@@ -69,6 +69,8 @@ type Item struct {
 	// Created is when the item was added to the board, RFC 3339 in UTC. Claim order uses it
 	// as the item's age.
 	Created string `json:"created,omitempty"`
+	// Updated is when the board item last changed (a field write does that), RFC 3339.
+	Updated string `json:"updated,omitempty"`
 	// Labels are an issue's or pull request's labels. A draft has none: GitHub holds labels
 	// on issues only.
 	Labels []string `json:"labels,omitempty"`

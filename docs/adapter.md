@@ -658,6 +658,22 @@ board and its issues do.
 Status and Lane are the two fields a board must have. An item is **running** while its Lane is
 set, whatever its status.
 
+### Archiving Done items
+
+A board read downloads every item that is not archived, so old Done items make each command
+slower. `hyp board archive [-C dir] [--keep N] [--dry-run] [--json]` archives the Done items
+beyond the newest `N` (default 30), oldest first, and prints them; `--dry-run` prints the same
+list and writes nothing. Newest is by when the item last changed on the board, else by when it
+was added. It never archives an item that an open item's `depends_on` names, a part (at any
+depth) of an open split parent, an item holding a lane, or a redacted item. Nothing is
+deleted and no issue is closed or edited; an archived item can be restored in the project.
+`hyp stats` is unaffected: it counts from the journal and GitHub. A write that fails stops
+the run (exit 1), naming what was already archived.
+
+`hyp lane done` runs the same step after a merge (not with `--force`), with the default 30, at
+most 5 items at a time, and never the item it just closed. A failure there is a warning and
+the lane still closes.
+
 ### Setting a board up
 
 A new GitHub Project has a Status field with Todo, In Progress and Done, which `hyp board`

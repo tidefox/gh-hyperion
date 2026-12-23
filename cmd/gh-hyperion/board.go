@@ -14,6 +14,7 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 )
 
 const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
@@ -26,6 +27,7 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
   gh-hyperion board unblock [-C dir] --by <item> [--dry-run] [--json] <item>
   gh-hyperion board apply [-C dir] [--yes] [--json] <changes.json|->
   gh-hyperion board apply [-C dir] [--yes] [--json] --resume <resume-file>
+  gh-hyperion board archive [-C dir] [--keep N] [--dry-run] [--json]
   gh-hyperion board setup [-C dir]
   gh-hyperion board migrate [-C dir] --to owner/N [--dry-run] [--remove] [--json]
       The project's board (adapter project.board, a GitHub Project of a user or an
@@ -65,6 +67,10 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
       Ready without the operator's words (said) or of a human-gated item; a Priority or Size the
       board does not offer. A title like an open item's is a warning on the diff. The scan
       (commands.scan) reads every title and body that would be written before anything is.
+      archive takes Done items beyond the newest --keep (default 30) off the board's
+      listing, oldest first, and prints them; --dry-run prints them and writes nothing. It
+      keeps an item an open item depends on, a part of an open split parent and an item in a
+      lane. Nothing is deleted and no issue is touched.
       migrate copies every item and its used fields from the project's board to --to owner/N,
       recreates drafts as new drafts, keeps archived items archived, verifies item by item
       (re-reading after a short wait on a mismatch), and removes source cards only with
@@ -122,6 +128,10 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&o.repo, "repo", "", "the repository the issue is created in, owner/name")
 	case "setup":
 		name = "setup"
+	case "archive":
+		name, pos, run = "archive", 0, boardArchive
+		fs.IntVar(&o.keep, "keep", archiveKeep, "how many of the newest Done items to keep")
+		fs.BoolVar(&o.dry, "dry-run", false, "list what would be archived and write nothing")
 	case "migrate":
 		name = "migrate"
 		fs.StringVar(&o.to, "to", "", "target board, owner/N")
@@ -157,7 +167,7 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 		return code
 	}
 	timeout := 2 * time.Minute
-	if name == "migrate" || name == "apply" {
+	if name == "migrate" || name == "apply" || name == "archive" {
 		// Each write reads the board again, and a retry waits: a long change set needs the time.
 		timeout = 10 * time.Minute
 	}
@@ -221,6 +231,7 @@ type boardOpts struct {
 	body                               string // the text of bodyFile, read by readBody
 	json, yes, dry, closeOrig, remove  bool
 	given                              map[string]bool // the flags the command line named
+	keep                               int             // Done items archive keeps
 }
 
 // readBody reads the draft's body from --body-file, if there is one.
@@ -266,6 +277,10 @@ func (o *boardOpts) check(cmd string, stderr io.Writer) int {
 	case "block", "unblock":
 		if o.by == "" {
 			err = errors.New("--by is required")
+		}
+	case "archive":
+		if o.keep < 0 {
+			err = errors.New("--keep cannot be negative")
 		}
 	case "migrate":
 		if o.to == "" {
@@ -314,6 +329,55 @@ func boardConvert(ctx context.Context, t board.Tracker, o *boardOpts, args []str
 		}
 	}
 	return t.Convert(ctx, args[0], o.repo)
+}
+
+// archiveKeep is how many of the newest Done items stay on the board by default.
+const archiveKeep = 30
+
+func boardArchive(ctx context.Context, t board.Tracker, o *boardOpts, _ []string) (any, error) {
+	items, err := archiveDone(ctx, t, o.keep, 0, o.dry, "")
+	if err != nil && len(items) > 0 {
+		var ids []string
+		for _, it := range items {
+			ids = append(ids, it.ID)
+		}
+		err = fmt.Errorf("archived %s, then stopped: %w", strings.Join(ids, ", "), err)
+	}
+	if items == nil {
+		items = []board.Item{}
+	}
+	return items, err
+}
+
+// archiveDone archives the Done items beyond the newest keep, oldest first, and returns those
+// it archived, or with dry those it would. limit, when above zero, is the most it takes in one
+// run; the item skip is left alone. It stops at the first write that fails.
+func archiveDone(ctx context.Context, t board.Tracker, keep, limit int, dry bool, skip string) ([]board.Item, error) {
+	ar, ok := t.(board.Archiver)
+	if !ok {
+		return nil, errors.New("this board cannot archive items")
+	}
+	items, err := t.List(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	needed := lane.NeededItems(items)
+	if skip != "" {
+		needed[skip] = true
+	}
+	found := board.ArchiveCandidates(items, keep, needed)
+	if limit > 0 && len(found) > limit {
+		found = found[:limit]
+	}
+	if dry {
+		return found, nil
+	}
+	for i, it := range found {
+		if err := ar.Archive(ctx, it.ID); err != nil {
+			return found[:i], err
+		}
+	}
+	return found, nil
 }
 
 // boardSetup makes the adapter's board fit Hyperion and says what it changed. It cannot go

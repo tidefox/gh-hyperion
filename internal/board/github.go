@@ -152,6 +152,7 @@ fragment Item on ProjectV2Item {
   type
   isArchived
   createdAt
+  updatedAt
   content {
     ... on DraftIssue { contentId: id title body author: creator { login __typename } }
     ... on Issue { contentId: id title body number url author { login __typename } repository { nameWithOwner } labels(first: 50) { nodes { name } } }
@@ -407,6 +408,7 @@ type wireItem struct {
 	Type       string `json:"type"`
 	IsArchived bool   `json:"isArchived"`
 	CreatedAt  string `json:"createdAt"`
+	UpdatedAt  string `json:"updatedAt"`
 	Content    *struct {
 		ContentID string `json:"contentId"`
 		Title     string `json:"title"`
@@ -474,6 +476,7 @@ func (w *wireItem) item() Item {
 		Lane:     w.Lane.String(),
 		Tier:     w.Tier.String(),
 		Created:  w.CreatedAt,
+		Updated:  w.UpdatedAt,
 	}
 	switch w.Type {
 	case "DRAFT_ISSUE":
