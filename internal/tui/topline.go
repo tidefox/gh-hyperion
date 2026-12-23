@@ -199,6 +199,10 @@ func (m Model) topParts(f topFit) (left, right []seg) {
 	if !m.haveV {
 		return left, nil
 	}
+	// Whether the foreman runs is on every view, and is never given up.
+	if s := m.foremanPart(!f.facts); s != nil {
+		warn(s[0])
+	}
 	switch {
 	case m.v.Foreman.Halted != nil:
 		warn(t.red(t.Glyphs.Fail + " foreman halted"))

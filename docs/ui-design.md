@@ -8,7 +8,8 @@ see its numbers on the right. What needs the operator is always in sight.
 
 ## The window
 
-- **Top line, always:** project, the views (Lanes, Board, Telemetry), 5-hour and weekly quota
+- **Top line, always:** project, the views (Lanes, Board, Telemetry), whether the foreman runs
+  ([Foreman](#foreman)), 5-hour and weekly quota
   with a mark at even pace, lanes in use, main's CI, and how many items need you.
 - **Bottom line, always:** the keys that work here, most useful first.
 
@@ -209,6 +210,33 @@ left out of all that is drawn, typed and pasted.
   or a click opens its lane, or its card on the board. `p` opens the pacing panel, a panel for
   each pool with the controls on the selected one's.
 
+## Foreman
+
+The foreman is headless: the UI is where it is seen and managed. It is a process of its own, never
+a loop inside the UI.
+
+- **Top line, on every view.** It is never given up; a narrow terminal writes it as `fm`.
+
+  | Says | When |
+  |---|---|
+  | `foreman running 2h` | The run lock is held; the age is since it started |
+  | `foreman stopped 3h` | It was stopped; the age is since then |
+  | `foreman ended without a stop, started 5h ago` | The lock is free and no stop is recorded. Nothing says when it ended. Red, with the failed mark; narrow: `fm ended 5h` |
+  | `foreman not running` | None ever ran |
+
+  It is read from the run lock, as `hyp foreman show` reads it, so a foreman that already runs
+  shows when the UI opens. One that dies is seen at the next look, though no file changes.
+- **Panel, `f`.** The state and pid; the model, effort and lane width it was started with; a halt
+  or pause and its reason; the last line of this run's log that says why nothing was claimed, and
+  how long ago; why the last start from here failed; then `foreman.log`, following its end. `↑`
+  `↓`, the wheel and page keys scroll, and scrolled up it stays put; `G` follows again.
+- **Start and stop.** `s` in the panel, or `foreman start` and `foreman stop` in the palette. Each
+  shows `hyp foreman start` or `hyp foreman stop` and runs it on `y`, like every act. A start that
+  fails shows what the command said, and the panel keeps it until a foreman runs. Nothing restarts
+  a foreman by itself.
+- **Quitting** leaves a running foreman running, and says so on the terminal, with the command that
+  stops it.
+
 ## Colour
 
 A colour has one meaning, and always comes with a mark or a word, so nothing depends on colour
@@ -257,7 +285,8 @@ do nothing.
 | `p` | Pacing; on the board, promote | `T` | The Telemetry view, and back |
 | `e` | Edit a card (board) | `/` | Filter the cards (board) |
 | `1` to `7` | Days (Telemetry view) | | |
-| `m` | Write the lane a note (conversation) | | |
+| `m` | Write the lane a note (conversation) | `f` | Foreman |
+| `s` | Start or stop the foreman (its panel) | | |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp` command
 first and runs on a yes. A yes is taken in one place (`internal/tui/yes.go`), by one rule: the

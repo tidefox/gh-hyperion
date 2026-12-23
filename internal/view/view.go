@@ -85,7 +85,7 @@ type View struct {
 	Snapshot SnapshotInfo `json:"snapshot"`
 	// BaseCI is the CI of the base branch, from the snapshot.
 	BaseCI BaseCI `json:"base_ci"`
-	// Foreman says whether the foreman is held: a halt or a pause, or neither.
+	// Foreman says whether the foreman runs, and whether it is held by a halt or a pause.
 	Foreman Foreman `json:"foreman"`
 	// LastBrief is when the operator last took a brief; zero if never. An event after it is New.
 	LastBrief time.Time `json:"last_brief,omitzero"`
@@ -129,10 +129,12 @@ type BaseCI struct {
 	Age     time.Duration `json:"age,omitempty"` // Built less Seen; zero if it was never read
 }
 
-// Foreman is whether the foreman is held, from the pause and halt files.
+// Foreman is the foreman's run (foreman_run.go), and whether it is held, from the pause and
+// halt files.
 type Foreman struct {
 	Halted *foreman.Pause `json:"halted,omitempty"`
 	Paused *foreman.Pause `json:"paused,omitempty"`
+	Run    ForemanRun     `json:"run,omitzero"`
 }
 
 // Group is the items in one status that a viewer groups by stage.
@@ -341,7 +343,7 @@ func (b builder) foreman(v *View) {
 	if err != nil {
 		b.problem(v, "foreman pause file: %v", err)
 	}
-	v.Foreman = Foreman{Halted: h, Paused: p}
+	v.Foreman = Foreman{Halted: h, Paused: p, Run: b.foremanRun(v)}
 }
 
 // items fills Groups, Columns and Lanes from the snapshot. Without one they stay empty
