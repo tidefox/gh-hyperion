@@ -1,0 +1,271 @@
+package foreman
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"time"
+)
+
+// The watch loop of `hyp foreman run`. It decides nothing: Plan does, and the loop carries the
+// ops out in order, as rex/foreman.lua does. It has no clock, board or process of its own, so
+// that it can be tested with no wait.
+
+// LoopLane is a lane this host runs.
+type LoopLane struct {
+	Item, Ref string
+	Headless  bool // its turn lock says whether it runs
+	Pane      bool // it lives in a terminal pane, which this loop does not have: logged and left
+}
+
+// Loop is one foreman run. Every func must be set.
+type Loop struct {
+	Interval time.Duration // between ticks
+	Poll     time.Duration // between looks at the turn locks
+	Once     bool
+	Dry      bool // log what would run and run nothing
+
+	Now   func() time.Time
+	Sleep func(context.Context, time.Duration) error // returns an error when ctx ends
+
+	Lanes       func(context.Context) ([]LoopLane, error)
+	TurnRunning func(item string) (bool, error)
+	Plan        func(ctx context.Context, item string) (Step, error)
+	Hyp         func(ctx context.Context, argv []string) (stdout string, err error)
+	Reopen      func(ctx context.Context, item, prompt string, fresh bool) error
+	StopTurn    func(item string) error
+	Log         func(line string)
+
+	running  map[string]bool // by headless item: its turn lock was held at the last look
+	rechecks map[string]recheck
+	left     map[string]bool // pane lanes already logged
+}
+
+type recheck struct {
+	at   time.Time
+	lane LoopLane
+}
+
+// loopAllowed are the only hyp commands run from a plan; anything else is refused, as is
+// anything naming a merge. The plan comes from Plan, but the loop does not take its word.
+var loopAllowed = map[string]bool{
+	"brief": true, "wake-decision": true, "needs-you": true, "in-review": true,
+	"board": true, "lane": true, "push": true, "rebase": true, "automerge": true, "reviewer": true,
+}
+
+func opAllowed(op Op) error {
+	if op.Op != "hyp" {
+		return nil
+	}
+	if len(op.Argv) == 0 || !loopAllowed[op.Argv[0]] {
+		return fmt.Errorf("not a command the foreman runs: %q", strings.Join(op.Argv, " "))
+	}
+	for _, a := range op.Argv {
+		if strings.EqualFold(a, "merge") {
+			return errors.New("the foreman never merges")
+		}
+	}
+	return nil
+}
+
+// Run ticks now and then every Interval until ctx ends (or once). It also ticks as soon as a
+// headless lane's turn ends, and looks at one lane again when its plan names a time. Only a
+// first tick that cannot read the lanes is an error.
+func (l *Loop) Run(ctx context.Context) error {
+	l.running, l.rechecks, l.left = map[string]bool{}, map[string]recheck{}, map[string]bool{}
+	if err := l.tick(ctx); err != nil && ctx.Err() == nil {
+		return fmt.Errorf("cannot read the lanes: %w", err)
+	}
+	if l.Once {
+		return nil
+	}
+	next := l.Now().Add(l.Interval)
+	for ctx.Err() == nil {
+		now := l.Now()
+		wake := next
+		for _, r := range l.rechecks {
+			if r.at.Before(wake) {
+				wake = r.at
+			}
+		}
+		if len(l.running) > 0 && now.Add(l.Poll).Before(wake) {
+			wake = now.Add(l.Poll)
+		}
+		if err := l.Sleep(ctx, wake.Sub(now)); err != nil {
+			return nil
+		}
+		ended := l.turnEnded()
+		if due := !l.Now().Before(next); due || ended {
+			if err := l.tick(ctx); err != nil && ctx.Err() == nil {
+				l.Log("status failed: " + err.Error())
+			}
+			if due {
+				if next = next.Add(l.Interval); !next.After(l.Now()) {
+					next = l.Now().Add(l.Interval)
+				}
+			}
+		}
+		l.lookAgain(ctx)
+	}
+	return nil
+}
+
+// turnEnded looks at every headless lane's turn lock and says whether one was let go.
+func (l *Loop) turnEnded() bool {
+	ended := false
+	for item, was := range l.running {
+		is, err := l.TurnRunning(item)
+		if err != nil {
+			l.Log(item + " cannot look at its turn lock: " + err.Error())
+			continue
+		}
+		ended = ended || was && !is
+		l.running[item] = is
+	}
+	return ended
+}
+
+func (l *Loop) tick(ctx context.Context) error {
+	lanes, err := l.Lanes(ctx)
+	if err != nil {
+		return err
+	}
+	running := map[string]bool{}
+	for _, lane := range lanes {
+		if lane.Headless {
+			running[lane.Item] = l.running[lane.Item]
+		}
+	}
+	l.running = running
+	for _, lane := range lanes {
+		if ctx.Err() != nil {
+			break
+		}
+		l.look(ctx, lane, false)
+	}
+	return nil
+}
+
+// lookAgain looks at the lanes whose recheck time has come.
+func (l *Loop) lookAgain(ctx context.Context) {
+	var due []string
+	for item, r := range l.rechecks {
+		if !r.at.After(l.Now()) {
+			due = append(due, item)
+		}
+	}
+	sort.Strings(due)
+	for _, item := range due {
+		if ctx.Err() != nil {
+			return
+		}
+		lane := l.rechecks[item].lane
+		delete(l.rechecks, item)
+		l.look(ctx, lane, false)
+	}
+}
+
+// look plans one lane and carries the plan out. Nothing that goes wrong here reaches another
+// lane. followUp is the look right after a push, which starts no other.
+func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
+	defer func() {
+		if p := recover(); p != nil {
+			l.Log(fmt.Sprintf("%s stopped: %v", lane.Item, p))
+		}
+	}()
+	if lane.Pane {
+		if !l.left[lane.Item] {
+			l.left[lane.Item] = true
+			l.Log(lane.Item + " a pane lane: hyp foreman run watches no pane, so it is left")
+		}
+		return
+	}
+	if lane.Headless {
+		// Looked at before the plan: a turn that ends while it is made is seen by the next look.
+		if is, err := l.TurnRunning(lane.Item); err == nil {
+			l.running[lane.Item] = is
+		}
+	}
+	step, err := l.Plan(ctx, lane.Item)
+	if err != nil {
+		if ctx.Err() == nil {
+			l.Log(lane.Item + " tick failed: " + err.Error())
+		}
+		return
+	}
+	if step.Action != ActNone {
+		l.Log(strings.Join([]string{lane.Item, lane.Ref, step.Action, step.Kind, "-", step.Reason}, " "))
+	}
+	if l.runOps(ctx, lane, step, followUp) {
+		l.look(ctx, lane, true)
+		return
+	}
+	if _, pending := l.rechecks[lane.Item]; step.RecheckSecs > 0 && step.Action == ActNone && !l.Once && !pending {
+		// A second past the time the plan named, so the look is never a moment early.
+		l.rechecks[lane.Item] = recheck{at: l.Now().Add(time.Duration(step.RecheckSecs+1) * time.Second), lane: lane}
+	}
+}
+
+// runOps carries out a plan's ops in order and stops at the first that fails. It says whether
+// it pushed: what follows a push is for the next plan to say.
+func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bool) (pushed bool) {
+	for _, op := range step.Ops {
+		if op.Op == "send" || op.Op == "key" {
+			// Before any op runs: half a wake would spend the budget and wake nobody.
+			l.Log(lane.Item + " the plan needs a pane, so the lane is left")
+			return false
+		}
+	}
+	for i, op := range step.Ops {
+		if ctx.Err() != nil {
+			return false
+		}
+		if err := opAllowed(op); err != nil {
+			l.Log(lane.Item + " stopped: " + err.Error())
+			return false
+		}
+		line := fmt.Sprintf("  op %d: %s", i+1, op.Op)
+		if op.Op == "hyp" {
+			line += " " + strings.Join(op.Argv, " ")
+		}
+		l.Log(line)
+		if l.Dry {
+			continue
+		}
+		var err error
+		switch op.Op {
+		case "hyp":
+			if op.Argv[0] == "push" && followUp {
+				l.Log("  left to the next tick")
+				return false
+			}
+			var out string
+			if out, err = l.Hyp(ctx, op.Argv); err == nil {
+				if op.Argv[0] == "push" {
+					return true
+				}
+				if out = strings.TrimSpace(out); op.Argv[0] == "automerge" && out != "" {
+					l.Log("  " + strings.ReplaceAll(out, "\n", " "))
+				}
+			}
+		case "reopen":
+			if err = l.Reopen(ctx, lane.Item, op.Prompt, op.Fresh); err == nil && lane.Headless {
+				l.running[lane.Item] = true // so that even a turn already over is seen to end
+			}
+		case "close_pane":
+			// A headless lane has no pane: closing it is stopping its turn.
+			if lane.Headless {
+				err = l.StopTurn(lane.Item)
+			}
+		default:
+			err = fmt.Errorf("unknown op %q", op.Op)
+		}
+		if err != nil {
+			l.Log(fmt.Sprintf("%s stopped: op %d (%s) failed: %v", lane.Item, i+1, op.Op, err))
+			return false
+		}
+	}
+	return false
+}
