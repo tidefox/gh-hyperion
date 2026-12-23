@@ -45,7 +45,9 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       open), or (unless --no-pr) when the branch adds no commits to the default branch. In
       a lane, with a pull request to open, it first runs commands.pre_pr (read from the
       project's main checkout, run in the worktree, within deadlines.lane_turn_minutes); if
-      that fails, nothing is pushed and the failure is journaled as pre_pr_failed; when
+      that fails, nothing is pushed and the failure is journaled as pre_pr_failed. It is
+      skipped, and journaled as pre_pr_skipped, when the worktree is clean and the same
+      command already passed cleanly at the head in the current claim; when
       commands.pre_pr passes at the head, push journals a pass verdict for that SHA. In a
       lane, push then reads the verdict for the head SHA it is about to push and refuses
       fail, blocked and not_verified (naming the state and the SHA, journaling
@@ -1371,6 +1373,10 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 	if err != nil {
 		return nil, err
 	}
+	skipped, err := skipPrePR(ctx, jr, rec, sha, command, stdout)
+	if err != nil || skipped {
+		return nil, err
+	}
 	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * minuteUnit
 	fmt.Fprintf(stdout, "push: running commands.pre_pr: %s\n", oneLine(command, 200))
 	dirtyBefore := worktreeDirty(ctx, rec.Worktree)
@@ -1393,6 +1399,34 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 		why = "it did not finish within " + timeout.String()
 	}
 	return &prePRFailure{sha: sha, command: command, why: why, output: strings.TrimRight(out, "\n"), exit: code, timedOut: timedOut}, nil
+}
+
+// skipPrePR reports whether command need not run: the worktree is clean and the journal holds
+// a pass for exactly this command at sha in the current claim (lanerec.PassedInClaim). It
+// prints the skip and journals it with the entry it relied on. A journal that cannot be read
+// shows no pass, so the command runs.
+func skipPrePR(ctx context.Context, jr *journal.Journal, rec lanerec.Info, sha, command string, stdout io.Writer) (bool, error) {
+	entries, err := jr.Read(rec.Project, rec.Item)
+	if err != nil {
+		return false, nil
+	}
+	pass, ok := lanerec.PassedInClaim(entries, sha, command)
+	if !ok || worktreeDirty(ctx, rec.Worktree) {
+		return false, nil
+	}
+	source, _ := pass.Fields["source"].(string)
+	if source == "" {
+		source = "stop_hook"
+	}
+	at := pass.Time.Format(time.RFC3339Nano)
+	if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindPrePRSkipped, map[string]any{
+		"sha": sha, "command": command,
+		"relied_on": map[string]any{"time": at, "kind": pass.Kind, "source": source},
+	}); err != nil {
+		return false, fmt.Errorf("the journal cannot be written, so commands.pre_pr cannot be skipped at %s: %w", sha, err)
+	}
+	fmt.Fprintf(stdout, "push: skipping commands.pre_pr: it passed at %s (%s, %s): %s\n", sha, source, at, oneLine(command, 200))
+	return true, nil
 }
 
 // worktreeDirty reports whether dir has modified or untracked files. A tree whose status

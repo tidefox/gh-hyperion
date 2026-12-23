@@ -334,6 +334,7 @@ const (
 	KindPush            = "push"             // hyp push put a head commit on GitHub: sha, pr, url, and reviewers or review_error when review was wanted
 	KindPushFailed      = "push_failed"      // hyp push failed in a lane: error
 	KindPrePRFailed     = "pre_pr_failed"    // commands.pre_pr failed in hyp push, so nothing was pushed: sha, branch, command, exit, timed_out, reason, output
+	KindPrePRSkipped    = "pre_pr_skipped"   // hyp push did not run commands.pre_pr, which had already passed at the head: sha, command, relied_on (time, kind, source)
 	KindAutoMerge       = "automerge"        // hyp automerge armed auto-merge on a lane's pull request: pr, method, already
 	KindAutoMergeFailed = "automerge_failed" // hyp automerge failed to arm auto-merge on a lane's pull request: pr, error
 	KindRebase          = "rebase"           // hyp rebase moved the branch onto the default branch and pushed it: onto, from, sha
