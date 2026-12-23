@@ -108,6 +108,9 @@ type Skip struct {
 	Item      board.Item
 	Reason    string
 	AboveSize bool // passed over for its Size alone: --self would take it
+	// Waits is what the item waits on, in a few words that follow its name ("waits on ...");
+	// "" when only Reason says it.
+	Waits string
 }
 
 // Plan is the outcome of a pick.
@@ -242,9 +245,9 @@ func Pick(in PickInput) (Plan, error) {
 
 	var skipped []Skip
 	for _, it := range cands {
-		spec, reason := judge(it, in, running, runSpecs)
+		spec, reason, waits := judge(it, in, running, runSpecs)
 		if reason != "" {
-			skipped = append(skipped, Skip{Item: it, Reason: reason, AboveSize: reason == sizeCapReason(it.Size)})
+			skipped = append(skipped, Skip{Item: it, Reason: reason, Waits: waits, AboveSize: reason == sizeCapReason(it.Size)})
 			continue
 		}
 		if in.AllowItem != nil {
@@ -265,70 +268,76 @@ func Pick(in PickInput) (Plan, error) {
 	return Plan{Skipped: skipped}, &NoneError{Skipped: skipped}
 }
 
-// judge says why an item cannot be claimed, or returns its spec and an empty reason.
-func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (Spec, string) {
+// judge says why an item cannot be claimed (the reason, and what it waits on as Skip.Waits
+// has it), or returns its spec and an empty reason.
+func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (Spec, string, string) {
+	no := func(reason, waits string) (Spec, string, string) { return Spec{}, reason, waits }
 	switch it.Kind {
 	case board.KindDraft, board.KindIssue:
 	default:
-		return Spec{}, "a " + it.Kind + " cannot be worked in a lane"
+		return no("a "+it.Kind+" cannot be worked in a lane", "")
 	}
 	if it.Lane != "" {
-		return Spec{}, "already in lane " + it.Lane
+		return no("already in lane "+it.Lane, "is already in lane "+it.Lane)
 	}
 	if in.AllowAuthor != nil {
 		if reason := in.AllowAuthor(it); reason != "" {
-			return Spec{}, reason
+			return no(reason, "waits on a trusted author")
 		}
 	}
 	// Before anything about its block or size: nothing makes a split parent claimable.
 	if len(splitParts(it.Body)) > 0 {
-		return Spec{}, splitParentReason
+		return no(splitParentReason, "waits on its parts")
 	}
 	spec, _, err := ParseSpec(it.Body)
 	if err != nil {
-		return Spec{}, err.Error()
+		return no(err.Error(), "waits on a fix to its hyperion block")
 	}
 	if q := strings.TrimSpace(spec.Ruling); q != "" {
-		return Spec{}, fmt.Sprintf("open ruling: %s", clipRuling(q, 160))
+		return no(fmt.Sprintf("open ruling: %s", clipRuling(q, 160)), "waits on a ruling")
 	}
 	if !in.Attended {
 		if l := gateLabel(in.Gates, it.Labels, spec.Labels); l != "" {
-			return Spec{}, fmt.Sprintf("human-gated by %q; claim it attended", l)
+			return no(fmt.Sprintf("human-gated by %q; claim it attended", l), fmt.Sprintf("waits on an attended claim (gate %q)", l))
 		}
 	}
 	if in.RequireReadyContract {
 		if err := CheckReadyContract(spec, it.Size); err != nil {
-			return Spec{}, err.Error()
+			return no(err.Error(), "waits on its Ready contract ("+strings.Join(ReadyContractMissing(spec, it.Size), ", ")+")")
 		}
 	}
 	if !in.AnySize {
 		if reason := sizeCapReason(it.Size); reason != "" {
-			return Spec{}, reason
+			return no(reason, "waits on a split (Size "+strings.ToUpper(strings.TrimSpace(it.Size))+")")
 		}
 	}
 	for _, dep := range spec.DependsOn {
 		// An item that is not on the board any more (archived once done) is not waited for.
 		for _, d := range in.Items {
 			if d.ID == dep && d.Status != board.Done {
-				return Spec{}, fmt.Sprintf("it depends on %s, which is %s", Describe(d), orDash(d.Status))
+				id := d.Ref()
+				if id == "" {
+					id = d.ID
+				}
+				return no(fmt.Sprintf("it depends on %s, which is %s", Describe(d), orDash(d.Status)), "waits on "+id)
 			}
 		}
 	}
 	for i, r := range running {
 		if conflicts(it.ID, spec, r.ID, runSpecs[i]) {
-			return Spec{}, fmt.Sprintf("it conflicts with lane %s (%s)", r.Lane, Describe(r))
+			return no(fmt.Sprintf("it conflicts with lane %s (%s)", r.Lane, Describe(r)), "waits on lane "+r.Lane+" (conflict)")
 		}
 		if Overlap(spec.Paths, runSpecs[i].Paths) {
-			why := "its paths overlap"
+			why, short := "its paths overlap", "paths overlap"
 			if len(spec.Paths) == 0 {
-				why = "it predicts no paths, so it may overlap"
+				why, short = "it predicts no paths, so it may overlap", "no predicted paths"
 			} else if len(runSpecs[i].Paths) == 0 {
-				why = "that lane predicts no paths, so it may overlap"
+				why, short = "that lane predicts no paths, so it may overlap", "no predicted paths"
 			}
-			return Spec{}, fmt.Sprintf("%s lane %s (%s)", why, r.Lane, Describe(r))
+			return no(fmt.Sprintf("%s lane %s (%s)", why, r.Lane, Describe(r)), fmt.Sprintf("waits on lane %s (%s)", r.Lane, short))
 		}
 	}
-	return spec, ""
+	return spec, "", ""
 }
 
 // splitParentReason says why an item that was split is not claimed. `hyp brief --me` clips

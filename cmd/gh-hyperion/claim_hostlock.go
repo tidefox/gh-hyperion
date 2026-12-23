@@ -369,19 +369,19 @@ func openClaimLocker(ctx context.Context, a *adapter.Adapter, repo lane.Repo, ro
 
 // lockClaimItem is the last per-item check of a pick: it takes the item's claim lock and, with
 // the lock held, reads the board again, because a host that has not upgraded takes no lock and
-// shows only as a Lane. It returns the reason to pass the item over, or an error that stops the
-// claim.
-func lockClaimItem(ctx context.Context, l *claimLocker, t board.Tracker, it board.Item, stderr io.Writer) (string, error) {
+// shows only as a Lane. It returns the reason to pass the item over and what the item waits on
+// (lane.Skip.Waits), or an error that stops the claim.
+func lockClaimItem(ctx context.Context, l *claimLocker, t board.Tracker, it board.Item, stderr io.Writer) (reason, waits string, err error) {
 	holder, err := l.acquire(ctx, it.ID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if holder != nil {
-		return heldMessage(holder, l.now()), nil
+		return heldMessage(holder, l.now()), "is claimed on host " + holder.Host, nil
 	}
 	fresh, err := t.List(ctx, "")
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	for _, f := range fresh {
 		if f.ID != it.ID || f.Lane == "" {
@@ -391,9 +391,9 @@ func lockClaimItem(ctx context.Context, l *claimLocker, t board.Tracker, it boar
 			fmt.Fprintf(stderr, "claim: could not release the claim lock on %s (%v); a later claim breaks it once it is stale\n", it.ID, err)
 		}
 		l.keep(it.ID)
-		return "already in lane " + f.Lane + " (read again after taking its claim lock)", nil
+		return "already in lane " + f.Lane + " (read again after taking its claim lock)", "is already in lane " + f.Lane, nil
 	}
-	return "", nil
+	return "", "", nil
 }
 
 // staleLocksFor lists the stale claim locks in the repository of project.base's remote, for a

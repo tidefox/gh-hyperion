@@ -38,10 +38,19 @@ type Loop struct {
 	StopTurn    func(item string) error
 	Log         func(line string)
 
+	// Claim, when set, fills the free slots after each tick's looks. Running is then the lanes
+	// on the board as the last Lanes read them, this host's or not.
+	Claim   *Claiming
+	Running func() int
+
 	running  map[string]bool // by headless item: its turn lock was held at the last look
 	rechecks map[string]recheck
 	left     map[string]bool // pane lanes already logged
+	closed   int             // lanes closed in this tick, which have left their slots already
 }
+
+// ErrSkipTick is Lanes saying that the tick cannot be made and that it has logged why.
+var ErrSkipTick = errors.New("tick skipped")
 
 type recheck struct {
 	at   time.Time
@@ -129,9 +138,13 @@ func (l *Loop) turnEnded() bool {
 
 func (l *Loop) tick(ctx context.Context) error {
 	lanes, err := l.Lanes(ctx)
+	if errors.Is(err, ErrSkipTick) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
+	l.closed = 0
 	running := map[string]bool{}
 	for _, lane := range lanes {
 		if lane.Headless {
@@ -144,6 +157,9 @@ func (l *Loop) tick(ctx context.Context) error {
 			break
 		}
 		l.look(ctx, lane, false)
+	}
+	if l.Claim != nil && ctx.Err() == nil {
+		l.Claim.Fill(ctx, l.Running()-l.closed)
 	}
 	return nil
 }
@@ -198,9 +214,18 @@ func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 	if step.Action != ActNone {
 		l.Log(strings.Join([]string{lane.Item, lane.Ref, step.Action, step.Kind, "-", step.Reason}, " "))
 	}
-	if l.runOps(ctx, lane, step, followUp) {
+	pushed, ok := l.runOps(ctx, lane, step, followUp)
+	if pushed {
 		l.look(ctx, lane, true)
 		return
+	}
+	if ok {
+		if step.Action == ActClose {
+			l.closed++
+		}
+		if l.Claim != nil {
+			l.Claim.Observe(step)
+		}
 	}
 	if _, pending := l.rechecks[lane.Item]; step.RecheckSecs > 0 && step.Action == ActNone && !l.Once && !pending {
 		// A second past the time the plan named, so the look is never a moment early.
@@ -209,22 +234,23 @@ func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 }
 
 // runOps carries out a plan's ops in order and stops at the first that fails. It says whether
-// it pushed: what follows a push is for the next plan to say.
-func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bool) (pushed bool) {
+// it pushed (what follows a push is for the next plan to say), and else whether the plan was
+// carried out.
+func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bool) (pushed, ok bool) {
 	for _, op := range step.Ops {
 		if op.Op == "send" || op.Op == "key" {
 			// Before any op runs: half a wake would spend the budget and wake nobody.
 			l.Log(lane.Item + " the plan needs a pane, so the lane is left")
-			return false
+			return false, false
 		}
 	}
 	for i, op := range step.Ops {
 		if ctx.Err() != nil {
-			return false
+			return false, false
 		}
 		if err := opAllowed(op); err != nil {
 			l.Log(lane.Item + " stopped: " + err.Error())
-			return false
+			return false, false
 		}
 		line := fmt.Sprintf("  op %d: %s", i+1, op.Op)
 		if op.Op == "hyp" {
@@ -239,12 +265,12 @@ func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bo
 		case "hyp":
 			if op.Argv[0] == "push" && followUp {
 				l.Log("  left to the next tick")
-				return false
+				return false, true
 			}
 			var out string
 			if out, err = l.Hyp(ctx, op.Argv); err == nil {
 				if op.Argv[0] == "push" {
-					return true
+					return true, true
 				}
 				if out = strings.TrimSpace(out); op.Argv[0] == "automerge" && out != "" {
 					l.Log("  " + strings.ReplaceAll(out, "\n", " "))
@@ -264,8 +290,8 @@ func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bo
 		}
 		if err != nil {
 			l.Log(fmt.Sprintf("%s stopped: op %d (%s) failed: %v", lane.Item, i+1, op.Op, err))
-			return false
+			return false, false
 		}
 	}
-	return false
+	return false, true
 }

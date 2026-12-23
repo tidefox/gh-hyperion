@@ -107,7 +107,24 @@ type claimOpts struct {
 	maxLanes                                int
 	maxLanesSet                             bool
 	lost                                    map[string]string // items another host holds, by ID, with why
+	lostWaits                               map[string]string // and what each waits on (lane.Skip.Waits)
 }
+
+// claimBusyError says the claim lock was not to be had: another claim or plan holds it.
+type claimBusyError struct{ err error }
+
+func (e *claimBusyError) Error() string { return e.err.Error() }
+func (e *claimBusyError) Unwrap() error { return e.err }
+
+// claimQuotaHeldError is a claim that found nothing and passed over an item for a quota gate
+// alone: it reads as the lane.NoneError, and is also the gate's refusal.
+type claimQuotaHeldError struct {
+	none error
+	gate *quota.RefusalError
+}
+
+func (e *claimQuotaHeldError) Error() string   { return e.none.Error() }
+func (e *claimQuotaHeldError) Unwrap() []error { return []error{e.none, e.gate} }
 
 // claimFlags registers the flags of hyp claim, which hyp lane start takes too.
 func claimFlags(fs *flag.FlagSet, o *claimOpts) {
@@ -219,8 +236,8 @@ func printJSON(stdout, stderr io.Writer, name string, v any) int {
 
 // claimLostError says another host holds the claim lock of the item a claim picked.
 type claimLostError struct {
-	Item   board.Item
-	Reason string
+	Item          board.Item
+	Reason, Waits string
 }
 
 func (e *claimLostError) Error() string { return lane.Describe(e.Item) + ": " + e.Reason }
@@ -237,9 +254,9 @@ func doClaim(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info, err
 		}
 		fmt.Fprintf(stderr, "claim: passed over %s: %s\n", lane.Describe(lost.Item), lost.Reason)
 		if o.lost == nil {
-			o.lost = map[string]string{}
+			o.lost, o.lostWaits = map[string]string{}, map[string]string{}
 		}
-		o.lost[lost.Item.ID] = lost.Reason
+		o.lost[lost.Item.ID], o.lostWaits[lost.Item.ID] = lost.Reason, lost.Waits
 	}
 }
 
@@ -263,7 +280,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 	}
 	release, err := lane.Lock(filepath.Join(jr.Root, a.Project.Name, "claim.lock"))
 	if err != nil {
-		return lane.Info{}, err
+		return lane.Info{}, &claimBusyError{err}
 	}
 	defer release()
 
@@ -302,6 +319,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		routeCO       *agentctx.Codeowners
 		routeFiles    []string
 		quotaPolled   bool
+		quotaHeld     *quota.RefusalError // why an item was passed over for quota alone
 	)
 	var allowItem func(board.Item, lane.Spec) (string, error)
 	if !o.self {
@@ -350,6 +368,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 					if o.item != "" {
 						return "", skipRef
 					}
+					quotaHeld = skipRef
 					return skipRef.Error(), nil
 				}
 			}
@@ -385,6 +404,17 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		AllowItem:            allowItem,
 	})
 	if err != nil {
+		var none *lane.NoneError
+		if errors.As(err, &none) {
+			for i, s := range none.Skipped {
+				if w, ok := o.lostWaits[s.Item.ID]; ok && s.Reason == o.lost[s.Item.ID] {
+					none.Skipped[i].Waits = w
+				}
+			}
+			if quotaHeld != nil {
+				err = &claimQuotaHeldError{err, quotaHeld}
+			}
+		}
 		return lane.Info{}, err
 	}
 	for _, s := range plan.Skipped {
@@ -522,10 +552,10 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 	}
 	defer closeLocker()
 	defer locker.releaseHeld()
-	if reason, err := lockClaimItem(ctx, locker, t, item, stderr); err != nil {
+	if reason, waits, err := lockClaimItem(ctx, locker, t, item, stderr); err != nil {
 		return lane.Info{}, err
 	} else if reason != "" {
-		return lane.Info{}, &claimLostError{Item: item, Reason: reason}
+		return lane.Info{}, &claimLostError{Item: item, Reason: reason, Waits: waits}
 	}
 	lockedID := item.ID // converting a draft hands back the item, but the lock is under the ID read here
 
