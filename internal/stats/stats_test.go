@@ -124,10 +124,10 @@ func TestCollectFromFixtures(t *testing.T) {
 	if !rep.Share.Quota.Available || !rep.Share.Quota.AccountWide {
 		t.Fatalf("quota share availability = %+v", rep.Share.Quota)
 	}
-	if math.Abs(rep.Share.Quota.FactoryUsed-0.28) > 1e-6 || math.Abs(rep.Share.Quota.OperatorUsed-0.22) > 1e-6 {
+	if math.Abs(*rep.Share.Quota.FactoryUsed-0.28) > 1e-6 || math.Abs(*rep.Share.Quota.OperatorUsed-0.22) > 1e-6 {
 		t.Fatalf("quota share used = %+v, want factory=0.28 operator=0.22", rep.Share.Quota)
 	}
-	if math.Abs(rep.Share.Quota.FactoryPct-56.0) > 1e-6 || math.Abs(rep.Share.Quota.OperatorPct-44.0) > 1e-6 {
+	if math.Abs(*rep.Share.Quota.FactoryPct-56.0) > 1e-6 || math.Abs(*rep.Share.Quota.OperatorPct-44.0) > 1e-6 {
 		t.Fatalf("quota share pct = %+v, want 56/44", rep.Share.Quota)
 	}
 	if rep.Share.Quota.TargetFactory == nil || math.Abs(*rep.Share.Quota.TargetFactory-50.0) > 1e-6 {
@@ -271,7 +271,7 @@ reset = "2026-12-14T00:00:00Z"
 	if !rep.Share.Quota.Available || rep.Share.Quota.AccountWide {
 		t.Fatalf("count quota share = %+v", rep.Share.Quota)
 	}
-	if math.Abs(rep.Quota.FactoryUsed-0.20) > 1e-6 || math.Abs(rep.Quota.OperatorUsed-0.10) > 1e-6 || math.Abs(rep.Quota.TotalUsed-0.30) > 1e-6 {
+	if math.Abs(*rep.Quota.FactoryUsed-0.20) > 1e-6 || math.Abs(*rep.Quota.OperatorUsed-0.10) > 1e-6 || math.Abs(rep.Quota.TotalUsed-0.30) > 1e-6 {
 		t.Fatalf("count quota = %+v, want 0.20/0.10/0.30", rep.Quota)
 	}
 	// All 6 merged PRs are inside [since, until], total used = 0.30 -> 6 / 0.30 = 20.0.

@@ -1435,6 +1435,20 @@ made (failure kind `blocked`). The gate is read from the item's latest `needs_yo
 named by the operator; an item in any other Needs you is refused with the kind named. It never lifts the owner's approval, a human gate
 (`gates.human`, the tier L gate), CI, or the verdict at the head; the list is closed.
 
+### Quota split: `hyp stats`
+
+The split of the weekly quota between operator and factory is an estimate, and `hyp stats` says
+so and names its basis (`estimate_basis` in `--json`). With a `lane_hours` budget it is the
+factory lanes' hours against the budget. Otherwise each factory lane counts as the median weekly
+cost of the last 10 finished lanes of its pool, Size and model class, where at least 3 have a
+reading, and as the pool's `per_lane` where they do not. The operator has the rest of what the
+account used.
+
+A factory estimate larger than what the account used is not clamped: the split is unknown.
+`split_unknown` says why, the factory and operator figures are left out, and so is merged per
+factory quota-week (`factory_per_quota_week_unknown`). With several pools, one unknown pool
+makes the host's sum unknown.
+
 ### Cost by model: `hyp stats`
 
 `hyp stats` prints one row per exact model, effort level and Size (`cost_by_model` in `--json`),

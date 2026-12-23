@@ -35,6 +35,9 @@ func Format(w io.Writer, r Report) error {
 		if r.Merged.FactoryPerQuotaWeek != nil {
 			extra = fmt.Sprintf("; factory %.1f/factory-quota-week", *r.Merged.FactoryPerQuotaWeek)
 		}
+		if r.Merged.FactoryPerQuotaWeekUnknown != "" {
+			extra = "; factory per factory-quota-week unknown: " + r.Merged.FactoryPerQuotaWeekUnknown
+		}
 		winNote := ""
 		if r.Quota.WindowStart != nil && r.Quota.WindowStart.After(r.Since) {
 			winNote = fmt.Sprintf(" since %s", r.Quota.WindowStart.UTC().Format("2006-01-02"))
@@ -74,14 +77,22 @@ func Format(w io.Writer, r Report) error {
 		if !r.Share.Quota.AccountWide {
 			scope = " (lanes only; interactive sessions outside lanes not counted)"
 		}
-		if r.Share.Quota.TotalUsed > 0 {
+		q := r.Share.Quota
+		switch {
+		case q.SplitUnknown != "":
+			fmt.Fprintf(w, "  Weekly quota:   %.1f%% used; operator vs factory split unknown: %s%s%s\n",
+				q.TotalUsed*100, q.SplitUnknown, target, scope)
+		case q.TotalUsed > 0:
 			fmt.Fprintf(w, "  Weekly quota:   operator %.1f%% (%.1f%% of used) vs factory %.1f%% (%.1f%% of used)%s%s\n",
-				r.Share.Quota.OperatorUsed*100, r.Share.Quota.OperatorPct,
-				r.Share.Quota.FactoryUsed*100, r.Share.Quota.FactoryPct,
+				*q.OperatorUsed*100, *q.OperatorPct,
+				*q.FactoryUsed*100, *q.FactoryPct,
 				target, scope,
 			)
-		} else {
+		default:
 			fmt.Fprintf(w, "  Weekly quota:   0.0%% used%s%s\n", target, scope)
+		}
+		if q.Basis != "" {
+			fmt.Fprintf(w, "    The split is an estimate. Basis: %s\n", q.Basis)
 		}
 	} else {
 		fmt.Fprintln(w, "  Weekly quota:   unavailable")
@@ -109,8 +120,13 @@ func Format(w io.Writer, r Report) error {
 			used, fac, op := "-", "-", "-"
 			if !p.Missing && !p.ResetPassed {
 				used = fmt.Sprintf("%.1f%%", p.Used*100)
-				fac = fmt.Sprintf("%.1f%%", p.FactoryUsed*100)
-				op = fmt.Sprintf("%.1f%%", p.OperatorUsed*100)
+				switch {
+				case p.SplitUnknown != "":
+					fac, op = "unknown", "unknown"
+				case p.FactoryUsed != nil && p.OperatorUsed != nil:
+					fac = fmt.Sprintf("~%.1f%%", *p.FactoryUsed*100)
+					op = fmt.Sprintf("~%.1f%%", *p.OperatorUsed*100)
+				}
 			}
 			target := "-"
 			if p.WeeklyShare != nil {
@@ -123,6 +139,7 @@ func Format(w io.Writer, r Report) error {
 		if err := tw.Flush(); err != nil {
 			return err
 		}
+		fmt.Fprintln(w, "  FACTORY and OPERATOR are estimates (~), on the basis above.")
 	}
 
 	// First-push green rate.
