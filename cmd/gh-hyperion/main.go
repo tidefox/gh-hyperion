@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/tidefox/gh-hyperion/internal/attribution"
@@ -35,8 +36,81 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return runWith(args, os.Stdin, stdout, stderr)
 }
 
+type command struct {
+	name string
+	subs []string // nil when the first argument is not a subcommand
+}
+
+// commands names what runWith and the commands under it dispatch, for the short answer
+// to a mistyped one.
+var commands = []command{
+	{"adapter", []string{"check"}},
+	{"app", []string{"check"}},
+	{"attribution", []string{"check"}},
+	{"automerge", nil},
+	{"board", []string{"list", "add", "move", "convert", "setup", "archive", "migrate", "edit", "split", "block", "unblock", "apply"}},
+	{"brief", nil},
+	{"choke", nil},
+	{"ci-ledger", nil},
+	{"claim", nil},
+	{"commits", []string{"check", "check-msg", "check-fix"}},
+	{"credential", []string{"get", "store", "erase"}},
+	{"doctor", nil},
+	{"fetch", nil},
+	{"foreman", []string{"run", "start", "stop", "show", "pause", "halt", "resume", "can-claim"}},
+	{"gh", nil},
+	{"hook", []string{"heartbeat", "no-wait", "verify", "conductor-guard"}},
+	{"in-review", nil},
+	{"issue", []string{"create", "edit", "close", "reopen", "comment"}},
+	{"labels", []string{"sync"}},
+	{"lane", []string{"headless", "start", "tail", "record", "sweep", "park", "resume", "review-wake", "escalate", "fresh-session", "report", "say", "hold", "release", "stop", "override", "done"}},
+	{"needs-you", nil},
+	{"next", nil},
+	{"pace", nil},
+	{"plan", nil},
+	{"push", nil},
+	{"rebase", nil},
+	{"reviewer", nil},
+	{"ruling", nil},
+	{"stats", nil},
+	{"status", nil},
+	{"tick", nil},
+	{"token", nil},
+	{"ui", nil},
+	{"usage", []string{"record", "show"}},
+	{"wake-decision", nil},
+	{"watch", nil},
+}
+
+// unknown answers a command or subcommand that does not exist in a few lines, and says
+// whether it did. Everything else is left to the dispatch.
+func unknown(args []string, stderr io.Writer) bool {
+	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "-help" || args[0] == "--help" {
+		return false
+	}
+	what, name, names := "command", args[0], []string(nil)
+	i := slices.IndexFunc(commands, func(c command) bool { return c.name == args[0] })
+	switch {
+	case i < 0:
+		for _, c := range commands {
+			names = append(names, c.name)
+		}
+	case commands[i].subs == nil || len(args) < 2 || strings.HasPrefix(args[1], "-") || slices.Contains(commands[i].subs, args[1]):
+		return false
+	default:
+		what, name, names = args[0]+" subcommand", args[1], commands[i].subs
+	}
+	// The name is cut so a pasted blob does not come back whole.
+	fmt.Fprintf(stderr, "unknown %s %.64q\n%ss: %s\nRun 'hyp --help' for the usage.\n",
+		what, name, what, strings.Join(names, ", "))
+	return true
+}
+
 // runWith is run with a standard input, which only the hooks read.
 func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if unknown(args, stderr) {
+		return 2
+	}
 	switch {
 	case len(args) >= 2 && args[0] == "attribution" && args[1] == "check":
 		return attributionCheck(args[2:], stdout, stderr)
