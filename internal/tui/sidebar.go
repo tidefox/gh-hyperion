@@ -101,8 +101,8 @@ func clean(s string) string {
 // wrapped is text as lines of at most w cells, the first after mark and the rest indented
 // under it.
 func wrapped(mark, s string, w int) []string {
-	indent := strings.Repeat(" ", ansi.StringWidth(mark))
-	lines := strings.Split(ansi.Wrap(clean(s), max(1, w-len(indent)), ""), "\n")
+	indent := strings.Repeat(" ", cells.StringWidth(mark))
+	lines := strings.Split(cells.Wrap(clean(s), max(1, w-len(indent)), ""), "\n")
 	for i := range lines {
 		if i == 0 {
 			lines[i] = mark + lines[i]
@@ -499,7 +499,7 @@ func (p *factPanel) files(run view.Telemetry) {
 	p.section(t.text("Files"), sum)
 	for _, f := range run.Files[:min(len(run.Files), maxFiles)] {
 		counts := t.lineCounts(f.Added, f.Removed)
-		room := max(1, p.w-ansi.StringWidth(counts)-2)
+		room := max(1, p.w-cells.StringWidth(counts)-2)
 		p.line([]seg{t.second(t.cutPath(clean(f.Path), room))}, []seg{t.dim(counts)})
 	}
 	if more := len(run.Files) - maxFiles; more > 0 {
@@ -510,16 +510,16 @@ func (p *factPanel) files(run view.Telemetry) {
 // cutPath is a path in at most room cells. The end of its name is cut while half of the name
 // stays; else the start of the path, so the name does.
 func (t Theme) cutPath(s string, room int) string {
-	over := ansi.StringWidth(s) - room
+	over := cells.StringWidth(s) - room
 	if over <= 0 {
 		return s
 	}
 	ell := t.Glyphs.Ellipsis
 	name := s[strings.LastIndexByte(s, '/')+1:]
-	if kept := ansi.StringWidth(name) - over - ansi.StringWidth(ell); 2*kept >= ansi.StringWidth(name) {
-		return ansi.Truncate(s, room, ell)
+	if kept := cells.StringWidth(name) - over - cells.StringWidth(ell); 2*kept >= cells.StringWidth(name) {
+		return cells.Truncate(s, room, ell)
 	}
-	return ansi.TruncateLeft(s, over+ansi.StringWidth(ell), ell)
+	return cells.TruncateLeft(s, over+cells.StringWidth(ell), ell)
 }
 
 // pullRequest is the item's open pull request as the snapshot last saw it, with its links.
@@ -554,7 +554,7 @@ func (p *factPanel) pullRequest(it view.Item) {
 		field("Seen", formatAge(m.now().Sub(pr.Seen))+" ago")
 	}
 	if u := issueURL(it); u != "" {
-		ref := t.text(ansi.Truncate(clean(it.Ref), max(1, p.w-6), t.Glyphs.Ellipsis))
+		ref := t.text(cells.Truncate(clean(it.Ref), max(1, p.w-6), t.Glyphs.Ellipsis))
 		ref.url = u
 		p.line([]seg{t.second("Issue")}, []seg{ref})
 	}

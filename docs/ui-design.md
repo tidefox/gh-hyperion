@@ -25,7 +25,8 @@ whole width; on the board `t` puts the selected card's telemetry beside it at 16
 
 The top line names only the views that are built. What is not known is left out; an old quota or
 CI reading, or an old snapshot, shows its age. As the terminal narrows the quota bars shorten,
-then the snapshot's age goes while it is fresh, then the other views' names and the project.
+then the facts go, then the project, then the names of the views that are not on screen. An old
+snapshot's age stays.
 
 ## Lanes (home)
 
@@ -59,15 +60,23 @@ then the snapshot's age goes while it is fresh, then the other views' names and 
   | The full verify | The same line whether the lane or its Stop hook runs it, and a bar against the time it last took, where that is known |
   | Question for you | A card with lettered answers |
 
-  A command counts as reading only by its parts (`internal/view`, `ParseCommand`). A test whose
-  output names a failure has failed, whatever its exit code; one that went to the background has
-  not passed. The end of a turn is drawn only when it ended badly, or in Verbose.
+  A command counts as reading only by its parts (`internal/view`, `ParseCommand`). A test, a
+  build or the full verify has passed or failed only as its answer shows (`internal/view`,
+  `Tested`): output that names a failure is one, whatever the exit code, and so is a file
+  `gofmt -l` lists. Where a pipe or a later command hides the exit code and the output says
+  neither, or the command went to the background, the line has the plain mark of any command. A
+  commit is drawn as one only when it was made. Of the harness's Stop hooks only
+  `hyp hook verify` is the full verify, known by the line it signs its answer with.
+  The path shows a failed Verify until the lane goes on to fix it; a turn that broke off for
+  another reason is a failed Building. The end of a turn is drawn only when it ended badly, or in
+  Verbose.
   The card is the last thing in the conversation, on the needs-you surface. Its letters answer
   only while it has the focus, which `enter` on the item or a click on the card gives it. After
   an answer it shows what was chosen. An item waiting for approval has a card too, with its
   checks and the pull request's link, and nothing that approves or merges. The question is what
   the lane asked up to its first question mark, and a choice "a) Title: what it means" is split
-  at the colon. Under the card, or alone, one line says what an idle lane waits for.
+  at the colon. Under the card, or alone, one line says what an idle lane waits for; an item
+  that needs you is "Paused" only once its lane's turn has ended.
   `v` or a click on the level sets the detail, the same for every lane. Summary folds every call
   but the running, failed and refused ones. Normal is the table above. Verbose folds nothing and
   opens commands. `↑` `↓` go to the next line that opens, and scroll where there is none;
@@ -211,7 +220,7 @@ alone.
   and tints from them. Text is adjusted until it reaches 4.5:1 on the surface it sits on.
 - **No answer from the terminal:** the 16 ANSI colours, with yellow for
   needs you, and no filled panels.
-- **`NO_COLOR`:** marks and bold only.
+- **`NO_COLOR`:** marks and bold only; a bar's empty cells are `·`.
 - **Tidefox Blue surfaces:** background `#141414`, panel `#1b1b1b`, raised `#232323`, selected
   `#252d3c`, needs you `#3a2d25`, added `#2d3725`, removed `#3a2524`, border `#3b3b3b`; text
   `#f2f2f2`, secondary `#d9d9d9`, dim `#979797`.

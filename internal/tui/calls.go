@@ -9,8 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/x/ansi"
-
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
@@ -38,7 +36,11 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 	t, g := m.theme, m.theme.Glyphs
 	good, bad := t.green(g.Pass+" ").strong(), t.red(g.Fail+" ").strong()
 	class := toolClass(b.Tool)
-	failed := b.Status == ToolError || b.Status == ToolOK && testFailed(b)
+	failed, passed := broken(b), b.Status == ToolOK && b.tested == view.Passed
+	if m.isVerify(b) && !b.hook {
+		r := b.command.Verified(m.verify, strings.Join(b.Output, "\n"), b.Status == ToolError)
+		failed, passed = r == view.Failed, b.Status == ToolOK && r == view.Passed
+	}
 
 	mark, end := open, ""
 	switch {
@@ -67,17 +69,19 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 			if b.hook {
 				said = t.second(b.Text)
 			}
-		case b.Status == ToolOK && !failed:
+		case passed || b.hook && b.Status == ToolOK:
 			mark, said = good, t.green(orElse(last, "passed"))
 		default:
 			said = t.second(last)
 		}
-	case cmd != nil && cmd.Commits && b.Status != ToolError && b.Status != ToolDenied:
+	case cmd != nil && cmd.Commits && (b.Status == ToolRunning || b.Status == ToolOK && b.committed):
 		what = []seg{t.text("Committed "), t.second(commitSubject(b))}
-		switch b.Status {
-		case ToolRunning:
+		switch {
+		case b.Status == ToolRunning:
 			what[0].s = "Committing "
-		case ToolOK:
+		case failed:
+			said = t.second("a test failed")
+		default:
 			mark = good
 		}
 	case cmd != nil && cmd.Work == view.WorkTest:
@@ -85,7 +89,7 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 		switch {
 		case b.Status == ToolRunning:
 			said = t.second(b.desc)
-		case b.Status == ToolOK && !failed:
+		case passed:
 			mark, said = good, t.green(last)
 		default:
 			said = t.second(last)
@@ -177,7 +181,7 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 	}
 	last1 := &what[len(what)-1]
 	if over := segsWidth(what) - room; over > 0 && file != "" && last1.width() > over+4 {
-		last1.s = ansi.TruncateLeft(last1.s, over+ansi.StringWidth(g.Ellipsis), g.Ellipsis)
+		last1.s = cells.TruncateLeft(last1.s, over+cells.StringWidth(g.Ellipsis), g.Ellipsis)
 	}
 	what = t.cutSegs(what, max(1, room))
 	line := append(append(slices.Clone(lead), mark), what...)
@@ -196,7 +200,7 @@ func lastLine(lines []string) string {
 	for i := len(lines) - 1; i >= 0; i-- {
 		switch s := strings.TrimSpace(lines[i]); {
 		case s == "":
-		case last == "" && s != "FAIL", last == "FAIL" && s != "FAIL" && failure(s):
+		case last == "" && s != "FAIL", last == "FAIL" && s != "FAIL" && view.NamesFailure(s):
 			return s
 		case last == "":
 			last = s
@@ -205,22 +209,22 @@ func lastLine(lines []string) string {
 	return last
 }
 
-// testFailed says that a test command that ended well says itself that a test failed: a pipe ends
-// as its last command does.
-func testFailed(b LaneBlock) bool {
-	return b.command != nil && b.command.Work == view.WorkTest && slices.ContainsFunc(b.Output, failure)
-}
-
-// failure says whether a line is go test's or go vet's of something that failed. Tabs are blanks
-// here (cleanOutput).
-func failure(l string) bool {
-	l = strings.TrimSpace(l)
-	return l == "FAIL" || strings.HasPrefix(l, "FAIL ") || strings.HasPrefix(l, "--- FAIL:") || strings.HasPrefix(l, "vet: ")
+// broken says whether a call failed, as far as its answer says. A search that found nothing ends
+// as failed and says no more than that, and a test in a line that did not end well may have passed
+// (view.Command, Tested).
+func broken(b LaneBlock) bool {
+	test := b.command != nil && b.command.Work == view.WorkTest
+	switch b.Status {
+	case ToolOK:
+		return test && b.tested == view.Failed
+	case ToolError:
+		return (!test || b.tested != view.Unknown) && !(looks(b) && len(b.Output) == 1 && b.Output[0] == "Exit code 1")
+	}
+	return false
 }
 
 var (
 	commitMessage = regexp.MustCompile(`\s(?:-[a-zA-Z]*m|--message)(?:=|\s*)("(?:\\.|[^"\\])*"?|'[^']*'?|[^\s"'-]\S*)`)
-	commitPrinted = regexp.MustCompile(`^\[[^\]]+\] (.+)$`)
 	hereMessage   = regexp.MustCompile(`^\$\(cat <<-?\s*\S+$`)
 )
 
@@ -246,8 +250,8 @@ func commitSubject(b LaneBlock) string {
 		}
 	}
 	for _, l := range b.Output {
-		if g := commitPrinted.FindStringSubmatch(strings.TrimSpace(l)); g != nil {
-			return oneLineText(g[1])
+		if s := view.CommitSubject(l); s != "" {
+			return oneLineText(s)
 		}
 	}
 	return b.desc
@@ -326,8 +330,7 @@ func (m Model) tally(blocks []LaneBlock) touched {
 		default:
 			c.commands++
 		}
-		// grep ends as failed when nothing matched, and then says no more than that.
-		if b.Status == ToolError && !(looks(b) && len(b.Output) == 1 && b.Output[0] == "Exit code 1") {
+		if broken(b) {
 			c.failed++
 		}
 	}

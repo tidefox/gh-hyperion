@@ -611,7 +611,7 @@ func (m Model) pacePool(d *paceDraft, pp PacePool) {
 	if mode != usage.ModeOff {
 		line, ctl = label("to")+m.paceButton("step:-1", "-", false, d.on)+t.fill(1, d.on), []string{"step:-1", "step:1"}
 		for v := paceStep; v <= 100; v += paceStep {
-			cell := t.border(t.Glyphs.BarEmpty)
+			cell := t.border(t.barEmpty())
 			if float64(v) <= target {
 				cell = t.blue(t.Glyphs.BarFull)
 			}

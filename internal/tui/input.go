@@ -241,7 +241,7 @@ func takeCursor(screen string) (string, *tea.Cursor) {
 	n, after, _ := strings.Cut(rest, cursorClose)
 	col, _ := strconv.Atoi(n)
 	line := before[strings.LastIndexByte(before, '\n')+1:]
-	c := tea.NewCursor(ansi.StringWidth(line)+col, strings.Count(before, "\n"))
+	c := tea.NewCursor(cells.StringWidth(line)+col, strings.Count(before, "\n"))
 	c.Shape = tea.CursorBar
 	return before + after, c
 }

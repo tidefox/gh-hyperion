@@ -56,10 +56,24 @@ func runsCommit(command string) bool {
 	return strings.Contains(command, "commit") && slices.ContainsFunc(commandParts(command), commitCommand.MatchString)
 }
 
-// commandParts are the simple commands of a command line, without quoted text, here-documents,
-// quiet redirections, a cd, or what stands before a command's name. It is for naming what a call
-// did, not for running: a part it gets wrong matches nothing.
+// commandParts are the simple commands of a command line, without a cd.
 func commandParts(command string) []string {
+	var parts []string
+	for _, s := range commandSteps(command) {
+		if !strings.HasPrefix(s.run, "cd ") {
+			parts = append(parts, s.run)
+		}
+	}
+	return parts
+}
+
+// commandStep is a simple command and the operators between it and the next one.
+type commandStep struct{ run, then string }
+
+// commandSteps are the simple commands of a command line, without quoted text, here-documents,
+// quiet redirections, or what stands before a command's name. It is for naming what a call did,
+// not for running: a part it gets wrong matches nothing.
+func commandSteps(command string) []commandStep {
 	var lines []string
 	end := ""
 	for _, l := range strings.Split(command, "\n") {
@@ -75,14 +89,28 @@ func commandParts(command string) []string {
 		}
 		lines = append(lines, l)
 	}
-	line := quotedText.ReplaceAllString(strings.Join(lines, "\n"), "_")
+	line := quotedText.ReplaceAllStringFunc(strings.Join(lines, "\n"), func(q string) string {
+		if q[0] == '"' && strings.Contains(q, "$?") {
+			return "_$?" // it says how the command before it ended
+		}
+		return "_"
+	})
 	line = quietOutput.ReplaceAllString(line, "")
-	var parts []string
-	for _, p := range shellBreak.Split(line, -1) {
-		p = strings.TrimSpace(commandLead.ReplaceAllString(strings.TrimSpace(p)+" ", ""))
-		if p != "" && !strings.HasPrefix(p, "cd ") {
-			parts = append(parts, p)
+	line = strings.NewReplacer("&>", ">", "|&", "|").Replace(line)
+	var steps []commandStep
+	for from := 0; from <= len(line); {
+		run, op, next := line[from:], "", len(line)+1
+		if at := shellBreak.FindStringIndex(run); at != nil {
+			run, op, next = run[:at[0]], run[at[0]:at[1]], from+at[1]
+		}
+		from = next
+		run = strings.TrimSpace(commandLead.ReplaceAllString(strings.TrimSpace(run)+" ", ""))
+		if run != "" {
+			steps = append(steps, commandStep{run: run})
+		}
+		if n := len(steps); n > 0 {
+			steps[n-1].then += op
 		}
 	}
-	return parts
+	return steps
 }

@@ -78,6 +78,7 @@ func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		// one in the state directory. no-wait needs no record, so it works without one.
 		if rec, err = lanerec.ReadState(jr, project, item); err != nil && args[0] != "no-wait" {
 			if args[0] == "verify" {
+				fmt.Fprintln(stderr, hook.VerifyMark)
 				stdout.Write(hook.NoRecord(jr, project, item, err).JSON())
 				return 0
 			}
@@ -106,6 +107,7 @@ func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			stdout.Write(hook.DenyJSON(why))
 		}
 	case "verify":
+		fmt.Fprintln(stderr, hook.VerifyMark)
 		if msg := adapterSkew(rec); msg != "" {
 			// Not the lane's fault, and not a verify try: nothing is journaled as a failure.
 			hook.WriteBeat(jr, rec, hook.Beat{Event: "Stop", Session: in.SessionID})

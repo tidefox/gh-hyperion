@@ -16,7 +16,6 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
-	"github.com/charmbracelet/x/ansi"
 	zone "github.com/lrstanley/bubblezone/v2"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -201,6 +200,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.w, m.h = msg.Width, msg.Height
 		m.reveal()
+	case tea.ModeReportMsg:
+		m.measure(msg)
 	case viewMsg:
 		m.loading = false
 		m.err = msg.err
@@ -354,8 +355,8 @@ func padTo(s string, w int, tail string) string {
 	if w <= 0 {
 		return ""
 	}
-	s = ansi.Truncate(s, w, tail)
-	if n := w - ansi.StringWidth(s); n > 0 {
+	s = cells.Truncate(s, w, tail)
+	if n := w - cells.StringWidth(s); n > 0 {
 		s += strings.Repeat(" ", n)
 	}
 	return s

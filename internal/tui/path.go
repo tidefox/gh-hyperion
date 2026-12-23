@@ -47,7 +47,7 @@ func lanePath(entries []journal.Entry, it view.Item, working bool) (step pathSte
 	if at < 0 {
 		return 0, false, false
 	}
-	pushed := ""
+	pushed, tries := "", 0
 	str := func(e journal.Entry, k string) string { s, _ := e.Fields[k].(string); return s }
 	to := func(s pathStep, f bool) { step, failed = s, f }
 	for _, e := range entries[at+1:] {
@@ -56,12 +56,16 @@ func lanePath(entries []journal.Entry, it view.Item, working bool) (step pathSte
 			return 0, false, false
 		case usage.KindHeadlessTurn, lanerec.KindWake, lanerec.KindReviewWake, lanerec.KindResumed, lanerec.KindEscalate:
 			to(stepBuilding, false)
+			tries = 0
 		case lanerec.KindVerifyFailed:
 			to(stepVerify, true)
+			n, _ := e.Fields["try"].(float64)
+			tries = int(n)
 		case lanerec.KindFailure:
-			// With a failure kind or a head it is CI's, which the snapshot says.
-			if str(e, "failure_kind") == "" && str(e, "head") == "" {
-				to(stepVerify, true)
+			// With a failure kind or a head it is CI's, which the snapshot says. After the last try
+			// it is the verify's, whose step it leaves as it is. Any other says that the turn broke off.
+			if endsTurn(e) && tries < lanerec.MaxVerifyTries {
+				to(stepBuilding, true)
 			}
 		case lanerec.KindVerifyPassed:
 			// The same commit verified again after its push does not go back.
@@ -125,10 +129,62 @@ func (m Model) lanePathNow() (step pathStep, failed, ok bool) {
 	}
 	working := m.pane.out.Beat != nil || m.pane.out.Headless && len(m.pane.out.Blocks) > 0
 	step, failed, ok = lanePath(m.pane.out.Journal, m.viewItem(m.pane.log.item), working)
-	if ok && step <= stepBuilding && m.runs(m.isVerify) {
-		step = stepVerify // the journal has it only once it ends
+	switch {
+	case !ok || step > stepVerify:
+	case m.runs(m.isVerify):
+		step, failed = stepVerify, false // the journal has it only once it ends
+	case step == stepVerify && failed && m.wentOn():
+		step, failed = stepBuilding, false // the first failure hands the turn back to the lane
 	}
 	return step, failed, ok
+}
+
+// endsTurn says whether a journal entry is of a turn that ended as failed: the Stop hook's, or the
+// headless runner's. One with a failure kind or a head is of CI.
+func endsTurn(e journal.Entry) bool {
+	kind, _ := e.Fields["failure_kind"].(string)
+	head, _ := e.Fields["head"].(string)
+	return e.Kind == lanerec.KindFailure && kind == "" && head == ""
+}
+
+// inTurn says whether the lane's turn goes on. A headless lane's has ended with its card, or as
+// the journal says; a pane lane's, as its heartbeat says: at a permission prompt it waits.
+func (m Model) inTurn() bool {
+	o := m.pane.out
+	if !o.Headless {
+		return o.Beat != nil && o.Beat.Event != "Stop" && o.Beat.NotificationType != "permission_prompt"
+	}
+	if n := len(o.Blocks); n > 0 && o.Blocks[n-1].Kind == BlockCard {
+		return false
+	}
+	for _, e := range slices.Backward(o.Journal) {
+		switch {
+		case e.Kind == usage.KindHeadlessTurn:
+			return true
+		case e.Kind == usage.KindTurnUsage, e.Kind == lanerec.KindClaim, endsTurn(e):
+			return false
+		}
+	}
+	return false
+}
+
+// wentOn says whether the lane's turn went on after the verify that failed last.
+func (m Model) wentOn() bool {
+	o := m.pane.out
+	var failed time.Time
+	for _, e := range o.Journal {
+		if e.Kind == lanerec.KindVerifyFailed {
+			failed = e.Time
+		}
+	}
+	if !m.inTurn() {
+		return false
+	}
+	if !o.Headless {
+		return o.Beat.Time.After(failed)
+	}
+	n := len(o.Blocks)
+	return n > 0 && !o.Blocks[n-1].hook && o.Blocks[n-1].at.After(failed)
 }
 
 // runs says whether a call that is as told runs now.
@@ -214,6 +270,9 @@ func (m Model) closing() (mark seg, words string) {
 	if it.Status == view.GroupNeedsYou {
 		if m.choice.answer != "" {
 			return mark, ""
+		}
+		if m.inTurn() {
+			return t.blue(g.cell(g.Pending)), "Its turn has not ended yet."
 		}
 		return mark, "Paused." + idle
 	}

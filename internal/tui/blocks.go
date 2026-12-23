@@ -72,7 +72,7 @@ func folds(b LaneBlock, d detailLevel) bool {
 	case d == detailVerbose || b.Kind != BlockTool || b.hook || b.Status == ToolRunning || b.Status == ToolDenied:
 		return false
 	case d == detailSummary:
-		return toolClass(b.Tool) != classRun || looks(b) || b.Status != ToolError && !testFailed(b)
+		return !broken(b)
 	}
 	return looks(b)
 }
