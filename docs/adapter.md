@@ -489,6 +489,30 @@ claude -p --output-format stream-json --verbose --include-partial-messages --inc
   --session-id|--resume <session> [--effort <level>] -- <prompt>
 ```
 
+**With no terminal (`hyp lane start`).** A headless lane also starts without Rex:
+
+```sh
+hyp lane start [claim flags] [<item>]                       # claim, then start the runner
+hyp lane start --reopen [--prompt text] [--fresh] <item>    # the next turn of a claimed lane
+```
+
+The first form takes the flags `hyp claim` takes. It refuses before the claim when the lane it
+would make is not headless (`lane_runner` is `pane`, the harness is not Claude Code, or
+`--self`). The runner starts in a session of its own, so it goes on when the command or its
+terminal ends. Its environment is the launch's: the variables claim names are removed, and it
+reads the token file itself, so the token is in no argument. Its output, which a pane would
+show, is appended to `<item>.runner.log`, with the token replaced by `<redacted>`. The command
+prints `item`, `ref`, `branch`, `worktree`, `lane`, `harness`, the runner's `pid` and `log`
+once the turn has begun. If the start fails after the claim, the lane stays claimed and the
+message gives the reopen command.
+
+`--reopen` refuses a pane or operator-run lane, and refuses while the lane's turn lock is held.
+`--fresh` gives the lane a new session first, as `hyp lane fresh-session` does.
+
+A lane started this way has no pane. `hyp lane stop` and `hyp lane done` do not stop its
+runner, and the foreman, which looks for a pane, does not see that it runs: wait for the turn
+to end, or end the runner's `pid` with `SIGTERM`, which stops `claude` and what it started.
+
 - **The stream** goes to `<state>/<project>/<item>.stream.jsonl` (mode 0600), one JSON object
   per line as `claude` printed it, each turn appended after the last. The runner begins each
   turn with a marker line of its own:
@@ -1064,6 +1088,7 @@ be taking it from the agent. What constrains a lane lives in the state directory
 | `<item>.lane.json` | The lane's record, as `hyp claim` printed it (`mode` is `operator` for a `--self` lane), with `root`: the project's main checkout. Hooks, `hyp push`, `hyp brief` and `hyp lane record` read this one. Mode 0600; removed by `hyp lane done` |
 | `<item>.push.lock` | Held by `hyp push` for as long as it pushes the lane (**What may run beside a tick**, below). Empty |
 | `<item>.stream.jsonl` | A headless lane's stream, every turn's (`[lab] lane_runner`, above). Mode 0600; kept after `hyp lane done` |
+| `<item>.runner.log` | The output of a headless lane's runner started by `hyp lane start`, every turn's. Mode 0600; kept after `hyp lane done` |
 | `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done`. An operator-run lane has none |
 | `<item>.claude/` | A Claude Code lane's private config directory (`CLAUDE_CONFIG_DIR`, "What a lane inherits" below). Mode 0700; holds `.claude.json`, which `hyp claim` seeds, and what Claude Code adds while the lane runs. Removed by `hyp lane done`, `hyp lane sweep` and the undo of a failed claim. A `--self` lane and an `agy` lane have none |
 

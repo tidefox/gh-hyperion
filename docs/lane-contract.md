@@ -81,6 +81,7 @@ worktree.
 | State directory | `<item>.settings.json` (0600) | The settings the harness loads with `--settings`: hooks and attribution for Claude Code (again on a resume), or per-session `trustedWorkspaces` for `agy` (this worktree only) |
 | State directory | `<item>.claude/` (0700) | A Claude Code lane's private config directory, `CLAUDE_CONFIG_DIR`: seeded `.claude.json`, then what Claude Code writes. No user skills, plugins, settings or MCP servers. Removed by `hyp lane done` (`docs/adr/0021-lane-private-claude-config.md`) |
 | State directory | `<item>.stream.jsonl` (0600) | A headless lane's stream, for viewers. Nothing judges a lane from it |
+| State directory | `<item>.runner.log` (0600) | What the runner of `hyp lane start` printed. Nothing judges a lane from it |
 | State directory | `<item>.jsonl`, `<item>.heartbeat` | The journal (append-only) and the lane's last sign of life |
 | Worktree | `.hyperion/brief.md` | For the lane to read. `hyp brief` will not write through a symlink at it or at `.hyperion` |
 | Worktree | `.hyperion/lane.json` | A copy of the record for people and tools. Nothing reads it to decide anything |
@@ -150,6 +151,10 @@ are `internal/driver/testdata/claude-headless-{retry,fail}.jsonl`, and
   in `permission_denials`). So is every Bash command no rule allows, because nothing can
   approve a prompt under `-p`: the recorded turn could not `git add` or `git commit` under
   `acceptEdits`.
+
+**A turn needs no terminal.** `hyp lane start` runs the runner in a session of its own, with
+no pane (`docs/adapter.md`, "Headless lanes"). One turn of a lane runs at a time: a reopen
+while the turn lock is held is refused.
 
 **A usage limit parks the turn.** A turn that did not pass and was stopped by the account's
 limit is not a failure and spends no wake: the runner journals `parked` (pool, harness,
