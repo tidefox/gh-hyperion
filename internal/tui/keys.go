@@ -43,9 +43,11 @@ const (
 	actPromote // the board's acts on a card, and its filter
 	actEdit
 	actFilter
-	actDays // the days the Telemetry view's trends cover
-	actNote // a note to the lane whose conversation is read
-	actStop // the conductor's running turn
+	actDays    // the days the Telemetry view's trends cover
+	actNote    // a note to the lane whose conversation is read
+	actStop    // the conductor's running turn
+	actForeman // the foreman panel
+	actPower   // start or stop the foreman
 )
 
 // binding is one row of a key table. label is how the bottom line names the key; a row with
@@ -90,6 +92,7 @@ func keyTable(g Glyphs) []binding {
 		{actDetail, []string{"v"}, "v"},
 		{actDiff, []string{"d"}, "d"},
 		{actHarness, []string{"o"}, "o"},
+		{actForeman, []string{"f"}, "f"},
 	}
 }
 
@@ -111,6 +114,8 @@ func (m Model) overlay() pane {
 		return helpView{}
 	case m.pace.open:
 		return paceView{}
+	case m.fm.open:
+		return foremanView{}
 	case m.whole.open:
 		return diffView{}
 	}
@@ -254,6 +259,10 @@ func (window) does(m Model, a action) string {
 		if !over {
 			return "pacing"
 		}
+	case actForeman:
+		if !over {
+			return "foreman"
+		}
 	case actDiff:
 		if _, _, _, ok := m.diffLane(); ok && !over {
 			return "diff"
@@ -299,6 +308,8 @@ func (window) run(m *Model, a action, _ string) tea.Cmd {
 		}
 	case actPace:
 		return m.openPace()
+	case actForeman:
+		m.fm = foremanPanel{open: true}
 	case actDiff:
 		return m.openDiff()
 	case actConductor:

@@ -96,6 +96,9 @@ type Model struct {
 	pools   func(now time.Time) ([]PacePool, error)
 	pace    pacePanel // the pacing panel, when open (pace.go)
 
+	fm          foremanPanel // the foreman panel, when open (foreman.go)
+	startFailed string       // why the last `hyp foreman start` from here failed
+
 	conductor conductorState // the full harness, and the bottom line's note (conductor.go)
 	talk      talkState      // the conductor's conversations (talk.go)
 	note      noteState      // the box under a lane's conversation (note.go)

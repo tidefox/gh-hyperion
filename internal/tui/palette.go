@@ -328,6 +328,7 @@ func (m *Model) takeAct(msg actMsg) tea.Cmd {
 		return nil
 	}
 	m.palette.dropFile()
+	m.tookForeman(msg)
 	m.palette.step, m.palette.out, m.palette.err = paletteDone, msg.out, msg.err
 	if m.loading { // that read may have begun before the act: read once more after it
 		m.stale = true

@@ -48,6 +48,8 @@ var acts = []act{
 		return a
 	}},
 	{name: "resume", args: func(dir, _, _ string) []string { return []string{"foreman", "resume", "-C", dir} }},
+	// "foreman stop" comes after the lane's stop below, which its filter would else take.
+	{name: foremanStartAct, args: func(dir, _, _ string) []string { return []string{"foreman", "start", "-C", dir} }},
 	{name: "hold", item: true, args: laneArgs("hold")},
 	{name: "release", item: true, args: laneArgs("release")},
 	{name: "stop", item: true, args: laneArgs("stop")},
@@ -74,6 +76,7 @@ var acts = []act{
 		}
 		return map[string]any{"changes": []map[string]string{c}}
 	}},
+	{name: foremanStopAct, args: func(dir, _, _ string) []string { return []string{"foreman", "stop", "-C", dir} }},
 	// pace is the host's, not the project's: it takes no -C and no item. Its answer is the
 	// command's own arguments.
 	{name: "pace", ask: "POOL MODE [--to PCT] [--window W] [--for D], or POOL --clear", needed: true, args: func(_, _, text string) []string {

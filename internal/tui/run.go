@@ -3,6 +3,7 @@ package tui
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -77,7 +78,16 @@ func Run(ctx context.Context, o Options, in io.Reader, out io.Writer) error {
 	p := tea.NewProgram(model,
 		tea.WithContext(ctx), tea.WithInput(in), tea.WithOutput(screen),
 		tea.WithColorProfile(profile), tea.WithFPS(maxFPS))
-	_, err := p.Run()
+	last, err := p.Run()
+	if pm, ok := last.(painted); ok {
+		last = pm.Model
+	}
+	// The program has left the alternate screen: this stays on the operator's terminal.
+	if lm, ok := last.(Model); ok {
+		if note := quitNote(lm); note != "" {
+			fmt.Fprint(out, note+"\r\n")
+		}
+	}
 	if err != nil && ctx.Err() != nil {
 		return nil // an interrupt is a way to quit
 	}
