@@ -240,6 +240,12 @@ keys, and types nothing into the text. A hint of several keys, such as move or a
 takes no click, and nor does the rest of the line. After a click that said yes, another within 0.4
 seconds does nothing, so the second of a double click does not press what has just come up there.
 
+In the command palette a click on an act chooses it, as `enter` does, and runs nothing; the wheel
+moves the selection, and the list scrolls to keep it on screen. The confirm step shows `yes` and
+`no` under the whole command, and a click on one presses `y` or `n`. That yes obeys the same rule
+as the key's, so a double click on an act runs nothing. While an act runs, clicks in the palette
+do nothing.
+
 | Key | Does | Key | Does |
 |---|---|---|---|
 | `↑` `↓` | Move | `n` | Next item that needs you |
