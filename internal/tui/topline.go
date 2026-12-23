@@ -79,14 +79,103 @@ var topFits = []topFit{
 }
 
 func (m Model) topLine() string {
-	t := m.theme
-	for i, f := range topFits {
-		left, right := m.topParts(f)
-		if i == len(topFits)-1 || segsWidth(left)+segsWidth(right) < m.w {
-			return t.line(m.w, t.Colours.Background, left, right)
+	left, right := m.topFitted()
+	return m.theme.line(m.w, m.theme.Colours.Background, left, right)
+}
+
+// topFitted is the top line's parts at the first fit that the terminal holds, else at the last.
+func (m Model) topFitted() (left, right []seg) {
+	for _, f := range topFits {
+		if left, right = m.topParts(f); segsWidth(left)+segsWidth(right) < m.w {
+			break
 		}
 	}
-	return ""
+	return left, right
+}
+
+// topClick takes a click on the top line: a view's name opens that view, and the count of what
+// needs the operator does what n does. What is under the pointer is worked out from the parts
+// the line is drawn from, so a name or a count that is no longer drawn takes no click.
+func (m *Model) topClick(at tea.Mouse) tea.Cmd {
+	if at.Button != tea.MouseLeft || m.overlay() != nil || !m.haveV {
+		return nil
+	}
+	left, right := m.topFitted()
+	// The count is flush right, with one empty cell after it.
+	if m.v.Snapshot.Present && m.needCount() > 0 {
+		if end := m.w - 1; at.X < end && at.X >= end-right[len(right)-2].width() {
+			return m.openNeeding()
+		}
+	}
+	x := 0
+	for i, s := range left {
+		// The first two parts are the program's and the project's names.
+		if i >= 2 && at.X >= x && at.X < x+s.width() {
+			switch strings.Trim(s.s, " []") {
+			case "Lanes":
+				m.showLanes()
+			case "Board":
+				m.showBoard()
+			case "Telemetry":
+				m.showTrends()
+			}
+			return nil
+		}
+		x += s.width()
+	}
+	return nil
+}
+
+// showLanes, showBoard and showTrends open a view by its name. Unlike b and T they never
+// toggle: the view already on screen stays. A text box gives up the keys and keeps its text;
+// syncNote does that for the note box.
+func (m *Model) showLanes() {
+	m.detail = false // telemetry swapped in is over the view asked for
+	switch {
+	case m.trends.open:
+		m.closeTrends()
+	case m.board:
+		window{}.run(m, actBoard, "")
+	}
+}
+
+// showBoard also leaves a conversation entered on the board, which covers it.
+func (m *Model) showBoard() {
+	m.detail = false
+	switch {
+	case !m.board:
+		m.bd.typing = false
+		window{}.run(m, actBoard, "")
+	case m.entered():
+		m.leaveStream()
+	}
+}
+
+func (m *Model) showTrends() {
+	m.detail = false
+	if !m.trends.open {
+		m.bd.typing = false
+		m.openTrends()
+	}
+}
+
+// openNeeding is n: the next item that needs the operator. With none, what the count holds is
+// the conductor's cards, and it opens a conversation that has one, the one last on screen first.
+func (m *Model) openNeeding() tea.Cmd {
+	if len(m.needsYou()) > 0 {
+		m.bd.typing = false
+		m.nextNeedsYou()
+		return nil
+	}
+	if m.talk.cur.open() == nil {
+		for _, t := range m.talk.byID {
+			if t.open() != nil {
+				m.talk.cur = t
+				break
+			}
+		}
+	}
+	return m.openConductor()
 }
 
 // topParts is the top line's left side and, flush right, the facts and the count of what needs

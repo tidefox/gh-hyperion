@@ -28,6 +28,12 @@ CI reading, or an old snapshot, shows its age. As the terminal narrows the quota
 then the facts go, then the project, then the names of the views that are not on screen. An old
 snapshot's age stays.
 
+A click on a view's name opens that view. On the view already on screen it does not toggle it
+away, and from a conversation entered on the board, Board goes back to the board. A click on the
+count of what needs you does what `n` does, or opens the conductor when only its cards wait. The
+rest of the top line takes no click, and none of it does while an overlay is open. A text box that
+had the keys keeps its text.
+
 ## Lanes (home)
 
 - **List.** Conductor first, then Needs you, Working, Up next, each with its count; a folded

@@ -191,8 +191,12 @@ func (coveredView) hinted(Model) []named {
 	return []named{{act: actBack, what: "back to the conversation"}, {act: actCommands}}
 }
 
-// mouse gives the message to the view under the pointer.
+// mouse gives the message to the view under the pointer. A click on the top line is the line's
+// own (topline.go): no view under it sees one.
 func (m *Model) mouse(msg tea.MouseMsg) tea.Cmd {
+	if _, click := msg.(tea.MouseClickMsg); click && msg.Mouse().Y == 0 {
+		return m.topClick(msg.Mouse())
+	}
 	if p := m.overlay(); p != nil {
 		return p.mouse(m, msg)
 	}

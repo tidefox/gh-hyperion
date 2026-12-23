@@ -287,7 +287,7 @@ func TestClickOutsideTheRowsDoesNothing(t *testing.T) {
 	m := start(t, 100, 24, testView())
 	m.View()
 	before := m.cursor
-	m = send(m, leftClick(90, 0))
+	m = send(m, leftClick(90, 1))
 	m = send(m, tea.MouseReleaseMsg{X: 3, Y: 2, Button: tea.MouseLeft})
 	if m.cursor != before || len(m.collapsed) != 0 {
 		t.Errorf("a click off the rows changed the state: cursor %d, collapsed %v", m.cursor, m.collapsed)
