@@ -26,6 +26,7 @@ const (
 	maxReviewHunkBytes    = 1500  // the tail of one inline comment's diff hunk
 	maxReviewComments     = 30    // inline comments shown
 	maxReviewTotalBytes   = 12000 // total quoted review text (body + inline comments + hunks)
+	maxCommandsBytes      = 1023  // the Commands section of a headless lane's brief
 )
 
 // The journal entries of an operator's note to a lane (docs/adr/0024-operator-intercepts.md).
@@ -99,12 +100,14 @@ type BriefReviewComment struct {
 
 // BriefInput is what the brief is built from.
 type BriefInput struct {
-	Item    board.Item      // the issue as it is now
-	Spec    Spec            // the hyperion block of its body
-	Lane    Info            // where and how the lane runs
-	Verify  string          // the adapter's commands.verify
-	Journal []journal.Entry // the item's journal, oldest first
-	Review  *BriefReview    // optional override; nil reads the latest unanswered review_wake from Journal
+	Item   board.Item // the issue as it is now
+	Spec   Spec       // the hyperion block of its body
+	Lane   Info       // where and how the lane runs
+	Verify string     // the adapter's commands.verify
+	// LaneAllow is the adapter's commands.lane_allow, which only a headless lane's brief lists.
+	LaneAllow []string
+	Journal   []journal.Entry // the item's journal, oldest first
+	Review    *BriefReview    // optional override; nil reads the latest unanswered review_wake from Journal
 	// OperatorNote is free text the operator left for this step. It shows in its own section
 	// when it holds more than white space, and the section is absent otherwise.
 	OperatorNote string
@@ -156,6 +159,7 @@ func Brief(in BriefInput) string {
 		b.WriteString("\n## Operator note\n\nThe operator wrote this for this step:\n\n" + note + "\n")
 	}
 	writeRules(&b, in)
+	writeCommands(&b, in)
 	writeHabits(&b, in)
 	writeLimits(&b, in)
 
@@ -282,6 +286,43 @@ func writeRules(b *strings.Builder, in BriefInput) {
 	b.WriteString("- Do not rerun a check that passed when nothing has changed since. For a bug that is hard to reproduce, or a risky change, check as much as you need.\n")
 	b.WriteString("- Do what the item asks. List other work worth doing in your last message and leave it alone.\n")
 	b.WriteString("- If you are stuck or the task is unclear, say so in your last message and end your turn. A question costs less than a wrong guess.\n")
+}
+
+// writeCommands tells a headless lane which commands run: under `claude -p` nothing can
+// approve a prompt, so one with no allow rule is refused. It lists what HeadlessAllow and
+// AllowPrefixes are given, verify and lane_allow. A command too long for the section's bound
+// is counted and not cut, since a cut command would be refused. Other lanes get no section.
+func writeCommands(b *strings.Builder, in BriefInput) {
+	if in.Lane.Runner != lanerec.RunnerHeadless || in.Lane.Operator() {
+		return
+	}
+	var s strings.Builder
+	s.WriteString("\n## Commands\n\nNo one can approve a command in this lane: one with no allow rule is refused.\n\n" +
+		"- Stay at the worktree root and pass paths; do not `cd`.\n" +
+		"- Run one command per call. The verify command as written is fine.\n" +
+		"- Change files with Edit and Write, not `sed -i`, a heredoc or a script.\n" +
+		"- Do not retry a refused command in another form.\n\n" +
+		"Allowed, besides `git add`, `git commit` and `hyp lane report`:\n\n")
+	var lines []string
+	if v := strings.TrimSpace(in.Verify); v != "" {
+		lines = append(lines, "- `"+v+"`\n")
+	}
+	for _, p := range nonEmptyStrings(in.LaneAllow) {
+		lines = append(lines, "- `"+strings.TrimSpace(p)+"`, also with more arguments\n")
+	}
+	const room = 40 // for the line that counts what is left out
+	omitted := 0
+	for _, l := range lines {
+		if s.Len()+len(l) > maxCommandsBytes-room {
+			omitted++
+			continue
+		}
+		s.WriteString(l)
+	}
+	if omitted > 0 {
+		fmt.Fprintf(&s, "- %d more not listed here\n", omitted)
+	}
+	b.WriteString(s.String())
 }
 
 // stopHook reports whether the lane's harness runs the verify command from a Stop hook when a
