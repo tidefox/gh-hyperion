@@ -1324,6 +1324,29 @@ opens and closes a throwaway pane and waits for the exit event, because a misspe
 fails silently in Rex; no event, no foreman. It reads its view from GitHub, the journal and
 the panes again on every tick, so it may be stopped and started at any time.
 
+**The loop without Rex.** `hyp foreman run [-C dir] [--interval 60] [--max-lanes n] [--once]
+[--dry] [--logfile=false]` watches this host's headless and operator-run lanes
+([ADR 0034](adr/0034-foreman-and-lanes-without-rex.md)). It claims nothing and runs no `hyp plan`
+yet, so claim with `hyp lane start`.
+
+- It ticks every `--interval` seconds (at least 5) and, having looked at the turn locks every 2 s,
+  as soon as a headless turn ends. A plan's `recheck_seconds` brings one look at that lane.
+- It makes each plan itself, with the code of `hyp tick`, and carries out the ops as the script
+  does: in order, stopping at the first that fails, only the listed commands, never a merge. A
+  `reopen` is `hyp lane start --reopen`; a `close_pane` of a headless lane stops its turn.
+- A `push` is **not** in the background yet: the other lanes wait until it ends. The lane is then
+  planned again at once, so auto-merge is armed.
+- A pane lane, and a plan that types into a pane, is logged and left.
+- It writes the board snapshot and `foreman.log` as the script does.
+- One runs per project on a host: it holds `foreman.run.lock` in the state directory, and a second
+  is refused, naming the first. `hyp status`, `next` and `brief` find it by that lock. While it is
+  held, `hyp tick` plans nothing and `hyp foreman can-claim` stops with `foreman_run`, so a
+  `rex/foreman.lua` left running acts on no lane, pane lanes included, and claims nothing.
+- `--dry` prints each tick's ops and runs none, writes no snapshot and takes no lock (planning
+  still journals what it sees, as `hyp tick` does).
+- An interrupt ends the loop and a command it was running (a push, a rebase, a reviewer). It stops
+  no lane.
+
 **Looking again sooner.** A harness with no Stop hook ends a turn, as far as the foreman can
 tell, when its pane has sat unchanged at the idle prompt for 30 s with a clean worktree. When
 a tick finds the pane at the idle prompt but not yet still that long, `hyp tick` says so with
