@@ -219,7 +219,7 @@ func TestSnapshotTimeShowsStaleness(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, en := range ents {
-		if n := en.Name(); n != "snapshot.json" && filepath.Ext(n) != ".jsonl" {
+		if n := en.Name(); n != "snapshot.json" && n != "snapshot.lock" && filepath.Ext(n) != ".jsonl" {
 			t.Errorf("unexpected file %s beside the snapshot", n)
 		}
 	}

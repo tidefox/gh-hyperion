@@ -486,9 +486,15 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 		return statusReport{}, err
 	}
 	if snapshot {
-		snap := foreman.BuildSnapshot(e.a.Project.Name, e.now, items, itemTier, foreman.ReadPRSeen(e.jr, e.a.Project.Name, items))
-		snap.BaseCI = nextBaseCI(ctx, e, stderr)
-		if err := foreman.WriteSnapshot(e.jr, snap); err != nil {
+		base := nextBaseCI(ctx, e, stderr)
+		// The pull requests are read last, under the lock, so that a poll's reading made since the
+		// board was read is not lost.
+		err := foreman.UpdateSnapshot(e.jr, e.a.Project.Name, func() (foreman.Snapshot, bool) {
+			snap := foreman.BuildSnapshot(e.a.Project.Name, e.now, items, itemTier, foreman.ReadPRSeen(e.jr, e.a.Project.Name, items))
+			snap.BaseCI = base
+			return snap, true
+		})
+		if err != nil {
 			fmt.Fprintln(stderr, "status: warning: cannot write the snapshot:", oneLine(err.Error(), 200))
 		}
 	}

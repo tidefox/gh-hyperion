@@ -112,32 +112,48 @@ type contexts struct {
 	}
 }
 
+type pullRequest struct {
+	Number           int
+	URL              string
+	State            string
+	IsDraft          bool
+	Mergeable        string
+	MergeStateStatus string
+	HeadRefOid       string
+	BaseRefName      string
+	CreatedAt        time.Time
+	ReviewDecision   string
+	Commits          struct {
+		Nodes []struct {
+			Commit struct {
+				Oid               string
+				CommittedDate     time.Time
+				StatusCheckRollup *struct{ Contexts contexts }
+			}
+		}
+	}
+}
+
+// snapshot is the pull request without its checks.
+func (pr *pullRequest) snapshot(repo string) Snapshot {
+	s := Snapshot{
+		Repo: repo, Number: pr.Number, URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft,
+		Head: pr.HeadRefOid, Base: pr.BaseRefName,
+		Mergeable: strings.ToLower(pr.Mergeable), MergeState: strings.ToLower(pr.MergeStateStatus),
+		Review: strings.ToLower(pr.ReviewDecision), Created: pr.CreatedAt,
+	}
+	if len(pr.Commits.Nodes) > 0 {
+		s.HeadCommitted = pr.Commits.Nodes[0].Commit.CommittedDate
+	}
+	return s
+}
+
 type snapshotData struct {
 	Repository *struct {
 		DefaultBranchRef *struct {
 			Name string
 		}
-		PullRequest *struct {
-			Number           int
-			URL              string
-			State            string
-			IsDraft          bool
-			Mergeable        string
-			MergeStateStatus string
-			HeadRefOid       string
-			BaseRefName      string
-			CreatedAt        time.Time
-			ReviewDecision   string
-			Commits          struct {
-				Nodes []struct {
-					Commit struct {
-						Oid               string
-						CommittedDate     time.Time
-						StatusCheckRollup *struct{ Contexts contexts }
-					}
-				}
-			}
-		}
+		PullRequest *pullRequest
 	}
 }
 
@@ -159,18 +175,9 @@ func Fetch(ctx context.Context, d Doer, owner, name string, number int) (Snapsho
 		}
 		pr := data.Repository.PullRequest
 		if page == 0 {
-			var defBranch string
+			s = pr.snapshot(owner + "/" + name)
 			if data.Repository.DefaultBranchRef != nil {
-				defBranch = data.Repository.DefaultBranchRef.Name
-			}
-			s = Snapshot{
-				Repo: owner + "/" + name, Number: pr.Number, URL: pr.URL, State: strings.ToLower(pr.State), Draft: pr.IsDraft,
-				Head: pr.HeadRefOid, Base: pr.BaseRefName, DefaultBranch: defBranch,
-				Mergeable: strings.ToLower(pr.Mergeable), MergeState: strings.ToLower(pr.MergeStateStatus),
-				Review: strings.ToLower(pr.ReviewDecision), Created: pr.CreatedAt,
-			}
-			if len(pr.Commits.Nodes) > 0 {
-				s.HeadCommitted = pr.Commits.Nodes[0].Commit.CommittedDate
+				s.DefaultBranch = data.Repository.DefaultBranchRef.Name
 			}
 		}
 		if len(pr.Commits.Nodes) == 0 || pr.Commits.Nodes[0].Commit.StatusCheckRollup == nil {
@@ -181,34 +188,45 @@ func Fetch(ctx context.Context, d Doer, owner, name string, number int) (Snapsho
 			return Snapshot{}, errors.New("the head commit moved while its checks were read; ask again")
 		}
 		ctxs := pr.Commits.Nodes[0].Commit.StatusCheckRollup.Contexts
-		for _, n := range ctxs.Nodes {
-			switch n.Typename {
-			case "CheckRun":
-				c := Check{
-					Name: n.Name, Source: "check_run", Status: strings.ToLower(n.Status), Conclusion: strings.ToLower(n.Conclusion),
-					Required: n.IsRequired, URL: n.DetailsURL, JobID: n.DatabaseID, Title: n.Title, Summary: n.Summary,
-					Started: n.StartedAt, Completed: n.CompletedAt, NeverStarted: n.NeverStarted(n.Conclusion),
-				}
-				// For GitHub Actions a job's ID is its check run's ID; for any other app
-				// the check run's ID names no job, so there is no log command to give.
-				if m := jobPat.FindStringSubmatch(n.DetailsURL); m != nil {
-					c.JobID, _ = strconv.ParseInt(m[1], 10, 64)
-				} else if !strings.Contains(n.DetailsURL, "/actions/runs/") {
-					c.JobID = 0
-				}
-				s.Checks = append(s.Checks, c)
-			case "StatusContext":
-				s.Checks = append(s.Checks, statusCheck(n.Context, n.State, n.TargetURL, n.Description, n.CreatedAt, n.IsRequired))
-			default:
-				return Snapshot{}, fmt.Errorf("a check of type %q is not one this version reads", n.Typename)
-			}
+		checks, err := ctxs.checks()
+		if err != nil {
+			return Snapshot{}, err
 		}
+		s.Checks = append(s.Checks, checks...)
 		if !ctxs.PageInfo.HasNextPage {
 			return s, nil
 		}
 		after = ctxs.PageInfo.EndCursor
 	}
 	return Snapshot{}, fmt.Errorf("%s/%s#%d has more than %d checks; a verdict from some of them could miss a failure", owner, name, number, maxPages*100)
+}
+
+// checks maps the page's check runs and commit statuses.
+func (cs contexts) checks() ([]Check, error) {
+	var out []Check
+	for _, n := range cs.Nodes {
+		switch n.Typename {
+		case "CheckRun":
+			c := Check{
+				Name: n.Name, Source: "check_run", Status: strings.ToLower(n.Status), Conclusion: strings.ToLower(n.Conclusion),
+				Required: n.IsRequired, URL: n.DetailsURL, JobID: n.DatabaseID, Title: n.Title, Summary: n.Summary,
+				Started: n.StartedAt, Completed: n.CompletedAt, NeverStarted: n.NeverStarted(n.Conclusion),
+			}
+			// For GitHub Actions a job's ID is its check run's ID; for any other app
+			// the check run's ID names no job, so there is no log command to give.
+			if m := jobPat.FindStringSubmatch(n.DetailsURL); m != nil {
+				c.JobID, _ = strconv.ParseInt(m[1], 10, 64)
+			} else if !strings.Contains(n.DetailsURL, "/actions/runs/") {
+				c.JobID = 0
+			}
+			out = append(out, c)
+		case "StatusContext":
+			out = append(out, statusCheck(n.Context, n.State, n.TargetURL, n.Description, n.CreatedAt, n.IsRequired))
+		default:
+			return nil, fmt.Errorf("a check of type %q is not one this version reads", n.Typename)
+		}
+	}
+	return out, nil
 }
 
 // statusCheck maps a commit status onto a check: success, failure and error are finished,

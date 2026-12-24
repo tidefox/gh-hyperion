@@ -248,7 +248,7 @@ func TestLoopPlansBesideItselfAndClaimsWaitForThePlan(t *testing.T) {
 	b.run(t)
 
 	b.want(t, "", "tick A; start plan")
-	b.want(t, "planning", "tick A; tick A") // no second plan, no claim
+	b.want(t, "planning", "tick A; tick A; tick A") // the third follows the close; no second plan, no claim
 	b.want(t, "finished", "end plan; tick A; claim; start plan")
 	b.wantLog(t, "plan: running", 1)
 	b.wantLog(t, "not claiming yet: waiting for running plan to finish", 1)

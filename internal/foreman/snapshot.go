@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,14 +18,15 @@ import (
 
 // The board snapshot gives a reader (the TUI, say) the board, the foreman's pull requests and
 // their checks without a GitHub call of its own. Each foreman tick writes it to
-// <state>/<project>/snapshot.json from what the tick has already read: the board's items
-// (the tick's one board read, with each item's contract from its body) and the pull request each lane's own `hyp tick` last looked at,
-// kept beside the lane's journal as <item>.pr. Its one call to GitHub of its own is for the CI
+// <state>/<project>/snapshot.json from what has already been read: the board's items (the
+// tick's one board read, with each item's contract from its body) and the last reading of each
+// lane's pull request, its tick's or a poll's (CIPoll), kept beside the lane's journal as
+// <item>.pr. A later reading is put in the snapshot as it is made (WritePRSeen). Its one call to GitHub of its own is for the CI
 // of the base branch (NextBaseCI), at most once a BaseCIInterval.
 //
 // A reader tells a stale snapshot by Taken: the time the board was read. A foreman that has
 // stopped writes no more, so the snapshot's age (Age, Stale) grows. Each pull request carries
-// Seen, when its lane's tick last looked at it, which may be one interval older than Taken.
+// Seen, when it was last looked at, which may be before Taken or after it.
 
 const (
 	// SnapshotFile is the snapshot's name in the project's state directory.
@@ -139,7 +141,7 @@ type SnapshotPR struct {
 	Verdict string         `json:"verdict"`
 	Reason  string         `json:"reason,omitempty"`
 	Checks  SnapshotChecks `json:"checks"`
-	Seen    time.Time      `json:"seen"` // when the lane's tick looked at it, UTC
+	Seen    time.Time      `json:"seen"` // when it was looked at, UTC
 }
 
 // SnapshotChecks is the check state: counts, and the names that are not yet green.
@@ -200,7 +202,7 @@ func BuildSnapshot(project string, now time.Time, items []board.Item, tier func(
 			s.PullRequests = append(s.PullRequests, p)
 		}
 	}
-	sort.SliceStable(s.PullRequests, func(i, j int) bool { return s.PullRequests[i].PR < s.PullRequests[j].PR })
+	s.sortPRs()
 	return s
 }
 
@@ -222,7 +224,26 @@ func SnapshotPath(jr *journal.Journal, project string) (string, error) {
 // WriteSnapshot writes the snapshot atomically: a reader sees the old file or the new, never
 // half of one.
 func WriteSnapshot(jr *journal.Journal, s Snapshot) error {
-	p, err := SnapshotPath(jr, s.Project)
+	return UpdateSnapshot(jr, s.Project, func() (Snapshot, bool) { return s, true })
+}
+
+// UpdateSnapshot writes the snapshot that build returns, unless it says false. No other writer
+// of the snapshot or of a pull request's sidecar gets between what build reads and the write.
+func UpdateSnapshot(jr *journal.Journal, project string, build func() (Snapshot, bool)) error {
+	unlock, err := lockSnapshot(jr, project)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return writeSnapshot(jr, project, build)
+}
+
+func writeSnapshot(jr *journal.Journal, project string, build func() (Snapshot, bool)) error {
+	s, ok := build()
+	if !ok {
+		return nil
+	}
+	p, err := SnapshotPath(jr, project)
 	if err != nil {
 		return err
 	}
@@ -231,6 +252,28 @@ func WriteSnapshot(jr *journal.Journal, s Snapshot) error {
 		return err
 	}
 	return writeFileAtomic(p, append(data, '\n'))
+}
+
+// snapshotLockWait bounds the wait for the snapshot's lock, whose holders only read and write
+// files: a reading that cannot be kept must not hold up the tick that made it.
+const snapshotLockWait = 5 * time.Second
+
+func lockSnapshot(jr *journal.Journal, project string) (unlock func(), err error) {
+	path, err := jr.File(project, "snapshot", ".lock")
+	if err != nil {
+		return nil, err
+	}
+	for end := time.Now().Add(snapshotLockWait); ; time.Sleep(2 * time.Millisecond) {
+		release, ok, err := lane.TryLock(path)
+		switch {
+		case err != nil:
+			return nil, fmt.Errorf("snapshot lock: %w", err)
+		case ok:
+			return release, nil
+		case time.Now().After(end):
+			return nil, fmt.Errorf("snapshot lock: %s is held", path)
+		}
+	}
 }
 
 // ReadSnapshot reads the project's snapshot; fs.ErrNotExist if there is none yet.
@@ -252,17 +295,81 @@ func ReadSnapshot(jr *journal.Journal, project string) (Snapshot, error) {
 	return s, nil
 }
 
-// WritePRSeen leaves the pull request a lane's tick looked at, for the next snapshot.
+// seenDrift is how far two readings may be out of order: one dated later by more than that
+// comes from a clock that was set back since, and is replaced.
+const seenDrift = 10 * time.Minute
+
+// WritePRSeen leaves a reading of a lane's pull request, a tick's or a poll's (CIPoll), for the
+// next snapshot, and in the present one, whose board it leaves as it is. A reading older than
+// the one there is dropped.
 func WritePRSeen(jr *journal.Journal, project string, p SnapshotPR) error {
 	path, err := jr.File(project, p.Item, PRSeenExt)
 	if err != nil {
 		return err
 	}
+	unlock, err := lockSnapshot(jr, project)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if old, ok := ReadPRSeenOf(jr, project, p.Item); ok && newer(old, p) {
+		return nil
+	}
 	data, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	return writeFileAtomic(path, append(data, '\n'))
+	if err := writeFileAtomic(path, append(data, '\n')); err != nil {
+		return err
+	}
+	return writeSnapshot(jr, project, func() (Snapshot, bool) {
+		s, err := ReadSnapshot(jr, project)
+		// One that is absent, or that cannot be read, is the next tick's to write.
+		return s, err == nil && s.see(p)
+	})
+}
+
+// newer says whether old is a later reading of p's pull request than p.
+func newer(old, p SnapshotPR) bool {
+	d := old.Seen.Sub(p.Seen)
+	return old.PR == p.PR && old.Repo == p.Repo && d > 0 && d <= seenDrift
+}
+
+// see puts p in the snapshot and says whether that changed it. A pull request that ended stays
+// as it was until the next one, with its item: the snapshot lists open ones only.
+func (s *Snapshot) see(p SnapshotPR) bool {
+	held := slices.ContainsFunc(s.Items, func(it SnapshotItem) bool { return it.ID == p.Item && it.Lane != "" })
+	if !held || !p.open() {
+		return false
+	}
+	if i := slices.IndexFunc(s.PullRequests, func(q SnapshotPR) bool { return q.Item == p.Item }); i >= 0 {
+		s.PullRequests[i] = p
+	} else {
+		s.PullRequests = append(s.PullRequests, p)
+	}
+	s.sortPRs()
+	return true
+}
+
+func (s *Snapshot) sortPRs() {
+	sort.SliceStable(s.PullRequests, func(i, j int) bool { return s.PullRequests[i].PR < s.PullRequests[j].PR })
+}
+
+// ReadPRSeenOf reads the item's last seen pull request, and says false when it has none that
+// can be read.
+func ReadPRSeenOf(jr *journal.Journal, project, item string) (p SnapshotPR, ok bool) {
+	path, err := jr.File(project, item, PRSeenExt)
+	if err != nil {
+		return p, false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return p, false
+	}
+	if json.Unmarshal(data, &p) != nil || p.Item != item {
+		return SnapshotPR{}, false
+	}
+	return p, true
 }
 
 // ReadPRSeen reads the pull request each of the items' lanes last looked at. An item with
@@ -274,16 +381,7 @@ func ReadPRSeen(jr *journal.Journal, project string, items []board.Item) map[str
 		if it.Lane == "" {
 			continue
 		}
-		path, err := jr.File(project, it.ID, PRSeenExt)
-		if err != nil {
-			continue
-		}
-		data, err := os.ReadFile(path)
-		if err != nil {
-			continue
-		}
-		var p SnapshotPR
-		if json.Unmarshal(data, &p) == nil && p.Item == it.ID {
+		if p, ok := ReadPRSeenOf(jr, project, it.ID); ok {
 			seen[it.ID] = p
 		}
 	}
