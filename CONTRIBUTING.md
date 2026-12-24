@@ -14,9 +14,11 @@ ln -s ../../scripts/scrub.sh   .git/hooks/pre-push     # secrets, deny list, com
 go vet ./... && go test ./...
 ```
 
-`scripts/scrub.sh` also checks a private deny list at `~/.config/hyperion/deny.txt` that only
+`scripts/scrub.sh` also checks a private deny list at `~/.hyperion/deny.txt` that only
 maintainers hold. Without one it fails, so an outside contributor can skip the pre-push hook:
-CI runs every other check.
+CI runs every other check. A list still at the old `~/.config/hyperion/deny.txt` is read while
+there is none in `~/.hyperion`; `hyp home move` leaves it there, so move it by hand.
+`HYPERION_HOME` moves `~/.hyperion`, here and below.
 
 ## Branches
 
@@ -59,15 +61,16 @@ template, so nothing is added by hand.
 
 `hyp push` acts as the App: it pushes the checked-out branch and opens its pull request,
 with a token minted for that one repository and act, then revoked. It needs the App ID in
-`~/.config/hyperion/app-id` (or `HYPERION_APP_ID`) and the key at `~/.config/hyperion/app.pem`
+`~/.hyperion/app-id` (or `HYPERION_APP_ID`) and the key at `~/.hyperion/app.pem`
 (or `HYPERION_APP_KEY`). The board's token, which an App cannot be, goes in
-`~/.config/hyperion/board-token` (mode 600; or `HYPERION_BOARD_TOKEN`), so a session with no
-variables set can run `hyp board` and `hyp claim`:
+`~/.hyperion/board-token` (mode 600; or `HYPERION_BOARD_TOKEN`), so a session with no
+variables set can run `hyp board` and `hyp claim`. Files still in the old
+`~/.config/hyperion/` are read until `hyp home move` moves them (`docs/host-identity.md`).
 
 ```sh
-install -d -m 700 ~/.config/hyperion
-mv ~/Downloads/<app>.*.private-key.pem ~/.config/hyperion/app.pem && chmod 600 ~/.config/hyperion/app.pem
-echo <id> > ~/.config/hyperion/app-id   # once; the ID is not a secret
+install -d -m 700 ~/.hyperion
+mv ~/Downloads/<app>.*.private-key.pem ~/.hyperion/app.pem && chmod 600 ~/.hyperion/app.pem
+echo <id> > ~/.hyperion/app-id   # once; the ID is not a secret
 hyp push                                # --force after a rebase, --no-pr to push only
 ```
 

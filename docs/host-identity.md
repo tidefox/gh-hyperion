@@ -8,7 +8,7 @@ are `docs/adr/0012-host-app-identity.md`; this page is the setup.
 ## Set up once per user
 
 1. Create the App, install it on the repositories, put its ID and key where `hyp` looks (the
-   README and CONTRIBUTING say how): the key at `~/.config/hyperion/app.pem`, mode 600.
+   README and CONTRIBUTING say how): the key at `~/.hyperion/app.pem`, mode 600.
 2. Let git ask `hyp` for github.com credentials, and only `hyp`:
 
    ```sh
@@ -36,8 +36,9 @@ are `docs/adr/0012-host-app-identity.md`; this page is the setup.
 
 ## Move an existing machine to `~/.hyperion`
 
-Hyperion's one directory is `~/.hyperion`, or `HYPERION_HOME` (ADR 0037). This page names the
-old XDG paths, which are still read. To move a machine across:
+Hyperion's one directory is `~/.hyperion`, or `HYPERION_HOME` (ADR 0037). The old XDG
+directories, `~/.config/hyperion` and `~/.local/state/hyperion`, are still read. To move a
+machine across:
 
 ```sh
 hyp foreman stop          # in each project; finish its lanes with hyp lane done
@@ -51,7 +52,8 @@ machine has a foreman running, a lane in flight, or a claim, plan or conversatio
 way. It keeps file modes and overwrites nothing: where both places hold a different file of one
 name, both stay and it says so. If it stops part way, the setup still works and you can run it
 again. Only files `hyp` reads are moved. Others stay, such as a deny list that a project's own
-script reads from `~/.config/hyperion/`, and so does a key that `HYPERION_APP_KEY` names. If
+script reads from `~/.config/hyperion/`, and so does a key that `HYPERION_APP_KEY` names. This
+repository's `scripts/scrub.sh` reads `deny.txt` from either place, so move that one by hand. If
 you use `HYPERION_HOME`, set it for every shell and service that runs `hyp`, not only for the
 move.
 
@@ -87,7 +89,7 @@ The committed adapter names the project's default harness (`[harness] order`). A
 should run another one says so in a file of its own, with no commit:
 
 ```toml
-# ~/.config/hyperion/<project>.toml   (<project> is project.name)
+# ~/.hyperion/<project>.toml   (<project> is project.name)
 [host]
 name = "second"            # a label shown in hyp status; optional
 
@@ -99,7 +101,7 @@ Only host keys are allowed there (`[host] name`, `lanes`, `worktree`, `[harness]
 `[models]`; the list is in `docs/adapter.md`, "The host overlay"). Any other key, such as a
 `[merge]` table, stops `hyp claim` and `hyp adapter check` and names the key: policy stays in
 the adapter on the default branch, which a lane cannot write. The file is read from the
-operator's config directory and never from a checkout or a worktree.
+operator's own directory and never from a checkout or a worktree.
 
 To bring a host up on Claude Code:
 
@@ -149,7 +151,7 @@ prefix or length: GitHub changes its format.
   `hyp token`'s message; `GH_TOKEN=$(hyp token -R owner/name) gh ...` names one.
 - `hyp token` will not print to a terminal.
 - The board is a user-owned Project, which an App cannot reach: it keeps its own token (ADR 0004),
-  read from `HYPERION_BOARD_TOKEN`, else `~/.config/hyperion/board-token` (mode 600), so a bare
+  read from `HYPERION_BOARD_TOKEN`, else `~/.hyperion/board-token` (mode 600), so a bare
   session needs no variable.
 - Keep no `gh` login on the host. The wrapper passes `gh auth` through, and a login's token
   can approve and merge, so an agent that hits a refusal could reach for it. With the board

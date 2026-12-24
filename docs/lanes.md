@@ -130,7 +130,8 @@ foreman sees a pull request only after a `hyp push` from the lane, which journal
 every file in its worktree, `.hyperion.toml` and `.hyperion/` included, so a hook, the
 foreman or a reopen that took a command, a path, an environment or a limit from there would
 be taking it from the agent. What constrains a lane lives in the state directory,
-`$XDG_STATE_HOME/hyperion/<project>/` (the journal's own), which holds, per item:
+`~/.hyperion/state/<project>/` (the journal's own; `docs/adapter.md`, "The host overlay", says
+when the old XDG directory is used), which holds, per item:
 
 | File | What |
 |---|---|
@@ -257,8 +258,8 @@ joined to the user's, and a deny wins over any allow. The lane's Claude Code set
 
 - **Hyperion's acts:** `git push`, `gh pr create`, `gh pr merge`, `gh pr review`, `gh auth`,
   and `push`, `automerge` and `credential` under `hyp`, `gh hyperion` and `gh-hyperion`.
-- **Reading credential files:** `~/.config/hyperion/` (the App key, the board token, the
-  Claude Code token), `~/.config/gh/`, `~/.claude/.credentials.json`, `~/.git-credentials` and
+- **Reading credential files:** the App key, the board token and the Claude Code token, in the
+  home (`~/.hyperion`, next bullet) or the old `~/.config/hyperion/`; `~/.config/gh/`, `~/.claude/.credentials.json`, `~/.git-credentials` and
   `~/.ssh/`, and the `.credentials.json` in the lane's own config directory (named per lane).
 - **Reading and editing Hyperion's own files** (ADR 0037): the old config and state
   directories, and everything in the home but `lanes/`. A lane whose config directory is under
@@ -288,8 +289,8 @@ Hyperion's `--settings` file is unchanged. Claude Code does not document the key
 one stops the lane at a prompt, which the foreman sees as it sees any stall.
 
 The lane signs in with a token, not with the user's login. The owner runs `claude setup-token`
-and saves what it prints to `claude-oauth-token` in the config directory (`~/.config/hyperion/`,
-beside `board-token`), mode 0600, owned by the user running `hyp`, with nobody else able to
+and saves what it prints to `claude-oauth-token` in `~/.hyperion`
+(beside `board-token`), mode 0600, owned by the user running `hyp`, with nobody else able to
 read it. The token goes into the lane's environment as `CLAUDE_CODE_OAUTH_TOKEN` at launch and
 nowhere else: the lane record, the settings file, `.claude.json`, the journal, the brief and
 every error message hold none. The lane's runner reads the file itself at each turn;

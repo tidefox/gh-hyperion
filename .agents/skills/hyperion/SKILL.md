@@ -14,8 +14,8 @@ lanes never do. Commands: `docs/adapter.md`; the lane's side: `docs/lane-contrac
   `go build -o <scratch>/hyp ./cmd/gh-hyperion`. Rebuild after a merge that changes it.
 - **Credentials come from the owner, inline on each command, never exported or printed:**
   `HYPERION_APP_ID`, `HYPERION_APP_KEY` and `HYPERION_BOARD_TOKEN`, else the files `app-id`,
-  `app.pem` and `board-token` under `$XDG_CONFIG_HOME/hyperion/`. `hyp` reads the files itself:
-  never `cat` them. A token file named elsewhere goes in as `HYPERION_BOARD_TOKEN=$(cat <file>)`
+  `app.pem` and `board-token` under `~/.hyperion/` (or `HYPERION_HOME`), else the old
+  `$XDG_CONFIG_HOME/hyperion/`. `hyp` reads the files itself: never `cat` them. A token file named elsewhere goes in as `HYPERION_BOARD_TOKEN=$(cat <file>)`
   on the one command.
 - **No gh login, no stored git credential.** Where `hyp doctor` passes (`docs/host-identity.md`),
   plain `git push` and `gh` act as the App; where it fails, use `hyp fetch` and `hyp push`.

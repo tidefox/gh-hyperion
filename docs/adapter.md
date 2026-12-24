@@ -46,7 +46,7 @@ or `HYPERION_HOME`, when it is there, else from `$XDG_CONFIG_HOME/hyperion` (def
 `~/.config/hyperion`). State is one directory as a whole: the home's `state/` when there is
 one; else `$XDG_STATE_HOME/hyperion` (default `~/.local/state/hyperion`) when that exists or
 there is no home; else the home's `state/`. A setting in neither place is written to the home
-once the home has its state. Where a path below names an old directory, the same order applies.
+once the home has its state. Where a path below names the home, the same order applies.
 A new lane's private Claude Code config directory is in the home's `lanes/` once there is a
 home. hyp moves nothing by itself; `hyp home move` does (`docs/host-identity.md`).
 
@@ -171,7 +171,7 @@ A test parses this block, so the example is always a valid file.
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `name` | string | the directory holding the file | Names the project in the journal (`~/.local/state/hyperion/<name>/`) and in output. Letters, digits, `.`, `_`, `-`; at most 100. Set it if the file is read in a linked worktree, whose directory name differs |
+| `name` | string | the directory holding the file | Names the project in the journal (`~/.hyperion/state/<name>/`) and in output. Letters, digits, `.`, `_`, `-`; at most 100. Set it if the file is read in a linked worktree, whose directory name differs |
 | `board` | string, **required** | | The GitHub Project as `owner/number`, for a user or an organization. Its Status field must offer Inbox, Ready, In progress, In review, Needs you and Done; `hyp board` checks this and names what is missing; `hyp board setup` makes it so |
 | `base` | string | `origin/main` | The ref a lane's branch starts from. No spaces |
 | `worktree` | string | `../<name>-{slug}` | A lane's worktree path, relative to the adapter's directory. `{slug}` is required, so two lanes never share a directory; `{type}` (the branch type, such as `feat`) is allowed; no other placeholder |

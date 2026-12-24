@@ -239,7 +239,7 @@ any work. A subscription has fixed quotas that reset and that the operator's own
 share, so the foreman paces against them.
 
 - **Pools are the host's, not a project's.** Each subscription is a pool, named in host config
-  (`$XDG_CONFIG_HOME/hyperion/`), shared by every project on the host. A project's adapter
+  (`~/.hyperion/`), shared by every project on the host. A project's adapter
   may at most ask for a share. The usage ledger lives in the state directory, beside the
   journals.
 - **Each pool has a mode** (ADR 0026): `gradual` (allowed burn = (target - used) / time left,
@@ -344,11 +344,11 @@ interface later.
 |---|---|
 | Project knowledge: rules, decisions, lessons | The project repo, reviewed by PR |
 | Work state: queue, owner, blocked, handoffs | GitHub: board fields, issue and PR bodies |
-| Lane journal: attempts, wakes, timeouts, session ids | `~/.local/state/hyperion/<project>/<item>.jsonl` |
+| Lane journal: attempts, wakes, timeouts, session ids | `~/.hyperion/state/<project>/<item>.jsonl` |
 
 The journal is `internal/journal`: one JSON object per line, `{"time": <UTC, RFC 3339>, "kind":
-<lowercase word>, "fields": {...}}`, in `$XDG_STATE_HOME/hyperion/<project>/<item>.jsonl` (default
-`~/.local/state`; `<project>` is the adapter's `project.name`). It is only appended to. A
+<lowercase word>, "fields": {...}}`, in `~/.hyperion/state/<project>/<item>.jsonl` (or the old
+XDG state directory, ADR 0037; `<project>` is the adapter's `project.name`). It is only appended to. A
 damaged line makes a read fail, naming the line; an append refuses a file cut mid-entry, so
 a crash can't be papered over. Claims write `claim`, `claim_aborted` and `close`; the Stop hook
 writes `verify_failed`, `verify_passed` and `failure`; the foreman writes `wake`, `needs_you`,

@@ -43,8 +43,8 @@ the lane still closes.
 
 A new GitHub Project has a Status field with Todo, In Progress and Done, which `hyp board`
 refuses. `hyp board setup [-C dir]` fits the project named by `project.board`; its token is
-the board's (`$HYPERION_BOARD_TOKEN`, else the `board-token` file in the config directory,
-`~/.config/hyperion/` or `$XDG_CONFIG_HOME/hyperion/`, mode 600 or it is refused, else
+the board's (`$HYPERION_BOARD_TOKEN`, else the `board-token` file in `~/.hyperion` or
+`HYPERION_HOME`, else in the old `$XDG_CONFIG_HOME/hyperion/`, mode 600 or it is refused, else
 `gh auth token`). **Scopes (ADR 0022):** a classic token with `project` for the board itself; a
 user-owned board with a private repository also needs `repo`, because converting a draft to an
 issue (`hyp board convert`, and the `hyp claim` that does it) fails with `Could not resolve to a

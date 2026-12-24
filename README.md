@@ -99,7 +99,7 @@ Hyperion acts on GitHub as a GitHub App that you own.
    filled in; give the App a name of your own.
 2. Store its ID and key, a token for the board, and one for Claude Code:
 
-   | File in `~/.config/hyperion/` | Holds | Or set |
+   | File in `~/.hyperion/` | Holds | Or set |
    |---|---|---|
    | `app-id` | The App's ID | `HYPERION_APP_ID` |
    | `app.pem` | The App's private key, mode 600 | `HYPERION_APP_KEY` |
