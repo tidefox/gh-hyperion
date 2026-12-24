@@ -57,13 +57,17 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       lane, a pull request opened with no --title takes a conventional commit subject of
       at most 72 characters (the item's title when it qualifies, else the single commit's
       subject, else normalized from it; outside a lane, the subject of HEAD, normalized if
-      needed; an explicit --title must already qualify), and one opened with no body gets "Closes owner/name#N" for the
-      lane's issue (same repository only) and a line naming the lane; a --body-file body is
+      needed; an explicit --title must already qualify), and one opened with no --body-file opens
+      with the lane's own summary, .hyperion/pr-summary.md (a regular file, never a symlink; cut
+      at 12000 bytes; outside code it can close no issue, mention nobody and hold no HTML), or
+      without one with the subjects of its commits and a line naming the lane. Either gets
+      "Closes owner/name#N" for the lane's issue (same repository only); a --body-file body is
       kept, with that line added only if it does not already close the issue. Then commands.scan,
       if the project sets one, reads the title and the body (before any token exists); if it
       fails, nothing is pushed. In a lane the scan is the project root's; outside one it
       is the adapter at -C, or none, so there it is the caller's choice, not a boundary.
-      An open pull request is not rewritten. If the worktree holds a non-empty
+      In a lane, an open pull request's body is brought up to date from the summary, unless it
+      came from --body-file or someone edited it on GitHub since; its title is not rewritten. If the worktree holds a non-empty
       .hyperion/review-reply.md (a regular file, never a symlink), push scans it with
       commands.scan (comment) before any token, posts it as a pull-request comment from the
       App after updating the pull request, and removes the file once posted. With
@@ -199,9 +203,18 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	// What the pull request says is settled before anything leaves this machine, so a lane
 	// record that cannot be read stops the push and not just its description.
 	var replyText, replyPath string
+	given := strings.TrimSpace(body) != "" // a --body-file body is the caller's: written once
+	summarized := false
 	if !noPR {
+		if !given {
+			body = laneSummary(dir, stderr)
+			summarized = body != ""
+		}
 		if body, err = laneBody(dir, remote, body); err != nil {
 			return err
+		}
+		if !given && !summarized {
+			body = withCommits(ctx, dir, body)
 		}
 		if replyText, replyPath, err = readReviewReply(dir); err != nil {
 			return err
@@ -314,7 +327,7 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	}
 	tierState := resolvePushTier(ctx, pr, dir, remote, stage, base, head)
 	opened := open == nil
-	if opened {
+	if opened || summarized {
 		if tierState.tier != "" {
 			proof := formatProofLine(proofData{
 				Tier:    tierState.tier,
@@ -324,17 +337,29 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 			})
 			body = withProofLine(body, proof)
 			if err := scanTexts(ctx, dir, []string{scanPRBody}, []string{body}); err != nil {
-				return err
+				if opened {
+					return err
+				}
+				summarized = false
+				fmt.Fprintf(stderr, "push: warning: the description of #%d was not updated: %v\n", open.Number, err)
 			}
 		}
+	}
+	if opened {
 		if open, err = pr.CreatePR(ctx, remote.Owner, remote.Repo, branch, base, title, body); err != nil {
 			return err
 		}
 		pushed.pr, pushed.url = open.Number, open.URL
+		if !given {
+			pushed.bodyHash = bodyHash(body)
+		}
 		fmt.Fprintf(stdout, "push: opened #%d %s\n", open.Number, open.URL)
 	} else {
 		pushed.pr, pushed.url = open.Number, open.URL
 		fmt.Fprintf(stdout, "push: updated #%d %s\n", open.Number, open.URL)
+		if summarized {
+			refreshBody(ctx, pr, dir, remote, open, body, &pushed, stdout, stderr)
+		}
 	}
 	if replyText != "" {
 		if err := pr.Comment(ctx, remote.Owner, remote.Repo, open.Number, replyText); err != nil {
@@ -1837,6 +1862,7 @@ type pushRecord struct {
 	contextFiles     []string      // agent-context files touched by the pushed diff
 	contextGateLabel string        // human-gate label added to the pull request
 	contextGateErr   string        // why the human-gate label was not added, when adding it failed
+	bodyHash         string        // hash of the pull request body this push wrote
 	strays           []string      // files the pushed diff changed outside the item's predicted paths
 }
 
@@ -1869,6 +1895,9 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 		}
 		if p.reviewReplyErr != "" {
 			fields["review_reply_error"] = clipText(p.reviewReplyErr, 500)
+		}
+		if p.bodyHash != "" {
+			fields["body_hash"] = p.bodyHash
 		}
 		if p.tier != "" {
 			fields["tier"] = p.tier
@@ -2024,14 +2053,16 @@ func withStrays(body string, strays []string) string {
 	}
 	var b strings.Builder
 	b.WriteString(strings.TrimRight(body, "\n"))
-	fmt.Fprintf(&b, "\n\nFiles outside the predicted paths (%d):\n", len(strays))
+	fmt.Fprintf(&b, "\n\nFiles outside the predicted paths (%d):\n\n", len(strays))
 	for i, f := range strays {
 		if i == maxStrayLines {
 			fmt.Fprintf(&b, "- and %d more\n", len(strays)-i)
 			break
 		}
-		q := strings.ReplaceAll(strconv.QuoteToGraphic(f), "`", "'")
-		fmt.Fprintf(&b, "- stray: `%s`\n", q)
+		if q := strconv.QuoteToGraphic(f); q != `"`+f+`"` { // only a name with odd characters needs quotes
+			f = q
+		}
+		fmt.Fprintf(&b, "- `%s`\n", strings.ReplaceAll(f, "`", "'"))
 	}
 	return b.String()
 }

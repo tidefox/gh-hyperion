@@ -180,14 +180,23 @@ runs `hyp push` in the worktree:
   second token with pull-request write and contents read opens the pull request, or updates
   the open one.
 - It refuses the default branch: a lane pushes only its own branch.
-- **The pull request names the lane's issue.** With no `--body-file`, the body it opens is
-  `Closes owner/name#N` for the lane's issue (the record's `ref`) and a line saying the lane
-  and the item, so merging into the default branch closes the issue: GitHub does it as the
+- **The pull request opens with the lane's summary.** The brief asks the lane to write
+  `.hyperion/pr-summary.md`: what changed, what to look at, what was and was not checked, and
+  follow-ups. `hyp push` puts it at the top of the body. A model wrote it, so outside code it
+  can close no issue, mention nobody and hold no HTML, a line that looks like Hyperion's proof
+  line is dropped, and it is cut at 12,000 bytes. `commands.scan` reads the whole body. A
+  symlink there is not followed. With no summary the body lists the commits' subjects and
+  names the lane; a missing or unreadable summary never stops a push.
+- **It names the lane's issue.** The body gets `Closes owner/name#N` for the lane's issue (the
+  record's `ref`), so merging into the default branch closes the issue: GitHub does it as the
   merger, and the App holds no permission to close issues (ADR 0003). The keyword is written
-  only for an issue in the repository the pull request goes to; a lane with no issue gets the
-  line alone. A body from `--body-file` is kept as given, with the keyword added at the end
-  only if it does not already close that issue. A pull request that is already open is never
-  rewritten by a later push. Outside a lane the body is what was given.
+  only for an issue in the repository the pull request goes to. A body from `--body-file` is
+  kept as given, with the keyword added at the end only if it does not already close that
+  issue. Outside a lane the body is what was given.
+- **A later push brings the body up to date** when the lane has a summary, so it describes the
+  whole change after a wake. A body from `--body-file` is never rewritten, and nor is one that
+  differs from what Hyperion last wrote (`body_hash` in the journal's `push` entry), since a
+  person edited it. A failure to update it is a warning. The title is never rewritten.
 - **Before anything is pushed it runs `commands.pre_pr`**, if the adapter sets one: in the
   worktree, from Hyperion and not the lane, with the command read from the adapter at the
   project's main checkout (ADR 0005) and no GitHub credential in its environment, within

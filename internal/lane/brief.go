@@ -159,6 +159,7 @@ func Brief(in BriefInput) string {
 		b.WriteString("\n## Operator note\n\nThe operator wrote this for this step:\n\n" + note + "\n")
 	}
 	writeRules(&b, in)
+	writeSummary(&b, in)
 	writeCommands(&b, in)
 	writeHabits(&b, in)
 	writeLimits(&b, in)
@@ -288,6 +289,22 @@ func writeRules(b *strings.Builder, in BriefInput) {
 	b.WriteString("- If you are stuck or the task is unclear, say so in your last message and end your turn. A question costs less than a wrong guess.\n")
 }
 
+// writeSummary asks for the file hyp push opens the pull request's body with. The reader is
+// the person who decides on the merge, and has only the pull request to go by.
+func writeSummary(b *strings.Builder, in BriefInput) {
+	by := "Hyperion opens the pull request with it"
+	if in.Lane.Operator() {
+		by = "`hyp push` opens the pull request with it when you pass no `--body-file`"
+	}
+	fmt.Fprintf(b, "\n## Pull request summary\n\nWhen your work is committed, write `%s/%s` (it is ignored by git). %s. The reader decides whether to merge and has not seen your work, so write plain sentences for them, about 300 words at most. Use these headings and leave out one with nothing to say:\n\n", Dir, FilePRSummary, by)
+	b.WriteString("- `## What changed`: first what is different now and why, then the changes that matter, told as behaviour and not as a list of files.\n" +
+		"- `## Look at this`: what to read closely, a choice you made that could have gone another way, what someone must do at the merge.\n" +
+		"- `## Checked`: what you ran and what it showed.\n" +
+		"- `## Not checked`: what you did not or could not test.\n" +
+		"- `## Follow-ups`: work you saw and left alone, one line each.\n\n" +
+		"Say only what you did or saw. The issue link and the verify result are added for you. On a later turn, bring the file up to date so it describes the whole change, not the last fix.\n")
+}
+
 // writeCommands tells a headless lane which commands run: under `claude -p` nothing can
 // approve a prompt, so one with no allow rule is refused. It lists what HeadlessAllow and
 // AllowPrefixes are given, verify and lane_allow. A command too long for the section's bound
@@ -366,7 +383,7 @@ func endOfTurn(in BriefInput) string {
 	if in.Lane.Operator() {
 		return "End your turn when the pull request is pushed and CI is green, or when you are stuck. Say which in your last message." + blockedText
 	}
-	done := "committed your work"
+	done := "committed your work, written the pull request summary"
 	if in.Verify != "" {
 		if stopHook(in) {
 			done += " and the tests for what you changed pass"

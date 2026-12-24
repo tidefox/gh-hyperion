@@ -1974,7 +1974,7 @@ never duplicated. It does not request a reviewer, because the adapter names no o
 
 ### Journal entries the foreman adds
 
-`push` (`sha`, `branch`, `pr`, `url`, and `review_reply` / `review_reply_error` when `.hyperion/review-reply.md` was present; written by `hyp push` in a lane), `push_failed`, `pre_pr_failed`
+`push` (`sha`, `branch`, `pr`, `url`, `body_hash` when the push wrote a body Hyperion composed, and `review_reply` / `review_reply_error` when `.hyperion/review-reply.md` was present; written by `hyp push` in a lane), `push_failed`, `pre_pr_failed`
 (`sha`, `branch`, `reason`, plus `command`, `exit`, `timed_out`, `output` — the last 8000 bytes — when `commands.pre_pr` failed, or `verdict` when refused because the head's verdict was not `pass`; `hyp push`
 stopped before pushing, and the brief shows it as the last failure), `pre_pr_skipped` (`sha`, `command`, and `relied_on`: the `time`, `kind` and `source` of the pass; written by `hyp push` in a lane), `automerge` (`pr`, `method`,
 and `already` when auto-merge was already on; written by `hyp automerge --item`),
@@ -2197,9 +2197,10 @@ paths, so a file outside them could collide with another lane unseen; this makes
   warning on standard error (`push: warning: files outside the predicted paths were not
   checked: ...`).
 - **In the pull request body.** A pull request this push opens gets a `Files outside the
-  predicted paths (N):` section after the body, one `- stray: ...` line per file (names are
-  quoted and sit in a code span; the first 50 are listed, then `- and N more`). A push that
-  updates an open pull request leaves its body alone. The body is scanned with `commands.scan`
+  predicted paths (N):` section after the body, one line per file (names sit in a code span,
+  quoted when they hold odd characters; the first 50 are listed, then `- and N more`). A push
+  that updates an open pull request rewrites it only with the lane's summary
+  (`docs/lane-contract.md`, "Pushing"). The body is scanned with `commands.scan`
   as before.
 - **In the journal.** The lane's `push` entry gets `stray_files`, the sorted list, only when
   there are any. Each push rewrites the picture: a later push inside the paths has no field.
@@ -2320,8 +2321,8 @@ In a lane, each push that opens or updates a pull request (including a forced pu
   and derives a tier, it appends one fixed line built by code from the journal and board
   (`hyperion: proof: tier <S|M|L>, verify pass at <sha>, paths in scope` or
   `outside paths: ...`), with no model text in it, and passes the body through `commands.scan`
-  before opening the pull request. An open pull request's body is not rewritten on later
-  pushes; instead `hyp in-review` posts or updates one App comment on the pull request with
+  before opening the pull request. A later push that brings the body up to date from the lane's
+  summary renews the line. `hyp in-review` posts or updates one App comment on the pull request with
   the same line plus `, CI green at <sha>` when CI goes green.
 - **A board made before ADR 0023 needs setup run again.** `hyp board setup` adds `S`, `M` and
   `L` to its Tier field and keeps the old options; until then a write finds no option of that

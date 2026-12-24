@@ -366,6 +366,7 @@ type PR struct {
 	URL      string `json:"html_url"`
 	State    string `json:"state"`
 	MergedAt string `json:"merged_at"`
+	Body     string `json:"body"`
 	User     struct {
 		Login string `json:"login"`
 	} `json:"user"`
@@ -440,6 +441,12 @@ func (c *Client) CreatePR(ctx context.Context, owner, repo, branch, base, title,
 		return nil, err
 	}
 	return &pr, nil
+}
+
+// EditPRBody replaces the body of a pull request.
+func (c *Client) EditPRBody(ctx context.Context, owner, repo string, number int, body string) error {
+	path := fmt.Sprintf("/repos/%s/%s/pulls/%d", esc(owner), esc(repo), number)
+	return c.do(ctx, http.MethodPatch, path, map[string]any{"body": body}, nil)
 }
 
 // Issue is the part of an issue Hyperion reports back.
