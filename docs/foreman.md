@@ -95,9 +95,10 @@ gate) Go reads the check verdict of the head commit of the default branch of ori
 as it judges a pull request's. While it is red, `can-claim` stops with `base_red` (`base` gives the
 branch, commit and failing checks) and the foreman claims nothing, logging that once for each
 commit. Pending or missing checks hold nothing, and nor does a read that fails (`base_error`, which
-the foreman logs). Claims go on by themselves once the head is no longer red. Branch protection
-names required checks only for a pull request, so every check on the commit counts. Only the
-foreman's claims wait: running lanes, pushes and closes go on, and `hyp claim` by hand does not
+the foreman logs). Claims go on by themselves once the head is no longer red. Where GitHub never
+started a job, the message ends with GitHub's reason. The check follows GitHub's rollup for the
+commit, which leaves out scheduled runs; branch protection names required checks only for a pull
+request, so every check in the rollup counts. Only the foreman's claims wait: running lanes, pushes and closes go on, and `hyp claim` by hand does not
 look, for example to take the item that fixes the branch. `hyp status` (not with `--no-checks`) and
 `hyp brief --me` read the branch themselves and say that claims wait.
 
@@ -269,7 +270,7 @@ prints a JSON verdict:
 |---|---|---|
 | `pending` | Checks are running or queued, inside their deadlines | |
 | `green` | Every check that counts passed (`success`, `neutral`, `skipped`) | |
-| `red` | A check failed, or the branch conflicts with its base | `ci_failed` (`failure`, `timed_out`), `ci_cancelled`, `ci_infra` (`startup_failure`, `stale`), `action_required`, `conflict` |
+| `red` | A check failed, or the branch conflicts with its base | `ci_failed` (`failure`, `timed_out`), `ci_cancelled`, `ci_infra` (`startup_failure`, `stale`, a job never started), `action_required`, `conflict` |
 | `no-start` | A check was still queued, or none reported, `deadlines.ci_start_minutes` after the push | `ci_no_start` |
 | `deadline` | Checks were not done `deadlines.ci_minutes` after the push | `ci_deadline` |
 | `merged`, `closed` | The pull request itself ended; `closed` means without a merge | `pr_closed` |
@@ -280,6 +281,10 @@ Rules the verdict keeps:
   none, counts as failed: nothing advances on a state nobody has read. A status that is not
   completed (`queued`, `in_progress`, `waiting`, `requested`, `pending`, a required status
   nobody has reported) is pending.
+- A GitHub Actions job that ended in `failure` with no steps and an annotation beginning "The job
+  was not started" (an account's spending limit or payment) is `ci_infra`, not `ci_failed`: the
+  reason carries the annotation, no log is read and no lane is woken. A job that has steps, another
+  app's check and a commit status stay `ci_failed`, and so does a mix with a really failed job.
 - Red comes before the deadlines: a failure is reported at once, not when the clock runs out.
   A conflict comes first of all, since GitHub may not run the checks of a conflicting branch.
 - A rerun replaces the run it follows, per check name, so an old failure cannot hold a

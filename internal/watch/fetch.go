@@ -56,6 +56,7 @@ const snapshotQuery = `query($owner: String!, $name: String!, $number: Int!, $af
                     completedAt
                     databaseId
                     isRequired(pullRequestNumber: $number)
+                    ` + RunFields + `
                   }
                   ... on StatusContext {
                     context
@@ -107,6 +108,7 @@ type contexts struct {
 		Description string
 		CreatedAt   time.Time
 		IsRequired  bool
+		RunFacts
 	}
 }
 
@@ -185,7 +187,7 @@ func Fetch(ctx context.Context, d Doer, owner, name string, number int) (Snapsho
 				c := Check{
 					Name: n.Name, Source: "check_run", Status: strings.ToLower(n.Status), Conclusion: strings.ToLower(n.Conclusion),
 					Required: n.IsRequired, URL: n.DetailsURL, JobID: n.DatabaseID, Title: n.Title, Summary: n.Summary,
-					Started: n.StartedAt, Completed: n.CompletedAt,
+					Started: n.StartedAt, Completed: n.CompletedAt, NeverStarted: n.NeverStarted(n.Conclusion),
 				}
 				// For GitHub Actions a job's ID is its check run's ID; for any other app
 				// the check run's ID names no job, so there is no log command to give.

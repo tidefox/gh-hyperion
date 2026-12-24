@@ -1722,6 +1722,8 @@ type baseRed struct {
 	Branch  string   `json:"branch"`
 	SHA     string   `json:"sha"`
 	Failing []string `json:"failing"` // "name (conclusion)"; the names are whatever CI calls them
+	// NeverStarted is GitHub's reason when it never started one of the jobs.
+	NeverStarted string `json:"never_started,omitempty"`
 }
 
 func (b baseRed) String() string {
@@ -1729,7 +1731,11 @@ func (b baseRed) String() string {
 	if len(sha) > 12 {
 		sha = sha[:12]
 	}
-	return fmt.Sprintf("default branch %s is red at %s: %s", b.Branch, sha, strings.Join(b.Failing, ", "))
+	s := fmt.Sprintf("default branch %s is red at %s: %s", b.Branch, sha, strings.Join(b.Failing, ", "))
+	if b.NeverStarted != "" {
+		s += ": " + b.NeverStarted
+	}
+	return s
 }
 
 // baseChecksQuery reads every check run and commit status on the head of the default branch.
@@ -1746,7 +1752,7 @@ const baseChecksQuery = `query DefaultBranchChecks($owner: String!, $name: Strin
               pageInfo { hasNextPage endCursor }
               nodes {
                 __typename
-                ... on CheckRun { name status conclusion startedAt }
+                ... on CheckRun { name status conclusion startedAt ` + watch.RunFields + ` }
                 ... on StatusContext { context state createdAt }
               }
             }
@@ -1832,6 +1838,7 @@ type baseChecksData struct {
 							Context    string
 							State      string
 							CreatedAt  time.Time
+							watch.RunFacts
 						}
 					}
 				}
@@ -1861,6 +1868,9 @@ func readBaseRed(ctx context.Context, root string, now time.Time, stderr io.Writ
 	red := &baseRed{Branch: head.Name, SHA: head.SHA}
 	for _, f := range head.Verdict.Failing {
 		red.Failing = append(red.Failing, oneLine(f.Name, 100)+" ("+f.Conclusion+")")
+		if f.NeverStarted != "" {
+			red.NeverStarted = f.NeverStarted
+		}
 	}
 	return red, nil
 }
@@ -1901,7 +1911,7 @@ func readBranchHead(ctx context.Context, owner, name, query string, extra map[st
 		}
 		contexts := ref.Target.StatusCheckRollup.Contexts
 		for _, n := range contexts.Nodes {
-			c := watch.Check{Source: n.Typename, Name: n.Name, Status: strings.ToLower(n.Status), Conclusion: strings.ToLower(n.Conclusion), Started: n.StartedAt}
+			c := watch.Check{Source: n.Typename, Name: n.Name, Status: strings.ToLower(n.Status), Conclusion: strings.ToLower(n.Conclusion), Started: n.StartedAt, NeverStarted: n.NeverStarted(n.Conclusion)}
 			if n.Typename == "StatusContext" {
 				c.Name, c.Started = n.Context, n.CreatedAt
 				switch state := strings.ToLower(n.State); state {

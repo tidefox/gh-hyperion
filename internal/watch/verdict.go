@@ -9,6 +9,7 @@ package watch
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -30,7 +31,7 @@ const (
 const (
 	KindCIFailed       = "ci_failed"       // a check failed or timed out: the lane can fix it
 	KindCICancelled    = "ci_cancelled"    // a check was cancelled: nothing to fix, someone reruns it
-	KindCIInfra        = "ci_infra"        // startup_failure or stale: the workflow did not run
+	KindCIInfra        = "ci_infra"        // startup_failure, stale or never started: CI did not run
 	KindActionRequired = "action_required" // a check waits for a human (an approval, a gate)
 	KindConflict       = "conflict"        // the branch conflicts with its base
 	KindCINoStart      = "ci_no_start"
@@ -51,6 +52,8 @@ type Check struct {
 	Summary    string    `json:"summary,omitempty"`
 	Started    time.Time `json:"started,omitempty"`
 	Completed  time.Time `json:"completed,omitempty"`
+	// NeverStarted is GitHub's reason when it never started this job (RunFacts).
+	NeverStarted string `json:"never_started,omitempty"`
 }
 
 // Snapshot is a pull request and its checks, as GitHub reported them at one moment.
@@ -95,11 +98,16 @@ const (
 //	action_required            fail (a human must act)
 //	startup_failure, stale     fail (the workflow did not run)
 //
+// A failure of a job GitHub never started (NeverStarted) is the last of these, not the second.
+//
 // A check that is not completed is pending whatever its status says (queued, in_progress,
 // waiting, requested, pending): none of them is a result.
 func Classify(c Check) (Class, string) {
 	if c.Status != "completed" {
 		return ClassPending, ""
+	}
+	if c.NeverStarted != "" {
+		return ClassFail, KindCIInfra
 	}
 	switch c.Conclusion {
 	case "success", "neutral", "skipped":
@@ -131,6 +139,8 @@ type Failing struct {
 	JobID      int64  `json:"job_id,omitempty"` // the Actions job, whose log FailureLog reads
 	Title      string `json:"title,omitempty"`
 	Summary    string `json:"summary,omitempty"`
+	// NeverStarted is GitHub's reason when it never started the job: there is no log to read.
+	NeverStarted string `json:"never_started,omitempty"`
 }
 
 // Verdict is what one pass found.
@@ -224,7 +234,9 @@ func Evaluate(s Snapshot, lim Limits, since Since, now time.Time) Verdict {
 			v.Passed++
 		case ClassFail:
 			v.Failing = append(v.Failing, failing(s.Repo, c, kind))
-			failKinds = append(failKinds, kind)
+			if c.NeverStarted == "" {
+				failKinds = append(failKinds, kind)
+			}
 		default:
 			v.Pending = append(v.Pending, c.Name)
 			if !started(c) {
@@ -242,12 +254,25 @@ func Evaluate(s Snapshot, lim Limits, since Since, now time.Time) Verdict {
 	sort.Strings(v.Advisory)
 
 	if len(v.Failing) > 0 {
-		v.Verdict, v.Kind = Red, worst(failKinds)
 		names := make([]string, len(v.Failing))
+		var never []string // the names of the jobs GitHub never started
+		var why string
 		for i, f := range v.Failing {
 			names[i] = f.Name + " (" + f.Conclusion + ")"
+			if f.NeverStarted != "" {
+				never, why = append(never, f.Name), f.NeverStarted
+			}
 		}
+		// A job that never started counts only when no job really failed: a lane can fix that one.
+		if len(never) > 0 && !slices.Contains(failKinds, KindCIFailed) {
+			failKinds = append(failKinds, KindCIInfra)
+		}
+		v.Verdict, v.Kind = Red, worst(failKinds)
 		v.Reason = fmt.Sprintf("%d of %d checks failed: %s", len(v.Failing), len(counted), strings.Join(names, ", "))
+		if len(never) > 0 && v.Kind == KindCIInfra {
+			// GitHub's reason comes first: the line a person reads is cut short.
+			v.Reason = fmt.Sprintf("CI did not run: %s (%s)", why, strings.Join(never, ", "))
+		}
 		return v
 	}
 	if len(counted) == 0 || len(v.Pending) > 0 {
@@ -335,7 +360,8 @@ func relevant(checks []Check) (counted, advisory []Check, all bool) {
 
 func failing(repo string, c Check, kind string) Failing {
 	f := Failing{Name: c.Name, Conclusion: c.Conclusion, Kind: kind, URL: c.URL, Title: clip(oneLine(c.Title), 200), Summary: clip(oneLine(c.Summary), 400)}
-	if c.JobID != 0 && repo != "" {
+	f.NeverStarted = c.NeverStarted
+	if c.JobID != 0 && repo != "" && c.NeverStarted == "" {
 		f.JobID = c.JobID
 		f.Log = fmt.Sprintf("gh run view --job %d --log-failed -R %s", c.JobID, repo)
 	}
