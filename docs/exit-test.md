@@ -18,8 +18,8 @@ Before starting a run:
    and carries no human gate (`gates.human`).
 4. At least one lane slot is free and the foreman (`hyp foreman run`) is started against the
    project with claiming on (the default); it claims from Ready on its first tick, without
-   needing an earlier lane to merge first. The runs recorded below are older, and ran their
-   lanes in panes.
+   needing an earlier lane to merge first. Runs 1 and 2 below are older, and ran their lanes
+   in panes.
 
 ## Pass bar
 
@@ -215,3 +215,74 @@ Findings that cost no touch:
 - **The foreman's log went to its standard output** (the `rex do` output); nothing was appended
   to `foreman.log` in the state directory during this run.
   The foreman now appends its log to that file itself (`docs/adapter.md`, "The foreman").
+
+## Batch run: the Go foreman
+
+**Status:** complete — **pass**. One foreman, `hyp foreman run`, took ten items from Ready to Done
+with headless lanes. This is a batch on this repository, written afterwards from the journals,
+`foreman.log` and the pull requests, so its issue and pull request numbers are this repository's
+own. It was planned as a condition for removing Rex; the owner waived that condition, and Rex was
+removed before this was written.
+
+| Field | Value |
+|---|---|
+| Date (UTC) | `2026-12-23`, `16:06:50Z` (start) to `18:52:45Z` (last close) |
+| Harness / model | `claude`, headless / `claude-sonnet-5-6`, effort `medium` (`model_class: pinned`) |
+| Foreman | `interval=60`; one lane until `16:53Z`, then four |
+| Items | 10: one `XS`, eight `S`, one `M`; all claimed with `attended: false` |
+| Turns / wakes / CI attempts | per item: `1` headless turn, `0` wakes, `1` CI attempt |
+| Cost reported by the harness | `$4.55` for the ten turns |
+
+### What the run had to show
+
+| Criterion | Result | Notes |
+|---|---|---|
+| Starts with one lane; more only after it closes cleanly | **pass** | #461 was claimed at one lane and closed at `16:41:03Z`. #463 followed, still at one lane. The foreman was restarted at four lanes at `16:53:11Z`. |
+| At least three items from Ready to Done | **pass** | Ten. |
+| One restart in the middle, no lane lost | **pass** | Stopped at `16:53:05Z` and started again at `16:53:11Z` with #463 open: its pull request was up and CI was running. The new process closed that lane at `17:01:33Z`. No agent turn was running at the time (see "Not shown"). |
+| No act by hand but approvals | **pass** | Nine items needed only the owner's approval, and the App's armed auto-merge merged them. The tenth, #479, changed an agent-context file, so auto-merge was withheld by design and the owner merged it. |
+
+### Timings
+
+UTC, from the lane journals (claim, push, close) and GitHub (CI green, merge).
+
+| Issue / PR | Size | Claim | Push | CI green | Merge | Close | Claim to close |
+|---|---|---|---|---|---|---|---|
+| #461 / #462 | S | `16:22:05` | `16:36:01` | `16:38:36` | `16:40:04` | `16:41:03` | `18m58s` |
+| #463 / #464 | M | `16:41:42` | `16:52:55` | `16:55:25` | `17:01:16` | `17:01:33` | `19m51s` |
+| #465 / #469 | S | `16:53:45` | `17:07:37` | `17:10:16` | `17:21:21` | `17:22:05` | `28m20s` |
+| #466 / #470 | S | `16:54:20` | `17:07:46` | `17:09:47` | `17:21:28` | `17:22:35` | `28m15s` |
+| #467 / #471 | S | `16:54:54` | `17:11:42` | `17:14:19` | `17:21:39` | `17:23:06` | `28m12s` |
+| #468 / #472 | S | `17:02:21` | `17:12:43` | `17:14:52` | `17:21:49` | `17:24:55` | `22m34s` |
+| #473 / #478 | S | `18:19:20` | `18:29:59` | `18:31:56` | `18:32:04` | `18:32:30` | `13m10s` |
+| #474 / #476 | S | `18:19:53` | `18:26:13` | `18:28:23` | `18:29:22` | `18:30:09` | `10m16s` |
+| #475 / #477 | XS | `18:20:25` | `18:26:14` | `18:28:38` | `18:29:32` | `18:30:40` | `10m15s` |
+| #479 / #480 | S | `18:33:03` | `18:41:41` | `18:43:44` | `18:52:25` | `18:52:45` | `19m42s` |
+
+### Manual touches
+
+| Action | Required approval? | Finding |
+|---|---|---|
+| Owner approved each of the ten pull requests | yes | — |
+| Owner merged #480 by hand | the merge is the owner's when auto-merge is withheld | — |
+| Operator restarted the foreman twice (`16:53Z`, and `18:18Z` with no lane open) | no; the first is part of the run | — |
+
+### Findings
+
+- **The next item did not go as cleanly.** #481 (size `M`, effort `high`), after this batch, passed
+  the 30-minute turn limit at `19:27:20Z` and was stopped. The foreman moved it to Needs you, did
+  not wake it because its diff touched agent-context files, and a person reopened it.
+- **A push that waits for a slot repeats its log lines.** With two pushes running, #467 waited from
+  `17:03:28Z` to `17:07:56Z`, and the log planned the same push again on each tick.
+- **Every push failed to set the tier:** the board's Tier field has no option `M`. #469 taught
+  `hyp board setup` to add it, but setup has not been run on this board since.
+- **Three lanes changed files they had not predicted** (#461, #465, #473). Nothing refused them.
+- **Three lanes had one command refused** (#461, #466, #473): a `git restore` and two searches with
+  a quoted pattern. Each went on without it.
+- **`close` counts more turns than ran:** it says `2` or `3` where the journal has one
+  `headless_turn`. The cause was not looked into.
+
+### Not shown
+
+- A restart while an agent turn is running: at the restart above, the only lane was waiting on CI.
+- A wake: no lane in the batch had a red check, a conflict or a requested change.
