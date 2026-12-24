@@ -3,11 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -268,13 +264,8 @@ func setup(t *testing.T) (lane, remote string, api *fakeAPI) {
 	git(lane, "switch", "-q", "-c", "feat/x")
 	git(lane, "commit", "-q", "--allow-empty", "-m", "feat: add a widget")
 
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
 	keyPath := filepath.Join(root, "app.pem")
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})
-	os.WriteFile(keyPath, pemBytes, 0o600)
+	writeTestAppKey(t, keyPath)
 
 	api = &fakeAPI{t: t}
 	srv := httptest.NewServer(api)

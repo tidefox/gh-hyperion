@@ -3,11 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"fmt"
 	"io"
 	"net/http"
@@ -484,15 +480,7 @@ func setupInReviewAppEnv(t *testing.T, scan string) (root string, bs *boardtest.
 		t.Fatal(err)
 	}
 
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPath := filepath.Join(t.TempDir(), "app.pem")
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})
-	if err := os.WriteFile(keyPath, pemBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	keyPath := makeTestAppKey(t)
 
 	gh = &fakeProofAppServer{t: t, appSlug: "acme-hyperion", prNumber: 7}
 	srv := httptest.NewServer(gh)
@@ -512,7 +500,7 @@ func setupInReviewAppEnv(t *testing.T, scan string) (root string, bs *boardtest.
 	t.Setenv("HYPERION_APP_KEY", keyPath)
 	t.Setenv(board.TokenEnv, boardtest.Token)
 
-	jr, err = journal.New("")
+	jr, err := journal.New("")
 	if err != nil {
 		t.Fatal(err)
 	}

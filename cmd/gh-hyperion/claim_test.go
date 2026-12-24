@@ -2,11 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http/httptest"
@@ -677,19 +673,11 @@ func TestLaneDoneWhenCleanupRemovesTheWorktree(t *testing.T) {
 	}
 }
 
-// withFakeClaimApp sets HYPERION_APP_ID, a generated RSA key and apiBase pointing at a
+// withFakeClaimApp sets HYPERION_APP_ID, the shared test key and apiBase pointing at a
 // fakeAPI whose installation response is inst (empty for the default acme-hyperion App).
 func withFakeClaimApp(t *testing.T, inst string, ctxAPI *fakeContextAPI) *fakeAPI {
 	t.Helper()
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPath := filepath.Join(t.TempDir(), "app.pem")
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})
-	if err := os.WriteFile(keyPath, pemBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	keyPath := makeTestAppKey(t)
 	api := &fakeAPI{t: t, inst: inst}
 	srv := httptest.NewServer(wrapFakeClaimApp(api, ctxAPI))
 	oldAPI := apiBase

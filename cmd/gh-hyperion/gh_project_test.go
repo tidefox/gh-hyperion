@@ -3,11 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"net/http"
@@ -115,15 +111,8 @@ func setupMultiProject(t *testing.T) (projA, projB, noAdapter, badAdapter string
 	writeAdapter(projB, "[project]\nname = \"acme-gadgets\"\nboard = \"acme/2\"\n[commands]\nverify = \"true\"\n")
 	writeAdapter(badAdapter, "[project]\nboard = \"not-a-board\"\n")
 
-	k, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
 	keyPath := filepath.Join(root, "app.pem")
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)})
-	if err := os.WriteFile(keyPath, pemBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	writeTestAppKey(t, keyPath)
 
 	api = &multiRepoAPI{t: t}
 	srv := httptest.NewServer(api)
