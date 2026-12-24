@@ -179,7 +179,8 @@ hyp ui                      # watch it work
 ```
 
 From then on, `hyp` on its own in the project does both: it starts the foreman if none runs,
-with the last run's model, effort and lane width (not its end time), and opens the UI.
+with the model, effort and lane width of `hyp settings`, else of the last run (not its end
+time), and opens the UI.
 
 > [!TIP]
 > Nothing claimed? The foreman passes over an item with no size, one larger than `M`, or one

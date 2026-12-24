@@ -39,6 +39,13 @@ var policyTables = []string{
 	"claim", "context", "labels", "lab",
 }
 
+// IsPolicyKey says whether the dotted key is in one of the adapter's policy tables, which no
+// host setting may set (ADR 0019).
+func IsPolicyKey(key string) bool {
+	top, _, _ := strings.Cut(key, ".")
+	return slices.Contains(policyTables, top)
+}
+
 // hostKeyList is every host key in the order shown by HostKeys: the keys the overlay may set.
 // A key under host. has no committed value; the others fall back to the adapter, then to the
 // default.

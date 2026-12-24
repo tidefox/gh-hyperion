@@ -21,6 +21,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/settings"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
@@ -224,6 +225,18 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	a, adapterPath, err := loadProject(f.dir)
 	if err != nil {
 		return fail(err)
+	}
+	// The settings give what neither a flag nor the environment did (hyp settings). The lane
+	// width and harness order they set are in the overlay, which the adapter carries.
+	set, _, err := settings.ReadForeman(a.Project.Name)
+	if err != nil {
+		return fail(err)
+	}
+	if o.model == "" {
+		o.model = set.Model
+	}
+	if o.effort == "" {
+		o.effort = set.Effort
 	}
 	width, err := lane.ResolveHostMaxLanes(o.maxLanes, o.maxLanesSet, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes)
 	if err != nil {

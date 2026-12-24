@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -25,6 +24,7 @@ func bareEnv(t *testing.T) (e *claimEnv, starts *[]bareStarts, opened *[]tui.Opt
 	e = effortEnv(t, headlessAdapter)
 	t.Chdir(e.root)
 	trustRepo(t, e.root)
+	noSettingsEnv(t) // the environment wins over the last run: this host's must not leak in
 	starts, opened = &[]bareStarts{}, &[]tui.Options{}
 	oldTerminal, oldUI, oldStart := uiTerminal, runUI, bareStart
 	t.Cleanup(func() { uiTerminal, runUI, bareStart = oldTerminal, oldUI, oldStart })
@@ -94,12 +94,10 @@ func TestBareHypTakesTheLastRunsSettings(t *testing.T) {
 	for name, c := range map[string]struct {
 		last foreman.RunInfo
 		args []string
-		kept []string // of the two variables, those the foreman still gets
 	}{
 		"all set": {
 			last: foreman.RunInfo{Model: "acme-model", Effort: "high", MaxLanes: 1},
 			args: []string{"--model", "acme-model", "--effort", "high", "--max-lanes", "1"},
-			kept: []string{"HYPERION_EFFORT", "HYPERION_MODEL"},
 		},
 		"the harness's defaults": {
 			last: foreman.RunInfo{MaxLanes: 1},
@@ -107,13 +105,10 @@ func TestBareHypTakesTheLastRunsSettings(t *testing.T) {
 		},
 		"wider than the project allows now": {
 			last: foreman.RunInfo{Model: "acme-model", Effort: "high", MaxLanes: 1000},
-			kept: []string{"HYPERION_EFFORT", "HYPERION_MODEL"},
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e, starts, _ := bareEnv(t)
-			t.Setenv("HYPERION_MODEL", "acme-env-model")
-			t.Setenv("HYPERION_EFFORT", "low")
 			c.last.PID, c.last.Since = 1, time.Now().Add(-24*time.Hour)
 			ranForeman(t, e, c.last)
 			bare(t)
@@ -131,16 +126,6 @@ func TestBareHypTakesTheLastRunsSettings(t *testing.T) {
 				}
 			} else if !slices.Equal(got.args, c.args) {
 				t.Errorf("args %q, want %q", got.args, c.args)
-			}
-			var kept []string
-			for _, kv := range got.env {
-				if n, _, _ := strings.Cut(kv, "="); n == "HYPERION_MODEL" || n == "HYPERION_EFFORT" {
-					kept = append(kept, n)
-				}
-			}
-			slices.Sort(kept)
-			if !slices.Equal(kept, c.kept) {
-				t.Errorf("variables %q, want %q", kept, c.kept)
 			}
 		})
 	}
