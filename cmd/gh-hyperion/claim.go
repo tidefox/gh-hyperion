@@ -495,6 +495,9 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		if info, err = lane.SelfHarness(choice.Model, o.harness, info); err != nil {
 			return lane.Info{}, err
 		}
+		if err := checkSpecOnly(info.Harness); err != nil {
+			return lane.Info{}, fmt.Errorf("%s is still Ready: %w", lane.Describe(item), err)
+		}
 		var warning string
 		if info, warning, err = lane.WithSessionEffort(info, o.effort, os.Getenv(lane.SessionEffortEnv)); err != nil {
 			return lane.Info{}, err
@@ -535,6 +538,10 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 			if err != nil {
 				return lane.Info{}, err
 			}
+		}
+		// Before the headless check, whose way out (--self) a spec-only driver does not have.
+		if err := checkSpecOnly(chosenHarness); err != nil {
+			return lane.Info{}, fmt.Errorf("%s is still Ready: %w", lane.Describe(item), err)
 		}
 		if err := checkHeadless(chosenHarness); err != nil {
 			return lane.Info{}, fmt.Errorf("%s is still Ready: %w", lane.Describe(item), err)
@@ -1206,6 +1213,15 @@ func countRunningForHarness(jr *journal.Journal, project string, items []board.I
 		}
 	}
 	return count, nil
+}
+
+// checkSpecOnly refuses a claim for a driver that carries the spec-only mark
+// (docs/adr/0025-harness-drivers.md).
+func checkSpecOnly(harness string) error {
+	if !driver.SpecOnly(harness) {
+		return nil
+	}
+	return fmt.Errorf("the %s driver is spec-only (never proven on a real run), so no claim is made for it", harness)
 }
 
 // harnessRunsHeadless reports whether harness has a headless mode, as its driver says.

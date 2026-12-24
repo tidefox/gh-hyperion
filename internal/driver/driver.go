@@ -97,7 +97,25 @@ type Driver interface {
 var (
 	mu       sync.RWMutex
 	registry = map[string]Driver{}
+	specOnly = map[string]bool{}
 )
+
+// RegisterSpecOnly adds d with the spec-only mark: it was built from documentation alone, with
+// no recorded output of a real run, so no claim is made for it (docs/adr/0025-harness-drivers.md).
+// Only the owner removes the mark, in a reviewed change that brings real recordings.
+func RegisterSpecOnly(d Driver) {
+	Register(d)
+	mu.Lock()
+	defer mu.Unlock()
+	specOnly[d.Name()] = true
+}
+
+// SpecOnly reports whether the driver registered under name carries the spec-only mark.
+func SpecOnly(name string) bool {
+	mu.RLock()
+	defer mu.RUnlock()
+	return specOnly[name]
+}
 
 // Register adds d under its name. A second driver of the same name is a bug and panics.
 func Register(d Driver) {
