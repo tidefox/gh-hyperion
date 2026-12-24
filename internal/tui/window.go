@@ -154,6 +154,9 @@ func (m Model) body() []string {
 	var cols []column
 	switch p := m.overlay(); {
 	case p != nil:
+		if _, ok := p.(foremanView); ok {
+			on = m.theme.Colours.Panel
+		}
 		cols = []column{{p: p, w: m.w, left: 1, right: 1, on: on}}
 	case !m.haveV:
 		cols = []column{{p: loadingView{}, w: m.w, left: 1, right: 1, on: on}}
@@ -328,7 +331,7 @@ func (m Model) hintSegs(h hint) []seg {
 // footer is the bottom line: the keys that work here, the most useful first, as many as fit
 // whole.
 func (m Model) footer() string {
-	t, on := m.theme, m.theme.Colours.Background
+	t, on := m.theme, m.theme.Colours.Panel
 	if m.conductor.note != "" {
 		return t.line(m.w, on, []seg{t.bold(" " + m.conductor.note)}, nil)
 	}

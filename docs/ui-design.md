@@ -57,6 +57,8 @@ Where a card stands says how far its work has come.
   or the step that failed; number, lane, time and cost. `new` as in the list. A title takes a second
   line where the terminal is at least 33 lines high, and stands without its type and scope
   (`fix(ui):`).
+- **Ground.** Dots, every fourth cell of every second line. They belong to the map, so they move with
+  the cards and scrolling is seen. None with `NO_COLOR`.
 - **What waits on what.** A dotted line joins a queued item to the track of each running one it waits
   on.
 - **Moving.** The arrows go to the nearest card in their direction, the wheel up and down. The map
@@ -280,16 +282,22 @@ alone.
 | Hyperion: selection, conductor, charts, working | blue | `◈` `●` | `#73a2ff` |
 | Needs you, and nothing else | orange: half red, half yellow in OKLab | `◆` | `#f2a56d` |
 | Passed, added | green | `✓` | `#a5e366` |
-| Failed, removed | red | `✕` | `#ed6b6b` |
+| Failed, removed | red | `✕` | `#f08383` |
 
 - **Default:** ask the terminal for its background, foreground and ANSI colours, and mix panels
   and tints from them. Text is adjusted until it reaches 4.5:1 on the surface it sits on.
+- **Surfaces are told apart.** The conversation, the board and the map are on the background. What
+  frames them is on the panel surface: the top and bottom lines, the lists at the sides, the
+  palette, the keys and the foreman's panel. What stands on either is raised. A mix goes on until
+  the surface has its contrast with the background, so that a light terminal shows the steps as
+  well as a dark one; `surfaces_test.go` holds the least of each. The chosen line of a list is on
+  the selected surface over its whole width.
 - **No answer from the terminal:** the 16 ANSI colours, with yellow for
   needs you, and no filled panels.
 - **`NO_COLOR`:** marks and bold only; a bar's empty cells are `·`.
-- **Tidefox Blue surfaces:** background `#141414`, panel `#1b1b1b`, raised `#232323`, selected
-  `#252d3c`, needs you `#3a2d25`, added `#2d3725`, removed `#3a2524`, border `#3b3b3b`; text
-  `#f2f2f2`, secondary `#d9d9d9`, dim `#979797`.
+- **Tidefox Blue surfaces:** background `#141414`, panel `#242424`, raised `#333333`, selected
+  `#2d3951`, needs you `#493729`, added `#313d24`, removed `#3b2424`, border `#5b5b5b`; text
+  `#f2f2f2`, secondary `#d9d9d9`, dim `#a6a6a6`.
 
 ## Keys
 

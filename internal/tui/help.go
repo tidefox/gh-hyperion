@@ -19,19 +19,31 @@ type helpView struct{}
 func (m Model) helpBody() []string {
 	under := m
 	under.help = helpState{}
-	out := []string{" " + m.theme.Group.Render("keys here"), ""}
-	if note, old := m.snapshotNote(); m.haveV && !old { // an old one is on the top line
-		out[0] += m.theme.Muted.Render("   the board as read: " + note)
+	var out []string
+	if m.boxPadded() {
+		out = append(out, "")
 	}
+	head := " " + m.theme.Group.Render("keys here")
+	if note, old := m.snapshotNote(); m.haveV && !old { // an old one is on the top line
+		head += m.theme.Muted.Render("   the board as read: " + note)
+	}
+	out = append(out, head, "")
 	for _, b := range under.bindings() {
 		out = append(out, " "+m.theme.Key.Render(padTo(strings.Join(b.keys, " "), 28, m.theme.Glyphs.Ellipsis))+" "+b.what)
+	}
+	if m.boxPadded() {
+		out = append(out, "")
 	}
 	return out
 }
 
-func (helpView) lines(m Model, _ int) []string {
+// boxPadded says whether a box has an empty line above and below its text.
+func (m Model) boxPadded() bool { return m.roomy() && m.theme.Colours.Panel != "" }
+
+func (helpView) lines(m Model, w int) []string {
 	body := m.helpBody()
-	return body[max(0, min(m.help.top, len(body)-m.listHeight())):]
+	body = body[max(0, min(m.help.top, len(body)-m.listHeight())):]
+	return m.theme.boxed(body, min(w, boxWidth), -1)
 }
 
 func (helpView) own(Model) []binding { return nil }

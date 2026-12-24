@@ -1,4 +1,4 @@
-11 text+bold background | 16 secondary background | 7 text+bold selected | 50 secondary background | 1 blue background | 8 border background | 7 text background | 5 secondary background | 4 blue background | 1 text background | 8 border background | 19 text background | 8 green background | 14 background+bold orange | 1 - background
+11 text+bold panel | 16 secondary panel | 7 text+bold selected | 50 secondary panel | 1 blue panel | 8 border panel | 7 text panel | 5 secondary panel | 4 blue panel | 1 text panel | 8 border panel | 19 text panel | 8 green panel | 14 background+bold orange | 1 - panel
 160 - background
 40 - panel | 82 - background | 38 - panel
 4 blue+bold panel | 33 text+bold panel | 3 dim panel | 27 text+bold background | 55 secondary background | 30 text+bold panel | 8 dim panel
@@ -41,4 +41,4 @@
 40 - panel | 82 - background | 38 - panel
 40 - panel | 82 - background | 38 - panel
 40 - panel | 82 - background | 38 - panel
-7 text+bold background | 9 dim background | 4 text+bold background | 7 dim background | 2 text+bold background | 22 dim background | 2 text+bold background | 12 dim background | 7 text+bold background | 88 dim background
+7 text+bold panel | 9 dim panel | 4 text+bold panel | 7 dim panel | 2 text+bold panel | 22 dim panel | 2 text+bold panel | 12 dim panel | 7 text+bold panel | 88 dim panel

@@ -189,7 +189,7 @@ func (m *Model) scrollForeman(d int) {
 }
 
 func (m Model) foremanRow(left ...seg) string {
-	return m.theme.inset(max(1, m.w-2), 2, m.theme.Colours.Background, left, nil)
+	return m.theme.inset(max(1, m.w-2), 2, m.theme.Colours.Panel, left, nil)
 }
 
 // logRows is one line of the log as drawn: the day is left out of its time.
@@ -216,6 +216,9 @@ func (m Model) foremanHead() []string {
 		for _, l := range wrapText(clean(s), max(1, m.w-6)) {
 			add(style(l))
 		}
+	}
+	if m.boxPadded() {
+		add()
 	}
 	add(t.bold("Foreman"), t.dim("   claims items and watches lanes"))
 	state := m.foremanPart(false)
