@@ -2,11 +2,7 @@ package main
 
 import (
 	"context"
-	"crypto/rand"
-	"crypto/rsa"
-	"crypto/x509"
 	"encoding/json"
-	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -789,18 +785,9 @@ func TestNextUsesAppReadTokenWithoutGhLogin(t *testing.T) {
 		{Number: 5, Title: "App-read PR", Checks: []map[string]any{greenCheck("build")}},
 	}
 
-	// Mint a temporary RSA key and enable App auth; ghToken fails if called.
-	key, err := rsa.GenerateKey(rand.Reader, 2048)
-	if err != nil {
-		t.Fatal(err)
-	}
-	keyPath := filepath.Join(t.TempDir(), "app.pem")
-	pemBytes := pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})
-	if err := os.WriteFile(keyPath, pemBytes, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	// Enable App auth; ghToken fails if called.
 	t.Setenv("HYPERION_APP_ID", "12345")
-	t.Setenv("HYPERION_APP_KEY", keyPath)
+	t.Setenv("HYPERION_APP_KEY", makeTestAppKey(t))
 
 	rep := e.runJSON()
 	if len(rep.PullRequests) != 1 || rep.PullRequests[0].Number != 5 || rep.PullRequests[0].State != "awaiting-review" {
