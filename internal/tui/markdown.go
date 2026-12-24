@@ -54,8 +54,9 @@ func markdown(t Theme, s string, w int) []string {
 
 // mdDrawer draws one text. A line is its segs; a style is a seg with no text.
 type mdDrawer struct {
-	t   Theme
-	src []byte
+	t      Theme
+	src    []byte
+	noHTML bool // HTML markup is left out; else it is shown as written
 }
 
 // blocks is the blocks in parent, with an empty line where the text has one and around a table.
@@ -98,7 +99,15 @@ func (d mdDrawer) block(n ast.Node, w int, st seg) [][]seg {
 		return d.code(d.source(n), w)
 	case *ast.HTMLBlock:
 		var out [][]seg
-		for _, l := range d.source(n) {
+		lines := d.source(n)
+		if d.noHTML {
+			// The line that closes a comment or a script is kept apart, and may hold words.
+			if n.HasClosure() {
+				lines = append(lines, strings.TrimRight(string(n.ClosureLine.Value(d.src)), "\n"))
+			}
+			lines = strings.Split(withoutHTML(strings.Join(lines, "\n")), "\n")
+		}
+		for _, l := range lines {
 			out = append(out, wrapSegs([]seg{d.styled(st, l)}, min(w, proseCells))...)
 		}
 		return out
@@ -265,9 +274,12 @@ func (d mdDrawer) inline(n ast.Node, st seg) []seg {
 				s := c.Segments.At(i)
 				b.Write(s.Value(d.src))
 			}
-			if brTag.MatchString(b.String()) {
+			switch {
+			case brTag.MatchString(b.String()):
 				out = append(out, seg{s: "\n"})
-			} else {
+			case d.noHTML:
+				out = append(out, d.styled(st, withoutHTML(b.String())))
+			default:
 				out = append(out, d.styled(st, b.String()))
 			}
 		default:

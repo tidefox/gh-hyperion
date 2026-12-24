@@ -280,6 +280,10 @@ func (p *factPanel) item(it view.Item) {
 			p.line([]seg{ref}, nil)
 		}
 	}
+	if m.mapPanel() {
+		p.ask(it)
+		p.summary(it)
+	}
 	p.section(title, right)
 
 	if slot == "" {

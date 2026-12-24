@@ -64,7 +64,17 @@ Where a card stands says how far its work has come.
 - **Moving.** The arrows go to the nearest card in their direction, the wheel up and down. The map
   scrolls to the selected card where it is wider or higher than the screen; the columns' names stay.
   `enter` or a second click opens the item: its card, its conversation, or else its telemetry.
-- **Beside it.** The selected item's telemetry from 160 columns; `t` swaps it in below that.
+- **Beside it.** The selected item's telemetry from 160 columns; `t` swaps it in below that. Above
+  its numbers, so that the operator can often decide without opening the lane:
+  - What an item in Needs you asks or waits for, whole and wrapped: the question with its lettered
+    choices on lines of their own and the recommended one marked, or the reason. Nothing is answered
+    from here; `enter` opens the card.
+  - The lane's own summary, `.hyperion/pr-summary.md` in its worktree, in at most 12 lines, the last
+    saying how many are left out. It is read for the selected item only, aside from the drawing, and
+    again as the clock ticks. A link or a file that is not a regular one is not read, and no more
+    than 12000 bytes are.
+  - Both are drawn without control and direction characters or HTML markup. What stands between
+    tags or in a comment is shown.
 - An empty part says so: nothing is ready (and how many are in Inbox), no lane is running.
 
 Still to come: moving the map by hand, zooming out to one line an item, and zooming in to the steps
