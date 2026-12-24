@@ -7,7 +7,14 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tidefox/gh-hyperion/internal/gittest"
 )
+
+func TestMain(m *testing.M) {
+	gittest.ClearEnv() // an inherited GIT_DIR would point the tests at a real repository
+	os.Exit(m.Run())
+}
 
 // scrub.sh must read the deny list in the home before the old one, and must still fail when
 // there is none: a wrong list, or none, lets a denied word be pushed.
