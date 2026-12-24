@@ -403,9 +403,10 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 }
 
 // claimed is a Ready item that a lane has claimed since the snapshot was taken, as In progress
-// in that lane: the foreman writes the snapshot before it claims. A claim that has since been
-// closed or aborted, or one older than the snapshot, changes nothing. A journal that cannot be
-// read changes nothing either: proof, lane or events report it.
+// in that lane: the foreman writes the snapshot before it claims. A draft gets the number of the
+// issue the claim made of it. A claim that has since been closed or aborted, or one older than
+// the snapshot, changes nothing. A journal that cannot be read changes nothing either: proof,
+// lane or events report it.
 func (b builder) claimed(it foreman.SnapshotItem, taken time.Time) foreman.SnapshotItem {
 	if it.Status != board.Ready {
 		return it
@@ -421,6 +422,9 @@ func (b builder) claimed(it foreman.SnapshotItem, taken time.Time) foreman.Snaps
 		case lanerec.KindClaim:
 			if slot, _ := e.Fields["lane"].(string); slot != "" && e.Time.After(taken) {
 				it.Status, it.Lane = board.InProgress, slot
+				if ref, _ := e.Fields["ref"].(string); ref != "" && it.Kind == board.KindDraft {
+					it.Ref, it.Kind = ref, board.KindIssue
+				}
 			}
 			return it
 		}
