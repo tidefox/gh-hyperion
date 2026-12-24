@@ -287,22 +287,28 @@ func TestOverlayOrigins(t *testing.T) {
 	}
 }
 
-func TestOverlayPath(t *testing.T) {
-	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
-	home := func() (string, error) { return "/home/dana", nil }
-	for name, c := range map[string]struct {
-		env  map[string]string
-		want string
-	}{
-		"xdg":              {map[string]string{"XDG_CONFIG_HOME": "/cfg"}, "/cfg/hyperion/acme-widgets.toml"},
-		"default":          {nil, "/home/dana/.config/hyperion/acme-widgets.toml"},
-		"relative ignored": {map[string]string{"XDG_CONFIG_HOME": "cfg"}, "/home/dana/.config/hyperion/acme-widgets.toml"},
-	} {
-		if got := OverlayPath("acme-widgets", env(c.env), home); got != c.want {
-			t.Errorf("%s: %q, want %q", name, got, c.want)
+func TestHostOverlayIsFoundThroughTheHome(t *testing.T) {
+	user := t.TempDir()
+	t.Setenv("HOME", user)
+	t.Setenv("HYPERION_HOME", "")
+	t.Setenv("XDG_CONFIG_HOME", "")
+	check := func(want string) {
+		t.Helper()
+		if got, err := hostOverlay("acme-widgets"); err != nil || got != want {
+			t.Errorf("got %q, %v; want %q", got, err, want)
 		}
 	}
-	if got := OverlayPath("acme-widgets", env(nil), func() (string, error) { return "", errors.New("no home") }); got != "" {
-		t.Errorf("no home: %q, want none", got)
+	check(filepath.Join(user, ".config", "hyperion", "acme-widgets.toml"))
+	mine := filepath.Join(user, ".hyperion", "acme-widgets.toml")
+	if err := os.MkdirAll(filepath.Dir(mine), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mine, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	check(mine)
+	t.Setenv("HYPERION_HOME", "relative")
+	if got, err := hostOverlay("acme-widgets"); err == nil {
+		t.Errorf("a relative HYPERION_HOME gave %q", got)
 	}
 }

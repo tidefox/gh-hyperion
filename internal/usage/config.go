@@ -16,9 +16,10 @@ import (
 	"github.com/BurntSushi/toml"
 
 	"github.com/tidefox/gh-hyperion/internal/driver"
+	"github.com/tidefox/gh-hyperion/internal/home"
 )
 
-// Defaults and file name for host pool configuration ($XDG_CONFIG_HOME/hyperion/pools.toml).
+// Defaults and file name for host pool configuration (pools.toml).
 const (
 	ConfigFileName      = "pools.toml"
 	DefaultPerLane      = 0.07
@@ -146,16 +147,13 @@ func (c Config) PoolFor(harness, account, group string) (Pool, bool) {
 	return Pool{}, false
 }
 
-// DefaultConfigDir is $XDG_CONFIG_HOME/hyperion (when absolute), else ~/.config/hyperion.
+// DefaultConfigDir is the directory that holds the pools file in force (home.ConfigFile).
 func DefaultConfigDir() (string, error) {
-	if d := os.Getenv("XDG_CONFIG_HOME"); filepath.IsAbs(d) {
-		return filepath.Join(d, "hyperion"), nil
-	}
-	home, err := os.UserHomeDir()
+	p, err := home.ConfigFile(ConfigFileName)
 	if err != nil {
 		return "", fmt.Errorf("usage: no config directory: %w", err)
 	}
-	return filepath.Join(home, ".config", "hyperion"), nil
+	return filepath.Dir(p), nil
 }
 
 // ConfigPath returns the pools config file under dir (or DefaultConfigDir when dir is empty).

@@ -28,6 +28,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/commitmsg"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
+	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
@@ -39,8 +40,8 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       Pushes the checked-out branch as the GitHub App and opens its pull request
       if none is open. In a lane, one push runs at a time: while one does, a second is
       refused and hyp tick plans no act for the lane. Needs the App ID, HYPERION_APP_ID else
-      $XDG_CONFIG_HOME/hyperion/app-id; the key is HYPERION_APP_KEY, else
-      $XDG_CONFIG_HOME/hyperion/app.pem. Never pushes the default branch. Before pushing,
+      the app-id file; the key is HYPERION_APP_KEY, else the app.pem file (each in ~/.hyperion
+      when there, else in $XDG_CONFIG_HOME/hyperion). Never pushes the default branch. Before pushing,
       it looks up every pull request whose head is this branch, open or not, and refuses
       with nothing pushed when one already merged (always: start a new branch from a fresh
       base), when one closed without merging unless --reopen-pr is passed (and none is
@@ -1672,20 +1673,6 @@ func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Rem
 	return repo.DefaultBranch, head, ctxFiles, gateLabel, nil
 }
 
-// configDir is the directory of hyp's host configuration: $XDG_CONFIG_HOME/hyperion, else
-// ~/.config/hyperion. The App's key (app.pem) and ID (app-id) live there.
-func configDir() (string, error) {
-	cfg := os.Getenv("XDG_CONFIG_HOME")
-	if cfg == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		cfg = filepath.Join(home, ".config")
-	}
-	return filepath.Join(cfg, "hyperion"), nil
-}
-
 // appID returns the GitHub App's ID: HYPERION_APP_ID, else the contents of the app-id file
 // in the config directory, trimmed. "" with no error means no App is configured (the env
 // var is unset or empty and the file does not exist); every caller that asks whether an App
@@ -1702,11 +1689,10 @@ func appID() (string, error) {
 		}
 		return v, nil
 	}
-	dir, err := configDir()
+	path, err := home.ConfigFile("app-id")
 	if err != nil {
 		return "", err
 	}
-	path := filepath.Join(dir, "app-id")
 	b, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -1739,11 +1725,9 @@ func loadApp() (*ghapp.App, error) {
 	}
 	path := os.Getenv("HYPERION_APP_KEY")
 	if path == "" {
-		dir, err := configDir()
-		if err != nil {
+		if path, err = home.ConfigFile("app.pem"); err != nil {
 			return nil, err
 		}
-		path = filepath.Join(dir, "app.pem")
 	}
 	key, err := ghapp.LoadKey(path)
 	if err != nil {

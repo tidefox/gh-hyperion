@@ -83,6 +83,12 @@ func newClaimEnvOn(t *testing.T, adapterToml, project, items string, ops ...func
 	t.Setenv(board.TokenEnv, boardtest.Token)
 	t.Setenv("HYPERION_APP_ID", "")
 	t.Setenv("XDG_STATE_HOME", filepath.Join(t.TempDir(), "state"))
+	// A host that has not moved: its state is in the old directory, so its home holds trust
+	// alone. A home of the test's own keeps that yes from moving another test's state.
+	if err := os.MkdirAll(filepath.Join(os.Getenv("XDG_STATE_HOME"), "hyperion"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(home.Env, filepath.Join(t.TempDir(), "home"))
 	if !filepath.IsAbs(os.Getenv("XDG_CONFIG_HOME")) { // a test may have put a pools.toml there
 		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	}

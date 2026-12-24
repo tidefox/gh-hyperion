@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 )
 
@@ -89,11 +89,11 @@ var (
 // boardTokenPath is the board token file in the config directory, or "" when there is no
 // config directory to look in (no home): the file is then skipped, as a missing one is.
 func boardTokenPath() string {
-	dir, err := configDir()
+	p, err := home.ConfigFile(board.TokenFile)
 	if err != nil {
 		return ""
 	}
-	return filepath.Join(dir, board.TokenFile)
+	return p
 }
 
 func boardCmd(args []string, stdout, stderr io.Writer) int {

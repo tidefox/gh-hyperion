@@ -1,12 +1,12 @@
-// Package home names Hyperion's one directory on a host, ~/.hyperion or HYPERION_HOME
-// (docs/adr/0037-open-as-an-app.md). So far only trust is kept there.
+// Package home finds every file Hyperion keeps on a host (docs/adr/0037-open-as-an-app.md):
+// in its one directory, ~/.hyperion or HYPERION_HOME, else in the old XDG config and state
+// directories, which are read until the operator moves them. Nothing here moves a file.
 package home
 
 import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"strings"
 )
@@ -17,19 +17,10 @@ const Env = "HYPERION_HOME"
 // Dir is the home, which need not exist yet. A HYPERION_HOME that is relative, or inside one
 // of checkouts (a project's checkout and its worktrees), is refused.
 func Dir(checkouts ...string) (string, error) {
-	dir := os.Getenv(Env)
-	if dir == "" {
-		user, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		if !filepath.IsAbs(user) {
-			return "", fmt.Errorf("HOME is not an absolute path: %q", user)
-		}
-		return filepath.Join(user, ".hyperion"), nil
-	}
-	if !filepath.IsAbs(dir) {
-		return "", fmt.Errorf("%s must be an absolute path, not %q", Env, dir)
+	h := This()
+	dir, err := h.named()
+	if err != nil || h.Getenv(Env) == "" {
+		return dir, err
 	}
 	real, err := resolve(dir)
 	if err != nil {
@@ -43,6 +34,25 @@ func Dir(checkouts ...string) (string, error) {
 		if rel, err := filepath.Rel(in, real); err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 			return "", fmt.Errorf("%s is inside the project's checkout %q", Env, c)
 		}
+	}
+	return filepath.Clean(dir), nil
+}
+
+// named is the home as the environment names it.
+func (h Host) named() (string, error) {
+	dir := h.Getenv(Env)
+	if dir == "" {
+		user, err := h.UserHome()
+		if err != nil {
+			return "", err
+		}
+		if !filepath.IsAbs(user) {
+			return "", fmt.Errorf("HOME is not an absolute path: %q", user)
+		}
+		return filepath.Join(user, ".hyperion"), nil
+	}
+	if !filepath.IsAbs(dir) {
+		return "", fmt.Errorf("%s must be an absolute path, not %q", Env, dir)
 	}
 	return filepath.Clean(dir), nil
 }

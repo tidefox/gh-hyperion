@@ -29,6 +29,7 @@ type SettingsSpec struct {
 	Worktree    string   // the lane's worktree
 	BriefPath   string   // the brief, relative to the worktree, for the compaction hook
 	DenyMore    []string // rules added to the deny list
+	Private     []string // Hyperion's own files and trees, absolute, the lane may not read or edit
 }
 
 // Caps is what a harness can do, as data the caller reads, never inferred from its name.

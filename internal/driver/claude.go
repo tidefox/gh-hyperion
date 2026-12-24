@@ -77,12 +77,18 @@ func (Claude) Settings(s SettingsSpec) ([]byte, error) {
 		}
 		return []any{g}
 	}
+	deny := append(ClaudeDeny(), s.DenyMore...)
+	for _, p := range s.Private {
+		// An absolute path is spelled with two slashes.
+		p = filepath.ToSlash(p)
+		deny = append(deny, "Read(/"+p+")", "Edit(/"+p+")")
+	}
 	settings := map[string]any{
 		"attribution": map[string]any{"commit": "", "pr": "", "sessionUrl": false},
 		// The status line is where Claude Code reports the account's quota: every lane records
 		// it for the pacing of claims (docs/adr/0013-subscription-pacing.md).
 		"statusLine":  map[string]any{"type": "command", "command": shq(s.Hyp) + " usage record --harness claude"},
-		"permissions": map[string]any{"deny": append(ClaudeDeny(), s.DenyMore...)},
+		"permissions": map[string]any{"deny": deny},
 		"hooks": map[string]any{
 			"PreToolUse":   hook("*", cmd("no-wait")),
 			"PostToolUse":  hook("*", cmd("heartbeat")),

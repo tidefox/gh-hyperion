@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 )
 
@@ -142,15 +143,40 @@ func ReadState(jr *journal.Journal, project, item string) (Info, error) {
 	return i, nil
 }
 
+// ConfigDir is where a new lane's private Claude Code config directory goes: the home's
+// lanes/, which the lane is not denied, else beside its record while there is no home
+// (docs/adr/0037-open-as-an-app.md).
+func ConfigDir(jr *journal.Journal, project, item string) (string, error) {
+	p, err := jr.File(project, item, ConfigExt) // checks the names
+	if err != nil {
+		return "", err
+	}
+	lanes, err := home.LanesDir()
+	if err != nil || lanes == "" {
+		return p, err
+	}
+	return filepath.Join(lanes, project, filepath.Base(p)), nil
+}
+
 // RemoveState deletes a lane's record, settings, pending review payload and private Claude
 // Code config directory from the state directory; a lane that is finished needs none of them.
 // Files already gone are not an error.
 func RemoveState(jr *journal.Journal, project, item string) error {
 	var first error
-	if p, err := jr.File(project, item, ConfigExt); err != nil {
+	// The private config directory is in one of two places (ConfigDir), by when the lane was
+	// claimed.
+	old, err := jr.File(project, item, ConfigExt)
+	if err != nil {
 		first = err
-	} else if err := os.RemoveAll(p); err != nil {
+	} else if err := os.RemoveAll(old); err != nil {
 		first = err
+	}
+	if p, err := ConfigDir(jr, project, item); err != nil && first == nil {
+		first = err
+	} else if err == nil && p != old {
+		if err := os.RemoveAll(p); err != nil && first == nil {
+			first = err
+		}
 	}
 	for _, ext := range []string{StateExt, SettingsExt, ReviewExt} {
 		p, err := jr.File(project, item, ext)

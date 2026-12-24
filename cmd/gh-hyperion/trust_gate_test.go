@@ -14,6 +14,10 @@ func noYes(t *testing.T) *claimEnv {
 	t.Helper()
 	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
 	t.Setenv(home.Env, filepath.Join(t.TempDir(), "home"))
+	// And no state yet, so that a test can see that none was written.
+	if err := os.Remove(e.jr.Root); err != nil {
+		t.Fatal(err)
+	}
 	return e
 }
 

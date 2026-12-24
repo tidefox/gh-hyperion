@@ -35,7 +35,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       the host overlay, else project.max_lanes; when narrowed below project.max_lanes, the ceiling is shown too).
       When the foreman is paused or halted, a line shows it, and one when its claims wait
       because the default branch's CI is red (not read with --no-checks). When host quota pools are
-      configured ($XDG_CONFIG_HOME/hyperion/pools.toml), lines show each pool's windows
+      configured (pools.toml), lines show each pool's windows
       (use, pace or limit, reset) and the gates in force. Then one tab-separated line per
       lane, by slot: item id, issue reference, board status, lane, activity (working,
       turn-ended, permission-prompt, choked, stale, parked, operator for an operator-run lane (hyp claim --self),
@@ -124,7 +124,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       the project's halt and pause files, then --claims against --max-claims (0 means no limit), then
       now against --until (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM) or --for (a positive Go
       duration resolved from now), then any host quota pools configured for the project's
-      harness ($XDG_CONFIG_HOME/hyperion/pools.toml, ADR 0013). Without --running, which is
+      harness (pools.toml, ADR 0013).Without --running, which is
       what the foreman asks just before a claim, it then reads the checks on the head commit of
       the default branch of origin's repository: a failed one stops the claim (stopped_by
       base_red, base). Pending or missing checks do not, nor does a read that fails (base_error).
@@ -792,7 +792,7 @@ func doTick(ctx context.Context, dir, ref, text string, budget foreman.ClaimGate
 		f.HasReviewReply = hasReviewReply(l.Worktree)
 		f.Harness = l.Harness
 		if f.Harness != "" {
-			if cfgDir, cerr := configDir(); cerr == nil {
+			if cfgDir, cerr := quota.DefaultConfigDir(); cerr == nil {
 				if cfg, lerr := quota.LoadConfig(cfgDir); lerr == nil {
 					if pools := harnessPools(cfg, f.Harness); len(pools) > 0 {
 						f.Pool = pools[0]
@@ -1952,7 +1952,7 @@ func claimHarness(order []string) string {
 // Returns (nil, nil) when unpaced or all gates are open, (*quota.RefusalError, nil) when a
 // gate is closed, or (nil, err) when pool configuration or local lane state cannot be read.
 func checkForemanQuota(jr *journal.Journal, a *adapter.Adapter, now time.Time) (*quota.RefusalError, error) {
-	cfgDir, err := configDir()
+	cfgDir, err := quota.DefaultConfigDir()
 	if err != nil {
 		return nil, err
 	}
@@ -1991,10 +1991,10 @@ func checkForemanQuota(jr *journal.Journal, a *adapter.Adapter, now time.Time) (
 }
 
 // statusQuotas evaluates every host quota pool configured in
-// $XDG_CONFIG_HOME/hyperion/pools.toml against its snapshot and the running lanes on this
+// pools.toml against its snapshot and the running lanes on this
 // host and board. No pools configured returns (nil, nil).
 func statusQuotas(jr *journal.Journal, project string, items []board.Item, now time.Time) ([]quota.PoolCheck, error) {
-	cfgDir, err := configDir()
+	cfgDir, err := quota.DefaultConfigDir()
 	if err != nil {
 		return nil, err
 	}

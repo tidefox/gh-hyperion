@@ -38,8 +38,18 @@ The file passes `hyp adapter check` as written, so fill these in before using it
 ### The host overlay
 
 A host may choose who runs a lane and where without a commit, in a file of its own:
-`$XDG_CONFIG_HOME/hyperion/<project>.toml` (default `~/.config/hyperion/`), named by
-`project.name` (ADR 0019). It is read after `.hyperion.toml`, by `hyp` commands that load the
+`<project>.toml`, named by `project.name` (ADR 0019).
+
+**Where hyp's files are** (ADR 0037). A setting or credential (this file, `pools.toml`,
+`app-id`, `app.pem`, `board-token`, `claude-oauth-token`) is read from the home, `~/.hyperion`
+or `HYPERION_HOME`, when it is there, else from `$XDG_CONFIG_HOME/hyperion` (default
+`~/.config/hyperion`). State is one directory as a whole: the home's `state/` when there is
+one; else `$XDG_STATE_HOME/hyperion` (default `~/.local/state/hyperion`) when that exists or
+there is no home; else the home's `state/`. hyp moves nothing. Where a path below names an old
+directory, the same order applies. A new lane's private Claude Code config directory is in the
+home's `lanes/` once there is a home.
+
+The overlay is read after `.hyperion.toml`, by `hyp` commands that load the
 project's adapter, and from there only: never from the checkout or a lane's worktree, which an
 agent can write. A missing file changes nothing.
 
@@ -524,7 +534,7 @@ later); an older one does not start.
 - **Settings.** `--restricted` loads no user, project or local settings, and keeps the file
   tools inside the project and the memory directory below. `<json>` denies `Edit`, `Write`,
   `NotebookEdit`, `WebFetch`, `WebSearch`, any command with `--yes`, the lane deny rules and
-  reading hyp's config directory and the App key; it allows the commands below.
+  reading hyp's home, its old config and state directories and the App key; it allows the commands below.
 - **What it knows at the start.** `--restricted` leaves out the project's rules and the
   operator's memory, so the launch adds them after its note on what the session may do: the
   project's `AGENTS.md`, else its `CLAUDE.md` (an `@` import in it is not followed), and the

@@ -19,6 +19,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/conductor"
 	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
+	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/tui"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -212,7 +213,7 @@ func openUI(args []string, startFailed string, restart bool, stdout, stderr io.W
 		return 1
 	}
 	vo := uiViewOptions(a, filepath.Dir(adapterPath))
-	cfgDir, err := configDir()
+	cfgDir, err := quota.DefaultConfigDir()
 	if err == nil {
 		if cfg, err := quota.LoadConfig(cfgDir); err == nil {
 			vo.Usage = cfg
@@ -220,7 +221,12 @@ func openUI(args []string, startFailed string, restart bool, stdout, stderr io.W
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: cfgDir, Pace: tui.PaceReader(vo.Root, cfgDir),
+	// What the operator has opened is kept in a file of its own, found like any other.
+	var seenDir string
+	if p, err := home.ConfigFile(tui.SeenFile(vo.Project)); err == nil {
+		seenDir = filepath.Dir(p)
+	}
+	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: seenDir, Pace: tui.PaceReader(vo.Root, cfgDir),
 		Providers: tui.ProviderReader(vo.Root, cfgDir),
 		Slots:     a.Project.MaxLanes, Verify: vo.Verify, StartFailed: startFailed, Version: buildVersion()}
 	if restart {
