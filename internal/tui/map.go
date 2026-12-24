@@ -274,6 +274,10 @@ func (mapView) does(m Model, a action) string {
 		if m.chart.sel != "" {
 			return "choose"
 		}
+	case actPage:
+		if m.SidebarVisible() {
+			return "scroll the panel"
+		}
 	case actOpen:
 		it, ok := m.Selected()
 		switch {
@@ -306,6 +310,9 @@ func (mapView) run(m *Model, a action, key string) tea.Cmd {
 		m.moveMap(0, d)
 	case actSide:
 		m.moveMap(d, 0)
+	case actPage:
+		// The last line says there is more, so a page is one less than the panel's.
+		m.scrollPanel(d * max(1, m.listHeight()-1))
 	case actOpen:
 		return m.openMapped()
 	}

@@ -61,20 +61,26 @@ Where a card stands says how far its work has come.
   the cards and scrolling is seen. None with `NO_COLOR`.
 - **What waits on what.** A dotted line joins a queued item to the track of each running one it waits
   on.
-- **Moving.** The arrows go to the nearest card in their direction, the wheel up and down. The map
-  scrolls to the selected card where it is wider or higher than the screen; the columns' names stay.
-  `enter` or a second click opens the item: its card, its conversation, or else its telemetry.
+- **Moving.** The arrows go to the nearest card in their direction, the wheel over the map up and
+  down. The map scrolls to the selected card where it is wider or higher than the screen; the
+  columns' names stay. `enter` or a second click opens the item: its card, its conversation, or
+  else its telemetry.
 - **Beside it.** The selected item's telemetry from 160 columns; `t` swaps it in below that. Above
   its numbers, so that the operator can often decide without opening the lane:
   - What an item in Needs you asks or waits for, whole and wrapped: the question with its lettered
     choices on lines of their own and the recommended one marked, or the reason. Nothing is answered
     from here; `enter` opens the card.
-  - The lane's own summary, `.hyperion/pr-summary.md` in its worktree, in at most 12 lines, the last
-    saying how many are left out. It is read for the selected item only, aside from the drawing, and
-    again as the clock ticks. A link or a file that is not a regular one is not read, and no more
-    than 12000 bytes are.
+  - The lane's own summary, `.hyperion/pr-summary.md` in its worktree. At the top of the panel it
+    takes the lines that the question and the numbers leave, and at least 12; where it is longer,
+    the last of them says how many are left out. It is read for the selected item only, aside from
+    the drawing, and again as the clock ticks. A link or a file that is not a regular one is not
+    read, and no more than 12000 bytes are.
   - Both are drawn without control and direction characters or HTML markup. What stands between
     tags or in a comment is shown.
+- **Scrolling the panel.** The wheel over it moves a line, `pgup` and `pgdown` on the map a page.
+  Scrolled, the summary is whole and the numbers follow it. While there is more under the panel,
+  its last line says so. Choosing another item starts it at the top. The same holds where `t`
+  swaps it in.
 - An empty part says so: nothing is ready (and how many are in Inbox), no lane is running.
 
 Still to come: moving the map by hand, zooming out to one line an item, and zooming in to the steps
@@ -337,6 +343,7 @@ do nothing.
 | `e` | Edit a card (board) | `/` | Filter the cards (board) |
 | `1` to `7` | Days (Telemetry view) | | |
 | `m` | Write the lane a note (conversation) | `f` | Foreman |
+| `pgup` `pgdown` | Page; on the map, scroll the panel | | |
 | `s` | Start or stop the foreman (its panel) | `M` | The map, and to the lanes |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp` command

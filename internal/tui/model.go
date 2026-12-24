@@ -80,6 +80,7 @@ type Model struct {
 	chart mapState   // the map of the lanes, the home view when it is on (map.go)
 
 	summary summaryState // the selected item's, for the panel beside the map (mappanel.go)
+	scroll  panelScroll  // how far that panel is scrolled
 
 	trends trendsState // the Telemetry view in place of both (telemetry.go)
 
@@ -182,6 +183,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	m.syncNote()
 	m.syncTalkRows()
 	m.followTalk()
+	m.syncScroll()
 	m.syncAsked()
 	var read tea.Cmd
 	// One just shown is read at once. A read that failed waits for the clock.

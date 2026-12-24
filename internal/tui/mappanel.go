@@ -25,7 +25,7 @@ import (
 
 const (
 	summaryBytes = 12000 // the most read of a lane's summary, as much as a pull request takes
-	summaryRows  = 12    // the most lines of it the panel shows, the count of the rest among them
+	summaryRows  = 12    // the least lines of a folded one, the count of the rest among them
 )
 
 // summaryState is the lane's own summary of one item, as last read.
@@ -179,7 +179,7 @@ func (p *factPanel) ask(it view.Item) {
 }
 
 // summary is the lane's own account of its change, drawn as a conversation draws what a model
-// writes but for its HTML, in at most summaryRows lines.
+// writes but for its HTML, whole: document folds it.
 func (p *factPanel) summary(it view.Item) {
 	m, t := p.m, p.m.theme
 	if m.summary.item != it.ID || m.summary.text == "" {
@@ -191,23 +191,107 @@ func (p *factPanel) summary(it view.Item) {
 	if len(lines) == 0 {
 		return
 	}
-	left := ""
-	switch {
-	case len(lines) > summaryRows || m.summary.cut && len(lines) == summaryRows:
-		more := len(lines) - (summaryRows - 1)
-		lines = lines[:summaryRows-1]
-		left = fmt.Sprintf("%s %s", t.Glyphs.Ellipsis, plural(more, "more line", "more lines"))
-		if m.summary.cut {
-			left += ", file cut"
-		}
-	case m.summary.cut:
-		left = t.Glyphs.Ellipsis + " the file is cut here"
-	}
 	p.section(t.text("Summary"), "")
+	p.sumFrom = len(p.out)
 	for _, l := range lines {
 		p.line(l, nil)
 	}
-	if left != "" {
-		p.line([]seg{t.dim(left)}, nil)
+	p.sumTo = len(p.out)
+	if m.summary.cut {
+		p.line([]seg{t.dim(t.Glyphs.Ellipsis + " the file is cut here")}, nil)
 	}
+}
+
+// panelScroll is how far the panel beside the map is scrolled, and for which item: another one
+// starts at the top.
+type panelScroll struct {
+	item string
+	at   int
+}
+
+func (m *Model) syncScroll() {
+	if it, _ := m.Selected(); it.ID != m.scroll.item {
+		m.scroll = panelScroll{item: it.ID}
+	}
+}
+
+// panelDoc is the panel's lines at rest and scrolled. At rest a long summary is folded to the
+// lines the rest of the panel leaves it, at least summaryRows, so that the numbers are in; full
+// has it whole. unseen is the first line of full that the fold leaves out, 0 with no fold.
+type panelDoc struct {
+	rest, full []string
+	unseen     int
+}
+
+func (m Model) panelDoc(w int) panelDoc {
+	p := &factPanel{m: m, w: w}
+	p.facts()
+	d := panelDoc{rest: p.out, full: p.out}
+	if !m.mapPanel() || p.sumTo == 0 {
+		return d
+	}
+	h, n, end := m.listHeight(), p.sumTo-p.sumFrom, p.sumTo
+	if m.summary.cut {
+		end++ // the line that says so goes with the summary
+	}
+	others := len(p.out) - (end - p.sumFrom)
+	// One line is for the count, which room takes in, and one for the panel's last.
+	room := max(summaryRows, h-others-1)
+	if len(p.out) <= h || end-p.sumFrom <= room {
+		return d
+	}
+	left := fmt.Sprintf("%s %s", m.theme.Glyphs.Ellipsis, plural(n-(room-1), "more line", "more lines"))
+	if m.summary.cut {
+		left += ", file cut"
+	}
+	d.unseen = p.sumFrom + room - 1
+	count := &factPanel{m: m, w: w}
+	count.line([]seg{m.theme.dim(left)}, nil)
+	d.rest = slices.Concat(p.out[:d.unseen], count.out, p.out[end:])
+	return d
+}
+
+// scrolled is how far d is scrolled: never past the last screen of it.
+func (m Model) scrolled(d panelDoc) int {
+	if it, _ := m.Selected(); it.ID != m.scroll.item {
+		return 0
+	}
+	return max(0, min(m.scroll.at, len(d.full)-m.listHeight()))
+}
+
+// panelLines is the map's panel as it is on screen, its last line saying when there is more
+// under it.
+func (m Model) panelLines(w int) []string {
+	d, h := m.panelDoc(w), m.listHeight()
+	at := m.scrolled(d)
+	lines, folded := d.rest, d.unseen > 0
+	if at > 0 {
+		lines, folded = d.full[at:], false
+	}
+	if len(lines) <= h && !folded {
+		return lines
+	}
+	more := &factPanel{m: m, w: w}
+	more.line([]seg{m.theme.dim(m.theme.Glyphs.Expanded + " more below")}, nil)
+	return append(slices.Clip(lines[:min(len(lines), h-1)]), more.out...)
+}
+
+// scrollPanel moves the panel beside the map by n lines.
+func (m *Model) scrollPanel(n int) {
+	if !m.mapPanel() || !m.SidebarVisible() {
+		return
+	}
+	i := slices.IndexFunc(m.columns(), func(c column) bool { _, ok := c.p.(telemetryView); return ok })
+	if i < 0 {
+		return
+	}
+	d := m.panelDoc(m.columns()[i].inner())
+	at := m.scrolled(d)
+	to := at + n
+	// From the fold, not past the first line it leaves out.
+	if at == 0 && d.unseen > 0 {
+		to = min(to, d.unseen)
+	}
+	m.syncScroll()
+	m.scroll.at = max(0, min(to, len(d.full)-m.listHeight()))
 }
