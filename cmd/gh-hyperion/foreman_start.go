@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,6 +18,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 )
 
 // hyp foreman start, stop and show: a foreman with no terminal. The run lock is all they go
@@ -34,9 +36,35 @@ var (
 	foremanStopWait  = 5 * time.Minute
 )
 
-// foremanProject is the root, name and journal of dir's project.
+// mainCheckoutDir is dir, or, when dir is in a linked worktree, the same place in the
+// repository's main checkout: a lane's worktree is removed when the lane is done. A bare
+// repository has no main checkout, and outside git there is none to find: dir stays.
+func mainCheckoutDir(dir string) string {
+	ctx := context.Background()
+	out, err := lane.Git(ctx, dir, "rev-parse", "--show-prefix", "--path-format=absolute", "--git-dir", "--git-common-dir")
+	if err != nil {
+		return dir
+	}
+	lines := strings.Split(out, "\n")
+	if len(lines) != 3 || lines[1] == lines[2] { // not a linked worktree
+		return dir
+	}
+	list, err := lane.Git(ctx, dir, "worktree", "list", "--porcelain")
+	if err != nil {
+		return dir
+	}
+	first, _, _ := strings.Cut(list, "\n\n") // the main worktree is listed first
+	main, ok := strings.CutPrefix(first, "worktree ")
+	if !ok || slices.Contains(strings.Split(first, "\n"), "bare") {
+		return dir
+	}
+	main, _, _ = strings.Cut(main, "\n")
+	return filepath.Join(main, lines[0])
+}
+
+// foremanProject is the root, name and journal of dir's project, as its main checkout has it.
 func foremanProject(dir string) (root, name string, jr *journal.Journal, err error) {
-	a, adapterPath, err := loadProject(dir)
+	a, adapterPath, err := loadProject(mainCheckoutDir(dir))
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -147,6 +175,7 @@ const bareUsage = `  gh-hyperion
       The foreman takes the model, effort and lane width of the project's last foreman run,
       never its end time; with no earlier run, the defaults of hyp foreman start. A pause or a
       halt stays set. If the foreman cannot start, the UI opens and its foreman panel says why.
+      In a linked worktree the foreman is rooted at the main checkout and takes its adapter.
       With no terminal or outside a project it prints this usage and starts nothing.`
 
 // bareStart starts the foreman for a bare hyp; tests replace it.
@@ -154,7 +183,7 @@ var bareStart = startForeman
 
 // bareCmd is hyp with no arguments.
 func bareCmd(stdout, stderr io.Writer) int {
-	if _, err := adapter.Find("."); err != nil || !uiTerminal() {
+	if _, err := adapter.Find(mainCheckoutDir(".")); err != nil || !uiTerminal() {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
@@ -168,7 +197,7 @@ func bareCmd(stdout, stderr io.Writer) int {
 // ensureForeman starts the foreman of dir's project unless one runs, with what the last one
 // was started with.
 func ensureForeman(dir string) error {
-	a, _, err := loadProject(dir)
+	a, _, err := loadProject(mainCheckoutDir(dir))
 	if err != nil {
 		return err
 	}
