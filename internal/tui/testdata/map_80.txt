@@ -1,0 +1,30 @@
+ hyperion  acme-widgets     Map   Lanes   Board   Telemetry       ◆ 2 need you
+
+
+         Building  1             Checks  1               Needs you  2
+
+
+ as… ┄┄━━━━━━━━━━━━━━━━━━━━━━━━━━  ● Cart total with … ─────────────────────────
+                                     Running the full…
+                                     #41    12m  $0.31
+
+
+upl…   ━━  ● Search by colour  ─────────────────────────────────────────────────
+ree…         Reading internal…
+             #44     3m  $0.06
+
+                                                         ▌
+       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌ ◆ Pick the roundin… ─
+                                                         ▌   Asks: Which roun…
+                                                         ▌   #42     8m  $0.12
+
+
+       ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ◆ Fix empty ca… new ─
+                                                             Ready for your a…
+                                                             #39    20m  $0.18
+
+
+
+
+
+ ←→↑↓ choose   enter open   n next   t telemetry   ctrl+p commands   M lanes

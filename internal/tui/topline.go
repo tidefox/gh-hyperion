@@ -112,6 +112,8 @@ func (m *Model) topClick(at tea.Mouse) tea.Cmd {
 		// The first two parts are the program's and the project's names.
 		if i >= 2 && at.X >= x && at.X < x+s.width() {
 			switch strings.Trim(s.s, " []") {
+			case "Map":
+				m.showMap()
 			case "Lanes":
 				m.showLanes()
 			case "Board":
@@ -126,16 +128,26 @@ func (m *Model) topClick(at tea.Mouse) tea.Cmd {
 	return nil
 }
 
-// showLanes, showBoard and showTrends open a view by its name. Unlike b and T they never
+// showMap, showLanes, showBoard and showTrends open a view by its name. Unlike b and T they never
 // toggle: the view already on screen stays. A text box gives up the keys and keeps its text;
 // syncNote does that for the note box.
 func (m *Model) showLanes() {
 	m.detail = false // telemetry swapped in is over the view asked for
 	switch {
+	case m.chart.on && !m.talk.focus: // beside the conductor's conversation it is on screen
+		m.closeMap()
 	case m.trends.open:
 		m.closeTrends()
 	case m.board:
 		window{}.run(m, actBoard, "")
+	}
+}
+
+func (m *Model) showMap() {
+	m.detail = false
+	if !m.onMap() || m.entered() {
+		m.bd.typing = false
+		m.openMap()
 	}
 }
 
@@ -279,7 +291,7 @@ func (m Model) viewNames(one bool) []seg {
 		name string
 		on   bool
 	}{
-		{"Lanes", !m.board && !m.trends.open}, {"Board", m.board}, {"Telemetry", m.trends.open},
+		{"Map", m.onMap()}, {"Lanes", !m.board && !m.trends.open && !m.onMap()}, {"Board", m.board}, {"Telemetry", m.trends.open},
 	} {
 		if one && !v.on {
 			continue

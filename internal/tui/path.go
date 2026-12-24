@@ -127,13 +127,18 @@ func (m Model) lanePathNow() (step pathStep, failed, ok bool) {
 	if m.pane.log == nil || !m.pane.read {
 		return 0, false, false
 	}
-	working := m.pane.out.Beat != nil || m.pane.out.Headless && len(m.pane.out.Blocks) > 0
-	step, failed, ok = lanePath(m.pane.out.Journal, m.viewItem(m.pane.log.item), working)
+	return pathNow(m.pane.out, m.viewItem(m.pane.log.item), m.runs(m.isVerify))
+}
+
+// pathNow is the step of a lane with this output; verifying says that the full verify runs now.
+func pathNow(o LaneOutput, it view.Item, verifying bool) (step pathStep, failed, ok bool) {
+	working := o.Beat != nil || o.Headless && len(o.Blocks) > 0
+	step, failed, ok = lanePath(o.Journal, it, working)
 	switch {
 	case !ok || step > stepVerify:
-	case m.runs(m.isVerify):
+	case verifying:
 		step, failed = stepVerify, false // the journal has it only once it ends
-	case step == stepVerify && failed && m.wentOn():
+	case step == stepVerify && failed && o.wentOn():
 		step, failed = stepBuilding, false // the first failure hands the turn back to the lane
 	}
 	return step, failed, ok
@@ -149,8 +154,9 @@ func endsTurn(e journal.Entry) bool {
 
 // inTurn says whether the lane's turn goes on. A headless lane's has ended with its card, or as
 // the journal says; a pane lane's, as its heartbeat says: at a permission prompt it waits.
-func (m Model) inTurn() bool {
-	o := m.pane.out
+func (m Model) inTurn() bool { return m.pane.out.inTurn() }
+
+func (o LaneOutput) inTurn() bool {
 	if !o.Headless {
 		return o.Beat != nil && o.Beat.Event != "Stop" && o.Beat.NotificationType != "permission_prompt"
 	}
@@ -169,15 +175,14 @@ func (m Model) inTurn() bool {
 }
 
 // wentOn says whether the lane's turn went on after the verify that failed last.
-func (m Model) wentOn() bool {
-	o := m.pane.out
+func (o LaneOutput) wentOn() bool {
 	var failed time.Time
 	for _, e := range o.Journal {
 		if e.Kind == lanerec.KindVerifyFailed {
 			failed = e.Time
 		}
 	}
-	if !m.inTurn() {
+	if !o.inTurn() {
 		return false
 	}
 	if !o.Headless {

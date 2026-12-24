@@ -71,6 +71,7 @@ func Run(ctx context.Context, o Options, in io.Reader, out io.Writer) error {
 	m := New(o)
 	defer m.Close()
 	m.settle = yesAfter
+	m.chart.on = true
 	m.conductor.tty = replies
 	var model tea.Model = m
 	if m.theme.Paint {

@@ -48,6 +48,7 @@ const (
 	actStop    // the conductor's running turn
 	actForeman // the foreman panel
 	actPower   // start or stop the foreman
+	actMap     // the map of the lanes, and back to their list
 )
 
 // binding is one row of a key table. label is how the bottom line names the key; a row with
@@ -93,6 +94,7 @@ func keyTable(g Glyphs) []binding {
 		{actDiff, []string{"d"}, "d"},
 		{actHarness, []string{"o"}, "o"},
 		{actForeman, []string{"f"}, "f"},
+		{actMap, []string{"M"}, "M"},
 	}
 }
 
@@ -140,6 +142,8 @@ func (m Model) focused() pane {
 		return conversationView{}
 	case m.board:
 		return kanbanView{}
+	case m.onMap():
+		return mapView{}
 	}
 	return laneListView{}
 }
@@ -232,13 +236,13 @@ func (window) does(m Model, a action) string {
 		case m.swapped():
 			return "back"
 		case m.board:
-			return "lanes"
+			return m.homeName()
 		}
 	case actBoard:
 		switch {
 		case over:
 		case m.board:
-			return "lanes"
+			return m.homeName()
 		default:
 			return "board"
 		}
@@ -251,9 +255,17 @@ func (window) does(m Model, a action) string {
 		switch {
 		case over:
 		case m.trends.open:
-			return "lanes"
+			return m.homeName()
 		default:
 			return "overview"
+		}
+	case actMap:
+		switch {
+		case over:
+		case m.onMap() && !m.entered():
+			return "lanes"
+		default:
+			return "map"
 		}
 	case actPace:
 		if !over {
@@ -305,6 +317,12 @@ func (window) run(m *Model, a action, _ string) tea.Cmd {
 			m.closeTrends()
 		} else {
 			m.openTrends()
+		}
+	case actMap:
+		if m.onMap() && !m.entered() {
+			m.closeMap()
+		} else {
+			m.openMap()
 		}
 	case actPace:
 		return m.openPace()

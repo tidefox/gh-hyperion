@@ -193,6 +193,7 @@ func (m *Model) openEvent() tea.Cmd {
 	m.buildRows()
 	if i := slices.IndexFunc(m.rows, func(r row) bool { return m.keyOf(r) == "i:"+e.Item }); i >= 0 {
 		m.trends.open, m.cursor = false, i
+		m.chart.sel = e.Item
 		m.reveal()
 		return m.openSelected()
 	}

@@ -60,9 +60,12 @@ func (m Model) entered() bool { return m.pane.focus && m.pane.log != nil }
 func (m Model) reading() bool { return m.entered() && !m.swapped() }
 
 // sideBySide says whether the lane list and the conversation are both on screen.
-func (m Model) sideBySide() bool { return !m.board && !m.trends.open && m.w >= twoFrom }
+func (m Model) sideBySide() bool {
+	return !m.board && !m.trends.open && !m.onMap() && m.w >= twoFrom
+}
 
-// mainWidth is the width the conversation is drawn at, or the board on the board view.
+// mainWidth is the width the conversation is drawn at, or the board or the map where that is on
+// screen.
 func (m Model) mainWidth() int {
 	w := m.w
 	if m.sideBySide() {
@@ -71,7 +74,7 @@ func (m Model) mainWidth() int {
 	if m.teleBeside() {
 		w -= teleCols
 	}
-	if m.board && !m.entered() {
+	if (m.board || m.onMap()) && !m.entered() {
 		return w
 	}
 	left, right := m.margins()
@@ -96,6 +99,8 @@ func (m Model) columns() []column {
 		main = column{p: conversationView{}, left: left, right: right, on: c.Background}
 	case m.board:
 		main = column{p: kanbanView{}, on: c.Background}
+	case m.onMap():
+		main = column{p: mapView{}, on: c.Background}
 	}
 	var side pane = telemetryView{}
 	if m.onTalk() {
@@ -424,6 +429,7 @@ func (m *Model) nextNeedsYou() {
 	if !m.board || !m.boardSelect(id) {
 		m.board = false
 		m.listSelect(id)
+		m.chart.sel = id
 	}
 	m.reveal()
 	if carded {
