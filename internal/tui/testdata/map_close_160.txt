@@ -1,0 +1,44 @@
+ hyperion  acme-widgets     Map   Lanes   Board   Telemetry                      5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   main ✓   ◆ 2 need you
+
+
+           Checks  1                                               Needs you  2                                             Pick the rounding rule
+                                                                                                                            acme/widgets#42
+·   ·   ·                                                           ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+━━━━━━━━━━━  ● Cart total with coupons                           ─────────────────────────────────────────────────────────  ◆ Which rounding rule should tax
+·   ·   ·      ✓ Claimed  ✓ Building  ● Verify  ○ Push  ○ CI        ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     use?
+               ○ Approval  ○ Merged                                                                                         Both pass today's tests. They
+·   ·   ·      3 of 4 checks met                                    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   differ by a cent on some orders.
+               Commit the fix
+·   ·   ·      The rule holds for one coupon and for several. R…    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   a) Round each line
+               Running the full verify                                                                                         Matches the printed receipt.
+·   ·   ·      #41  lane 1                            12m  $0.31    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·      Recommended.
+                                                                                                                            b) Round the total once
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·      Fewer steps, but a receipt can
+                                                                                                                               be a cent off.
+         ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+○ CI                                                                                                                        This lane                   lane 3
+            ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   Cost                         $0.12
+                                                                                                                            Time                        8m 20s
+m  $0.06    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   Tokens out                    5.2k
+                                                                                                                            Context                41k of 200k
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+                                                                   ▌                                                        Done when                   0 of 2
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌ ◆ Pick the rounding rule                            ─  ○ One rounding rule
+                                                                   ▌   ✓ Claimed  ◆ Building  ○ Verify  ○ Push  ○ CI        ○ Receipts match the total
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ▌   ○ Approval  ○ Merged
+                                                                   ▌   0 of 2 checks met                                    Files                     none yet
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ▌   Asks: Which rounding rule should tax use? Both
+                                                                   ▌   pass today's tests. They differ by a cent on some    Setup
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ▌   orders.                                              Model                   Sonnet 5.6
+                                                                   ▌   #42  lane 3                             8m  $0.12    Effort                      medium
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ▌                                                        Refused commands                 0
+                                                                                                                            Wakes                            0
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ◆ Fix empty cart crash                          new ─
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·      ✓ Claimed  ✓ Building  ✓ Verify  ✓ Push  ✓ CI
+                                                                       ◆ Approval  ○ Merged
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·      Ready for your approval
+                                                                       #39  lane 4                            20m  $0.18
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+
+ ←→↑↓ choose   enter open   n next that needs you   - zoom out   ctrl+p all commands   M lanes   b board   f foreman   c conductor   ? keys

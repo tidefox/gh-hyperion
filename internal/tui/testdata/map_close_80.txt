@@ -1,0 +1,30 @@
+ hyperion  acme-widgets     Map   Lanes   Board   Telemetry       ◆ 2 need you
+
+
+                                   Needs you  2
+
+tal with coupons                 ───────────────────────────────────────────────
+ed  ✓ Building  ● Verify  ○ Push
+ Approval  ○ Merged               ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+checks met
+the fix                           ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+e holds for one coupon and for …
+ the full verify                  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+ne 1                  12m  $0.31
+  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+────────────────────────────────────────────────────────────────────────────────
+  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+
+  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+
+  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌ ◆ Pick the rounding rule                  ─
+  ·   ·   ·   ·   ·   ·   ·   ·   ·▌   ✓ Claimed  ◆ Building  ○ Verify  ○ Push
+                                   ▌   ○ CI  ○ Approval  ○ Merged
+  ·   ·   ·   ·   ·   ·   ·   ·   ·▌   0 of 2 checks met
+                                   ▌   Asks: Which rounding rule should tax
+  ·   ·   ·   ·   ·   ·   ·   ·   ·▌   use? Both pass today's tests. They
+                                   ▌   differ by a cent on some orders.
+  ·   ·   ·   ·   ·   ·   ·   ·   ·▌   #42  lane 3                   8m  $0.12
+
+ ←→↑↓ choose   enter open   n next   t telemetry   - zoom out   ctrl+p commands

@@ -27,4 +27,4 @@ ree…         Reading internal…
 
   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
 
- ←→↑↓ choose   enter open   n next   t telemetry   ctrl+p commands   M lanes
+ ←→↑↓ choose   enter open   n next   t telemetry   + zoom in   ctrl+p commands

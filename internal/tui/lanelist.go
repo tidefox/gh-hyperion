@@ -63,6 +63,7 @@ type row struct {
 type laneFacts struct {
 	latest string    // what it does now, else the last thing it said
 	tail   []string  // the end of its output, for a peek
+	acts   []string  // the latest things it did or said, for a card of the map
 	news   time.Time // when it last finished or asked
 	diff   *diffStat // nil when not counted
 	doing  LaneBlock // its latest running call, else its last block (boardcard.go)
@@ -866,6 +867,12 @@ func (r *rowReader) read(j rowJob, open func(string) (*LaneLog, error), now time
 	}
 	if j.parked {
 		f.latest = "parked at a usage limit"
+	}
+	f.acts = lastActs(out.Blocks, j)
+	// What no block says ends the list: a park, or a verify that only the View saw.
+	if n := len(f.acts); j.parked || f.latest == verifyingNow && (n == 0 || f.acts[n-1] != verifyingNow) {
+		f.acts = append(f.acts, f.latest)
+		f.acts = f.acts[max(0, len(f.acts)-mapActs):]
 	}
 	if j.needsYou {
 		kind, reason, answer := pendingAsk(entries)

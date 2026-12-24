@@ -38,9 +38,10 @@ const (
 // mapState is the map's part of the Model. on says it is the home view, in front when neither the
 // board nor the Telemetry view is; the lane list is home otherwise.
 type mapState struct {
-	on   bool
-	sel  string // the selected item
-	x, y int    // the first cell of the map on screen
+	on    bool
+	close bool   // the cards are drawn close up (mapzoom.go)
+	sel   string // the selected item
+	x, y  int    // the first cell of the map on screen
 }
 
 // onMap says whether the map is the view in front, or under a conversation entered on it. The
@@ -62,6 +63,7 @@ type mapCard struct {
 	it         view.Item
 	col        int
 	x, y, w, h int
+	rows       []mapRow // its text close up; nil further out
 }
 
 // mapLayout is where everything on the map is.
@@ -128,6 +130,10 @@ func (m Model) mapMergedToday() []view.Item {
 // narrower screen the map is wider than it.
 func (m Model) mapLaid(w int) mapLayout {
 	card := max(mapMinCard, min((w-mapDone-13)/4, mapMaxCard))
+	closeDone := 0
+	if m.chart.close {
+		card, closeDone = mapCloseWidths(w)
+	}
 	var l mapLayout
 	l.cols[mapQueue] = 1
 	l.cols[mapBuilding] = l.cols[mapQueue] + card + 4 // room for the lines of what waits on what
@@ -136,6 +142,9 @@ func (m Model) mapLaid(w int) mapLayout {
 	l.trunk = l.cols[mapYou] + card + 1
 	l.cols[mapMerged] = l.trunk + 2
 	done := max(mapDone, min(w-l.cols[mapMerged]-1, mapMaxCard))
+	if m.chart.close {
+		done = closeDone
+	}
 	l.w = l.cols[mapMerged] + done + 1
 
 	// On a tall screen a card has a line more, for a long title, and empty ones around its text.
@@ -144,25 +153,52 @@ func (m Model) mapLaid(w int) mapLayout {
 	if m.listHeight() < roomyFrom {
 		pitch, more, l.pad = 4, 0, 0
 	}
-	add := func(it view.Item, col, row, h int) {
-		cw := card
+	// Close up, a card is as high as its text, and stands under the one before it in its stack:
+	// the tracks', the queue's or the merged items'.
+	var below [3]int
+	add := func(it view.Item, col, stack, row, h int) {
+		c := mapCard{it: it, col: col, x: l.cols[col], y: row * pitch, w: card, h: h}
 		if col == mapMerged {
-			cw = done
+			c.w = done
 		}
-		l.cards = append(l.cards, mapCard{it: it, col: col, x: l.cols[col], y: row * pitch, w: cw, h: h})
-		l.h = max(l.h, row*pitch+h)
+		if m.chart.close {
+			c.rows = m.closeRows(it, col, c.w)
+			c.y, c.h = below[stack], len(c.rows)+2*l.pad
+			below[stack] += c.h + 1
+		}
+		l.cards = append(l.cards, c)
+		l.h = max(l.h, c.y+c.h)
 	}
 	for i, it := range m.mapLanes() {
-		add(it, m.mapColumn(it), i, 3+more+2*l.pad)
+		add(it, m.mapColumn(it), 0, i, 3+more+2*l.pad)
 	}
 	ready, _ := m.v.Group(view.GroupReady)
 	for i, it := range ready.Items {
-		add(it, mapQueue, i, 2+more+2*l.pad)
+		add(it, mapQueue, 1, i, 2+more+2*l.pad)
 	}
 	for i, it := range m.mapMergedToday() {
-		add(it, mapMerged, i, 2+more+2*l.pad)
+		add(it, mapMerged, 2, i, 2+more+2*l.pad)
 	}
 	return l
+}
+
+// cardMarks is the mark of a card's state, and what says that its lane has news.
+func (m Model) cardMarks(it view.Item, col int) (mark, news seg) {
+	t, f := m.theme, m.facts[it.ID]
+	switch col {
+	case mapQueue:
+		return t.dim(t.Glyphs.Open), news
+	case mapMerged:
+		return t.green(t.Glyphs.cell(t.Glyphs.Pass)), news
+	}
+	mark = m.stateMark(it)
+	if it.Status != view.GroupNeedsYou && f.pathKnown && f.failed {
+		mark = t.red(t.Glyphs.cell(t.Glyphs.Fail))
+	}
+	if f.news.After(m.seen.at[it.ID]) {
+		news = t.green("new")
+	}
+	return mark, news
 }
 
 func (l mapLayout) find(id string) (mapCard, bool) {
@@ -278,6 +314,14 @@ func (mapView) does(m Model, a action) string {
 		if m.SidebarVisible() {
 			return "scroll the panel"
 		}
+	case actZoomIn:
+		if !m.chart.close {
+			return "zoom in"
+		}
+	case actZoomOut:
+		if m.chart.close {
+			return "zoom out"
+		}
 	case actOpen:
 		it, ok := m.Selected()
 		switch {
@@ -293,7 +337,7 @@ func (mapView) does(m Model, a action) string {
 
 func (mapView) hinted(m Model) []named {
 	out := []named{{act: actMove, key: m.theme.Glyphs.MoveAll}, {act: actOpen, what: "open"}, {act: actBack},
-		{act: actNext}, {act: actCommands}, {act: actMap}, {act: actBoard}, {act: actForeman}, {act: actConductor}, {act: actHelp}}
+		{act: actNext}, {act: actZoomIn}, {act: actZoomOut}, {act: actCommands}, {act: actMap}, {act: actBoard}, {act: actForeman}, {act: actConductor}, {act: actHelp}}
 	if m.w < threeFrom {
 		out = slices.Insert(out, 4, named{act: actTelemetry})
 	}
@@ -315,6 +359,8 @@ func (mapView) run(m *Model, a action, key string) tea.Cmd {
 		m.scrollPanel(d * max(1, m.listHeight()-1))
 	case actOpen:
 		return m.openMapped()
+	case actZoomIn, actZoomOut:
+		m.zoomMap(a == actZoomIn)
 	}
 	return nil
 }
@@ -333,9 +379,13 @@ func (m *Model) openMapped() tea.Cmd {
 }
 
 // mouse selects the card clicked, and opens it on a second click. The wheel goes along the tracks'
-// column, as up and down do.
+// column, as up and down do; with ctrl it zooms.
 func (mapView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
 	at := msg.Mouse()
+	if at.Mod&tea.ModCtrl != 0 && (at.Button == tea.MouseWheelUp || at.Button == tea.MouseWheelDown) {
+		m.zoomMap(at.Button == tea.MouseWheelUp)
+		return nil
+	}
 	switch at.Button {
 	case tea.MouseWheelUp:
 		m.moveMap(0, -1)
@@ -476,28 +526,31 @@ func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 		g.put(c.x+2, c.y+y, on, t.cutSegs(left, n)...)
 	}
 
-	var mark, now, news seg
+	if c.rows != nil {
+		for i, r := range c.rows {
+			line(pad+i, r.left, r.right)
+		}
+		return
+	}
+
+	mark, news := m.cardMarks(it, c.col)
+	var now seg
 	foot := false
 	switch c.col {
 	case mapQueue:
-		mark, now = t.dim(t.Glyphs.Open), m.doing(it, true)
+		now = m.doing(it, true)
 	case mapMerged:
-		mark = t.green(t.Glyphs.cell(t.Glyphs.Pass))
 		now = t.second(formatAge(m.now().Sub(it.DoneAt)) + " ago")
 	default:
 		foot = true
-		mark, now = m.stateMark(it), m.doing(it, false)
+		now = m.doing(it, false)
 		switch {
 		case it.Status == view.GroupNeedsYou:
 			now = t.orange(now.s)
 		case f.pathKnown && f.failed:
-			mark = t.red(t.Glyphs.cell(t.Glyphs.Fail))
 			now = t.red(stepNames[f.step] + " failed")
 		case now.s == "" && f.pathKnown:
 			now = t.second(stepNames[f.step])
-		}
-		if f.news.After(m.seen.at[it.ID]) {
-			news = t.green("new")
 		}
 	}
 
