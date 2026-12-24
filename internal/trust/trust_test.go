@@ -52,7 +52,7 @@ func find(t *testing.T, dir string) Repo {
 
 func TestFindNamesTheRootAndTheOriginWithoutCredentials(t *testing.T) {
 	for origin, want := range map[string]string{
-		"":  "",
+		"": "",
 		"https://someone:s3cret@example.com/acme/widgets.git":   "https://example.com/acme/widgets.git",
 		"https://s3cret@example.com/acme/widgets.git?token=abc": "https://example.com/acme/widgets.git",
 		"ssh://git:p@ss@example.com:22/acme/widgets":            "ssh://example.com:22/acme/widgets",
