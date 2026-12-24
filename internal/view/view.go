@@ -7,6 +7,7 @@
 //
 // A View holds the facts as of the time it was built. Every GitHub fact in it (an item's
 // status, a pull request's checks) is the snapshot's, and View.Snapshot says how old that is.
+// The one exception is a Ready item claimed since, which the journal shows in its lane.
 // A piece of state that cannot be read does not stop the build: it is named in Problems and
 // its part of the View is empty, so one damaged file never blanks the whole screen.
 package view
@@ -361,6 +362,7 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 	var laneItems []Item
 	var verified time.Time
 	for _, si := range snap.Items {
+		si = b.claimed(si, snap.Taken)
 		it := Item{
 			ID: si.ID, Ref: si.Ref, Kind: si.Kind, Title: si.Title, Status: si.Status, Lane: si.Lane,
 			Tier: si.Tier, Priority: si.Priority, Size: si.Size, AgeSeconds: si.AgeSeconds, Contract: si.Contract,
@@ -398,6 +400,32 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 	for _, it := range laneItems {
 		v.Lanes = append(v.Lanes, b.lane(v, it))
 	}
+}
+
+// claimed is a Ready item that a lane has claimed since the snapshot was taken, as In progress
+// in that lane: the foreman writes the snapshot before it claims. A claim that has since been
+// closed or aborted, or one older than the snapshot, changes nothing. A journal that cannot be
+// read changes nothing either: proof, lane or events report it.
+func (b builder) claimed(it foreman.SnapshotItem, taken time.Time) foreman.SnapshotItem {
+	if it.Status != board.Ready {
+		return it
+	}
+	entries, err := b.journals().Read(b.o.Project, it.ID)
+	if err != nil {
+		return it
+	}
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch e := entries[i]; e.Kind {
+		case lanerec.KindClose, lanerec.KindClaimAborted:
+			return it
+		case lanerec.KindClaim:
+			if slot, _ := e.Fields["lane"].(string); slot != "" && e.Time.After(taken) {
+				it.Status, it.Lane = board.InProgress, slot
+			}
+			return it
+		}
+	}
+	return it
 }
 
 // waitsOn names the dependencies that are not Done. One that is not in the snapshot is not on
