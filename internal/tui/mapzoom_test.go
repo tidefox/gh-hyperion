@@ -64,23 +64,24 @@ func TestKeysAndCtrlWheelZoomTheMap(t *testing.T) {
 		ls := strings.Split(plain(m), "\n")
 		return ls[len(ls)-1]
 	}
-	has(t, footer(m), []string{"+ zoom in"}, []string{"- zoom out"})
+	has(t, footer(m), []string{"+ zoom in", "- zoom out"}, nil)
+	has(t, footer(mapOn(t, 80, 30, draftView())), []string{"+ zoom in", "ctrl+p commands"}, nil)
 	for _, in := range []string{"+", "="} {
 		z := press(m, in)
-		if c := mapCardOf(t, z, "PVTI_41"); !z.chart.close || c.w <= far.w || c.h <= far.h {
+		if c := mapCardOf(t, z, "PVTI_41"); z.chart.zoom != zoomClose || c.w <= far.w || c.h <= far.h {
 			t.Errorf("%s: the card is %dx%d, was %dx%d", in, c.w, c.h, far.w, far.h)
 		}
 		has(t, footer(z), []string{"- zoom out"}, []string{"+ zoom in"})
-		if back := press(z, "-"); back.chart.close || plain(back) != plain(m) {
+		if back := press(z, "-"); back.chart.zoom != zoomCards || plain(back) != plain(m) {
 			t.Errorf("%s then - did not come back", in)
 		}
 	}
 	z := ctrlWheel(m, tea.MouseWheelUp)
-	if !z.chart.close || z.chart.sel != m.chart.sel {
-		t.Errorf("ctrl with the wheel up: close %v, selected %s", z.chart.close, z.chart.sel)
+	if z.chart.zoom != zoomClose || z.chart.sel != m.chart.sel {
+		t.Errorf("ctrl with the wheel up: level %d, selected %s", z.chart.zoom, z.chart.sel)
 	}
-	if back := ctrlWheel(z, tea.MouseWheelDown); back.chart.close || back.chart.sel != m.chart.sel {
-		t.Errorf("ctrl with the wheel down: close %v, selected %s", back.chart.close, back.chart.sel)
+	if back := ctrlWheel(z, tea.MouseWheelDown); back.chart.zoom != zoomCards || back.chart.sel != m.chart.sel {
+		t.Errorf("ctrl with the wheel down: level %d, selected %s", back.chart.zoom, back.chart.sel)
 	}
 }
 
@@ -192,7 +193,7 @@ func TestClicksTracksAndWaitingLinesCloseUp(t *testing.T) {
 func TestTheZoomIsKeptThroughTheOtherViews(t *testing.T) {
 	m := press(mapOn(t, 160, 44, draftView()), "+")
 	for _, keys := range [][]string{{"b", "b"}, {"T", "T"}, {"M", "M"}, {"c", "esc", "esc"}, {"enter", "esc"}} {
-		if m = do(m, keys...); !m.chart.close {
+		if m = do(m, keys...); m.chart.zoom != zoomClose {
 			t.Errorf("%v lost the zoom", keys)
 		}
 	}

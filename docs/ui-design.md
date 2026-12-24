@@ -57,9 +57,18 @@ Where a card stands says how far its work has come.
   or the step that failed; number, lane, time and cost. `new` as in the list. A title takes a second
   line where the terminal is at least 33 lines high, and stands without its type and scope
   (`fix(ui):`).
-- **Closer.** `+` or `=` draws the cards larger and `-` goes back; ctrl with the wheel over the map
-  does the same where the terminal reports it. The bottom line names the key that does something.
-  The level is kept while the UI runs, and the selected card stays selected and on screen. A card is
+- **Zoom.** Three levels: one line an item, the cards above, and closer. `+` or `=` goes a level
+  nearer and `-` one further out; ctrl with the wheel over the map does the same where the terminal
+  reports it. The bottom line names the keys that do something, as far as it has room. The level is
+  kept while the UI runs, and the selected card stays selected and on screen.
+- **One line an item.** Furthest out, so that a full board fits on a screen: each item is its mark,
+  its number and its title without type and scope, cut to its column, with no empty line between.
+  The five columns share the width, at least 13 cells each, so all of them fit 80 columns. The marks
+  say the state without colour: queued, working, passed, failed, needs you; a merged item's check is
+  in the merged column. `new`, what the lane does now, time and cost are left out. Needs you and the
+  selected item keep their surfaces. Tracks, waiting lines, dots, arrows and clicks are as at the
+  other levels.
+- **Closer.** A card is
   as high as what it says and at least 44 columns wide where the screen has the room, so fewer
   columns fit and the map scrolls further. A lane's card has its whole title, with its type and
   scope; its steps from Claimed to Merged with the one it is on; how many of its done-when checks
@@ -93,7 +102,7 @@ Where a card stands says how far its work has come.
   swaps it in.
 - An empty part says so: nothing is ready (and how many are in Inbox), no lane is running.
 
-Still to come: moving the map by hand, and zooming out to one line an item.
+Still to come: moving the map by hand.
 
 ## Lanes
 

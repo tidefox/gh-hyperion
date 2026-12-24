@@ -38,10 +38,10 @@ const (
 // mapState is the map's part of the Model. on says it is the home view, in front when neither the
 // board nor the Telemetry view is; the lane list is home otherwise.
 type mapState struct {
-	on    bool
-	close bool   // the cards are drawn close up (mapzoom.go)
-	sel   string // the selected item
-	x, y  int    // the first cell of the map on screen
+	on   bool
+	zoom mapZoom // how near the cards are drawn (mapzoom.go)
+	sel  string  // the selected item
+	x, y int     // the first cell of the map on screen
 }
 
 // onMap says whether the map is the view in front, or under a conversation entered on it. The
@@ -130,8 +130,12 @@ func (m Model) mapMergedToday() []view.Item {
 // narrower screen the map is wider than it.
 func (m Model) mapLaid(w int) mapLayout {
 	card := max(mapMinCard, min((w-mapDone-13)/4, mapMaxCard))
-	closeDone := 0
-	if m.chart.close {
+	least, closeDone := mapDone, 0
+	switch m.chart.zoom {
+	case zoomLines:
+		card = mapLineWidth(w)
+		least = card
+	case zoomClose:
 		card, closeDone = mapCloseWidths(w)
 	}
 	var l mapLayout
@@ -141,8 +145,8 @@ func (m Model) mapLaid(w int) mapLayout {
 	l.cols[mapYou] = l.cols[mapChecks] + card + 2
 	l.trunk = l.cols[mapYou] + card + 1
 	l.cols[mapMerged] = l.trunk + 2
-	done := max(mapDone, min(w-l.cols[mapMerged]-1, mapMaxCard))
-	if m.chart.close {
+	done := max(least, min(w-l.cols[mapMerged]-1, mapMaxCard))
+	if m.chart.zoom == zoomClose {
 		done = closeDone
 	}
 	l.w = l.cols[mapMerged] + done + 1
@@ -161,13 +165,19 @@ func (m Model) mapLaid(w int) mapLayout {
 		if col == mapMerged {
 			c.w = done
 		}
-		if m.chart.close {
+		switch m.chart.zoom {
+		case zoomLines: // no empty line between one item and the next
+			c.y, c.h = row, 1
+		case zoomClose:
 			c.rows = m.closeRows(it, col, c.w)
 			c.y, c.h = below[stack], len(c.rows)+2*l.pad
 			below[stack] += c.h + 1
 		}
 		l.cards = append(l.cards, c)
 		l.h = max(l.h, c.y+c.h)
+	}
+	if m.chart.zoom == zoomLines {
+		l.pad = 0
 	}
 	for i, it := range m.mapLanes() {
 		add(it, m.mapColumn(it), 0, i, 3+more+2*l.pad)
@@ -315,11 +325,11 @@ func (mapView) does(m Model, a action) string {
 			return "scroll the panel"
 		}
 	case actZoomIn:
-		if !m.chart.close {
+		if m.chart.zoom < zoomClose {
 			return "zoom in"
 		}
 	case actZoomOut:
-		if m.chart.close {
+		if m.chart.zoom > zoomLines {
 			return "zoom out"
 		}
 	case actOpen:
@@ -338,6 +348,10 @@ func (mapView) does(m Model, a action) string {
 func (mapView) hinted(m Model) []named {
 	out := []named{{act: actMove, key: m.theme.Glyphs.MoveAll}, {act: actOpen, what: "open"}, {act: actBack},
 		{act: actNext}, {act: actZoomIn}, {act: actZoomOut}, {act: actCommands}, {act: actMap}, {act: actBoard}, {act: actForeman}, {act: actConductor}, {act: actHelp}}
+	// Where both zooms do something, going further out gives way to the commands on a narrow line.
+	if m.chart.zoom == zoomCards {
+		out[5], out[6] = out[6], out[5]
+	}
 	if m.w < threeFrom {
 		out = slices.Insert(out, 4, named{act: actTelemetry})
 	}
@@ -512,6 +526,10 @@ func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 	edge := t.text(" ")
 	if sel {
 		edge = t.blue(t.Glyphs.Cursor).strong()
+	}
+	if m.chart.zoom == zoomLines {
+		m.drawMapLine(g, c, on, edge)
+		return
 	}
 	for y := range c.h {
 		g.put(c.x, c.y+y, on, edge, t.text(strings.Repeat(" ", c.w-1)))

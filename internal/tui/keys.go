@@ -49,8 +49,8 @@ const (
 	actForeman // the foreman panel
 	actPower   // start or stop the foreman
 	actMap     // the map of the lanes, and back to their list
-	actZoomIn  // the map's cards close up
-	actZoomOut // and further out again
+	actZoomIn  // the map a level nearer
+	actZoomOut // and a level further out
 )
 
 // binding is one row of a key table. label is how the bottom line names the key; a row with
