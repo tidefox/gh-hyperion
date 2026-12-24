@@ -57,6 +57,16 @@ Where a card stands says how far its work has come.
   or the step that failed; number, lane, time and cost. `new` as in the list. A title takes a second
   line where the terminal is at least 33 lines high, and stands without its type and scope
   (`fix(ui):`).
+- **Closer.** `+` or `=` draws the cards larger and `-` goes back; ctrl with the wheel over the map
+  does the same where the terminal reports it. The bottom line names the key that does something.
+  The level is kept while the UI runs, and the selected card stays selected and on screen. A card is
+  as high as what it says and at least 44 columns wide where the screen has the room, so fewer
+  columns fit and the map scrolls further. A lane's card has its whole title, with its type and
+  scope; its steps from Claimed to Merged with the one it is on; how many of its done-when checks
+  are met; its last three acts or words; and its number, lane, time and cost. In Needs you the
+  question, or the reason it waits, stands in place of the acts, on at most six lines. Queued and
+  merged cards have their whole title. Tracks, waiting lines, dots, arrows and clicks are as further
+  out.
 - **Ground.** Dots, every fourth cell of every second line. They belong to the map, so they move with
   the cards and scrolling is seen. None with `NO_COLOR`.
 - **What waits on what.** A dotted line joins a queued item to the track of each running one it waits
@@ -83,8 +93,7 @@ Where a card stands says how far its work has come.
   swaps it in.
 - An empty part says so: nothing is ready (and how many are in Inbox), no lane is running.
 
-Still to come: moving the map by hand, zooming out to one line an item, and zooming in to the steps
-of each lane.
+Still to come: moving the map by hand, and zooming out to one line an item.
 
 ## Lanes
 
@@ -345,6 +354,7 @@ do nothing.
 | `m` | Write the lane a note (conversation) | `f` | Foreman |
 | `pgup` `pgdown` | Page; on the map, scroll the panel | | |
 | `s` | Start or stop the foreman (its panel) | `M` | The map, and to the lanes |
+| `+` `=` | Zoom in on the map (also ctrl with the wheel) | `-` | Zoom out |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp` command
 first and runs on a yes. A yes is taken in one place (`internal/tui/yes.go`), by one rule: the
