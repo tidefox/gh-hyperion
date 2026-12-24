@@ -80,7 +80,7 @@ var topFits = []topFit{
 
 func (m Model) topLine() string {
 	left, right := m.topFitted()
-	return m.theme.line(m.w, m.theme.Colours.Background, left, right)
+	return m.theme.line(m.w, m.theme.Colours.Panel, left, right)
 }
 
 // topFitted is the top line's parts at the first fit that the terminal holds, else at the last.

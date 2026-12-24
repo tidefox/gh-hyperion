@@ -341,8 +341,16 @@ func (m *Model) takeAct(msg actMsg) tea.Cmd {
 
 // paletteLines is the palette at the screen's width, in place of the main view.
 func (m Model) paletteLines() []string {
-	lines, _ := m.paletteDraw()
-	return lines
+	lines, hits := m.paletteDraw()
+	w := max(1, m.w-2)
+	at := -1
+	if m.palette.step == paletteList {
+		w = min(w, boxWidth)
+		if i := slices.IndexFunc(hits, func(h paletteHit) bool { return h.act == m.palette.cursor }); i >= 0 {
+			at = hits[i].line
+		}
+	}
+	return m.theme.boxed(lines, w, at)
 }
 
 // paletteDraw is the palette's lines and where on them a click is taken.
@@ -350,9 +358,16 @@ func (m Model) paletteDraw() ([]string, []paletteHit) {
 	t, p := m.theme, m.palette
 	var out []string
 	var hits []paletteHit
+	room := max(1, m.w-3)
+	if p.step == paletteList && t.Colours.Panel != "" {
+		room = min(room, boxWidth-2)
+	}
+	if m.boxPadded() {
+		out = append(out, "")
+	}
 	add := func(s string) {
 		// The column is two cells narrower than the screen, and a space leads each line.
-		for _, l := range strings.Split(cells.Wrap(s, max(1, m.w-3), ""), "\n") {
+		for _, l := range strings.Split(cells.Wrap(s, room, ""), "\n") {
 			out = append(out, " "+l)
 		}
 	}
@@ -412,7 +427,7 @@ func (m Model) paletteDraw() ([]string, []paletteHit) {
 		for _, a := range [][2]string{{"y", "yes"}, {"n", "no"}} {
 			chip := t.chip(a[1], false)
 			x := cells.StringWidth(ask) + 2
-			ask += "  " + chip.draw(t.Colours.Background)
+			ask += "  " + chip.draw(t.Colours.Panel)
 			key := tea.KeyPressMsg{Code: rune(a[0][0]), Text: a[0]}
 			hits = append(hits, paletteHit{line: len(out), x: x, end: x + chip.width(), key: key, act: -1})
 		}
@@ -429,6 +444,9 @@ func (m Model) paletteDraw() ([]string, []paletteHit) {
 		for _, l := range strings.Split(strings.TrimRight(p.out, "\n"), "\n") {
 			add(clean(l))
 		}
+	}
+	if m.boxPadded() && len(out) < m.listHeight() {
+		out = append(out, "")
 	}
 	return out, hits
 }

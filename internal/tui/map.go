@@ -70,6 +70,7 @@ type mapLayout struct {
 	trunk int                // the base branch's line
 	w, h  int
 	cards []mapCard
+	pad   int // the empty lines over and under a card's text
 }
 
 // mapColumn is the column a lane's card stands in: where the lane is on its path, or Needs you
@@ -137,10 +138,11 @@ func (m Model) mapLaid(w int) mapLayout {
 	done := max(mapDone, min(w-l.cols[mapMerged]-1, mapMaxCard))
 	l.w = l.cols[mapMerged] + done + 1
 
-	// On a tall screen a card has a line more, for a long title.
-	pitch, more := 6, 1
+	// On a tall screen a card has a line more, for a long title, and empty ones around its text.
+	pitch, more := 7, 1
+	l.pad = 1
 	if m.listHeight() < roomyFrom {
-		pitch, more = 5, 0
+		pitch, more, l.pad = 4, 0, 0
 	}
 	add := func(it view.Item, col, row, h int) {
 		cw := card
@@ -151,14 +153,14 @@ func (m Model) mapLaid(w int) mapLayout {
 		l.h = max(l.h, row*pitch+h)
 	}
 	for i, it := range m.mapLanes() {
-		add(it, m.mapColumn(it), i, 4+more)
+		add(it, m.mapColumn(it), i, 3+more+2*l.pad)
 	}
 	ready, _ := m.v.Group(view.GroupReady)
 	for i, it := range ready.Items {
-		add(it, mapQueue, i, 3+more)
+		add(it, mapQueue, i, 2+more+2*l.pad)
 	}
 	for i, it := range m.mapMergedToday() {
-		add(it, mapMerged, i, 3+more)
+		add(it, mapMerged, i, 2+more+2*l.pad)
 	}
 	return l
 }
@@ -374,6 +376,7 @@ func (mapView) lines(m Model, w int) []string {
 	marks := t.Glyphs.mapLines()
 	g.dx, g.dy, g.top = -m.chart.x, mapHead-m.chart.y, mapHead
 
+	g.dots(t)
 	for y := m.chart.y; y < max(l.h+1, m.chart.y+h); y++ {
 		g.put(l.trunk, y, "", t.green(marks.trunk))
 	}
@@ -381,13 +384,13 @@ func (mapView) lines(m Model, w int) []string {
 		if c.col == mapQueue || c.col == mapMerged {
 			continue
 		}
-		from, y := l.cols[mapBuilding]-2, c.y+1
+		from, y := l.cols[mapBuilding]-2, c.y+l.pad
 		g.put(from, y, "", t.green(strings.Repeat(marks.passed, c.x-from)))
 		g.put(c.x+c.w, y, "", t.border(strings.Repeat(marks.ahead, max(0, l.trunk-c.x-c.w))), t.green(marks.join))
 	}
 	m.drawWaits(g, l, marks)
 	for _, c := range l.cards {
-		m.drawMapCard(g, c)
+		m.drawMapCard(g, c, l.pad)
 	}
 	m.drawMapEmpty(g, l)
 
@@ -421,7 +424,7 @@ func (m Model) drawWaits(g *grid, l mapLayout, marks mapLines) {
 			if d.col == mapQueue || d.col == mapMerged || !slices.Contains(c.it.WaitsOn, cardNumber(d.it)) {
 				continue
 			}
-			x, from, to := c.x+c.w, c.y+1, d.y+1
+			x, from, to := c.x+c.w, c.y+l.pad, d.y+l.pad
 			if from == to {
 				g.put(x, from, "", t.blue(marks.straight+marks.straight))
 				continue
@@ -439,7 +442,7 @@ func (m Model) drawWaits(g *grid, l mapLayout, marks mapLines) {
 	}
 }
 
-func (m Model) drawMapCard(g *grid, c mapCard) {
+func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 	t, it, f := m.theme, c.it, m.facts[c.it.ID]
 	sel := it.ID == m.chart.sel
 	on := t.Colours.Raised
@@ -492,14 +495,14 @@ func (m Model) drawMapCard(g *grid, c mapCard) {
 	}
 
 	// The title, then what goes on, each on more lines where the card has them.
-	free := c.h - 2 // the empty line, and one for each of the two
+	free := c.h - 2*pad - 1 // one is for the title
 	if foot {
 		free--
 	}
 	free--
 	title := cutLines(shortTitle(clean(it.Title)), room-2-news.width(), 1+free, t.Glyphs.Ellipsis)
 	free -= len(title) - 1
-	y := 1
+	y := pad
 	for i, s := range title {
 		if i == 0 {
 			line(y, []seg{mark.strong(), t.text(" "), t.bold(s)}, []seg{news})
@@ -657,6 +660,31 @@ func (g *grid) put(x, y int, on Colour, segs ...seg) {
 				}
 			}
 			x += n
+		}
+	}
+}
+
+// The ground of the map: a dot in every dotsX cells of every dotsY lines, counted from the map's own
+// first cell, so that the dots move with the cards and moving is seen.
+const dotsX, dotsY = 4, 2
+
+// dots draws the ground. Without colours there is none: it would look like the lines on it.
+func (g *grid) dots(t Theme) {
+	if t.Colours.Dim == "" {
+		return
+	}
+	dot := t.dim("\u00b7") // ·
+	if t.Glyphs.Name == "plain" {
+		dot.s = "."
+	}
+	for y := g.top; y < g.h; y++ {
+		if (y-g.dy)%dotsY != 0 {
+			continue
+		}
+		for x := range g.w {
+			if (x-g.dx)%dotsX == 0 {
+				g.cells[y*g.w+x] = gridCell{dot, g.on}
+			}
 		}
 	}
 }

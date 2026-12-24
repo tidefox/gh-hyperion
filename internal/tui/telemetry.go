@@ -258,6 +258,9 @@ func (m Model) trendsBody(w int) (body []string, events map[int]int) {
 		most := panelLines
 		if i == len(rows)-1 {
 			most = max(most, m.listHeight()-len(body)-top-bottom)
+			if m.roomy() {
+				bottom-- // so that a line of the ground is left over the bottom line, on a panel too
+			}
 		}
 		texts, widths, high := make([][]string, len(row)), make([]int, len(row)), 0
 		rest := w - (len(row) - 1)

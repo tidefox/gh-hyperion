@@ -61,11 +61,11 @@ func TestDeriveMixesFromTheAnswer(t *testing.T) {
 	p := derive(c)
 	for name, got := range map[string][2]Colour{
 		"background": {p.Background, "#000000"},
-		"panel":      {p.Panel, "#080808"},
-		"raised":     {p.Raised, "#121212"},
-		"selected":   {p.Selected, "#00002e"},
-		"added":      {p.Added, "#002900"},
-		"removed":    {p.Removed, "#2e0000"},
+		"panel":      {p.Panel, "#161616"},
+		"raised":     {p.Raised, "#282828"},
+		"selected":   {p.Selected, "#000085"},
+		"added":      {p.Added, "#003300"},
+		"removed":    {p.Removed, "#3e0000"},
 		"text":       {p.Text, "#ffffff"},
 		"secondary":  {p.Secondary, "#e3e3e3"},
 		"dim":        {p.Dim, "#969696"},

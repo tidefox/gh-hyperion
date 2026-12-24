@@ -102,7 +102,8 @@ type termColours struct {
 }
 
 // derive mixes the design's colours from the terminal's (docs/ui-design.md, "Colour"). The
-// shares of each mix follow Tidefox Blue's surfaces. A surface is kept far enough from white
+// shares of each mix follow Tidefox Blue's surfaces, which are far enough apart to be told apart
+// on any screen (surfaces_test.go). A surface is kept far enough from white
 // (on a dark background) or black (on a light one) for text to reach minContrast on it, and a
 // text colour that does not is moved towards that end until it does on all its surfaces.
 func derive(t termColours) Palette {
@@ -111,18 +112,27 @@ func derive(t termColours) Palette {
 	if contrast(black, bg) > contrast(white, bg) {
 		end, other = black, white
 	}
-	surface := func(c rgb, share float64) rgb {
-		return towards(mix(bg, c, share), other, func(s rgb) bool { return contrast(end, s) >= minContrast })
+	// apart is the contrast with the background that a colour is mixed on to, up to twice its
+	// share: the same share shows less on a light background than on a dark one.
+	mixed := func(c rgb, share, apart float64) rgb {
+		s := share
+		for s < 2*share && contrast(mix(bg, c, s), bg) < apart {
+			s += 0.005
+		}
+		return mix(bg, c, s)
+	}
+	surface := func(c rgb, share, apart float64) rgb {
+		return towards(mixed(c, share, apart), other, func(s rgb) bool { return contrast(end, s) >= minContrast })
 	}
 	red, green, yellow, blue := t.ansi[1], t.ansi[2], t.ansi[3], t.ansi[4]
 	orange := halfOklab(red, yellow)
 
-	panel := surface(t.fg, 0.03)
-	raised := surface(t.fg, 0.07)
-	selected := surface(blue, 0.18)
-	needsYou := surface(orange, 0.18)
-	added := surface(green, 0.16)
-	removed := surface(red, 0.18)
+	panel := surface(t.fg, 0.07, 1.16)
+	raised := surface(t.fg, 0.14, 1.42)
+	selected := surface(blue, 0.26, 1.45)
+	needsYou := surface(orange, 0.24, 1.42)
+	added := surface(green, 0.20, 1.3)
+	removed := surface(red, 0.18, 1.2)
 
 	plain := []rgb{bg, panel, raised, selected}
 	text := func(c rgb, extra ...rgb) Colour {
@@ -140,7 +150,7 @@ func derive(t termColours) Palette {
 	return Palette{
 		Background: bg.hex(), Panel: panel.hex(), Raised: raised.hex(), Selected: selected.hex(),
 		NeedsYouSurface: needsYou.hex(), Added: added.hex(), Removed: removed.hex(),
-		Border:    mix(bg, t.fg, 0.18).hex(),
+		Border:    mixed(t.fg, 0.32, 2.2).hex(),
 		Text:      text(t.fg, needsYou, added, removed),
 		Secondary: text(mix(t.fg, bg, 0.11), needsYou, added, removed),
 		Dim:       text(mix(t.fg, bg, 0.41), needsYou),

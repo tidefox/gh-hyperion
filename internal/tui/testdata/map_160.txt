@@ -3,42 +3,42 @@
 
  Queue  2                   Building  1              Checks  1                Needs you  2              main today  9       Pick the rounding rule
                                                                                                                             acme/widgets#42
-                                                                                                      ┃
+·                       ·   ·   ·   ·   ·   ·   ·   ·                       ·   ·   ·   ·   ·   ·   · ┃
    ○ Export orders as   ┄┄━━━━━━━━━━━━━━━━━━━━━━━━━━━  ● Cart total with    ──────────────────────────┫   ✓ Send            This lane                   lane 3
-     CSV                                                 coupons                                      ┃     receipts by…    Cost                         $0.12
+·    CSV                ·   ·   ·   ·   ·   ·   ·   ·    coupons            ·   ·   ·   ·   ·   ·   · ┃     receipts by…    Cost                         $0.12
      Waits on #41                                        Running the full …                           ┃     14m ago         Time                        8m 20s
-                                                         #41     12m  $0.31                           ┃                     Tokens out                    5.2k
+·                       ·   ·   ·   ·   ·   ·   ·   ·    #41     12m  $0.31 ·   ·   ·   ·   ·   ·   · ┃                     Tokens out                    5.2k
                                                                                                       ┃                     Context                41k of 200k
-                                                                                                      ┃
-   ○ Faster image         ━━  ● Search by colour   ───────────────────────────────────────────────────┫   ✓ Trim spaces     Done when                   0 of 2
-     upload                     Reading                                                               ┃     in names        ○ One rounding rule
-     Ready for a free …         internal/search                                                       ┃     21m ago         ○ Receipts match the total
-                                #44      3m  $0.06                                                    ┃
-                                                                                                      ┃                     Files                     none yet
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·
+                                                                                                      ┃                     Done when                   0 of 2
+·  ○ Faster image       · ━━  ● Search by colour   ───────────────────────────────────────────────────┫   ✓ Trim spaces     ○ One rounding rule
+     upload                     Reading                                                               ┃     in names        ○ Receipts match the total
+·    Ready for a free … ·       internal/search     ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃     21m ago
+                                #44      3m  $0.06                                                    ┃                     Files                     none yet
+·   ·   ·   ·   ·   ·   ·                           ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·
+                                                                                                      ┃                     Setup
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ▌                       ┃                     Model                   Sonnet 5.6
+                          ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌ ◆ Pick the rounding  ─┫   ✓ Keep the        Effort                      medium
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ▌   rule                ┃     cart after …    Refused commands                 0
+                                                                              ▌   Asks: Which round…  ┃     28m ago         Wakes                            0
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ▌   #42      8m  $0.12  ┃
                                                                               ▌                       ┃
-                          ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌ ◆ Pick the rounding  ─┫   ✓ Keep the        Setup
-                                                                              ▌   rule                ┃     cart after …    Model                   Sonnet 5.6
-                                                                              ▌   Asks: Which round…  ┃     28m ago         Effort                      medium
-                                                                              ▌   #42      8m  $0.12  ┃                     Refused commands                 0
-                                                                                                      ┃                     Wakes                            0
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·
                                                                                                       ┃
-                          ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ◆ Fix empty cart new ─┫   ✓ Show stock
+·   ·   ·   ·   ·   ·   · ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ◆ Fix empty cart new ─┫   ✓ Show stock
                                                                                   crash               ┃     on the list
-                                                                                  Ready for your ap…  ┃     35m ago
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     Ready for your ap…  ┃     35m ago
                                                                                   #39     20m  $0.18  ┃
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                         ┃ ·   ·   ·   ·   ·
                                                                                                       ┃
-                                                                                                      ┃
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃
                                                                                                       ┃   ✓ Older work
-                                                                                                      ┃     34
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃     34
                                                                                                       ┃     42m ago
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃
                                                                                                       ┃
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·
                                                                                                       ┃
-                                                                                                      ┃
-                                                                                                      ┃   ✓ Older work
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃   ✓ Older work
                                                                                                       ┃     33
-                                                                                                      ┃     49m ago
-                                                                                                      ┃
-                                                                                                      ┃
-                                                                                                      ┃
-                                                                                                      ┃   ✓ Older work
  ←→↑↓ choose   enter open   n next that needs you   ctrl+p all commands   M lanes   b board   f foreman   c conductor   ? keys

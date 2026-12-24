@@ -171,6 +171,27 @@ func (t Theme) pad(s string, w int, on Colour) string {
 	return s + t.fill(w-n, on)
 }
 
+// boxed is lines already drawn, laid on a panel of its own w cells wide. The styles in them that
+// set no surface get the panel's; line at, if there is one, is on the selected surface.
+func (t Theme) boxed(lines []string, w, at int) []string {
+	c := t.Colours
+	if c.Panel == "" {
+		return lines
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		on := c.Panel
+		if i == at {
+			on = c.Selected
+		}
+		out[i] = paint(t.pad(l, w, on), baseSequence(Palette{Background: on, Text: c.Text}))
+	}
+	return out
+}
+
+// boxWidth is how wide a list of choices or keys is at most.
+const boxWidth = 84
+
 // meter is a bar of cells with share of it filled, in a colour, and a mark over the cell at
 // mark; there is none when mark is below zero.
 func (t Theme) meter(cells int, share float64, colour Colour, mark float64) []seg {

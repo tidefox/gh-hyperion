@@ -63,10 +63,10 @@ func TestNamedTheme(t *testing.T) {
 		}
 	}
 	want := Palette{
-		Background: "#141414", Panel: "#1b1b1b", Raised: "#232323", Selected: "#252d3c",
-		NeedsYouSurface: "#3a2d25", Added: "#2d3725", Removed: "#3a2524", Border: "#3b3b3b",
-		Text: "#f2f2f2", Secondary: "#d9d9d9", Dim: "#979797",
-		Blue: "#73a2ff", Orange: "#f2a56d", Green: "#a5e366", Red: "#ed6b6b",
+		Background: "#141414", Panel: "#242424", Raised: "#333333", Selected: "#2d3951",
+		NeedsYouSurface: "#493729", Added: "#313d24", Removed: "#3b2424", Border: "#5b5b5b",
+		Text: "#f2f2f2", Secondary: "#d9d9d9", Dim: "#a6a6a6",
+		Blue: "#73a2ff", Orange: "#f2a56d", Green: "#a5e366", Red: "#f08383",
 	}
 	if th.Colours != want || !th.Paint {
 		t.Errorf("got %+v, paint %v", th.Colours, th.Paint)
