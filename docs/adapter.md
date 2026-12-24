@@ -370,7 +370,9 @@ When `merge.auto` is unset and no `--merge-method` flag is given, passing `--pr-
 ### `[rebase]`
 
 Whether the foreman (`hyp tick`) may call `hyp rebase` on an open, green pull request that is
-behind the default branch.
+behind the default branch. It does not govern a pull request that conflicts: the foreman runs
+`hyp rebase` for that one with or without this setting, since it is what fetches the base for
+the lane ([`foreman.md`](foreman.md)).
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
@@ -380,6 +382,8 @@ behind the default branch.
 credentials removed from its environment but the key file readable (the same holds for
 `commands.cleanup`). Until lanes run sandboxed ([`adr/0003-agent-credentials.md`](adr/0003-agent-credentials.md)),
 the owner opts in here from the project's main checkout; the worktree's copy is never read.
+A conflicting branch is the exception: if git rebases it cleanly although GitHub reported a
+conflict, `commands.verify` runs with `auto` off too.
 
 ### `[review]`
 

@@ -57,7 +57,9 @@ date with the base branch" without a conflict, and someone has to rebase it. `hy
 [-C dir] [--json]` is that act, run by Hyperion in a lane's worktree and never by the lane.
 When the project opts in (`[rebase] auto = true`), `hyp tick` schedules it for an open, green
 pull request (including one waiting for review) that is behind the default branch, and
-the foreman carries out the op (ADR 0006). It runs only while the lane's turn has ended.
+the foreman carries out the op (ADR 0006). For a pull request that conflicts it is scheduled
+with or without that setting, as `hyp rebase --for-conflict`, which also journals
+`rebase_started` ([`foreman.md`](foreman.md)). It runs only while the lane's turn has ended.
 
 In order:
 

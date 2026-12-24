@@ -343,6 +343,7 @@ const (
 	KindAutoMergeFailed = "automerge_failed" // hyp automerge failed to arm auto-merge on a lane's pull request: pr, error
 	KindRebase          = "rebase"           // hyp rebase moved the branch onto the default branch and pushed it: onto, from, sha
 	KindRebaseFailed    = "rebase_failed"    // hyp rebase did not finish and the branch is as it was: failure_kind, reason, output, files
+	KindRebaseStarted   = "rebase_started"   // hyp rebase --for-conflict began, so the foreman does not ask again at this head: from
 	KindCISeen          = "ci_seen"          // the foreman first saw a head commit it has no push for: sha
 	KindNeedsYou        = "needs_you"        // the item went to Needs you: failure kind, reason, previous_status, whether the issue got its line
 	KindReport          = "report"           // the lane called `hyp lane report` because it is blocked: reason (one line, capped); Needs you follows

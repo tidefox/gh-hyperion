@@ -226,7 +226,8 @@ branch; `hyp rebase` itself also refuses while the lane's last heartbeat is rece
 the branch, checks the attribution trailers, runs `commands.verify`, and force-pushes with a
 lease. A conflict is not resolved there: the branch is left as it was and the conflicting files
 go into `.hyperion/brief.md`, and the foreman wakes the lane as a `conflict` failure within its
-two wakes or asks a person. When the lane rebases itself and ends its turn, the foreman pushes
+two wakes or asks a person. A pull request that conflicts is rebased the same way before its
+lane is woken, with or without `rebase.auto`, so that the base is fetched. When the lane rebases itself and ends its turn, the foreman pushes
 the rewritten branch with `hyp push --force` (leased on what `hyp` last pushed).
 
 `commands.deliver` is validated by the adapter and not run by Hyperion: it stays reserved
