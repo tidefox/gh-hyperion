@@ -5,6 +5,9 @@
   acme/widgets#13
   ----------------------------------------------------------------------------
   This lane                                                             lane 2
+  Harness                                                          Claude Code
+  Model                                                             Sonnet 5.5
+  Effort                                                                  high
   Cost                                                                   $0.84
   Time                                                                 43m 00s
   Tokens out                                                             18.4k
@@ -24,8 +27,6 @@
   internal/widgets/a/very/deeply/nested/package/size_test.go            +40 -0
   ----------------------------------------------------------------------------
   Setup
-  Model                                                             Sonnet 5.5
-  Effort                                                                  high
   Refused commands                                                           2
   Wakes                                                                      1
 
@@ -36,5 +37,4 @@
   Failing                                                                 lint
   Pending                                                                 test
   Not started                                                      attribution
-  Advisory                                                               cover
  up/down lane   esc back   n next   ctrl+p commands   t telemetry

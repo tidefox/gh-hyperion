@@ -206,5 +206,11 @@ func (m Model) trackName(c mapCard, w int) []seg {
 			out = append(out, t.text(strings.Repeat(" ", 2)), s)
 		}
 	}
+	// The least it says of the crew is the model: a harness alone tells lanes apart too rarely.
+	if who := m.crewOf(c.it); who.model != "" {
+		if s := who.segs(t, w-segsWidth(out)-2); s != nil {
+			out = append(append(out, t.text("  ")), s...)
+		}
+	}
 	return t.cutSegs(out, w)
 }

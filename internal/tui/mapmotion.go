@@ -39,7 +39,10 @@ type mapMotion struct {
 	began  time.Time
 	took   time.Duration // 0 when nothing glides
 	zoomed time.Time     // when the wheel last changed the level
-	cheers map[string]time.Time
+
+	rams  map[string]ram       // the cards just merged (mapspace.go)
+	lit   map[string]time.Time // when the lanes just claimed took off
+	rings []ring
 }
 
 // mapScene is the map as laid out, its level and the cell of it that is first on screen.
@@ -69,11 +72,16 @@ func (m Model) sceneAtRest() mapScene {
 
 func (m Model) sceneShown() mapScene {
 	s, mo := m.sceneAtRest(), m.chart.motion
-	if !mo.on || mo.took <= 0 {
+	if !mo.on {
+		return s
+	}
+	if mo.took <= 0 {
+		mo.ramming(&s, m.now())
 		return s
 	}
 	p := float64(m.now().Sub(mo.began)) / float64(mo.took)
 	if p < 0 || p >= 1 {
+		mo.ramming(&s, m.now())
 		return s
 	}
 	p = 1 - math.Pow(1-p, 3)
@@ -91,6 +99,9 @@ func (m Model) sceneShown() mapScene {
 			continue
 		}
 		if from.zoom == s.zoom {
+			if c.col == mapMerged && len(mo.rams) > 0 { // the pile moves when it is hit
+				continue
+			}
 			c.x, c.y = between(old.x, c.x), between(old.y, c.y)
 			continue
 		}
@@ -99,6 +110,9 @@ func (m Model) sceneShown() mapScene {
 		x, w := c.focus()
 		c.x, c.w, c.y, c.h = between(ox, x), between(ow, w), between(old.y, c.y), between(old.h, c.h)
 		c.steps, c.rows, c.between = nil, nil, true
+	}
+	if from.zoom == s.zoom {
+		mo.ramming(&s, m.now())
 	}
 	return s
 }
@@ -113,7 +127,7 @@ func (m *Model) glide(was, shown mapScene, w, h int) {
 	}
 	is, now := m.sceneAtRest(), m.now()
 	if m.chart.drag.moved || w != m.w || h != m.h || was.l.w == 0 {
-		mo.took = 0 // the map is under the pointer, or another one
+		mo.took, mo.rings = 0, nil // the map is under the pointer, or another one
 		return
 	}
 	took := time.Duration(0)
@@ -128,12 +142,11 @@ func (m *Model) glide(was, shown mapScene, w, h int) {
 		if old.x != c.x || old.y != c.y {
 			took = glideCards
 		}
-		if c.col == mapMerged && old.col != mapMerged {
-			if mo.cheers == nil {
-				mo.cheers = map[string]time.Time{}
-			}
-			mo.cheers[c.it.ID] = now
-		}
+	}
+	if was.zoom != is.zoom {
+		mo.rings, mo.rams = nil, nil // they are at places of the level that is left
+	} else if mo.happened(was.l, shown.l, is.l, now) {
+		mo.due = false
 	}
 	if was.zoom != is.zoom {
 		took = glideZoom
@@ -151,17 +164,22 @@ func (m *Model) nextFrame() tea.Cmd {
 		return nil
 	}
 	now := m.now()
-	for id, at := range mo.cheers {
-		if now.Sub(at) > cheerFor {
-			delete(mo.cheers, id)
-		}
-	}
+	soon := mo.settle(now)
 	wait := time.Duration(0)
 	if m.v.Foreman.Run.State == view.ForemanRunning {
 		wait = frameIdle
 	}
-	if n, _ := m.lanesAtWork(); n > 0 || len(mo.cheers) > 0 {
+	if n, _ := m.lanesAtWork(); n > 0 {
 		wait = frameWork
+	}
+	if _, _, on := m.comet(); on {
+		wait = frameWork
+	}
+	if _, on := m.cruising(); on {
+		wait = min(wait, frameWork*2)
+	}
+	if soon > 0 {
+		wait = soon
 	}
 	if mo.took > 0 {
 		if now.Sub(mo.began) < mo.took {
@@ -196,7 +214,7 @@ func (m Model) workOn(it view.Item) work {
 		return workNone
 	case f.inTurn, f.latest == verifyingNow:
 		return workLane
-	case f.pathKnown && f.step == stepCI && !f.failed:
+	case m.ciOf(it).goesOn():
 		return workCI
 	}
 	return workNone
@@ -249,14 +267,16 @@ func (m Model) drawLine(g *grid, x, y, n int, cell seg, run bool) {
 }
 
 // drawScan draws the bar at the foot of a running card: how far a full verify is by the last
-// one's time, else a light that goes to and fro.
-func (m Model) drawScan(g *grid, it view.Item, x, y, w int, on Colour) {
+// one's time or how many checks are done, else, below 0, a light that goes to and fro.
+func (m Model) drawScan(g *grid, share float64, x, y, w int, on Colour) {
 	t := m.theme
-	mark := "\u2581" // ▁
-	if t.Glyphs.Name == "plain" {
-		mark = "_"
+	mark, done := "\u2581", "\u2581" // ▁
+	if t.Colours.Blue == "" {
+		done = "\u2583" // ▃
 	}
-	share := m.cardState(it).share
+	if t.Glyphs.Name == "plain" {
+		mark, done = "_", "="
+	}
 	n := min(scanCells, w/2)
 	at := m.beat(frameWork/2) % max(1, 2*(w-n))
 	if at > w-n {
@@ -265,26 +285,10 @@ func (m Model) drawScan(g *grid, it view.Item, x, y, w int, on Colour) {
 	for i := range w {
 		cell := t.border(mark)
 		if share >= 0 && float64(i) < share*float64(w) || share < 0 && i >= at && i < at+n {
-			cell = t.blue(mark)
+			cell = t.blue(done)
 		}
 		g.put(x+i, y, on, cell)
 	}
-}
-
-// star says how bright a dot of the ground is now, from 0 at rest to 2. They come and go while the
-// foreman runs.
-func (m Model) star(x, y int) int {
-	h := uint32(x)*2654435761 ^ uint32(y)*2246822519
-	h ^= h >> 15
-	h *= 2654435761
-	h ^= h >> 13
-	switch (m.beat(frameIdle) + int(h%starsOneIn)) % starsOneIn {
-	case 0, 1, 3, 4:
-		return 1
-	case 2:
-		return 2
-	}
-	return 0
 }
 
 // drawCheers draws the sparks around what was just merged.
@@ -294,9 +298,9 @@ func (m Model) drawCheers(g *grid, l mapLayout) {
 	if t.Glyphs.Name == "plain" {
 		marks = []string{"*", ".", "+"}
 	}
-	for id, at := range m.chart.motion.cheers {
+	for id, r := range m.chart.motion.rams {
 		c, ok := l.find(id)
-		p := float64(m.now().Sub(at)-glideCards/2) / float64(cheerFor-glideCards/2)
+		p := float64(m.now().Sub(r.at)-ramHits) / float64(cheerFor-ramHits)
 		if !ok || p < 0 || p >= 1 {
 			continue
 		}

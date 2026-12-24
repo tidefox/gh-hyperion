@@ -71,6 +71,9 @@ type laneFacts struct {
 	// Where the lane is on its path, and whether that step failed (path.go).
 	step              pathStep
 	failed, pathKnown bool
+	// The commit it pushed last, and when (mapci.go).
+	head   string
+	pushed time.Time
 	// Of an item that waits on the operator, as its journal says: the pending needs_you entry's
 	// kind, reason and time, or the answer given since.
 	kind, asks, answer string
@@ -864,6 +867,7 @@ func (r *rowReader) read(j rowJob, open func(string) (*LaneLog, error), now time
 	}
 	f.latest = doingNow(out.Blocks, j)
 	f.step, f.failed, f.pathKnown = pathNow(out, j.it, f.latest == verifyingNow)
+	f.head, f.pushed = pushedLast(entries)
 	if f.latest == "" && len(f.tail) > 0 { // nothing said yet, or a lane with no stream
 		f.latest = f.tail[len(f.tail)-1]
 	}

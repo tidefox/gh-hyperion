@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"fmt"
 	"path"
 	"slices"
 	"strings"
@@ -23,6 +22,7 @@ const (
 	stepBroke
 	stepRuns
 	stepAsks
+	stepWaits // for something that has not begun
 )
 
 // laneStep is one step. began is of one that still runs, whose time is counted as it is drawn.
@@ -261,6 +261,12 @@ func (m Model) stepsOf(it view.Item) []laneStep {
 	add := func(s stepState, title, note string) []laneStep {
 		return append(out, laneStep{state: s, title: title, note: clean(note)})
 	}
+	withCI := func() []laneStep {
+		if c := m.ciOf(it); c.state != ciNone {
+			return append(out, c.step(m.now()))
+		}
+		return out
+	}
 	switch {
 	case it.Status == view.GroupNeedsYou:
 		title, note := "Needs you", m.doing(it, false).s
@@ -273,18 +279,14 @@ func (m Model) stepsOf(it view.Item) []laneStep {
 		case note == waitTitles[foreman.KindGate], f.pathKnown && f.step == stepApproval:
 			title, note = "Ready for you", "approve on GitHub"
 		}
+		out = withCI()
 		return add(stepAsks, title, note)
 	case !f.pathKnown:
 		return out
-	case f.step == stepCI && it.PR != nil && f.failed:
-		return add(stepBroke, "CI failed", strings.Join(it.PR.Checks.Failing, ", "))
 	case f.step == stepCI:
-		note := ""
-		if p := it.PR; p != nil && p.Checks.Counted > 0 {
-			note = fmt.Sprintf("%d of %d passed", p.Checks.Passed, p.Checks.Counted)
-		}
-		return add(stepRuns, "Waiting for CI", note)
+		return withCI()
 	case f.step == stepApproval:
+		out = withCI()
 		return add(stepAsks, "Ready for you", "approve on GitHub")
 	case f.parked:
 		return add(stepBroke, "Parked", "at a usage limit")
@@ -305,6 +307,8 @@ func (t Theme) stepMarkOf(s laneStep) seg {
 		return t.blue(t.Glyphs.cell(t.Glyphs.Pending))
 	case stepAsks:
 		return t.orange(t.Glyphs.NeedsYou)
+	case stepWaits:
+		return t.dim(t.Glyphs.Open)
 	}
 	return t.green(t.Glyphs.cell(t.Glyphs.Pass))
 }

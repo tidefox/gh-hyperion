@@ -274,9 +274,6 @@ func (p *factPanel) item(it view.Item) {
 	if it.Telemetry != nil {
 		run = *it.Telemetry
 	}
-	if run.Model == "" && ln != nil {
-		run.Model = ln.Model
-	}
 	claimed := !run.Claimed.IsZero()
 
 	title, slot := t.text("This lane"), it.Lane
@@ -326,6 +323,12 @@ func (p *factPanel) item(it view.Item) {
 			p.field("Waits on", t.text(clean(strings.Join(it.WaitsOn, ", "))))
 		}
 	}
+	who := m.crewOf(it)
+	for _, f := range [][2]string{{"Harness", who.harness}, {"Model", who.model}, {"Effort", who.effort}} {
+		if f[1] != "" {
+			p.field(f[0], t.text(f[1]))
+		}
+	}
 	if run.CostUSD > 0 {
 		p.field("Cost", t.text(fmt.Sprintf("$%.2f", run.CostUSD)), p.old(run.MeasuredAt)...)
 	}
@@ -360,12 +363,6 @@ func (p *factPanel) item(it view.Item) {
 
 	var setup []func()
 	set := func(name string, value seg) { setup = append(setup, func() { p.field(name, value) }) }
-	if run.Model != "" {
-		set("Model", t.text(shortModel(clean(run.Model))))
-	}
-	if run.Effort != "" {
-		set("Effort", t.text(clean(run.Effort)))
-	}
 	if run.Refused != nil {
 		v := t.text(strconv.Itoa(*run.Refused))
 		if *run.Refused > 0 {
@@ -605,9 +602,6 @@ func (p *factPanel) more(it view.Item, ln *view.Lane, run view.Telemetry) {
 	}
 	add("Tier", clean(it.Tier))
 	if ln != nil {
-		if ln.Harness != "claude" {
-			add("Harness", clean(ln.Harness))
-		}
 		if ln.State == view.LaneOperator {
 			add("State", ln.State)
 		}

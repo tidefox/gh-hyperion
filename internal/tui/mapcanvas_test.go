@@ -208,11 +208,11 @@ func TestAMergedCardGlidesToTheBaseBranch(t *testing.T) {
 	if c := place(); to.col != mapMerged || c.x != from.x || c.y != from.y {
 		t.Fatalf("it starts at %d,%d, was at %d,%d", c.x, c.y, from.x, from.y)
 	}
-	*at = at.Add(glideCards / 4)
+	*at = at.Add((ramBack + ramHits) / 2)
 	if c := place(); c.x <= from.x || c.x >= to.x {
 		t.Errorf("on its way it is at %d, from %d to %d", c.x, from.x, to.x)
 	}
-	*at = at.Add(glideCards)
+	*at = at.Add(ramFor)
 	if c := place(); c.x != to.x || c.y != to.y {
 		t.Errorf("it ends at %d,%d, not %d,%d", c.x, c.y, to.x, to.y)
 	}

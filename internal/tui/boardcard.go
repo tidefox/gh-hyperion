@@ -250,8 +250,12 @@ func (m Model) checksWords(p *foreman.SnapshotPR) seg {
 	switch c := p.Checks; {
 	case len(c.Failing) > 0:
 		return t.red(g.Fail + " Failed " + clean(strings.Join(c.Failing, ", ")))
+	case p.Verdict == verdictNoStart:
+		return t.red(g.Fail + " CI never started")
 	case c.Counted > 0 && c.Passed >= c.Counted:
 		return t.green(g.Pass + " Checks passed")
+	case c.Counted > 0 && len(c.NotStarted) >= c.Counted:
+		return t.dim("Checks not started yet")
 	case c.Counted > 0:
 		return t.blue(g.Pending + " Checks running")
 	}
