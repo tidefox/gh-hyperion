@@ -79,6 +79,8 @@ type Model struct {
 	bd    boardState // where the board's cursor and scrolling are
 	chart mapState   // the map of the lanes, the home view when it is on (map.go)
 
+	summary summaryState // the selected item's, for the panel beside the map (mappanel.go)
+
 	trends trendsState // the Telemetry view in place of both (telemetry.go)
 
 	slots  int    // Options.Slots
@@ -187,7 +189,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		read = m.pollStream()
 	}
 	m.markOpened()
-	return m, tea.Batch(cmd, read)
+	return m, tea.Batch(cmd, read, m.pollSummary())
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -234,7 +236,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.takeStream(msg)
 	case wholeMsg:
 		m.takeDiff(msg)
+	case summaryMsg:
+		m.takeSummary(msg)
 	case tickMsg:
+		m.summary.stale = true
 		lane := tea.Batch(m.pollStream(), m.pollPace(), m.pollQuota(), m.pollRows())
 		if m.loading {
 			return m, tea.Batch(lane, m.tick())

@@ -4,35 +4,35 @@
  Queue  2                   Building  1              Checks  1                Needs you  2              main today  9       Pick the rounding rule
                                                                                                                             acme/widgets#42
 ·                       ·   ·   ·   ·   ·   ·   ·   ·                       ·   ·   ·   ·   ·   ·   · ┃
-   ○ Export orders as   ┄┄━━━━━━━━━━━━━━━━━━━━━━━━━━━  ● Cart total with    ──────────────────────────┫   ✓ Send            This lane                   lane 3
-·    CSV                ·   ·   ·   ·   ·   ·   ·   ·    coupons            ·   ·   ·   ·   ·   ·   · ┃     receipts by…    Cost                         $0.12
-     Waits on #41                                        Running the full …                           ┃     14m ago         Time                        8m 20s
-·                       ·   ·   ·   ·   ·   ·   ·   ·    #41     12m  $0.31 ·   ·   ·   ·   ·   ·   · ┃                     Tokens out                    5.2k
-                                                                                                      ┃                     Context                41k of 200k
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·
-                                                                                                      ┃                     Done when                   0 of 2
-·  ○ Faster image       · ━━  ● Search by colour   ───────────────────────────────────────────────────┫   ✓ Trim spaces     ○ One rounding rule
-     upload                     Reading                                                               ┃     in names        ○ Receipts match the total
-·    Ready for a free … ·       internal/search     ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃     21m ago
-                                #44      3m  $0.06                                                    ┃                     Files                     none yet
+   ○ Export orders as   ┄┄━━━━━━━━━━━━━━━━━━━━━━━━━━━  ● Cart total with    ──────────────────────────┫   ✓ Send            ◆ Which rounding rule should tax
+·    CSV                ·   ·   ·   ·   ·   ·   ·   ·    coupons            ·   ·   ·   ·   ·   ·   · ┃     receipts by…      use?
+     Waits on #41                                        Running the full …                           ┃     14m ago         Both pass today's tests. They
+·                       ·   ·   ·   ·   ·   ·   ·   ·    #41     12m  $0.31 ·   ·   ·   ·   ·   ·   · ┃                     differ by a cent on some orders.
+                                                                                                      ┃
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   a) Round each line
+                                                                                                      ┃                        Matches the printed receipt.
+·  ○ Faster image       · ━━  ● Search by colour   ───────────────────────────────────────────────────┫   ✓ Trim spaces        Recommended.
+     upload                     Reading                                                               ┃     in names        b) Round the total once
+·    Ready for a free … ·       internal/search     ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃     21m ago            Fewer steps, but a receipt can
+                                #44      3m  $0.06                                                    ┃                        be a cent off.
 ·   ·   ·   ·   ·   ·   ·                           ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·
-                                                                                                      ┃                     Setup
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ▌                       ┃                     Model                   Sonnet 5.6
-                          ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌ ◆ Pick the rounding  ─┫   ✓ Keep the        Effort                      medium
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ▌   rule                ┃     cart after …    Refused commands                 0
-                                                                              ▌   Asks: Which round…  ┃     28m ago         Wakes                            0
+                                                                                                      ┃                     This lane                   lane 3
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ▌                       ┃                     Cost                         $0.12
+                          ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌ ◆ Pick the rounding  ─┫   ✓ Keep the        Time                        8m 20s
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ▌   rule                ┃     cart after …    Tokens out                    5.2k
+                                                                              ▌   Asks: Which round…  ┃     28m ago         Context                41k of 200k
 ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ▌   #42      8m  $0.12  ┃
-                                                                              ▌                       ┃
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·
-                                                                                                      ┃
+                                                                              ▌                       ┃                     Done when                   0 of 2
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ○ One rounding rule
+                                                                                                      ┃                     ○ Receipts match the total
 ·   ·   ·   ·   ·   ·   · ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ◆ Fix empty cart new ─┫   ✓ Show stock
-                                                                                  crash               ┃     on the list
+                                                                                  crash               ┃     on the list     Files                     none yet
 ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     Ready for your ap…  ┃     35m ago
-                                                                                  #39     20m  $0.18  ┃
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                         ┃ ·   ·   ·   ·   ·
-                                                                                                      ┃
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃
-                                                                                                      ┃   ✓ Older work
+                                                                                  #39     20m  $0.18  ┃                     Setup
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                         ┃ ·   ·   ·   ·   ·   Model                   Sonnet 5.6
+                                                                                                      ┃                     Effort                      medium
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃                     Refused commands                 0
+                                                                                                      ┃   ✓ Older work      Wakes                            0
 ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃     34
                                                                                                       ┃     42m ago
 ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃
