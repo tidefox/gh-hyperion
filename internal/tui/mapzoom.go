@@ -1,15 +1,14 @@
 package tui
 
 import (
-	"slices"
+	"fmt"
 	"strings"
 
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
 // The map's other levels (docs/ui-design.md, "Map"). Further out every item is one line, so that
-// a full board fits on a screen. Closer, larger cards say how each lane is getting on: a card is
-// as high as what it says, so the tracks are not evenly apart.
+// a full board fits on a screen. Closer, each lane's track opens into the steps it took.
 
 // mapZoom is how near the map is looked at.
 type mapZoom int
@@ -23,11 +22,10 @@ const (
 const mapMinLine = 13 // the narrowest a column is at one line an item: all five fit 80 columns
 
 const (
-	mapCloseCard = 44 // the narrowest a card is drawn close up, where the screen has the room
-	mapCloseMax  = 56
-	mapCloseDone = 36 // the width of a merged item's card
-	mapActs      = 3  // the acts and words a lane's card ends with
-	mapAskLines  = 6  // the most lines of a question on a card
+	mapCloseCard = 30 // the width of a queued item's card and a merged one's close up
+	mapStep      = 25 // the width of a step
+	mapStepGap   = 3  // the line between two
+	mapSteps     = 8  // the most steps on a track
 )
 
 // mapLineWidth is the width of a column at one line an item, on a map of w cells: a fifth of
@@ -46,15 +44,9 @@ func (m Model) drawMapLine(g *grid, c mapCard, on Colour, edge seg) {
 // mapRow is one line of a card close up.
 type mapRow struct{ left, right []seg }
 
-// mapCloseWidths is the width of a card and of a merged one on a map of w cells.
-func mapCloseWidths(w int) (card, done int) {
-	most := max(mapMinCard, w-2)
-	return min(max(mapCloseCard, min(w/2-7, mapCloseMax)), most), min(mapCloseDone, most)
-}
-
-// closeRows is what the card of it says close up, in w cells of card.
+// closeRows is what the card of a queued or a merged item says close up, in w cells of card.
 func (m Model) closeRows(it view.Item, col, w int) []mapRow {
-	t, f := m.theme, m.facts[it.ID]
+	t := m.theme
 	room := w - 3
 	mark, news := m.cardMarks(it, col)
 
@@ -76,93 +68,67 @@ func (m Model) closeRows(it view.Item, col, w int) []mapRow {
 	}
 	switch col {
 	case mapQueue:
-		say(m.doing(it, true), mapAskLines)
-		return out
+		say(m.doing(it, true), 2)
 	case mapMerged:
 		say(t.second(formatAge(m.now().Sub(it.DoneAt))+" ago"), 1)
-		return out
 	}
-
-	if f.pathKnown {
-		line, used := []seg{indent}, 0
-		for _, s := range m.pathSteps(it, f.step, f.failed) {
-			n := segsWidth(s)
-			if used > 0 && used+2+n > room-2 {
-				add(line...)
-				line, used = []seg{indent}, 0
-			}
-			if used > 0 {
-				line, used = append(line, indent), used+2
-			}
-			line, used = append(line, s...), used+n
-		}
-		add(line...)
-	} else {
-		add(indent, t.dim("its step is not known"))
-	}
-	if len(it.Checks) > 0 {
-		add(indent, t.second(checksMet(it.Checks)+" checks met"))
-	}
-
-	switch {
-	case it.Status == view.GroupNeedsYou:
-		say(t.orange(m.doing(it, false).s), mapAskLines)
-	default:
-		acts := f.acts
-		if len(acts) == 0 && f.latest != "" { // a lane with no stream, or one that cannot be read
-			acts = []string{f.latest}
-		}
-		for _, s := range acts {
-			say(t.second(s), 1)
-		}
-	}
-
-	spent, id := t.dim(m.mapSpent(it)), "  "+cardNumber(it)
-	if lane := id + "  lane " + clean(it.Lane); it.Lane != "" && cells.StringWidth(lane)+spent.width() < room {
-		id = lane
-	}
-	out = append(out, mapRow{[]seg{t.dim(id)}, []seg{spent}})
 	return out
 }
 
-// lastActs is the latest things a lane did or said, the oldest first, each on one line.
-func lastActs(blocks []LaneBlock, j rowJob) []string {
-	var out []string
-	for i := len(blocks) - 1; i >= 0 && len(out) < mapActs; i-- {
-		if s := actWords(blocks[i], j); s != "" {
-			out = append(out, s)
-		}
+// trackSteps is the steps drawn on an item's track: the latest, after one that says how many came
+// before them.
+func (m Model) trackSteps(it view.Item) []laneStep {
+	all := m.stepsOf(it)
+	if len(all) == 0 {
+		return []laneStep{{state: stepRuns, title: "Just started", note: m.facts[it.ID].latest}}
 	}
-	slices.Reverse(out)
-	return out
+	if n := len(all) - mapSteps + 1; n > 1 {
+		return append([]laneStep{{title: fmt.Sprintf("%d earlier steps", n), note: "enter shows them"}}, all[n:]...)
+	}
+	return all
 }
 
-// actWords is one block as a card says it, "" for one that is neither an act nor words.
-func actWords(b LaneBlock, j rowJob) string {
-	switch b.Kind {
-	case BlockText:
-		return proseLine(b.Text)
-	case BlockEvent:
-		return oneLineText(blockLines(b)[0])
-	case BlockTool:
+// drawTrack draws a lane's name and its steps, joined by the line of its track. The name stays on
+// screen as the steps scroll under it.
+func (m Model) drawTrack(g *grid, c mapCard, pad int) {
+	t, marks := m.theme, m.theme.Glyphs.mapLines()
+	sel, asks := c.it.ID == m.chart.sel, c.it.Status == view.GroupNeedsYou
+	name := m.trackName(c, max(mapStep, min(m.mainWidth()-2, c.w)))
+	g.put(max(c.x, min(m.chart.x+1, c.x+c.w-segsWidth(name))), c.y, "", name...)
+
+	for i, s := range c.steps {
+		x, last := c.x+i*(mapStep+mapStepGap), i == len(c.steps)-1
+		on := t.Colours.Raised
 		switch {
-		case b.hook || b.Tool == "Bash" && view.RunsVerify(b.Text, j.verify):
-			if b.Status == ToolRunning {
-				return verifyingNow
-			}
-			return "Ran the full verify"
-		case b.desc != "":
-			return oneLineText(b.desc)
-		case b.Tool == "Bash":
-			return oneLineText(b.Text)
+		case sel:
+			on = t.Colours.Selected
+		case last && asks:
+			on = t.Colours.NeedsYouSurface
 		}
-		text := b.Text
-		if j.worktree != "" {
-			text = strings.TrimPrefix(text, j.worktree+"/")
+		edge := t.text(" ")
+		if sel && last {
+			edge = t.blue(t.Glyphs.Cursor).strong()
 		}
-		return oneLineText(b.Tool + " " + text)
+		for y := 1; y < c.h; y++ {
+			g.put(x, c.y+y, on, edge, t.text(strings.Repeat(" ", mapStep-1)))
+		}
+		if i > 0 {
+			g.put(x-mapStepGap, c.y+1+pad, "", t.green(strings.Repeat(marks.passed, mapStepGap-1)+marks.next))
+		}
+		stepMark, title, note := t.stepMarkOf(s), t.bold(s.title), t.second(s.note)
+		if s.state == stepBroke {
+			note = t.red(s.note)
+		}
+		if i == 0 && len(c.steps) == mapSteps && s.took == 0 && s.note == "enter shows them" {
+			stepMark, title = t.dim(t.Glyphs.Ellipsis), t.second(s.title)
+		}
+		g.put(x+1, c.y+1+pad, on, t.cutSegs([]seg{stepMark.strong(), t.text(" "), title}, mapStep-2)...)
+		took := t.dim(m.stepTime(s))
+		if took.s != "" {
+			g.put(x+mapStep-1-took.width(), c.y+2+pad, on, took)
+		}
+		g.put(x+3, c.y+2+pad, on, t.cutSegs([]seg{note}, mapStep-4-took.width()-min(1, took.width()))...)
 	}
-	return ""
 }
 
 // zoomMap goes a level nearer or further out, where there is one, and keeps the selected card on

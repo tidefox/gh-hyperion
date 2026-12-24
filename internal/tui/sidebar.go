@@ -300,8 +300,14 @@ func (p *factPanel) item(it view.Item) {
 		}
 	}
 	if m.mapPanel() {
+		if c := it.Contract; c != nil && c.Goal != "" {
+			for _, l := range wrapped("", c.Goal, p.w) {
+				p.line([]seg{t.second(l)}, nil)
+			}
+		}
 		p.ask(it)
 		p.summary(it)
+		p.steps(it)
 	}
 	p.section(title, right)
 

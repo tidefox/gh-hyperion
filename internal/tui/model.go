@@ -257,6 +257,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.mouse(msg)
 	case tea.MouseWheelMsg:
 		return m, m.mouse(msg)
+	case tea.MouseMotionMsg:
+		return m, m.dragMap(msg)
+	case tea.MouseReleaseMsg:
+		return m, m.dragMap(msg)
 	}
 	return m, nil
 }

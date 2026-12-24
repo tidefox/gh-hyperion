@@ -68,14 +68,19 @@ Where a card stands says how far its work has come.
   in the merged column. `new`, what the lane does now, time and cost are left out. Needs you and the
   selected item keep their surfaces. Tracks, waiting lines, dots, arrows and clicks are as at the
   other levels.
-- **Closer.** A card is
-  as high as what it says and at least 44 columns wide where the screen has the room, so fewer
-  columns fit and the map scrolls further. A lane's card has its whole title, with its type and
-  scope; its steps from Claimed to Merged with the one it is on; how many of its done-when checks
-  are met; its last three acts or words; and its number, lane, time and cost. In Needs you the
-  question, or the reason it waits, stands in place of the acts, on at most six lines. Queued and
-  merged cards have their whole title. Tracks, waiting lines, dots, arrows and clicks are as further
-  out.
+- **Closer.** Each lane's track opens into the steps it took, as cards joined by the track's line:
+  - A step is what the lane did in a few words, what came of it and how long that ran, from one
+    second up: read, edited, tested, committed, the full verify, a command. Reads in a row are one
+    step, and so are edits, passing tests and commands. Words, thoughts and `git add` are none.
+  - What failed or was refused is a step of its own, with a red mark and what it said.
+  - The last step is what goes on now: the running call, waiting for CI with its count, the question
+    or the approval that waits for the operator, on the needs-you surface.
+  - At most eight are drawn. The first of them then says how many came before; `enter` shows all.
+  - The latest steps of all lanes are in one column, so that what each does now is seen together.
+    The lane's name stands over its track, with number, time and cost where they fit, and stays on
+    screen as the steps scroll.
+  - Queued and merged cards have their whole title. Waiting lines, dots, arrows and clicks are as
+    further out.
 - **Ground.** Dots, every fourth cell of every second line. They belong to the map, so they move with
   the cards and scrolling is seen. None with `NO_COLOR`.
 - **What waits on what.** A dotted line joins a queued item to the track of each running one it waits
@@ -84,8 +89,15 @@ Where a card stands says how far its work has come.
   down. The map scrolls to the selected card where it is wider or higher than the screen; the
   columns' names stay. `enter` or a second click opens the item: its card, its conversation, or
   else its telemetry.
+- **Moving the map.** `shift` with the arrows, or `H` `J` `K` `L`, moves it without choosing, and so
+  does dragging it. It stays where it was put until an item is chosen or the level changes. `0` goes
+  to the nearest level at which all of it is on screen.
+- **Overview.** Where the map is larger than the screen, and that at least 80 by 20 cells, the whole
+  of it is drawn small in the lower right corner with the part on screen marked. It moves to the left
+  corner rather than cover the selected card.
 - **Beside it.** The selected item's telemetry from 160 columns; `t` swaps it in below that. Above
   its numbers, so that the operator can often decide without opening the lane:
+  - What the item is for: the goal its contract names, if it names one.
   - What an item in Needs you asks or waits for, whole and wrapped: the question with its lettered
     choices on lines of their own and the recommended one marked, or the reason. Nothing is answered
     from here; `enter` opens the card.
@@ -94,15 +106,14 @@ Where a card stands says how far its work has come.
     the last of them says how many are left out. It is read for the selected item only, aside from
     the drawing, and again as the clock ticks. A link or a file that is not a regular one is not
     read, and no more than 12000 bytes are.
-  - Both are drawn without control and direction characters or HTML markup. What stands between
-    tags or in a comment is shown.
+  - The lane's latest five steps, as on its track close up.
+  - The question and the summary are drawn without control and direction characters or HTML
+    markup. What stands between tags or in a comment is shown.
 - **Scrolling the panel.** The wheel over it moves a line, `pgup` and `pgdown` on the map a page.
   Scrolled, the summary is whole and the numbers follow it. While there is more under the panel,
   its last line says so. Choosing another item starts it at the top. The same holds where `t`
   swaps it in.
 - An empty part says so: nothing is ready (and how many are in Inbox), no lane is running.
-
-Still to come: moving the map by hand.
 
 ## Lanes
 

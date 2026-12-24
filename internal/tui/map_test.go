@@ -174,10 +174,15 @@ func TestAClickOnTheMapSelectsThenOpens(t *testing.T) {
 	if m = send(m, at); m.chart.sel != "PVTI_41" || m.entered() {
 		t.Fatalf("a click selected %s", m.chart.sel)
 	}
-	if m = send(m, at); !m.entered() {
+	if m = send(m, letGo(at)); m.entered() {
+		t.Error("letting go of the click that selected opened the lane")
+	}
+	if m = send(send(m, at), letGo(at)); !m.entered() {
 		t.Error("a second click did not open the lane")
 	}
 }
+
+func letGo(at tea.MouseClickMsg) tea.MouseReleaseMsg { return tea.MouseReleaseMsg(at) }
 
 func TestTheTopLineOpensTheMap(t *testing.T) {
 	m := draftModel(t, 160, 44, draftView(), draftOptions(t))

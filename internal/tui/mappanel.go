@@ -178,6 +178,24 @@ func (p *factPanel) ask(it view.Item) {
 	}
 }
 
+// panelSteps is how many of a lane's latest steps the panel lists.
+const panelSteps = 5
+
+// steps lists the lane's latest steps, each with its mark and how long it took.
+func (p *factPanel) steps(it view.Item) {
+	m, t := p.m, p.m.theme
+	all := m.stepsOf(it)
+	if len(all) == 0 {
+		return
+	}
+	p.section(t.text("Latest steps"), "")
+	for _, s := range all[max(0, len(all)-panelSteps):] {
+		took := t.dim(m.stepTime(s))
+		left := []seg{t.stepMarkOf(s).strong(), t.text(" " + s.title)}
+		p.line(t.cutSegs(left, max(1, p.w-took.width()-1)), []seg{took})
+	}
+}
+
 // summary is the lane's own account of its change, drawn as a conversation draws what a model
 // writes but for its HTML, whole: document folds it.
 func (p *factPanel) summary(it view.Item) {

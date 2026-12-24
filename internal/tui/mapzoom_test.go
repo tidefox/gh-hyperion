@@ -11,8 +11,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
-
-	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
 // cardText is what the card of an item says, its lines joined by newlines.
@@ -68,7 +66,7 @@ func TestKeysAndCtrlWheelZoomTheMap(t *testing.T) {
 	has(t, footer(mapOn(t, 80, 30, draftView())), []string{"+ zoom in", "ctrl+p commands"}, nil)
 	for _, in := range []string{"+", "="} {
 		z := press(m, in)
-		if c := mapCardOf(t, z, "PVTI_41"); z.chart.zoom != zoomClose || c.w <= far.w || c.h <= far.h {
+		if c := mapCardOf(t, z, "PVTI_41"); z.chart.zoom != zoomClose || len(c.steps) == 0 || far.steps != nil {
 			t.Errorf("%s: the card is %dx%d, was %dx%d", in, c.w, c.h, far.w, far.h)
 		}
 		has(t, footer(z), []string{"- zoom out"}, []string{"+ zoom in"})
@@ -82,35 +80,6 @@ func TestKeysAndCtrlWheelZoomTheMap(t *testing.T) {
 	}
 	if back := ctrlWheel(z, tea.MouseWheelDown); back.chart.zoom != zoomCards || back.chart.sel != m.chart.sel {
 		t.Errorf("ctrl with the wheel down: level %d, selected %s", back.chart.zoom, back.chart.sel)
-	}
-}
-
-func TestACardCloseUpSaysHowItsLaneIsGettingOn(t *testing.T) {
-	v := draftView()
-	v.Groups[1].Items[0].Title = "feat(cart): keep the total of a cart with several coupons at zero or above"
-	m := press(mapOn(t, 160, 44, v), "+")
-	got := cardText(t, m, "PVTI_41")
-	has(t, unwrapped(got), []string{"feat(cart): keep the total of a cart with several", "at zero or above",
-		"3 of 4 checks met", "#41 lane 1", "12m $0.31"}, nil)
-	for _, name := range stepNames {
-		has(t, got, []string{name}, nil)
-	}
-	f := m.facts["PVTI_41"]
-	if len(f.acts) != mapActs || f.acts[mapActs-1] != verifyingNow {
-		t.Fatalf("the last acts are %q", f.acts)
-	}
-	has(t, got, []string{"Commit the fix", "The rule holds", verifyingNow}, []string{"Run the cart tests"})
-	// The step it is on has its own mark.
-	has(t, got, []string{m.theme.Glyphs.cell(m.theme.Glyphs.Pending) + " " + stepNames[f.step]}, nil)
-}
-
-func TestACardInNeedsYouShowsItsQuestion(t *testing.T) {
-	m := press(mapOn(t, 160, 44, draftView()), "+")
-	got := cardText(t, m, "PVTI_42")
-	has(t, unwrapped(got), []string{"Asks: Which rounding rule should tax use? Both pass today's tests. They differ by a cent on some orders.",
-		"0 of 2 checks met", "Approval"}, nil)
-	for _, s := range m.facts["PVTI_42"].acts {
-		has(t, got, nil, []string{s})
 	}
 }
 
@@ -131,8 +100,9 @@ func TestTheSelectionStaysOnScreenThroughAZoom(t *testing.T) {
 		on := func(m Model, what string) {
 			t.Helper()
 			c := mapCardOf(t, m, m.chart.sel)
-			x, y := c.x-m.chart.x, c.y-m.chart.y
-			if x < 0 || x+c.w > m.mainWidth() || y < 0 || y+min(c.h, m.listHeight()-mapHead) > m.listHeight()-mapHead {
+			x, cw := c.focus()
+			x, y := x-m.chart.x, c.y-m.chart.y
+			if x < 0 || x+cw > m.mainWidth() || y < 0 || y+min(c.h, m.listHeight()-mapHead) > m.listHeight()-mapHead {
 				t.Errorf("%v %s: %s is off the screen", size, what, m.chart.sel)
 			}
 		}
@@ -179,7 +149,7 @@ func TestClicksTracksAndWaitingLinesCloseUp(t *testing.T) {
 	marks := m.theme.Glyphs.mapLines()
 	// The queued item waits on #41: their lines are joined, and #41's track comes to its card.
 	from, to := mapCardOf(t, m, "PVTI_45"), mapCardOf(t, m, "PVTI_41")
-	line := screen[bodyTop+mapHead+to.y+l.pad-m.chart.y]
+	line := screen[bodyTop+mapHead+to.line(l.pad)-m.chart.y]
 	has(t, line, []string{marks.passed + marks.passed}, nil)
 	has(t, screen[bodyTop+mapHead+from.y+l.pad-m.chart.y], []string{marks.straight}, nil)
 	// A click on a card's last line selects it.
@@ -250,27 +220,6 @@ func TestAKeyOnABusyMapDrawsWithinAFrame(t *testing.T) {
 		}
 		if best > 16*time.Millisecond {
 			t.Errorf("zoom %q: a key press took %s to draw", zoom, best)
-		}
-	}
-}
-
-// A lane with no journal of its claim still has a card close up.
-func TestACardWithNoPathSaysSo(t *testing.T) {
-	m := press(mapOn(t, 160, 44, draftView()), "+")
-	m.facts["PVTI_44"] = laneFacts{latest: "cannot read the lane"}
-	has(t, cardText(t, m, "PVTI_44"), []string{"its step is not known", "cannot read the lane"}, []string{stepNames[stepClaimed]})
-}
-
-func TestActWords(t *testing.T) {
-	j := rowJob{worktree: "/w", verify: "go test ./...", it: view.Item{}}
-	for want, b := range map[string]LaneBlock{
-		"Read internal/a.go":  {Kind: BlockTool, Tool: "Read", Text: "/w/internal/a.go"},
-		"ls":                  {Kind: BlockTool, Tool: "Bash", Text: "ls"},
-		"Ran the full verify": {Kind: BlockTool, Tool: "Bash", Text: "go test ./...", Status: "ok"},
-		"":                    {Kind: BlockThink},
-	} {
-		if got := actWords(b, j); got != want {
-			t.Errorf("%+v is %q, not %q", b, got, want)
 		}
 	}
 }

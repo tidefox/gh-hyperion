@@ -1,30 +1,30 @@
  hyperion  acme-widgets     Map   Lanes   Board   Telemetry       ◆ 2 need you
 
 
-                                   Needs you  2
+ What each lane did  4
 
-tal with coupons                 ───────────────────────────────────────────────
-ed  ✓ Building  ● Verify  ○ Push
- Approval  ○ Merged               ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
-checks met
-the fix                           ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
-e holds for one coupon and for …
- the full verify                  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
-ne 1                  12m  $0.31
-  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
-────────────────────────────────────────────────────────────────────────────────
-  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+ ● Cart total with coupons  #41  12m  $0.31·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+ go test ./internal/c… ━━▸ ✓ Committed             ━━▸ ● Full verify           ─
+ 14 passed        2.1s ·     fix(cart): keep a to… ·                      0:38 ·
 
-  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ● Search by colour  #44  ·
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ● Reading search        ─
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     internal         0:02 ·
 
-  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌ ◆ Pick the rounding rule                  ─
-  ·   ·   ·   ·   ·   ·   ·   ·   ·▌   ✓ Claimed  ◆ Building  ○ Verify  ○ Push
-                                   ▌   ○ CI  ○ Approval  ○ Merged
-  ·   ·   ·   ·   ·   ·   ·   ·   ·▌   0 of 2 checks met
-                                   ▌   Asks: Which rounding rule should tax
-  ·   ·   ·   ·   ·   ·   ·   ·   ·▌   use? Both pass today's tests. They
-                                   ▌   differ by a cent on some orders.
-  ·   ·   ·   ·   ·   ·   ·   ·   ·▌   #42  lane 3                   8m  $0.12
+ ◆ Pick the rounding rule  #42  8m  $0.12  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+ Read 9 files          ━━▸ ✓ Compared 200 sample … ━━▸▌◆ Asked you             ─
+ 5 searches, tax… 9.2s ·     3 differ by one c… 6s ·  ▌  Which rounding rule … ·
+
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ◆ Fix empty cart crash   ·
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◆ Ready for you         ─
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     approve on GitHub     ·
+
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪·
+                                                       ·············▪▪▪▪▪▪▪▪▪▪▪
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·············▪▪▪▪▪▪▪▪▪▪▪·
+                                                       ·····················▪▪▪
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·····················▪▪▪·
 
  ←→↑↓ choose   enter open   n next   t telemetry   - zoom out   ctrl+p commands

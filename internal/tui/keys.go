@@ -51,6 +51,8 @@ const (
 	actMap     // the map of the lanes, and back to their list
 	actZoomIn  // the map a level nearer
 	actZoomOut // and a level further out
+	actPan     // move the map under the screen
+	actFit     // the whole map on the screen
 )
 
 // binding is one row of a key table. label is how the bottom line names the key; a row with
@@ -99,6 +101,8 @@ func keyTable(g Glyphs) []binding {
 		{actMap, []string{"M"}, "M"},
 		{actZoomIn, []string{"+", "="}, "+"},
 		{actZoomOut, []string{"-"}, "-"},
+		{actFit, []string{"0"}, "0"},
+		{actPan, []string{"shift+left", "shift+right", "shift+up", "shift+down", "H", "L", "K", "J"}, ""},
 	}
 }
 
