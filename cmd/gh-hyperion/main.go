@@ -23,7 +23,7 @@ const usage = `usage:
   gh-hyperion commits check-msg <file>
       Checks one commit message the same way, as the commit-msg hook does: exit 1 with
       the reason when it fails. Comment lines (#) and leading blank lines are ignored.
-` + checkfixUsage + "\n" + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + rulingUsage + "\n" + followUpsUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + nextUsage + "\n" + planUsage + "\n" + automergeUsage + "\n" + reviewerUsage + "\n" + issueUsage + "\n" + labelsUsage + "\n" + ghUsage + "\n" + tokenUsage + "\n" + credentialUsage + "\n" + doctorUsage + "\n" + usageUsage + "\n" + paceUsage + "\n" + ciLedgerUsage + "\n" + statsUsage + "\n" + uiUsage
+` + checkfixUsage + "\n" + initUsage + "\n" + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + rulingUsage + "\n" + followUpsUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + nextUsage + "\n" + planUsage + "\n" + automergeUsage + "\n" + reviewerUsage + "\n" + issueUsage + "\n" + labelsUsage + "\n" + ghUsage + "\n" + tokenUsage + "\n" + credentialUsage + "\n" + doctorUsage + "\n" + usageUsage + "\n" + paceUsage + "\n" + ciLedgerUsage + "\n" + statsUsage + "\n" + uiUsage
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -62,6 +62,7 @@ var commands = []command{
 	{"gh", nil},
 	{"hook", []string{"heartbeat", "no-wait", "verify", "conductor-guard"}},
 	{"in-review", nil},
+	{"init", nil},
 	{"issue", []string{"create", "edit", "close", "reopen", "comment"}},
 	{"labels", []string{"sync"}},
 	{"lane", []string{"headless", "start", "tail", "record", "sweep", "park", "resume", "review-wake", "escalate", "fresh-session", "report", "say", "hold", "release", "stop", "override", "done"}},
@@ -123,6 +124,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return commitsCheckMsg(args[2:], stdout, stderr)
 	case len(args) >= 2 && args[0] == "commits" && args[1] == "check-fix":
 		return commitsCheckFix(args[2:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "init":
+		return initCmd(args[1:], stdout, stderr)
 	case len(args) >= 2 && args[0] == "adapter" && args[1] == "check":
 		return adapterCheck(args[2:], stdout, stderr)
 	case len(args) >= 2 && args[0] == "app" && args[1] == "check":
