@@ -337,7 +337,7 @@ func (mapView) does(m Model, a action) string {
 
 func (mapView) hinted(m Model) []named {
 	out := []named{{act: actMove, key: m.theme.Glyphs.MoveAll}, {act: actOpen, what: "open"}, {act: actBack},
-		{act: actNext}, {act: actZoomIn}, {act: actZoomOut}, {act: actCommands}, {act: actMap},{act: actBoard}, {act: actForeman}, {act: actConductor}, {act: actHelp}}
+		{act: actNext}, {act: actZoomIn}, {act: actZoomOut}, {act: actCommands}, {act: actMap}, {act: actBoard}, {act: actForeman}, {act: actConductor}, {act: actHelp}}
 	if m.w < threeFrom {
 		out = slices.Insert(out, 4, named{act: actTelemetry})
 	}
