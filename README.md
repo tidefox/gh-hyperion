@@ -1,109 +1,338 @@
-# gh-hyperion
+<div align="center">
 
-A generic harness for running coding agents on a project. It captures work onto a board, runs
-one agent lane per item in its own git worktree, watches CI from outside the agent, and asks a
-human only at the gates the project names. A project opts in with one adapter file,
-`.hyperion.toml`.
+# Hyperion
 
-**Status:** early; nothing here is stable yet. What has run live, against GitHub:
+**Give coding agents a board, a lane each, and a foreman. Keep the decisions for yourself.**
 
-- As the GitHub App, with no `gh` login on the host: `push` (branch and pull request, with a
-  review request), `fetch`, `app check`, `issue comment`, and `gh` (the read door).
-- The board, claim, lanes and the foreman built this repository through lanes: items claimed
-  from the board, worked in worktrees, pushed and opened by the App, and merged by the owner.
+[![CI](https://github.com/tidefox/gh-hyperion/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tidefox/gh-hyperion/actions/workflows/ci.yml)
+[![Latest tag](https://img.shields.io/github/v/tag/tidefox/gh-hyperion?label=version&color=739df2)](https://github.com/tidefox/gh-hyperion/tags)
+[![Go version](https://img.shields.io/github/go-mod/go-version/tidefox/gh-hyperion?logo=go&logoColor=white)](go.mod)
+[![License: MIT](https://img.shields.io/github/license/tidefox/gh-hyperion?color=8bc34a)](LICENSE)
+[![Status: early](https://img.shields.io/badge/status-early-f4a261)](#status)
 
-Not yet run live: `automerge` (whether an installation token may arm auto-merge is
-unverified) and the `issue` acts other than `comment`; they are tested against fake responses.
-Open work is on the project board and in the issues.
+[Quick start](#quick-start) ·
+[How it works](#how-it-works) ·
+[Everyday use](#everyday-use) ·
+[Commands](#commands) ·
+[Documentation](#documentation)
 
-```sh
-go install github.com/tidefox/gh-hyperion/cmd/gh-hyperion@latest
+<img src="docs/ui-design/main.png" width="900" alt="The hyp ui terminal screen: lanes on the left, one lane's conversation and diff in the middle, its cost, checks and files on the right">
 
-gh-hyperion attribution check --bots-file .github/hyperion-bots.txt origin/main HEAD
-gh-hyperion commits check origin/main HEAD
-gh-hyperion commits check-fix origin/main HEAD  # check that fix commits' tests fail without the fix
-gh-hyperion adapter check -C path/to/project   # checks .hyperion.toml
-gh-hyperion board list --status ready          # the project's board (HYPERION_BOARD_TOKEN, ~/.config/hyperion/board-token or gh login)
-gh-hyperion board add --title "Write the docs" --body-file notes.md
-gh-hyperion board move <item> "In progress"
-gh-hyperion board apply changes.json            # a change set from a planner conversation: the diff; add --yes to write it
-gh-hyperion board apply --resume FILE --yes    # finish an apply that stopped; it prints the FILE it left
-gh-hyperion board block <item> --by <item>      # item waits on another (also edit, split, unblock)
-gh-hyperion board convert <item> --repo acme/widgets
-gh-hyperion board setup                        # the board's Status options and fields
-gh-hyperion app check -C path/to/project       # the App's installation: selected repos, no workflows
-gh-hyperion fetch                              # the default branch, as the App (read-only token)
-gh-hyperion push --title t --body-file f       # push this branch and open its PR, as the App
-gh-hyperion rebase                             # bring a lane's branch up to date and push it
-gh-hyperion gh -- pr checks 12                 # run gh once with a read-only token (reads only)
-gh-hyperion issue comment 12 --body-file -     # issue create|edit|close|reopen|comment, as the App
-gh-hyperion doctor                             # what a host lacks to run plain git and gh as the App
-gh-hyperion credential get                     # git credential helper for github.com (set up once)
-GH_TOKEN=$(gh-hyperion token) gh pr list      # what scripts/gh-wrapper does for every gh call
-gh-hyperion automerge 12                       # arm auto-merge, if the adapter opts in ([merge] auto)
-HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion claim   # pick from Ready, make a worktree, print the lane as JSON
-gh-hyperion brief <item>                       # write the lane's brief again
-gh-hyperion brief --me                         # brief the operator: what needs you, lanes, what changed since last time
-gh-hyperion lane done <item>                   # cleanup, remove the worktree, free the lane (a merged pull request also moves the item to Done)
-HYPERION_MODEL=claude-sonnet-5-5 gh-hyperion lane start   # claim, then start the lane with no terminal
-gh-hyperion lane tail --follow <item>          # what a lane is doing
-gh-hyperion watch 12                           # one look at a pull request's checks: a JSON verdict
-gh-hyperion status                             # the lanes, their pull request and verdict
-gh-hyperion tick <item>                        # what the foreman does next for one lane (JSON ops)
-gh-hyperion in-review <item>                   # CI green: move to In review, post one line
-gh-hyperion wake-decision <item> ci_failed     # wake or needs-you (2 wakes per kind per item)
-gh-hyperion needs-you --kind k --reason r <item>  # move to Needs you, post one line on the issue
-gh-hyperion choke --screen-hash h <item>       # working, turn-ended, choked or permission-prompt
-gh-hyperion plan --dry-run                     # shape Inbox and order Ready: what the planner would write
-gh-hyperion plan                               # one planner call per queue change; code checks, then writes
-gh-hyperion foreman run --model claude-sonnet-5-5 --for 12h     # the watch loop: claim, watch, wake, close
-gh-hyperion foreman start --model claude-sonnet-5-5 --for 12h   # the same loop, with no terminal
-gh-hyperion foreman show                       # whether it runs, since when, and with what
-gh-hyperion foreman stop                       # stop it; running lanes go on
-gh-hyperion ui                                 # lanes, board and foreman on one screen
+<sub>The terminal UI, <code>hyp ui</code>, as drawn in its design, with made-up data.</sub>
+
+</div>
+
+Hyperion runs coding agents on your project. You put work on a GitHub Project board. Hyperion
+gives each item to one agent in its own git worktree, opens the pull request, watches CI, and
+wakes the agent when something fails. It asks you only at the gates your project names.
+
+It is not a new agent, and it does not know how your project builds. A project opts in with one
+file, `.hyperion.toml`, that names the project's own commands.
+
+## Status
+
+> [!WARNING]
+> **Early software.** Nothing here is stable yet, and one operator has run it
+> so far. It builds this repository every day, but expect commands and settings to change.
+
+## Why use it
+
+| You get | What that means |
+|---|---|
+| **Parallel work without collisions** | Each item has its own lane: one agent, one branch, one worktree. |
+| **No agent sitting idle on CI** | The foreman waits, not the agent. It wakes a lane only when there is something to fix. |
+| **You stay in charge** | The rules on your default branch decide what merges. Items with a gate label wait for you. |
+| **No GitHub login for agents** | Every act on GitHub is a GitHub App's, with a token made for that act and then revoked. |
+| **Nothing hidden** | State is the board, issues, pull requests and git, plus a local journal you can read. |
+
+## How it works
+
+```mermaid
+flowchart LR
+    I[Inbox] -->|you promote| R[Ready]
+    R -->|foreman claims| L[Lane<br/>agent in a worktree]
+    L -->|verify, push| P[Pull request]
+    P --> C{CI}
+    C -->|red: wake| L
+    C -->|green| V[Your review]
+    V -->|changes| L
+    V -->|approved| D[Merged, Done]
+    L -.->|stuck or gated| N[Needs you]
 ```
 
-`hyp` is the short alias for `gh-hyperion`. The foreman watches the lanes and claims from Ready
-into each free slot until the `--for` window ends. `hyp foreman start` runs it as a process of
-its own, one per project on a host. In `hyp ui`, `f` opens its panel and `s` there starts or
-stops it; a start from the UI passes no flags, so it takes the model from `HYPERION_MODEL` and
-has no claiming window. Stopping the foreman leaves running lanes running, as does quitting the
-UI.
+| Word | Meaning |
+|---|---|
+| **Board** | A GitHub Project with the columns Inbox, Ready, In progress, In review, Needs you and Done. |
+| **Lane** | One agent working on one item, in its own worktree and branch. |
+| **Foreman** | The watch loop. It claims Ready items into free lanes, follows CI, wakes lanes and closes them after the merge. |
+| **Gate** | A label, such as `needs:human`, that stops the foreman from going on without you. |
+| **Adapter** | Your project's `.hyperion.toml`: the board, the commands to run and the gates. |
 
-Every lane that `hyp lane start` or the foreman starts is headless: a detached process that runs
-each turn as `claude -p`, with no terminal and no multiplexer; `hyp lane tail` shows what it
-does (`docs/adr/0035-remove-rex-now.md`). Claude Code is the one harness with such a mode. Work
-an item with another yourself, with `hyp claim --self`.
+> [!NOTE]
+> The foreman is plain code, not a model. A model may only propose, in a form the code checks;
+> it can never move an item past a gate.
 
-Every act on GitHub is the App's, with a token minted for that one act and repository and
-revoked after it (`docs/adr/0003-agent-credentials.md`); the App ID comes from
-`HYPERION_APP_ID`, else `$XDG_CONFIG_HOME/hyperion/app-id`, and its key from
-`HYPERION_APP_KEY`, else `$XDG_CONFIG_HOME/hyperion/app.pem`. Text that leaves for GitHub first passes the project's
-own filter, `commands.scan`. A host can also act as the App through plain `git push` and `gh`,
-with no login: a credential helper and a `gh` wrapper, set up once (`docs/host-identity.md`,
-`docs/adr/0012-host-app-identity.md`). Auto-merge is GitHub's, armed only for a project that opts in
-(`docs/adr/0008-auto-merge.md`).
+## Quick start
 
-A lane's harness runs three hooks, `gh-hyperion hook heartbeat|no-wait|verify` (see
-`docs/adapter.md`).
+You need git, [Go](https://go.dev/dl/), a GitHub Project, and
+[Claude Code](https://code.claude.com/docs) for lanes that run unattended.
 
-- The adapter file a project holds: [`docs/adapter.md`](docs/adapter.md), [`schema/adapter.json`](schema/adapter.json)
-- Design and build order: [`docs/plan.md`](docs/plan.md)
-- What a lane may rely on: [`docs/lane-contract.md`](docs/lane-contract.md)
-- Decisions: [`docs/adr/`](docs/adr/)
-- Operating a project with `hyp` from an agent session: the skill
-  [`.agents/skills/hyperion/SKILL.md`](.agents/skills/hyperion/SKILL.md), in the Agent Skills
-  format. Codex, Antigravity and Claude Code (through `.claude/skills`, a link) load it in this
-  repository; `scripts/install-skills.sh` links it for every project on the machine
-  (`~/.agents/skills`, `~/.claude/skills`, `~/.gemini/config/skills.json`). A second skill,
-  `hyp-advance` (`/hyp-advance`), takes one board item through your own session to a pull request;
-  a third, `hyp-brief` (`/hyp-brief`), briefs you on the project first; a fourth, `hyp-plan`
-  (`/hyp-plan`), shapes the board with you: split, reprioritise, add and block, on one yes;
-  a fifth, `hyp` (`/hyp`), is the one front door: it routes a plain request to the skill or
-  command that fits, and with `[lab] conversation` on it also offers lane intercepts.
-- A live Claude Code sidebar of the foreman, lanes, pull requests, board and journal:
-  [`plugins/hyperion`](plugins/hyperion/README.md). This repository is its marketplace:
-  `/plugin marketplace add tidefox/gh-hyperion`, then `/plugin install hyperion@gh-hyperion`.
-- Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md); security: [`SECURITY.md`](SECURITY.md)
+### 1. Install
 
-MIT licensed.
+```sh
+go install github.com/tidefox/gh-hyperion/cmd/gh-hyperion@main
+ln -s "$(go env GOPATH)/bin/gh-hyperion" ~/.local/bin/hyp
+```
+
+`hyp` is the short name used everywhere below; the directory must be on your `PATH`.
+
+> [!TIP]
+> Use `@main` for now. The latest tag is older than several commands on this page, such as
+> `hyp foreman start`.
+
+### 2. Give it an identity
+
+Hyperion acts on GitHub as a GitHub App that you own.
+
+1. Create the App and install it on your repositories.
+   [`CONTRIBUTING.md`](CONTRIBUTING.md#bot-credentials-maintainers) has a link with the permissions
+   filled in; give the App a name of your own.
+2. Store its ID and key, a token for the board, and one for Claude Code:
+
+   | File in `~/.config/hyperion/` | Holds | Or set |
+   |---|---|---|
+   | `app-id` | The App's ID | `HYPERION_APP_ID` |
+   | `app.pem` | The App's private key, mode 600 | `HYPERION_APP_KEY` |
+   | `board-token` | A token with the `project` scope, mode 600 | `HYPERION_BOARD_TOKEN` |
+   | `claude-oauth-token` | What `claude setup-token` prints, mode 600 | |
+
+3. Set up git and `gh` on the machine: [`docs/host-identity.md`](docs/host-identity.md).
+
+> [!CAUTION]
+> Keep these files outside every repository. Anyone who has the private key can act as your App.
+
+### 3. Add the adapter
+
+Put a `.hyperion.toml` in your project, on the default branch:
+
+```toml
+[project]
+name  = "acme-widgets"
+board = "acme/3"            # the GitHub Project: owner/number
+
+[commands]
+verify = "make verify"      # must pass before an agent's turn ends
+pre_pr = "make pre-pr"      # must pass before a pull request opens
+
+[gates]
+human = ["needs:human"]     # items with this label wait for you
+
+[harness]
+order = ["claude"]
+
+[merge]
+auto = "squash"             # optional: let GitHub merge once your rules are met
+```
+
+Every key is in [`docs/adapter.md`](docs/adapter.md).
+
+> [!IMPORTANT]
+> Protect the default branch before you set `[merge] auto`: require your CI checks and at least
+> one approving review. Those rules are what hold a merge back.
+
+### 4. Check the setup
+
+```sh
+hyp board setup             # give the board its columns and fields
+hyp adapter check           # is .hyperion.toml valid?
+hyp doctor                  # what is this machine missing?
+```
+
+> [!WARNING]
+> `hyp board setup` removes Status options that Hyperion does not use, unless an item still
+> holds one. Point it at a new board, not one your team already works from.
+
+### 5. Give it work
+
+An item says what done looks like. Write that in a `hyperion` block in its body, for example in
+`notes.md`:
+
+````markdown
+The cart page crashes when the cart is empty.
+
+```hyperion
+type       = "fix"
+class      = "routine"
+acceptance = ["An empty cart shows a message", "A test covers the empty cart"]
+paths      = ["internal/cart/"]
+done_when  = "make verify passes"
+```
+````
+
+Then add it, promote it and start the foreman:
+
+```sh
+hyp board add --title "Fix the empty cart crash" --size S --body-file notes.md
+hyp board move <item> Ready
+hyp foreman start --model claude-sonnet-5-6 --for 8h
+hyp ui                      # watch it work
+```
+
+> [!TIP]
+> Nothing claimed? The foreman passes over an item with no size, one larger than `M`, or one
+> missing `class`, `acceptance`, `paths` or `done_when`. `hyp ui` and the foreman's log say why.
+> The `/hyp-goal` skill writes these blocks for you.
+
+## Everyday use
+
+| You want to | Run |
+|---|---|
+| See what needs you | `hyp brief --me` |
+| See every lane and its pull request | `hyp status` |
+| Watch and steer on one screen | `hyp ui` |
+| Follow one lane as it works | `hyp lane tail --follow <item>` |
+| Stop new claims for a while | `hyp foreman pause`, then `hyp foreman resume` |
+| Stop acting on every lane | `hyp foreman halt`, then `hyp foreman resume` |
+| Stop the foreman | `hyp foreman stop` |
+
+Stopping the foreman, or closing the UI, leaves running lanes running. There is one foreman per
+project on a machine, and it does not come back by itself after a reboot: run
+`hyp foreman start` again.
+
+> [!NOTE]
+> Lanes that Hyperion starts run Claude Code with no terminal (`claude -p`). To work an item in
+> your own session, or with another agent, claim it with `hyp claim --self`.
+
+### From inside your agent
+
+`scripts/install-skills.sh` links these skills for Claude Code, Codex and Antigravity:
+
+| Skill | Does |
+|---|---|
+| `/hyp` | The front door: sends a plain request to the right skill or command |
+| `/hyp-brief` | Tells you where the project stands |
+| `/hyp-goal` | Turns a goal into a set of small Ready items |
+| `/hyp-plan` | Splits, orders and reprioritises the board with you |
+| `/hyp-advance` | Takes one item to a pull request in your own session |
+| `/hyp-retro` | Looks back over the week and proposes fixes |
+
+Agents also get [`hyperion`](.agents/skills/hyperion/SKILL.md), which teaches them to use `hyp`
+for pull requests and CI.
+
+Claude Code can show a live sidebar of the foreman, lanes and board too
+([`plugins/hyperion`](plugins/hyperion/README.md)):
+
+```text
+/plugin marketplace add tidefox/gh-hyperion
+/plugin install hyperion@gh-hyperion
+```
+
+## Commands
+
+`hyp --help` explains each one in full.
+
+<details>
+<summary><b>Board and planning</b></summary>
+
+| Command | Does |
+|---|---|
+| `hyp board list --status ready` | List items |
+| `hyp board add --title "Write the docs" --body-file notes.md` | Add a draft to Inbox |
+| `hyp board move <item> "In progress"` | Change an item's status |
+| `hyp board edit <item>` | Change title, body, priority or size |
+| `hyp board split <item> --into parts.json` | Split an item into parts |
+| `hyp board block <item> --by <item>` | Make an item wait on another; `unblock` undoes it |
+| `hyp board convert <item> --repo acme/widgets` | Turn a draft into an issue |
+| `hyp board apply changes.json` | Show a set of changes as a diff; `--yes` writes it |
+| `hyp board apply --resume FILE --yes` | Finish an apply that stopped |
+| `hyp plan --dry-run` | Show what the planner would write; without the flag it writes |
+
+</details>
+
+<details>
+<summary><b>Lanes and the foreman</b></summary>
+
+| Command | Does |
+|---|---|
+| `hyp foreman start --model claude-sonnet-5-6 --for 12h` | Start the foreman in the background |
+| `hyp foreman run --model claude-sonnet-5-6 --for 12h` | Run it in this terminal |
+| `hyp foreman show` | Is it running, since when and with what |
+| `hyp claim` | Claim an item and make its worktree, without starting an agent |
+| `hyp lane start` | Claim an item and start its lane |
+| `hyp lane tail --follow <item>` | Show what a lane is doing |
+| `hyp lane done <item>` | Remove a finished lane's worktree and free its slot |
+| `hyp lane sweep --dry-run` | List merged branches and worktrees that can go |
+| `hyp brief <item>` | Write a lane's brief again |
+| `hyp stats` | What was merged, at what cost, and how often the first push was green |
+
+`hyp claim` and `hyp lane start` take the model from `--model` or `HYPERION_MODEL`.
+
+</details>
+
+<details>
+<summary><b>Pull requests and GitHub</b></summary>
+
+| Command | Does |
+|---|---|
+| `hyp fetch` | Fetch the default branch with a read-only token |
+| `hyp push --title t --body-file f` | Push this branch and open its pull request |
+| `hyp rebase` | Bring a lane's branch up to date and push it |
+| `hyp watch 12` | Look once at a pull request's checks |
+| `hyp automerge 12` | Arm GitHub's auto-merge, if the adapter allows it |
+| `hyp issue comment 12 --body-file -` | Comment; also `create`, `edit`, `close` and `reopen` |
+| `hyp gh -- pr checks 12` | Run `gh` once, read-only |
+
+</details>
+
+<details>
+<summary><b>Setup and checks</b></summary>
+
+| Command | Does |
+|---|---|
+| `hyp doctor` | Say what the machine lacks, and how to fix it |
+| `hyp adapter check` | Check `.hyperion.toml` |
+| `hyp app check` | Check where the App is installed and what it may do |
+| `hyp board setup` | Give the board its columns and fields |
+| `hyp commits check origin/main HEAD` | Check commit messages |
+| `hyp commits check-fix origin/main HEAD` | Check that a fix's tests fail without the fix |
+| `hyp attribution check origin/main HEAD` | Check that agents' commits say which model helped |
+
+</details>
+
+<details>
+<summary><b>Plumbing the foreman, hooks and git use</b></summary>
+
+| Command | Does |
+|---|---|
+| `hyp tick <item>` | What the foreman would do next for one lane, as JSON |
+| `hyp wake-decision <item> ci_failed` | Wake the lane again, or ask a person |
+| `hyp in-review <item>` | Move an item to In review |
+| `hyp needs-you --kind k --reason r <item>` | Move an item to Needs you |
+| `hyp choke --screen-hash h <item>` | Is the lane working, finished or stuck |
+| `hyp hook heartbeat`, `no-wait`, `verify` | The hooks in a lane's agent |
+| `hyp credential get` | The git credential helper for github.com |
+| `hyp token` | A short-lived token, for `scripts/gh-wrapper` |
+
+</details>
+
+## Documentation
+
+| Read | To learn |
+|---|---|
+| [`docs/adapter.md`](docs/adapter.md) | Every setting in `.hyperion.toml` ([JSON schema](schema/adapter.json)) |
+| [`docs/host-identity.md`](docs/host-identity.md) | How to set up a machine |
+| [`docs/lane-contract.md`](docs/lane-contract.md) | What an agent in a lane can rely on |
+| [`docs/plan.md`](docs/plan.md) | The design and the build order |
+| [`docs/exit-test.md`](docs/exit-test.md) | Recorded runs, with timings and failures |
+| [`docs/adr/`](docs/adr/) | Why things are the way they are |
+
+## Contributing and security
+
+Start with [`CONTRIBUTING.md`](CONTRIBUTING.md); the rules for people and agents are in
+[`AGENTS.md`](AGENTS.md). Report a security problem privately, as [`SECURITY.md`](SECURITY.md)
+says, never in a public issue.
+
+## License
+
+[MIT](LICENSE). Licences of bundled libraries are in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
