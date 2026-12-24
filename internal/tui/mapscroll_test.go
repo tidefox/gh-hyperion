@@ -98,7 +98,7 @@ func TestTheWholeSummaryIsReachedByScrolling(t *testing.T) {
 	}
 }
 
-func TestTheWheelScrollsThePanelAndMovesTheSelectionOverTheMap(t *testing.T) {
+func TestTheWheelScrollsThePanelAndZoomsTheMap(t *testing.T) {
 	m := panelOn(t, 160, 24, "PVTI_42", summaryWorktree(t, longSummary(60)))
 	top := strings.Join(shown(m), "\n")
 	down := roll(m, 150, tea.MouseWheelDown)
@@ -108,8 +108,8 @@ func TestTheWheelScrollsThePanelAndMovesTheSelectionOverTheMap(t *testing.T) {
 	if up := roll(down, 150, tea.MouseWheelUp); strings.Join(shown(up), "\n") != top {
 		t.Error("the wheel did not come back")
 	}
-	if over := roll(m, 10, tea.MouseWheelDown); over.chart.sel == "PVTI_42" {
-		t.Error("the wheel over the map did not move the selection")
+	if over := roll(m, 10, tea.MouseWheelDown); over.chart.zoom >= m.chart.zoom || over.chart.sel != "PVTI_42" {
+		t.Error("the wheel over the map did not zoom it out")
 	}
 
 	// Below 160 columns the panel is swapped in over the whole body.
@@ -124,11 +124,11 @@ func TestAnotherItemStartsThePanelAtTheTop(t *testing.T) {
 	m := panelOn(t, 160, 24, "PVTI_42", summaryWorktree(t, longSummary(60)))
 	top := strings.Join(shown(m), "\n")
 	m = page(m, tea.KeyPgDown)
-	other := roll(m, 10, tea.MouseWheelDown)
+	other := press(m, "down")
 	if other.chart.sel == "PVTI_42" || other.scroll.at != 0 {
 		t.Fatalf("selected %q, scrolled %d", other.chart.sel, other.scroll.at)
 	}
-	back := roll(other, 10, tea.MouseWheelUp)
+	back := press(other, "up")
 	if back.chart.sel != "PVTI_42" || strings.Join(shown(back), "\n") != top {
 		t.Errorf("back on the item, not at the top: %q scrolled %d", back.chart.sel, back.scroll.at)
 	}

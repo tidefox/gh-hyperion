@@ -49,7 +49,8 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       terminal that has no such font (TERM=linux or dumb) uses ASCII. The colours are mixed from
       the ones the terminal reports when asked at start (docs/ui-design.md), or are the 16 ANSI
       ones when it does not answer; --theme tidefox-blue uses that theme instead, and NO_COLOR
-      draws marks and bold only. Exit 0 on quit, 1 on an error, 2 on bad usage.`
+      draws marks and bold only. The map moves while lanes work; HYP_UI_MOTION=off stops it.
+      Exit 0 on quit, 1 on an error, 2 on bad usage.`
 
 // The UI's ties to the terminal and the screen; tests replace them.
 var (
@@ -104,7 +105,7 @@ func openUI(args []string, startFailed string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: cfgDir, Pace: tui.PaceReader(vo.Root, cfgDir),
-		Slots: a.Project.MaxLanes, Verify: vo.Verify, StartFailed: startFailed}
+		Slots: a.Project.MaxLanes, Verify: vo.Verify, StartFailed: startFailed, Version: buildVersion()}
 	if a.Lab.Conversation {
 		talk := openTalker(ctx, dir, filepath.Dir(adapterPath), stderr)
 		// A turn runs in its own process group: quitting must not leave it behind.

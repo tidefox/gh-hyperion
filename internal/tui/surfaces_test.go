@@ -112,7 +112,7 @@ func TestTheMapHasNoDotsWithoutColour(t *testing.T) {
 	g := newGrid(40, 10, "")
 	th := NewTheme(PlainGlyphs())
 	th.Colours = Palette{}
-	g.dots(th)
+	g.dots(th, nil)
 	if s := strings.Join(g.lines(th), ""); strings.TrimSpace(s) != "" {
 		t.Errorf("drew %q", s)
 	}

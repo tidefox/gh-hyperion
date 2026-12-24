@@ -1,24 +1,24 @@
  hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                             1 lane  [! 1 needs you]
 
-
-  Needs you                          1     feat: widget sizes  #13                                             Normal v     This lane                   lane 2
- >! feat: widget sizes
- >                                         ----------------------------------------------------------------------------     Setup
-                                            Edited /w/widgets/list.go                                            +2 -1      Model                       sonnet
-  Working                            1      12   a
-  * feat: widget colours                    13 - b
-                                            13 + B
-                                            14 + B2
-  Up next                            1      15   c
-  o docs: widget guide
-    Ready for a free lane                  | ! Which cache should widgets use?                                       0s
-                                           | [A]  an LRU of 100 entries
-                                           | [B]  a TTL of one minute
-                                           |      Recommended.
-                                           | [C]  none
-                                           | [D]  Something else
-                                           |      Write your own answer.
-                                           | The lane carries on as soon as you answer.
-
-                                           o Paused. Nothing is being spent while this waits.
+                                        |                                                                                 |
+  Needs you                          1  |  feat: widget sizes  #13                                             Normal v   | This lane                   lane 2
+ >! feat: widget sizes                  |                                                                                 | ----------------------------------
+ >                                      |  ----------------------------------------------------------------------------   | Setup
+                                        |   Edited /w/widgets/list.go                                            +2 -1    | Model                       sonnet
+  Working                            1  |   12   a                                                                        |
+  * feat: widget colours                |   13 - b                                                                        |
+                                        |   13 + B                                                                        |
+                                        |   14 + B2                                                                       |
+  Up next                            1  |   15   c                                                                        |
+  o docs: widget guide                  |                                                                                 |
+    Ready for a free lane               |  | ! Which cache should widgets use?                                       0s   |
+                                        |  | [A]  an LRU of 100 entries                                                   |
+                                        |  | [B]  a TTL of one minute                                                     |
+                                        |  |      Recommended.                                                            |
+                                        |  | [C]  none                                                                    |
+                                        |  | [D]  Something else                                                          |
+                                        |  |      Write your own answer.                                                  |
+                                        |  | The lane carries on as soon as you answer.                                   |
+                                        |                                                                                 |
+                                        |  o Paused. Nothing is being spent while this waits.                             |
  a b c d answer   esc back   n next that needs you   ctrl+p all commands

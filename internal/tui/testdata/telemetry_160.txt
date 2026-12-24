@@ -1,40 +1,40 @@
  hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                             1 lane  [! 1 needs you]
 
-
-  Needs you                          1     Select an item in a lane to read its work.                                       This lane                   lane 2
-  ! fix: widget cache                                                                                                       Cost                         $0.84
-                                                                                                                            Time                       43m 00s
-                                                                                                                            Tokens out                   18.4k
-  Working                            2                                                                                      Context                62k of 200k
- >x feat: widget sizes             43m                                                                                      ###########.......................
- >
-                                                                                                                            Activity               last 31 min
-  * feat: widget colours                                                                                                    ##_________________#____________#_
-
-                                                                                                                            Done when                   1 of 3
-  Up next                            1                                                                                      o one row per widget, with a
-  o docs: widget guide                                                                                                        header line that names every
-    Ready for a free lane                                                                                                     column zebra
-                                                                                                                            o bad text here
-                                                                                                                            + tests pass
-
-                                                                                                                            Files                     +124 -12
-                                                                                                                            internal/widgets/size.go   +84 -12
-                                                                                                                            ~sted/package/size_test.go  +40 -0
-
-                                                                                                                            Setup
-                                                                                                                            Model                   Sonnet 5.5
-                                                                                                                            Effort                        high
-                                                                                                                            Refused commands                 2
-                                                                                                                            Wakes                            1
-
-                                                                                                                            Pull request                   #21
-                                                                                                                            Verdict                       wait
-                                                                                                                            Reason              checks pending
-                                                                                                                            Checks               1 of 4 passed
-                                                                                                                            Failing                       lint
-                                                                                                                            Pending                       test
-                                                                                                                            Not started            attribution
-                                                                                                                            Advisory                     cover
-                                                                                                                            Seen                        1m ago
+                                        |                                                                                 |
+  Needs you                          1  |  Select an item in a lane to read its work.                                     | This lane                   lane 2
+  ! fix: widget cache                   |                                                                                 | Cost                         $0.84
+                                        |                                                                                 | Time                       43m 00s
+                                        |                                                                                 | Tokens out                   18.4k
+  Working                            2  |                                                                                 | Context                62k of 200k
+ >x feat: widget sizes             43m  |                                                                                 | ###########.......................
+ >                                      |                                                                                 | ----------------------------------
+                                        |                                                                                 | Activity               last 31 min
+  * feat: widget colours                |                                                                                 | ##_________________#____________#_
+                                        |                                                                                 | ----------------------------------
+                                        |                                                                                 | Done when                   1 of 3
+  Up next                            1  |                                                                                 | o one row per widget, with a
+  o docs: widget guide                  |                                                                                 |   header line that names every
+    Ready for a free lane               |                                                                                 |   column zebra
+                                        |                                                                                 | o bad text here
+                                        |                                                                                 | + tests pass
+                                        |                                                                                 | ----------------------------------
+                                        |                                                                                 | Files                     +124 -12
+                                        |                                                                                 | internal/widgets/size.go   +84 -12
+                                        |                                                                                 | ~sted/package/size_test.go  +40 -0
+                                        |                                                                                 | ----------------------------------
+                                        |                                                                                 | Setup
+                                        |                                                                                 | Model                   Sonnet 5.5
+                                        |                                                                                 | Effort                        high
+                                        |                                                                                 | Refused commands                 2
+                                        |                                                                                 | Wakes                            1
+                                        |                                                                                 |
+                                        |                                                                                 | Pull request                   #21
+                                        |                                                                                 | Verdict                       wait
+                                        |                                                                                 | Reason              checks pending
+                                        |                                                                                 | Checks               1 of 4 passed
+                                        |                                                                                 | Failing                       lint
+                                        |                                                                                 | Pending                       test
+                                        |                                                                                 | Not started            attribution
+                                        |                                                                                 | Advisory                     cover
+                                        |                                                                                 | Seen                        1m ago
  up/down lane   space peek   n next that needs you   ctrl+p all commands

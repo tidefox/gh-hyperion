@@ -12,7 +12,7 @@ func dragTo(m Model, x, y int) Model {
 }
 
 func TestShiftAndTheArrowsMoveTheMap(t *testing.T) {
-	m := press(mapOn(t, 100, 30, draftView()), "+")
+	m := press(mapOn(t, 100, 30, draftView()), "+", "+")
 	x, sel := m.chart.x, m.chart.sel
 	for _, keys := range [][2]string{{"shift+left", "shift+right"}, {"H", "L"}} {
 		l := press(m, keys[0])
@@ -26,20 +26,22 @@ func TestShiftAndTheArrowsMoveTheMap(t *testing.T) {
 	for range 99 {
 		m = press(m, "shift+left", "shift+up")
 	}
-	if m.chart.x != 0 || m.chart.y != 0 {
-		t.Errorf("the map went past its edge: %d, %d", m.chart.x, m.chart.y)
+	// It goes past its edges, but never off the screen.
+	x, y := m.chart.x, m.chart.y
+	if x != keepX-m.mainWidth() || y != keepY-m.mapRows() {
+		t.Errorf("the map stopped at %d, %d", x, y)
 	}
 	// It stays there as the clock ticks, until something is chosen.
-	if m = send(m, viewMsg{v: draftView(), changed: true}); m.chart.x != 0 {
+	if m = send(m, viewMsg{v: draftView(), changed: true}); m.chart.x != x || m.chart.y != y {
 		t.Errorf("a new view moved the map to %d", m.chart.x)
 	}
-	if m = press(m, "down"); m.chart.x == 0 {
+	if m = press(m, "down"); m.chart.x == x {
 		t.Error("choosing a lane left it off the screen")
 	}
 }
 
 func TestTheMapIsDragged(t *testing.T) {
-	m := press(mapOn(t, 100, 30, draftView()), "+")
+	m := press(mapOn(t, 100, 30, draftView()), "+", "+")
 	x := m.chart.x
 	if x < 20 {
 		t.Fatalf("the map is at %d: nothing to drag to", x)
@@ -60,7 +62,7 @@ func TestTheMapIsDragged(t *testing.T) {
 }
 
 func TestFitShowsTheWholeMap(t *testing.T) {
-	m := press(mapOn(t, 160, 44, draftView()), "+")
+	m := press(mapOn(t, 160, 44, draftView()), "+", "+")
 	if !m.overflows() || !strings.Contains(plain(m), "0 fit") {
 		t.Fatal("the map fits close up")
 	}
@@ -73,7 +75,7 @@ func TestFitShowsTheWholeMap(t *testing.T) {
 }
 
 func TestTheOverviewShowsWhereTheScreenIs(t *testing.T) {
-	m := press(mapOn(t, 160, 44, draftView()), "+")
+	m := press(mapOn(t, 160, 44, draftView()), "+", "+")
 	marks := func(m Model) int { return strings.Count(plain(m), "▪") }
 	if marks(m) == 0 {
 		t.Fatalf("no overview:\n%s", plain(m))

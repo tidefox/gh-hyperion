@@ -17,7 +17,10 @@ import (
 
 // minColWidth is the narrowest a column is drawn; a terminal that cannot fit more columns than
 // that shows fewer of them and scrolls across the rest.
-const minColWidth = 23
+const minColWidth = 21
+
+// colGap is the cells between two columns: the line that parts them and an empty one on each side.
+const colGap = 3
 
 // roomyFrom is the body height from which cards and panels have empty lines around them.
 const roomyFrom = 30
@@ -150,12 +153,12 @@ func (m Model) allColumns() []boardColumn {
 	return cols
 }
 
-// boardLayout is how the board is laid out in w cells, each column with an empty cell before it:
-// the first column drawn, how many, and each one's width.
+// boardLayout is how the board is laid out in w cells, with an empty cell at either side: the first
+// column drawn, how many, and each one's width.
 func (m Model) boardLayout(w int) (first, n, cw int) {
 	total := len(m.boardColumns())
-	n = max(1, min(total, w/(minColWidth+1)))
-	cw = max(1, w/n-1)
+	n = max(1, min(total, (w-2+colGap)/(minColWidth+colGap)))
+	cw = max(1, (w-2-(n-1)*colGap)/n)
 	first = max(0, min(m.bd.first, total-n))
 	return first, n, cw
 }
@@ -574,7 +577,7 @@ func (m Model) cardAt(msg tea.MouseMsg) (c, i int, ok bool) {
 func (m *Model) scrollColumn(x, d int) {
 	cols := m.boardColumns()
 	first, n, cw := m.boardLayout(m.mainWidth())
-	c := first + x/(cw+1)
+	c := first + max(0, x-1+colGap/2)/(cw+colGap)
 	if x < 0 || c >= first+n || c >= len(cols) || x >= m.mainWidth() {
 		return
 	}
@@ -601,10 +604,24 @@ func (m Model) boardLines(w int) []string {
 	if m.roomy() || m.filterShown() {
 		lines = append(lines, m.filterLine(w))
 	}
+	bar, line, cross := t.border(t.Glyphs.Rule), t.Glyphs.Line, "\u253c" // ┼
+	if t.Glyphs.Name == "plain" {
+		cross = "+"
+	}
 	for r := 0; len(lines) < m.listHeight(); r++ {
-		s := ""
-		for _, col := range cols {
-			s += t.fill(1, on)
+		if m.roomy() && r == 1 { // under the columns' names
+			s := strings.Repeat(line, 1+cw)
+			for range cols[1:] {
+				s += line + cross + line + strings.Repeat(line, cw)
+			}
+			lines = append(lines, t.border(s+strings.Repeat(line, max(0, w-cells.StringWidth(s)))).draw(on))
+			continue
+		}
+		s := t.fill(1, on)
+		for i, col := range cols {
+			if i > 0 {
+				s += t.fill(1, on) + bar.draw(on) + t.fill(1, on)
+			}
 			if r < len(col) {
 				s += col[r]
 			} else {

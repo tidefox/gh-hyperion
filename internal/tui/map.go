@@ -42,8 +42,11 @@ type mapState struct {
 	zoom mapZoom // how near the cards are drawn (mapzoom.go)
 	sel  string  // the selected item
 	x, y int     // the first cell of the map on screen
-	hold mapHeld // it was moved by hand (mapmove.go)
+	free bool    // it was moved by hand, and may stand past the map's edges (mapmove.go)
+	hold mapHeld // ...and stays there
 	drag mapDrag
+
+	motion mapMotion // mapmotion.go
 }
 
 // onMap says whether the map is the view in front, or under a conversation entered on it. The
@@ -67,6 +70,7 @@ type mapCard struct {
 	x, y, w, h int
 	rows       []mapRow   // its text close up; nil further out
 	steps      []laneStep // of a lane close up: its track
+	between    bool       // on its way from one level to another (mapmotion.go)
 }
 
 // mapLayout is where everything on the map is.
@@ -138,6 +142,9 @@ func (m Model) mapLaid(w int) mapLayout {
 	case zoomLines:
 		card = mapLineWidth(w)
 		least = card
+	case zoomLarge:
+		card = min(mapLargeCard, max(mapMinCard, w-2))
+		least = card
 	case zoomClose:
 		card = min(mapCloseCard, max(mapMinCard, w-2))
 	}
@@ -149,6 +156,9 @@ func (m Model) mapLaid(w int) mapLayout {
 	l.trunk = l.cols[mapYou] + card + 1
 	l.cols[mapMerged] = l.trunk + 2
 	done := max(least, min(w-l.cols[mapMerged]-1, mapMaxCard))
+	if m.chart.zoom == zoomSmall {
+		done = card
+	}
 	lanes := m.mapLanes()
 	tracks := map[string][]laneStep{}
 	if m.chart.zoom == zoomClose { // one column of tracks, as wide as the longest
@@ -165,7 +175,7 @@ func (m Model) mapLaid(w int) mapLayout {
 	// On a tall screen a card has a line more, for a long title, and empty ones around its text.
 	pitch, more := 7, 1
 	l.pad = 1
-	if m.listHeight() < roomyFrom {
+	if !m.roomy() || m.chart.zoom == zoomSmall {
 		pitch, more, l.pad = 4, 0, 0
 	}
 	// Close up, a card is as high as its text, and stands under the one before it in its stack:
@@ -179,6 +189,10 @@ func (m Model) mapLaid(w int) mapLayout {
 		switch m.chart.zoom {
 		case zoomLines: // no empty line between one item and the next
 			c.y, c.h = row, 1
+		case zoomLarge:
+			c.rows = m.closeRows(it, col, c.w)
+			c.y, c.h = below[stack], len(c.rows)+2*l.pad
+			below[stack] += c.h + 1 + l.pad
 		case zoomClose:
 			if c.steps = tracks[it.ID]; c.steps != nil {
 				c.w, c.h = len(c.steps)*(mapStep+mapStepGap)-mapStepGap, 3+2*l.pad
@@ -222,6 +236,9 @@ func (m Model) cardMarks(it view.Item, col int) (mark, news seg) {
 	mark = m.stateMark(it)
 	if it.Status != view.GroupNeedsYou && f.pathKnown && f.failed {
 		mark = t.red(t.Glyphs.cell(t.Glyphs.Fail))
+	}
+	if m.moving() && m.workOn(it) != workNone {
+		mark = m.spinner()
 	}
 	if f.news.After(m.seen.at[it.ID]) {
 		news = t.green("new")
@@ -286,14 +303,19 @@ func (m *Model) settleMap() {
 	}
 }
 
-// revealMap scrolls the map so that the selected card is on screen, and no further than it goes.
+// revealMap scrolls the map so that the selected card is on screen, no further than it goes until it
+// is moved by hand.
 func (m *Model) revealMap() {
-	w, h := m.mainWidth(), max(1, m.listHeight()-mapHead)
+	w, h := m.mainWidth(), m.mapRows()
 	l := m.mapLaid(w)
 	if c, ok := l.find(m.chart.sel); ok && !m.chart.held() {
 		x, cw := c.focus()
 		m.chart.x = min(max(m.chart.x, x+cw+1-w), max(0, x-1))
 		m.chart.y = min(max(m.chart.y, c.y+c.h-h), c.y)
+	}
+	if m.chart.free {
+		m.chart.x, m.chart.y = l.within(m.chart.x, m.chart.y, w, h)
+		return
 	}
 	m.chart.x = max(0, min(m.chart.x, l.w-w))
 	m.chart.y = max(0, min(m.chart.y, l.h-h))
@@ -368,11 +390,9 @@ func (mapView) does(m Model, a action) string {
 			return "scroll the panel"
 		}
 	case actPan:
-		if m.overflows() {
-			return "move the map"
-		}
+		return "move the map"
 	case actFit:
-		if m.overflows() {
+		if m.overflows() || m.chart.x != 0 || m.chart.y != 0 {
 			return "fit"
 		}
 	case actZoomIn:
@@ -400,7 +420,7 @@ func (mapView) hinted(m Model) []named {
 	out := []named{{act: actMove, key: m.theme.Glyphs.MoveAll}, {act: actOpen, what: "open"}, {act: actBack},
 		{act: actNext}, {act: actZoomIn}, {act: actZoomOut}, {act: actCommands}, {act: actFit}, {act: actMap}, {act: actBoard}, {act: actForeman}, {act: actConductor}, {act: actHelp}}
 	// Where both zooms do something, going further out gives way to the commands on a narrow line.
-	if m.chart.zoom == zoomCards {
+	if m.chart.zoom > zoomLines && m.chart.zoom < zoomClose {
 		out[5], out[6] = out[6], out[5]
 	}
 	if m.w < threeFrom {
@@ -448,27 +468,35 @@ func (m *Model) openMapped() tea.Cmd {
 }
 
 // mouse selects the card clicked, and opens it when a second click on it is let go; between the two
-// the map is dragged (dragMap). The wheel goes along the tracks'
-// column, as up and down do; with ctrl it zooms.
+// the map is dragged (dragMap). The wheel zooms on what is under the pointer, and a wheel that goes
+// sideways moves the map. The small map takes the screen to where it is pressed.
 func (mapView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
 	at := msg.Mouse()
-	if at.Mod&tea.ModCtrl != 0 && (at.Button == tea.MouseWheelUp || at.Button == tea.MouseWheelDown) {
-		m.zoomMap(at.Button == tea.MouseWheelUp)
-		return nil
-	}
+	line := at.Y - bodyTop - mapHead
 	switch at.Button {
-	case tea.MouseWheelUp:
-		m.moveMap(0, -1)
-	case tea.MouseWheelDown:
-		m.moveMap(0, 1)
+	case tea.MouseWheelUp, tea.MouseWheelDown:
+		m.wheelMap(at.Button == tea.MouseWheelUp, at.X, line)
+	case tea.MouseWheelLeft:
+		m.panMap(m.chart.x-panX, m.chart.y)
+	case tea.MouseWheelRight:
+		m.panMap(m.chart.x+panX, m.chart.y)
 	case tea.MouseLeft:
-		line := at.Y - bodyTop - mapHead
-		if line < 0 {
+		if line >= m.mapRows() && at.Y == bodyTop+m.listHeight()-1 {
+			m.fm = foremanPanel{open: true}
 			return nil
 		}
+		if line < 0 || line >= m.mapRows() {
+			return nil
+		}
+		l := m.mapLaid(m.mainWidth())
 		x, y := at.X+m.chart.x, line+m.chart.y
 		m.chart.drag = mapDrag{on: true, x: at.X, y: at.Y, mapX: m.chart.x, mapY: m.chart.y}
-		for _, c := range m.mapLaid(m.mainWidth()).cards {
+		if o, ok := m.overviewOf(l); ok && o.holds(at.X, line) {
+			m.chart.drag.small = true
+			m.overviewTo(o, at.X, line)
+			return nil
+		}
+		for _, c := range l.cards {
 			if x < c.x || x >= c.x+c.w || y < c.y || y >= c.y+c.h {
 				continue
 			}
@@ -477,8 +505,7 @@ func (mapView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
 				return nil
 			}
 			m.chart.sel = c.it.ID
-			m.reveal()
-			m.chart.drag.mapX, m.chart.drag.mapY = m.chart.x, m.chart.y
+			m.chart.hold = mapHeld{true, m.chart.sel, m.chart.zoom} // it is under the pointer
 			return nil
 		}
 	}
@@ -502,13 +529,17 @@ func (g Glyphs) mapLines() mapLines {
 }
 
 func (mapView) lines(m Model, w int) []string {
-	t, h := m.theme, m.listHeight()
-	l, g := m.mapLaid(w), newGrid(w, h, m.theme.Colours.Background)
+	t, h, s := m.theme, m.listHeight(), m.sceneShown()
+	l, g := s.l, newGrid(w, h, m.theme.Colours.Background)
 	marks := t.Glyphs.mapLines()
-	g.dx, g.dy, g.top = -m.chart.x, mapHead-m.chart.y, mapHead
+	g.dx, g.dy, g.top, g.end = -s.x, mapHead-s.y, mapHead, min(h, mapHead+m.mapRows())
 
-	g.dots(t)
-	for y := m.chart.y; y < max(l.h+1, m.chart.y+h); y++ {
+	var star func(x, y int) int
+	if m.moving() && m.v.Foreman.Run.State == view.ForemanRunning {
+		star = m.star
+	}
+	g.dots(t, star)
+	for y := s.y; y < s.y+h; y++ {
 		g.put(l.trunk, y, "", t.green(marks.trunk))
 	}
 	for _, c := range l.cards {
@@ -516,8 +547,13 @@ func (mapView) lines(m Model, w int) []string {
 			continue
 		}
 		from, y := l.cols[mapBuilding]-2, c.line(l.pad)
-		g.put(from, y, "", t.green(strings.Repeat(marks.passed, c.x-from)))
-		g.put(c.x+c.w, y, "", t.border(strings.Repeat(marks.ahead, max(0, l.trunk-c.x-c.w))), t.green(marks.join))
+		now := workNone
+		if m.moving() {
+			now = m.workOn(c.it)
+		}
+		m.drawLine(g, from, y, c.x-from, t.green(marks.passed), now == workLane)
+		m.drawLine(g, c.x+c.w, y, l.trunk-c.x-c.w, t.border(marks.ahead), now == workCI)
+		g.put(l.trunk, y, "", t.green(marks.join))
 	}
 	m.drawWaits(g, l, marks)
 	for _, c := range l.cards {
@@ -528,9 +564,15 @@ func (mapView) lines(m Model, w int) []string {
 		m.drawMapCard(g, c, l.pad)
 	}
 	m.drawMapEmpty(g, l)
+	if m.moving() {
+		m.drawCheers(g, l)
+	}
 
 	// The columns' names stay as the cards scroll under them.
-	g.dy, g.top = 0, 0
+	g.dy, g.top, g.end = 0, 0, h
+	g.dx = 0
+	g.put(0, mapHead-1, "", t.border(strings.Repeat(t.Glyphs.Line, w)))
+	g.dx = -s.x
 	for i, name := range []string{"Queue", "Building", "Checks", "Needs you", orElse(clean(m.v.BaseCI.Branch), "main") + " today"} {
 		steps := m.chart.zoom == zoomClose && i == mapBuilding
 		if m.chart.zoom == zoomClose && (i == mapChecks || i == mapYou) {
@@ -551,13 +593,14 @@ func (mapView) lines(m Model, w int) []string {
 		}
 		x := l.cols[i]
 		if steps { // it stays as the steps scroll under it
-			x = max(x, min(m.chart.x+1, l.trunk-mapStep))
+			x = max(x, min(s.x+1, l.trunk-mapStep))
 		}
 		g.put(x, 1, "", head, t.dim("  "+strconv.Itoa(n)))
 	}
 	g.dx = 0
-	m.drawOverview(g, l)
-	m.drawProblems(g, w, h)
+	m.drawOverview(g, l, s.x, s.y)
+	m.drawProblems(g, w, h-m.mapFoot())
+	m.drawFoot(g)
 	return g.lines(t)
 }
 
@@ -591,7 +634,7 @@ func (m Model) drawWaits(g *grid, l mapLayout, marks mapLines) {
 }
 
 func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
-	t, it, f := m.theme, c.it, m.facts[c.it.ID]
+	t, it := m.theme, c.it
 	sel := it.ID == m.chart.sel
 	on := t.Colours.Raised
 	switch {
@@ -604,7 +647,7 @@ func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 	if sel {
 		edge = t.blue(t.Glyphs.Cursor).strong()
 	}
-	if m.chart.zoom == zoomLines {
+	if m.chart.zoom == zoomLines && !c.between {
 		m.drawMapLine(g, c, on, edge)
 		return
 	}
@@ -621,6 +664,14 @@ func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 		g.put(c.x+2, c.y+y, on, t.cutSegs(left, n)...)
 	}
 
+	if m.moving() && pad > 0 && !c.between && m.workOn(it) != workNone {
+		defer m.drawScan(g, it, c.x+1, c.y+c.h-1, c.w-1, on)
+	}
+	if c.between {
+		mark, _ := m.cardMarks(it, c.col)
+		line(min(pad, (c.h-1)/2), []seg{mark.strong(), t.text(" "), t.bold(shortTitle(clean(it.Title)))}, nil)
+		return
+	}
 	if c.rows != nil {
 		for i, r := range c.rows {
 			line(pad+i, r.left, r.right)
@@ -629,25 +680,7 @@ func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 	}
 
 	mark, news := m.cardMarks(it, c.col)
-	var now seg
-	foot := false
-	switch c.col {
-	case mapQueue:
-		now = m.doing(it, true)
-	case mapMerged:
-		now = t.second(formatAge(m.now().Sub(it.DoneAt)) + " ago")
-	default:
-		foot = true
-		now = m.doing(it, false)
-		switch {
-		case it.Status == view.GroupNeedsYou:
-			now = t.orange(now.s)
-		case f.pathKnown && f.failed:
-			now = t.red(stepNames[f.step] + " failed")
-		case now.s == "" && f.pathKnown:
-			now = t.second(stepNames[f.step])
-		}
-	}
+	now, foot := m.cardNow(it, c.col), c.col != mapQueue && c.col != mapMerged
 
 	// The title, then what goes on, each on more lines where the card has them.
 	free := c.h - 2*pad - 1 // one is for the title
@@ -672,12 +705,40 @@ func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 		y++
 	}
 	if foot {
-		spent, id := t.dim(m.mapSpent(it)), "  "+cardNumber(it)
-		if lane := id + "  lane " + clean(it.Lane); it.Lane != "" && cells.StringWidth(lane)+spent.width() < room {
-			id = lane
-		}
-		line(y, []seg{t.dim(id)}, []seg{spent})
+		r := m.cardFoot(it, room)
+		line(y, r.left, r.right)
 	}
+}
+
+// cardNow is what goes on for an item, or stopped it.
+func (m Model) cardNow(it view.Item, col int) seg {
+	t, f := m.theme, m.facts[it.ID]
+	switch col {
+	case mapQueue:
+		return m.doing(it, true)
+	case mapMerged:
+		return t.second(formatAge(m.now().Sub(it.DoneAt)) + " ago")
+	}
+	now := m.doing(it, false)
+	switch {
+	case it.Status == view.GroupNeedsYou:
+		now = t.orange(now.s)
+	case f.pathKnown && f.failed:
+		now = t.red(stepNames[f.step] + " failed")
+	case now.s == "" && f.pathKnown:
+		now = t.second(stepNames[f.step])
+	}
+	return now
+}
+
+// cardFoot is a lane's number, slot, time and cost, in room cells.
+func (m Model) cardFoot(it view.Item, room int) mapRow {
+	t := m.theme
+	spent, id := t.dim(m.mapSpent(it)), "  "+cardNumber(it)
+	if lane := id + "  lane " + clean(it.Lane); it.Lane != "" && cells.StringWidth(lane)+spent.width() < room {
+		id = lane
+	}
+	return mapRow{[]seg{t.dim(id)}, []seg{spent}}
 }
 
 // titlePrefix is a conventional subject's type and scope, as "fix(ui): ".
@@ -760,6 +821,7 @@ type grid struct {
 	w, h   int
 	dx, dy int // added to a place given to put
 	top    int // the first line that put may draw on
+	end    int // and the one after the last
 	on     Colour
 	cells  []gridCell
 }
@@ -770,7 +832,7 @@ type gridCell struct {
 }
 
 func newGrid(w, h int, on Colour) *grid {
-	g := &grid{w: w, h: h, on: on, cells: make([]gridCell, w*h)}
+	g := &grid{w: w, h: h, end: h, on: on, cells: make([]gridCell, w*h)}
 	for i := range g.cells {
 		g.cells[i] = gridCell{seg{s: " "}, on}
 	}
@@ -780,7 +842,7 @@ func newGrid(w, h int, on Colour) *grid {
 // put draws segs from x, y on a surface, "" for the grid's own.
 func (g *grid) put(x, y int, on Colour, segs ...seg) {
 	x, y = x+g.dx, y+g.dy
-	if y < g.top || y >= g.h {
+	if y < g.top || y >= g.end {
 		return
 	}
 	if on == "" {
@@ -823,8 +885,9 @@ func (g *grid) put(x, y int, on Colour, segs ...seg) {
 // first cell, so that the dots move with the cards and moving is seen.
 const dotsX, dotsY = 4, 2
 
-// dots draws the ground. Without colours there is none: it would look like the lines on it.
-func (g *grid) dots(t Theme) {
+// dots draws the ground, some of them brighter where star says so. Without colours there is none: it
+// would look like the lines on it.
+func (g *grid) dots(t Theme, star func(x, y int) int) {
 	if t.Colours.Dim == "" {
 		return
 	}
@@ -832,15 +895,37 @@ func (g *grid) dots(t Theme) {
 	if t.Glyphs.Name == "plain" {
 		dot.s = "."
 	}
-	for y := g.top; y < g.h; y++ {
+	for y := g.top; y < g.end; y++ {
 		if (y-g.dy)%dotsY != 0 {
 			continue
 		}
 		for x := range g.w {
 			if (x-g.dx)%dotsX == 0 {
-				g.cells[y*g.w+x] = gridCell{dot, g.on}
+				d := dot
+				if star != nil {
+					switch star(x-g.dx, y-g.dy) {
+					case 1:
+						d = t.blue(dot.s)
+					case 2:
+						if d = t.second(dot.s); t.Glyphs.Name != "plain" {
+							d.s = "\u2022" // •
+						}
+					}
+				}
+				g.cells[y*g.w+x] = gridCell{d, g.on}
 			}
 		}
+	}
+}
+
+// sprinkle draws one cell on whatever surface is there, unless there is something to read.
+func (g *grid) sprinkle(x, y int, s seg) {
+	x, y = x+g.dx, y+g.dy
+	if x < 0 || x >= g.w || y < g.top || y >= g.end {
+		return
+	}
+	if c := &g.cells[y*g.w+x]; c.s == " " || c.s == "\u00b7" || c.s == "." {
+		c.seg = s
 	}
 }
 
@@ -864,9 +949,16 @@ func (g *grid) lines(t Theme) []string {
 		var b strings.Builder
 		row := g.cells[y*g.w : (y+1)*g.w]
 		for x := 0; x < g.w; {
-			run := row[x]
+			run, blank := row[x], true // an empty cell has no ink: it goes with any other on its surface
 			var text strings.Builder
-			for ; x < g.w && row[x].on == run.on && (row[x].s == "" || row[x].fg == run.fg && row[x].bold == run.bold); x++ {
+			for ; x < g.w && row[x].on == run.on; x++ {
+				if c := row[x]; c.s != "" && c.s != " " {
+					if blank {
+						run.fg, run.bold, blank = c.fg, c.bold, false
+					} else if c.fg != run.fg || c.bold != run.bold {
+						break
+					}
+				}
 				text.WriteString(row[x].s)
 			}
 			run.s = text.String()

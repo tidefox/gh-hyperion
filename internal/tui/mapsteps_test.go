@@ -101,14 +101,14 @@ func TestALongTrackSaysHowManyStepsCameBefore(t *testing.T) {
 		f.steps = append(f.steps, laneStep{title: "Read 1 file"})
 	}
 	m.facts["PVTI_44"] = f
-	c := mapCardOf(t, press(m, "+"), "PVTI_44")
+	c := mapCardOf(t, press(m, "+", "+"), "PVTI_44")
 	if len(c.steps) != mapSteps || c.steps[0].title != "14 earlier steps" {
 		t.Errorf("%d steps, the first %q", len(c.steps), c.steps[0].title)
 	}
 }
 
 func TestWhatEachLaneDoesNowIsInOneColumn(t *testing.T) {
-	m := press(mapOn(t, 160, 44, draftView()), "+")
+	m := press(mapOn(t, 160, 44, draftView()), "+", "+")
 	ends := map[int]bool{}
 	for _, c := range m.mapLaid(m.mainWidth()).cards {
 		if c.steps != nil {

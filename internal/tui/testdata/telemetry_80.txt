@@ -3,26 +3,26 @@
 
   feat: widget sizes
   acme/widgets#13
-
+  ----------------------------------------------------------------------------
   This lane                                                             lane 2
   Cost                                                                   $0.84
   Time                                                                 43m 00s
   Tokens out                                                             18.4k
   Context                                                          62k of 200k
   ########################....................................................
-
+  ----------------------------------------------------------------------------
   Activity                                                         last 31 min
   #_#_________________________________________#____________________________#__
-
+  ----------------------------------------------------------------------------
   Done when                                                             1 of 3
   o one row per widget, with a header line that names every column zebra
   o bad text here
   + tests pass
-
+  ----------------------------------------------------------------------------
   Files                                                               +124 -12
   internal/widgets/size.go                                             +84 -12
   internal/widgets/a/very/deeply/nested/package/size_test.go            +40 -0
-
+  ----------------------------------------------------------------------------
   Setup
   Model                                                             Sonnet 5.5
   Effort                                                                  high

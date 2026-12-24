@@ -188,9 +188,13 @@ func (p *factPanel) line(left, right []seg) {
 	p.out = append(p.out, p.m.theme.line(p.w, p.m.theme.Colours.Panel, left, right))
 }
 
-// section starts one, under an empty line.
+// section starts one, under a ruled line. The first has an empty one, as it is under the panel's edge.
 func (p *factPanel) section(title seg, right string, extra ...seg) {
-	p.line(nil, nil)
+	if len(p.out) == 0 {
+		p.line(nil, nil)
+	} else {
+		p.line([]seg{p.m.theme.border(strings.Repeat(p.m.theme.Glyphs.Line, p.w))}, nil)
+	}
 	title.fg, title.bold = p.m.theme.Colours.Text, true
 	var end []seg
 	if right != "" {

@@ -14,14 +14,18 @@ import (
 type mapZoom int
 
 const (
-	zoomLines mapZoom = iota - 1 // one line an item
+	zoomLines mapZoom = iota - 2 // one line an item
+	zoomSmall                    // the cards without their empty lines
 	zoomCards                    // the level the map opens on
+	zoomLarge                    // the cards with their latest steps
 	zoomClose
 )
 
 const mapMinLine = 13 // the narrowest a column is at one line an item: all five fit 80 columns
 
 const (
+	mapLargeCard = 48 // the width of a card with its steps
+	mapLargeHas  = 3  // how many of them it has
 	mapCloseCard = 30 // the width of a queued item's card and a merged one's close up
 	mapStep      = 25 // the width of a step
 	mapStepGap   = 3  // the line between two
@@ -44,7 +48,8 @@ func (m Model) drawMapLine(g *grid, c mapCard, on Colour, edge seg) {
 // mapRow is one line of a card close up.
 type mapRow struct{ left, right []seg }
 
-// closeRows is what the card of a queued or a merged item says close up, in w cells of card.
+// closeRows is what a card says close up, in w cells of it: the whole title, and of one in a lane the
+// latest steps.
 func (m Model) closeRows(it view.Item, col, w int) []mapRow {
 	t := m.theme
 	room := w - 3
@@ -70,7 +75,24 @@ func (m Model) closeRows(it view.Item, col, w int) []mapRow {
 	case mapQueue:
 		say(m.doing(it, true), 2)
 	case mapMerged:
-		say(t.second(formatAge(m.now().Sub(it.DoneAt))+" ago"), 1)
+		say(m.cardNow(it, col), 1)
+	default:
+		say(m.cardNow(it, col), 2)
+		if steps := m.stepsOf(it); len(steps) > 0 {
+			add()
+			for _, s := range steps[max(0, len(steps)-mapLargeHas):] {
+				r := mapRow{left: []seg{indent, t.stepMarkOf(s), t.text(" "), t.second(clean(s.title))}}
+				if s.note != "" {
+					r.left = append(r.left, t.dim("  "+clean(s.note)))
+				}
+				if took := m.stepTime(s); took != "" {
+					r.right = []seg{t.dim(took)}
+				}
+				out = append(out, r)
+			}
+			add()
+		}
+		out = append(out, m.cardFoot(it, room))
 	}
 	return out
 }
@@ -93,8 +115,12 @@ func (m Model) trackSteps(it view.Item) []laneStep {
 func (m Model) drawTrack(g *grid, c mapCard, pad int) {
 	t, marks := m.theme, m.theme.Glyphs.mapLines()
 	sel, asks := c.it.ID == m.chart.sel, c.it.Status == view.GroupNeedsYou
+	now := workNone
+	if m.moving() {
+		now = m.workOn(c.it)
+	}
 	name := m.trackName(c, max(mapStep, min(m.mainWidth()-2, c.w)))
-	g.put(max(c.x, min(m.chart.x+1, c.x+c.w-segsWidth(name))), c.y, "", name...)
+	g.put(max(c.x, min(1-g.dx, c.x+c.w-segsWidth(name))), c.y, "", name...)
 
 	for i, s := range c.steps {
 		x, last := c.x+i*(mapStep+mapStepGap), i == len(c.steps)-1
@@ -113,9 +139,21 @@ func (m Model) drawTrack(g *grid, c mapCard, pad int) {
 			g.put(x, c.y+y, on, edge, t.text(strings.Repeat(" ", mapStep-1)))
 		}
 		if i > 0 {
-			g.put(x-mapStepGap, c.y+1+pad, "", t.green(strings.Repeat(marks.passed, mapStepGap-1)+marks.next))
+			for j := range mapStepGap {
+				cell := t.green(marks.passed)
+				if j == mapStepGap-1 {
+					cell.s = marks.next
+				}
+				if now == workLane {
+					cell = m.lit(cell, x-mapStepGap+j, c.x, c.x+c.w)
+				}
+				g.put(x-mapStepGap+j, c.y+1+pad, "", cell)
+			}
 		}
 		stepMark, title, note := t.stepMarkOf(s), t.bold(s.title), t.second(s.note)
+		if last && s.state == stepRuns && now != workNone {
+			stepMark = m.spinner()
+		}
 		if s.state == stepBroke {
 			note = t.red(s.note)
 		}
@@ -128,16 +166,76 @@ func (m Model) drawTrack(g *grid, c mapCard, pad int) {
 			g.put(x+mapStep-1-took.width(), c.y+2+pad, on, took)
 		}
 		g.put(x+3, c.y+2+pad, on, t.cutSegs([]seg{note}, mapStep-4-took.width()-min(1, took.width()))...)
+		if last && now != workNone && pad > 0 {
+			m.drawScan(g, c.it, x+1, c.y+c.h-1, mapStep-1, on)
+		}
 	}
 }
 
 // zoomMap goes a level nearer or further out, where there is one, and keeps the selected card on
-// screen.
+// screen: in its place, on a map that was moved by hand.
 func (m *Model) zoomMap(in bool) {
+	x, y, x0, y0 := m.mainWidth()/2, m.mapRows()/2, m.chart.x, m.chart.y
+	if c, ok := m.mapLaid(m.mainWidth()).find(m.chart.sel); ok {
+		cx, cw := c.focus()
+		x, y = cx+cw/2-m.chart.x, c.y+c.h/2-m.chart.y
+	}
+	m.zoomAt(in, x, y)
+	if !m.chart.free {
+		m.chart.x, m.chart.y = x0, y0
+	}
+	m.reveal()
+}
+
+// wheelMap zooms on what is under the pointer, which stays there. The turns of the wheel that come
+// at once are one.
+func (m *Model) wheelMap(in bool, x, y int) {
+	now := m.now()
+	if mo := &m.chart.motion; mo.on {
+		if now.Sub(mo.zoomed) < zoomEvery {
+			return
+		}
+		mo.zoomed = now
+	}
+	if m.zoomAt(in, x, y) {
+		m.panMap(m.chart.x, m.chart.y)
+	}
+}
+
+// zoomAt changes the level so that what of the map is at x, y of the screen is still there: of the
+// card nearest to it, the same part. It is false when there is no other level.
+func (m *Model) zoomAt(in bool, x, y int) bool {
 	d := mapZoom(-1)
 	if in {
 		d = 1
 	}
-	m.chart.zoom = max(zoomLines, min(m.chart.zoom+d, zoomClose))
-	m.reveal()
+	to := m.chart.zoom + d
+	if to == zoomSmall && !m.roomy() { // on a short screen the cards are small already
+		to += d
+	}
+	if to < zoomLines || to > zoomClose {
+		return false
+	}
+	at := func() (int, int) { return x + m.chart.x, y + m.chart.y }
+	px, py := at()
+	best, near := -1, mapCard{}
+	for _, c := range m.mapLaid(m.mainWidth()).cards {
+		cx, cw := c.focus()
+		off := func(p, from, n int) int { return max(from-p, p-(from+n-1), 0) }
+		if far := off(px, cx, cw) + 2*off(py, c.y, c.h); best < 0 || far < best {
+			best, near = far, c
+		}
+	}
+	m.chart.zoom = to
+	if now, ok := m.mapLaid(m.mainWidth()).find(near.it.ID); ok {
+		// Where p is on n cells from from, on n2 cells from from2.
+		same := func(p, from, n, from2, n2 int) int {
+			on := max(0, min(p-from, n-1))
+			return from2 + on*n2/max(1, n) + p - from - on
+		}
+		ox, ow := near.focus()
+		nx, nw := now.focus()
+		m.chart.x, m.chart.y = same(px, ox, ow, nx, nw)-x, same(py, near.y, near.h, now.y, now.h)-y
+	}
+	return true
 }

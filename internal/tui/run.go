@@ -72,6 +72,7 @@ func Run(ctx context.Context, o Options, in io.Reader, out io.Writer) error {
 	defer m.Close()
 	m.settle = yesAfter
 	m.chart.on = true
+	m.chart.motion.on = os.Getenv("HYP_UI_MOTION") != "off"
 	m.conductor.tty = replies
 	var model tea.Model = m
 	if m.theme.Paint {

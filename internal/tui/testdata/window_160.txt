@@ -1,24 +1,24 @@
  hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                      5h ###..... 34%    week ######|##... 71%    3 lanes   main ok  [! 1 needs you]
 
-
-  Needs you                          1     feat: widget sizes  #13                                             Normal v     This lane                   lane 2
-  ! fix: widget cache
-                                           ----------------------------------------------------------------------------     Setup
-                                                                                                                            Model                       sonnet
-  Working                            2     Plan
- >x feat: widget sizes                     - add the sizes to the widget list                                               Pull request                   #21
- >  add the sizes to the widget list       - run the tests                                                                  Verdict                       wait
-                                                                                                                            Reason              checks pending
-  * feat: widget colours                   ok go test ./... echo done   ok                                                  Checks               1 of 4 passed
-                                                                                                                            Failing                       lint
-                                                                                                                            Pending                       test
-  Up next                            1                                                                                      Not started            attribution
-  o docs: widget guide                                                                                                      Advisory                     cover
-    Ready for a free lane                                                                                                   Seen                        1m ago
-                                                                                                                            Issue              acme/widgets#13
-
-                                                                                                                            More
-                                                                                                                            Tier                            T1
-                                                                                                                            Last entry             push 5m ago
-
+                                        |                                                                                 |
+  Needs you                          1  |  feat: widget sizes  #13                                             Normal v   | This lane                   lane 2
+  ! fix: widget cache                   |                                                                                 | ----------------------------------
+                                        |  ----------------------------------------------------------------------------   | Setup
+                                        |                                                                                 | Model                       sonnet
+  Working                            2  |  Plan                                                                           |
+ >x feat: widget sizes                  |  - add the sizes to the widget list                                             | Pull request                   #21
+ >  add the sizes to the widget list    |  - run the tests                                                                | Verdict                       wait
+                                        |                                                                                 | Reason              checks pending
+  * feat: widget colours                |  ok go test ./... echo done   ok                                                | Checks               1 of 4 passed
+                                        |                                                                                 | Failing                       lint
+                                        |                                                                                 | Pending                       test
+  Up next                            1  |                                                                                 | Not started            attribution
+  o docs: widget guide                  |                                                                                 | Advisory                     cover
+    Ready for a free lane               |                                                                                 | Seen                        1m ago
+                                        |                                                                                 | Issue              acme/widgets#13
+                                        |                                                                                 | ----------------------------------
+                                        |                                                                                 | More
+                                        |                                                                                 | Tier                            T1
+                                        |                                                                                 | Last entry             push 5m ago
+                                        |                                                                                 |
  up/down lane   enter open   space peek   v detail   n next that needs you   ctrl+p all commands

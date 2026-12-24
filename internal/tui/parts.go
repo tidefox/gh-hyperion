@@ -3,6 +3,7 @@ package tui
 import (
 	"math"
 	"strings"
+	"sync"
 
 	tea "charm.land/bubbletea/v2"
 	"charm.land/lipgloss/v2"
@@ -76,22 +77,53 @@ func segsWidth(segs []seg) int {
 	return n
 }
 
+// ink is how a text is drawn.
+type ink struct {
+	fg, on       Colour
+	bold, italic bool
+}
+
+func (i ink) style() lipgloss.Style {
+	st := lipgloss.NewStyle()
+	if i.on != "" {
+		st = st.Background(i.on.Color())
+	}
+	if i.fg != "" {
+		st = st.Foreground(i.fg.Color())
+	}
+	return st.Bold(i.bold).Italic(i.italic)
+}
+
+// inkCodes keeps what lipgloss writes before and after a text for each ink: a screen has hundreds of
+// texts in a dozen inks, and the map draws it many times a second.
+var inkCodes sync.Map // ink to [2]string
+
+func (i ink) codes() [2]string {
+	if c, ok := inkCodes.Load(i); ok {
+		return c.([2]string)
+	}
+	before, after, _ := strings.Cut(i.style().Render("x"), "x")
+	c := [2]string{before, after}
+	inkCodes.Store(i, c)
+	return c
+}
+
 // draw is a seg on a surface.
 func (s seg) draw(on Colour) string {
 	if s.s == "" {
 		return ""
 	}
-	st := lipgloss.NewStyle()
 	if s.on != "" {
 		on = s.on
 	}
-	if on != "" {
-		st = st.Background(on.Color())
+	ink := ink{s.fg, on, s.bold, s.italic}
+	out := ""
+	if strings.ContainsAny(s.s, "\n\r\t") { // lipgloss lays these out
+		out = ink.style().Render(s.s)
+	} else {
+		c := ink.codes()
+		out = c[0] + s.s + c[1]
 	}
-	if s.fg != "" {
-		st = st.Foreground(s.fg.Color())
-	}
-	out := st.Bold(s.bold).Italic(s.italic).Render(s.s)
 	if s.url != "" {
 		out = link(out, s.url)
 	}
