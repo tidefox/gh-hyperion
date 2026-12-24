@@ -1,0 +1,75 @@
+{
+  "data": {
+    "repository": {
+      "defaultBranchRef": {"name": "main"},
+      "pullRequest": {
+        "number": 7,
+        "url": "https://github.com/acme/widgets/pull/7",
+        "state": "OPEN",
+        "isDraft": false,
+        "mergeable": "MERGEABLE",
+        "headRefOid": "abc123",
+        "baseRefName": "main",
+        "createdAt": "2026-12-12T09:00:00Z",
+        "reviewDecision": null,
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "abc123",
+                "committedDate": "2026-12-12T09:30:00Z",
+                "statusCheckRollup": {
+                  "contexts": {
+                    "pageInfo": {"hasNextPage": false, "endCursor": "c1"},
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "build",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "detailsUrl": "https://github.com/acme/widgets/actions/runs/55/job/9001",
+                        "title": null,
+                        "summary": null,
+                        "startedAt": "2026-12-12T09:40:00Z",
+                        "completedAt": "2026-12-12T09:40:02Z",
+                        "databaseId": 9001,
+                        "isRequired": true,
+                        "checkSuite": {"app": {"slug": "github-actions"}},
+                        "steps": {"totalCount": 0},
+                        "annotations": {
+                          "nodes": [
+                            {"message": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"}
+                          ]
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "lint",
+                        "status": "COMPLETED",
+                        "conclusion": "FAILURE",
+                        "detailsUrl": "https://github.com/acme/widgets/actions/runs/55/job/9002",
+                        "title": null,
+                        "summary": null,
+                        "startedAt": "2026-12-12T09:40:00Z",
+                        "completedAt": "2026-12-12T09:40:02Z",
+                        "databaseId": 9002,
+                        "isRequired": true,
+                        "checkSuite": {"app": {"slug": "github-actions"}},
+                        "steps": {"totalCount": 0},
+                        "annotations": {
+                          "nodes": [
+                            {"message": "The job was not started because recent account payments have failed or your spending limit needs to be increased. Please check the 'Billing & plans' section in your settings"}
+                          ]
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}
