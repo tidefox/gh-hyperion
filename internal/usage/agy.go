@@ -42,6 +42,21 @@ func PollAgy(ctx context.Context, model string, now time.Time) (map[string]Windo
 	return ParseAgy(out, model, now)
 }
 
+// PollAgyAll runs `agy usage --json` once and returns both the windows of the model group
+// that holds model, as PollAgy does, and those of every group, as PollAgyGroups does. err is
+// about the first; groups is nil when they cannot all be read, which alone is not an error.
+func PollAgyAll(ctx context.Context, model string, now time.Time) (windows map[string]Window, groups map[string]map[string]Window, err error) {
+	out, err := runAgyUsage(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	if all, gerr := ParseAgyGroups(bytes.NewReader(out.Bytes()), now); gerr == nil {
+		groups = all
+	}
+	windows, err = ParseAgy(out, model, now)
+	return windows, groups, err
+}
+
 // PollAgyGroups runs `agy usage --json` once and parses the quota windows of every model
 // group it reports, by GroupKey of the group's name, seen at now. A failing command or an
 // unparseable response returns an error and writes nothing.
