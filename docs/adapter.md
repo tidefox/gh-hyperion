@@ -187,6 +187,11 @@ so the check above does not make an entry safe: two words that run whatever foll
 (`sh -c`, `env NAME=value`, `npm exec`) allow everything, a denied act behind them included.
 Name the narrowest command that does the job.
 
+Nor does an entry bound the arguments of a runner that takes several targets in one call (`make`,
+`just`): `make test` also allows `make test deploy`, which runs `deploy` as well as `test`. A
+deny on `make deploy` does not stop it, since that command does not start with `make deploy`.
+Allow such a runner only when a lane may run any of its targets.
+
 The list is read at each turn from the adapter at the project's main checkout, never a lane's
 worktree, and it is not a host overlay key. A `hyp` older than the key rejects the adapter
 that sets it, so rebuild `hyp` before merging one
