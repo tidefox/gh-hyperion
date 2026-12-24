@@ -7,7 +7,7 @@ import (
 )
 
 func TestDocsNameForemanLog(t *testing.T) {
-	for _, f := range []string{"docs/adapter.md", "docs/exit-test.md"} {
+	for _, f := range []string{"docs/foreman.md", "docs/exit-test.md"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
