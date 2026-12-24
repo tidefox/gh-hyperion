@@ -41,6 +41,8 @@ type repoFake struct {
 	lane   string  // the rules in force on a lane branch
 	scopes *string // X-OAuth-Scopes on GET /user; nil leaves the header out, as for a fine-grained token
 	asked  []string
+	// context answers the reads of the agent-context trust check.
+	context *fakeContextAPI
 }
 
 func (f *repoFake) file(w http.ResponseWriter, name string) {
@@ -96,6 +98,16 @@ func (f *repoFake) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprint(w, `{"login": "dana"}`)
 	default:
+		for _, prefix := range []string{"branches/", "git/trees/", "contents/", "commits"} {
+			if f.context != nil && strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/"+prefix) {
+				f.context.ServeHTTP(w, r)
+				return
+			}
+		}
+		if f.context != nil && strings.HasPrefix(r.URL.Path, "/repos/acme/widgets/pulls/") && strings.HasSuffix(r.URL.Path, "/reviews") {
+			f.context.ServeHTTP(w, r)
+			return
+		}
 		f.next.ServeHTTP(w, r)
 	}
 }
@@ -121,6 +133,10 @@ func withRepoFakes(t *testing.T, lane string, api http.Handler) *doctorFakes {
 
 	scopes := "project, read:user"
 	fake := &repoFake{t: t, next: api, repo: "repo-ok.json", user: "repo-ok.json", rules: "rules-ok.json", lane: "lane-rules-ok.json", scopes: &scopes}
+	// The trust check reads project.base locally and compares it with GitHub's default branch.
+	gitIn(t, lane, "update-ref", "refs/remotes/origin/main", "HEAD")
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	fake.context = newFakeContextAPI(t, lane)
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
 	old := apiBase
@@ -243,6 +259,10 @@ func TestDoctorFailsClosedOnRepositorySettings(t *testing.T) {
 				t.Fatalf("code %d, want 1\n%s", code, out)
 			}
 			failing := lines(out, "FAIL")
+			// A repository no token can read also leaves the agent-context trust unknown.
+			if name == "repository not readable" && len(failing) == 2 && strings.Contains(failing[0], "unknown") {
+				failing = failing[1:]
+			}
 			if len(failing) != 1 || !strings.Contains(failing[0], c.fails) {
 				t.Fatalf("want only %q to fail, got %q\n%s", c.fails, failing, out)
 			}

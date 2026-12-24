@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -11,6 +12,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/agentctx"
+	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
@@ -21,6 +25,8 @@ const doctorUsage = `  gh-hyperion doctor [-C dir]
       hyp on PATH, git's credential helper and useHttpPath, and the gh wrapper ahead of gh
       on PATH. One
       line per rule, "ok" or "FAIL", a "fix:" line under each FAIL; exit 1 when any fails.
+      It runs the check a claim runs on the agent-context files (ADR 0017): a FAIL names the
+      file and commit a claim would refuse, and a check that cannot finish says unknown.
       It then reads, as the App, the repository settings Hyperion relies on (auto-merge, the merge
       method merge.auto names, the rules on the base branch and on a lane branch), checks the
       board token's project scope and that the board opens, and checks that any harness in
@@ -102,6 +108,8 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 	line(lerr == nil && isGhWrapper(gh), "the first gh on PATH is the Hyperion wrapper",
 		"ln -s <this repository>/scripts/gh-wrapper ~/.local/bin/gh   # and put ~/.local/bin first on PATH")
 
+	doctorTrust(ctx, *dir, line, stderr)
+
 	providerKeys(stdout)
 
 	doctorRepo(ctx, *dir, doctorAccess{app, err, remote, oerr, inst, ierr}, line, stdout, stderr)
@@ -110,6 +118,87 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// doctorTrust says whether a claim would accept the agent-context files (ADR 0017). It runs
+// the claim's own check, so it stops at the first file a claim would refuse. A check that
+// cannot finish is reported as unknown, never as ok. An adapter that does not load is left to
+// doctorRepo's line for it.
+func doctorTrust(ctx context.Context, dir string, line doctorLine, stderr io.Writer) {
+	a, adapterPath, err := loadProject(dir)
+	if err != nil {
+		return
+	}
+	err = claimContextDryRun(ctx, a, filepath.Dir(adapterPath), stderr)
+
+	const rule = "the agent-context files are trusted"
+	var prov *agentctx.ProvenanceError
+	var mismatch *agentctx.BaseMismatchError
+	switch {
+	case err == nil:
+		line(true, rule, "")
+	case errors.As(err, &prov):
+		line(false, fmt.Sprintf("%s: a claim is refused for %s at commit %s", rule, prov.File, prov.Commit),
+			trustFix(prov))
+	case errors.As(err, &mismatch):
+		line(false, rule+": a claim is refused, "+mismatch.Error(),
+			"if the local base is behind, fetch it (hyp fetch); if project.base has its own change to these files, bring that change to "+
+				mismatch.DefaultBranch+" or set project.base to it\nthen run hyp doctor again")
+	default:
+		line(false, rule+": unknown, the check could not finish",
+			err.Error()+"\na claim is refused until the check can finish")
+	}
+}
+
+// claimContextDryRun is verifyClaimContext with the same repository and credentials a claim
+// uses, on a copy of the claim's verdict cache: doctor writes nothing to the state directory.
+func claimContextDryRun(ctx context.Context, a *adapter.Adapter, root string, stderr io.Writer) error {
+	repo := lane.Repo{Dir: root}
+	if err := repo.CheckBase(ctx, a.Project.Base); err != nil {
+		return err
+	}
+	rem, err := claimRepo(ctx, repo, a.Project.Base, "")
+	if err != nil {
+		return err
+	}
+	app, inst, err := claimAppInst(ctx, rem.Owner, rem.Repo)
+	if err != nil {
+		return err
+	}
+	state, err := journal.DefaultRoot()
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "hyp-doctor-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	// A claim trusts what it verified before, so doctor reads the same cache. A cache that
+	// cannot be copied only means everything is verified again.
+	rel := filepath.Join(a.Project.Name, agentctx.CacheFileName)
+	if cached, err := os.ReadFile(filepath.Join(state, rel)); err == nil {
+		if err := os.MkdirAll(filepath.Join(tmp, a.Project.Name), 0o700); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(tmp, rel), cached, 0o600); err != nil {
+			return err
+		}
+	}
+	return verifyClaimContext(ctx, a, root, &journal.Journal{Root: tmp}, app, inst, rem, stderr)
+}
+
+// trustFix lists, in order, what makes a refused file trusted by the reviewed rule.
+func trustFix(e *agentctx.ProvenanceError) string {
+	return strings.Join([]string{
+		"why: " + e.Reason,
+		"1. first, have CODEOWNERS (.github/, root or docs/) on the default branch name an owner for the file, for example: /" + e.File + " @<owner>",
+		"2. then, with that already merged, open a pull request into the default branch that changes " + e.File +
+			"; its author must not be the approving owner (hyp push opens it as the App)",
+		"3. have that owner approve the pull request on its final head (a later push needs a new approval)",
+		"4. merge it, run hyp fetch, then run hyp doctor again: a claim names one file at a time",
+		"instead of 2 and 3, an owner may push a commit that changes the file, signed with their own verified signature (not a merge or edit on github.com)",
+	}, "\n")
 }
 
 // providerKeys prints one info line naming the provider API keys set on the host, never their
