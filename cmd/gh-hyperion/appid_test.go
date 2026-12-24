@@ -18,6 +18,10 @@ import (
 // repository) and points XDG_CONFIG_HOME at an empty directory (so no test reads the App ID
 // or key of the host it runs on). A test that wants a config file sets its own.
 func TestMain(m *testing.M) {
+	// A run of the whole package is split over processes; each comes back here with -test.run.
+	if code, ran := runSharded(); ran {
+		os.Exit(code)
+	}
 	gittest.ClearEnv()
 	dir, err := os.MkdirTemp("", "hyp-config-")
 	if err != nil {
