@@ -758,7 +758,7 @@ func writeReviewerSection(b *strings.Builder, r BriefReviewer) {
 func historyLine(e journal.Entry) string {
 	keys := make([]string, 0, len(e.Fields))
 	for k := range e.Fields {
-		if k != "output" && k != "log" && k != "body" && k != "comments" && k != "spec" && k != "standards" && k != "nits" {
+		if k != "output" && k != "log" && k != "body" && k != "comments" && k != "spec" && k != "standards" && k != "nits" && k != "summary" && k != "body_hash" {
 			keys = append(keys, k)
 		}
 	}

@@ -42,6 +42,7 @@ const (
 	briefInboxLimit    = 5
 	briefNewInboxLimit = 8
 	briefEventLimit    = 20
+	briefFollowUpLimit = 5
 )
 
 type briefAttention struct {
@@ -99,8 +100,11 @@ type operatorBrief struct {
 	ReadyTotal  int                  `json:"ready_total"`
 	Inbox       []briefInbox         `json:"inbox"`
 	InboxTotal  int                  `json:"inbox_total"`
-	Next        []nextAction         `json:"next"`
-	Errors      []string             `json:"errors,omitempty"`
+	// FollowUps are what finished lanes suggest, newest first; the operator adds or drops each.
+	FollowUps      []opbrief.FollowUp `json:"follow_ups"`
+	FollowUpsTotal int                `json:"follow_ups_total"`
+	Next           []nextAction       `json:"next"`
+	Errors         []string           `json:"errors,omitempty"`
 	// Saved says whether this brief moved the "since" mark for the next one.
 	Saved bool `json:"saved"`
 }
@@ -251,6 +255,12 @@ func doBriefMe(ctx context.Context, dir string, maxLanes int, maxLanesSet bool, 
 		b.Next = b.Next[:briefNextLimit]
 	}
 	b.Inbox, b.InboxTotal = inboxTop(items, time.Time{}, briefInboxLimit)
+
+	if b.FollowUps, err = opbrief.FollowUps(e.jr, e.a.Project.Name); err != nil {
+		return operatorBrief{}, run, err
+	}
+	b.FollowUpsTotal = len(b.FollowUps)
+	b.FollowUps = b.FollowUps[:min(len(b.FollowUps), briefFollowUpLimit)]
 
 	b.Since = briefSince{First: !haveLast, Events: []briefEvent{}, NewInbox: []briefInbox{}}
 	if haveLast {
@@ -545,6 +555,14 @@ func renderBrief(w io.Writer, b operatorBrief, md bool) {
 	}
 	for _, it := range b.Inbox {
 		bullet(inboxLine(it))
+	}
+
+	if b.FollowUpsTotal > 0 {
+		h("Follow-ups")
+		fmt.Fprintf(w, "%d suggested by finished lanes. %s puts one in Inbox, %s takes it off this list:\n", b.FollowUpsTotal, code("hyp follow-ups add <id>"), code("hyp follow-ups drop <id>"))
+		for _, f := range b.FollowUps {
+			bullet(clipText(followUpLine(f), 240))
+		}
 	}
 
 	h("Next")

@@ -348,6 +348,7 @@ const (
 	KindReport          = "report"           // the lane called `hyp lane report` because it is blocked: reason (one line, capped); Needs you follows
 	KindOverride        = "override"         // the operator lifted a Needs you with `hyp lane override` (ADR 0024): reason, gate, head (SHA of the lane's branch), from, to; a say follows
 	KindRuling          = "ruling"           // the operator answered a ruling: question, answer, from_status, to_status
+	KindFollowUp        = "follow_up"        // the operator answered a follow-up of the item's lane: id, act ("added" or "dropped"), draft
 	KindReview          = "review_requested" // CI is green and the item went to In review: pr
 	KindReviewWake      = "review_wake"      // the foreman woke the lane for a reviewer's CHANGES_REQUESTED review: review_id, pr, author, head, round, body, comments
 	KindParked          = "parked"           // the lane hit a harness usage limit: pool, harness, reset_at, reason, screen_hash
