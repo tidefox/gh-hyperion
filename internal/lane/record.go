@@ -26,6 +26,7 @@ const (
 	KindPush         = lanerec.KindPush
 	KindClose        = lanerec.KindClose
 	FileReviewReply  = lanerec.FileReviewReply
+	FilePRSummary    = lanerec.FilePRSummary
 	MaxVerifyTries   = lanerec.MaxVerifyTries
 )
 

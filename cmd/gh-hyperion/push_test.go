@@ -50,6 +50,8 @@ type fakeAPI struct {
 	failReview  bool             // refuse review requests as GitHub refuses a non-collaborator
 	comments    []string         // each PR comment posted
 	failComment bool             // fail PR comment posts
+	edited      []string         // each body the pull request was given after it was opened
+	failEdit    bool             // refuse a new body
 }
 
 type fakePR struct {
@@ -73,7 +75,13 @@ func (p fakePR) json(author string) string {
 
 // prJSON is the pull request as the API answers with it.
 func (f *fakeAPI) prJSON() string {
-	return fakePR{number: 5, state: "open"}.json(f.author)
+	pr := fakePR{number: 5, state: "open"}.json(f.author)
+	body, _ := f.created["body"].(string)
+	if n := len(f.edited); n > 0 {
+		body = f.edited[n-1]
+	}
+	b, _ := json.Marshal(body)
+	return strings.TrimSuffix(pr, "}") + `, "body": ` + string(b) + "}"
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -164,6 +172,22 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.Unmarshal(b, &f.created)
 		f.openPR = true
 		w.WriteHeader(201)
+		fmt.Fprint(w, f.prJSON())
+	case "PATCH /repos/acme/widgets/pulls/5":
+		if !tokenOnly() {
+			return
+		}
+		if f.failEdit {
+			w.WriteHeader(403)
+			fmt.Fprint(w, `{"message": "Resource not accessible by integration"}`)
+			return
+		}
+		var body map[string]string
+		json.NewDecoder(r.Body).Decode(&body)
+		if len(body) != 1 {
+			f.t.Errorf("a push changed more than the body: %v", body)
+		}
+		f.edited = append(f.edited, body["body"])
 		fmt.Fprint(w, f.prJSON())
 	case "POST /repos/acme/widgets/issues/5/comments":
 		if !tokenOnly() {

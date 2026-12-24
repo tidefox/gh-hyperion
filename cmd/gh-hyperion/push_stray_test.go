@@ -82,7 +82,7 @@ func TestPushNamesTwoStrays(t *testing.T) {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, out, errb)
 	}
 	body, _ := api.created["body"].(string)
-	for _, line := range []string{"Files outside the predicted paths (2):", "- stray: `\"README.md\"`", "- stray: `\"cmd/appx/odd.go\"`"} {
+	for _, line := range []string{"Files outside the predicted paths (2):", "- `README.md`", "- `cmd/appx/odd.go`"} {
 		if !strings.Contains(body, line) {
 			t.Errorf("body lacks %q:\n%s", line, body)
 		}
@@ -118,7 +118,7 @@ func TestPushStrayReadFailureIsAWarning(t *testing.T) {
 // A file name is shown quoted and cannot break out of its code span.
 func TestWithStraysQuotesNamesAndCapsTheList(t *testing.T) {
 	got := withStrays("body\n", []string{"a`b\nc.go"})
-	if want := "body\n\nFiles outside the predicted paths (1):\n- stray: `\"a'b\\nc.go\"`\n"; got != want {
+	if want := "body\n\nFiles outside the predicted paths (1):\n\n- `\"a'b\\nc.go\"`\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	var many []string
@@ -126,7 +126,7 @@ func TestWithStraysQuotesNamesAndCapsTheList(t *testing.T) {
 		many = append(many, "f"+string(rune('a'+i%26))+string(rune('a'+i/26)))
 	}
 	got = withStrays("", many)
-	if n := strings.Count(got, "- stray:"); n != maxStrayLines || !strings.Contains(got, "- and 3 more") {
+	if n := strings.Count(got, "- `"); n != maxStrayLines || !strings.Contains(got, "- and 3 more") {
 		t.Errorf("%d listed:\n%s", n, got)
 	}
 	if withStrays("keep", nil) != "keep" {

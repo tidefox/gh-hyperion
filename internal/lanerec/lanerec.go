@@ -41,6 +41,10 @@ const (
 // to a reviewer's requested changes; hyp push posts it as an App comment and removes it.
 const FileReviewReply = "review-reply.md"
 
+// FilePRSummary is the file a lane writes inside .hyperion/ to say what it changed, for the
+// person who reviews it; hyp push opens the pull request's body with it.
+const FilePRSummary = "pr-summary.md"
+
 // Info describes a lane. It is what `hyp claim` prints for lane.lua, and what a lane's hooks
 // read back from the state directory to find their project, item and project root.
 type Info struct {
