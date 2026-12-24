@@ -183,16 +183,32 @@ const bareUsage = `  gh-hyperion
       until hyp foreman resume. A pause or a halt stays set. If the foreman cannot start, the
       UI opens and its foreman panel says why.
       In a linked worktree the foreman is rooted at the main checkout and takes its adapter.
-      With no terminal or outside a project it prints this usage and starts nothing.`
+      On a terminal, in a git repository with no .hyperion.toml, it says so and offers to
+      write a starter one, as hyp init does; only y writes it, and nothing is started.
+      With no terminal, or outside a git repository, it prints this usage and does nothing.`
 
 // bareStart starts the foreman for a bare hyp; tests replace it.
 var bareStart = startForeman
 
 // bareCmd is hyp with no arguments.
 func bareCmd(stdout, stderr io.Writer) int {
-	if _, err := adapter.Find(mainCheckoutDir(".")); err != nil || !uiTerminal() {
+	noUsage := func() int {
 		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	if !uiTerminal() {
+		return noUsage()
+	}
+	if _, err := adapter.Find(mainCheckoutDir(".")); err != nil {
+		// An adapter that only this worktree's branch has is not offered a second time.
+		if _, err := adapter.Find("."); err == nil {
+			return noUsage()
+		}
+		root, ok, err := repoRoot(".")
+		if err != nil || !ok {
+			return noUsage()
+		}
+		return offerStarter(root, stdout, stderr)
 	}
 	// Before anything starts: the main checkout's adapter, which the foreman takes, and this
 	// directory's, which the UI takes. In one repository that is one question.

@@ -21,6 +21,20 @@ belongs to another project. No file is an error; Hyperion does not guess.
 A lane's worktree holds its own copy of the file (it is tracked), so a lane reads the
 adapter of the branch it works on.
 
+### A starter file
+
+`hyp init [-C dir]` writes a starter file at the repository root, the main checkout's from a
+linked worktree. It never overwrites: with something already at that path, or outside a git
+repository, it writes nothing and exits 1. On a terminal, bare `hyp` in a git repository with
+no adapter offers the same; only `y` writes it, and nothing is started.
+
+The file passes `hyp adapter check` as written, so fill these in before using it, in this order:
+
+1. `project.board`: the starter names `fill-in-the-owner/1`. Hyperion does not create the
+   board or the GitHub App here.
+2. `commands.verify`: the starter's command always fails.
+3. `project.base`: if lanes do not start from `origin/main`.
+
 ### The host overlay
 
 A host may choose who runs a lane and where without a commit, in a file of its own:
