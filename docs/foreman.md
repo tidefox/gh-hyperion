@@ -76,6 +76,32 @@ none. They go by the run lock alone, so they find and stop a foreman run by hand
   `pid` while it runs, and `model`, `effort` (both `""` for the harness's default) and `max_lanes`
   as it started. Nothing restarts a foreman.
 
+**Settings.** `hyp settings [-C dir] [--json]` lists what this host chooses for the project's
+foreman, each with its value and where it came from. `hyp settings set KEY VALUE` changes one,
+and an empty value (`''`) removes it. All of the files are in the places of `docs/adapter.md`,
+"The host overlay", outside every checkout.
+
+| Key | Value | Kept in |
+|---|---|---|
+| `foreman.model` | a model name, or `auto` | `foreman-settings.toml`, under `[project.<name>]` |
+| `foreman.effort` | `low`, `medium`, `high`, `xhigh` or `max` | the same |
+| `foreman.lanes` | 1 to `project.max_lanes` | `[host] lanes` of `<project>.toml`, the host overlay, so `hyp claim` and `hyp status` use it too |
+| `harness.order` | harnesses, comma separated | `[harness] order` of the overlay |
+| `pools.<name>.mode`, `.target`, `.shadow` | as in `pools.toml`; `target` is a fraction | `pools.toml`, for every project on the host |
+
+A change is read by the reader of its file before anything is written, and a refused one leaves
+the file as it was. Only the line of that key changes; a file written so that this cannot be done
+(a dotted key, an inline table) is refused, to be edited by hand. A policy key of
+`.hyperion.toml` is refused (ADR 0019). `set` adds no pool.
+
+For the model, effort and lanes, a flag wins over the environment (`HYPERION_MODEL`,
+`HYPERION_EFFORT`, `HYPERION_MAX_LANES`), then the setting, then the last run. The last run
+counts only for a bare `hyp` and the UI's restart; `hyp foreman start` and `run` go on to the
+defaults. A running foreman takes a new model or effort when it is next started. It reads the
+overlay and `pools.toml` again as it goes, but a lane width given to it by a flag stays, which
+includes the last run's width that a bare `hyp` passed. An override set by `hyp pace` is listed
+in place of the pool's value while it lasts.
+
 **The first run.** Bare `hyp` in a project with no earlier foreman run on record pauses it, as
 `hyp foreman pause` does, before it starts the foreman, so that trusting a folder spends no quota
 by itself (`docs/adr/0037-open-as-an-app.md`). The pause's reason says that it is the first run.

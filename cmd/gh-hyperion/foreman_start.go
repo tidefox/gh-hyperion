@@ -19,6 +19,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/settings"
 )
 
 // hyp foreman start, stop and show: a foreman with no terminal. The run lock is all they go
@@ -178,8 +179,9 @@ const bareUsage = `  gh-hyperion
       start does, unless one runs, then opens the UI as hyp ui does (docs/adr/0036-bare-hyp.md).
       A repository not yet trusted is asked about first, as hyp ui does; without a yes nothing
       starts (docs/adr/0037-open-as-an-app.md).
-      The foreman takes the model, effort and lane width of the project's last foreman run,
-      never its end time; with no earlier run, the defaults of hyp foreman start, and paused
+      The foreman takes the model, effort and lane width from the environment, else from
+      hyp settings, else from the project's last foreman run, never that run's end time; with
+      none of them, the defaults of hyp foreman start. A project's first run starts paused
       until hyp foreman resume. A pause or a halt stays set. If the foreman cannot start, the
       UI opens and its foreman panel says why.
       While that UI is open, a foreman that ends without a stop is started again the same way,
@@ -276,7 +278,11 @@ func ensureForeman(dir string) error {
 	if err != nil || held {
 		return err
 	}
-	args, env := lastRunArgs(last, a.Project.MaxLanes, os.Environ())
+	set, _, err := settings.ReadForeman(a.Project.Name)
+	if err != nil {
+		return err
+	}
+	args := lastRunArgs(last, set, a.Host.Lanes, a.Project.MaxLanes)
 	_, f, ok := parseRunFlags(append([]string{"-C", dir}, args...), io.Discard)
 	if !ok {
 		return fmt.Errorf("the last run's settings are not usable: %s", strings.Join(args, " "))
@@ -286,7 +292,7 @@ func ensureForeman(dir string) error {
 			return fmt.Errorf("cannot pause the first run: %w", err)
 		}
 	}
-	if _, _, err = bareStart(f, args, env); err != nil {
+	if _, _, err = bareStart(f, args, os.Environ()); err != nil {
 		// Another may have started one since the look above: then there is nothing to say.
 		if _, held, _ := foreman.ReadRun(jr, a.Project.Name); held {
 			return nil
@@ -295,34 +301,27 @@ func ensureForeman(dir string) error {
 	return err
 }
 
-// lastRunArgs are the flags and environment that give a foreman the model, effort and lane
-// width of last, the record of an earlier run or zero. maxLanes is project.max_lanes, which
-// may be lower than it was then.
-func lastRunArgs(last foreman.RunInfo, maxLanes int, environ []string) (args, env []string) {
+// lastRunArgs are the flags that give a foreman what last, the record of an earlier run or
+// zero, had of the model, effort and lane width: each only when neither the environment nor
+// the settings give it, since both win over the last run. hostLanes is the overlay's
+// host.lanes, 0 when not set; maxLanes is project.max_lanes, which may be lower than it was
+// then. A last model or effort of "" is the harness's default, which no flag says.
+func lastRunArgs(last foreman.RunInfo, set settings.Foreman, hostLanes, maxLanes int) (args []string) {
 	if last.Since.IsZero() {
-		return nil, environ
+		return nil
 	}
-	// "" is the harness's default, which no flag says: the variable that would set another
-	// is left out.
-	var drop []string
-	for _, v := range []struct{ flag, variable, value string }{
-		{"--model", "HYPERION_MODEL", last.Model},
-		{"--effort", "HYPERION_EFFORT", last.Effort},
+	for _, v := range []struct{ flag, variable, set, last string }{
+		{"--model", "HYPERION_MODEL", set.Model, last.Model},
+		{"--effort", "HYPERION_EFFORT", set.Effort, last.Effort},
 	} {
-		if v.value == "" {
-			drop = append(drop, v.variable)
-			continue
+		if strings.TrimSpace(os.Getenv(v.variable)) == "" && v.set == "" && v.last != "" {
+			args = append(args, v.flag, v.last)
 		}
-		args = append(args, v.flag, v.value)
 	}
-	if last.MaxLanes > 0 {
+	if strings.TrimSpace(os.Getenv(lane.MaxLanesEnv)) == "" && hostLanes == 0 && last.MaxLanes > 0 {
 		args = append(args, "--max-lanes", strconv.Itoa(min(last.MaxLanes, maxLanes)))
 	}
-	env = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return slices.Contains(drop, name)
-	})
-	return args, env
+	return args
 }
 
 func foremanStopCmd(args []string, stdout, stderr io.Writer) int {
