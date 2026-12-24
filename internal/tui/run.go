@@ -15,9 +15,10 @@ import (
 	"github.com/charmbracelet/x/term"
 )
 
-// maxFPS bounds how often the screen is redrawn: a busy lane's stream gains lines faster than
-// anyone reads them.
-const maxFPS = 10
+// maxFPS bounds how often the screen is redrawn. It is what a held key and the wheel feel like, so
+// it is a screen's own rate: a frame costs a millisecond or two to draw, and none is written when
+// nothing changed. A busy lane does not set the pace, since its stream is read once a tick.
+const maxFPS = 60
 
 // crlfOutput is the terminal's output while its input is in raw mode by Run's own hand. Bubble
 // Tea then takes it that the terminal turns a line feed into CR LF, which raw mode stops.

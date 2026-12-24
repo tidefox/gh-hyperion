@@ -273,9 +273,6 @@ func TestALongStreamOpensFast(t *testing.T) {
 	if best > 3*time.Second {
 		t.Errorf("50,000 lines took %s to open", best)
 	}
-	if maxFPS != 10 {
-		t.Errorf("redraws %d times a second", maxFPS)
-	}
 }
 
 func TestEnterSkipsASelectionScrolledOffTheScreen(t *testing.T) {
