@@ -20,7 +20,10 @@ to a terminal. Tokens are cached in a 0700 directory as 0600 files until ten min
 they expire and are never revoked on exit. `hyp doctor [-C dir]` prints one `ok` or `FAIL`
 line per rule (App ID and key, installation, `hyp` on `PATH` and the only helper for github.com,
 `useHttpPath`, the wrapper first on `PATH`), a `fix:` line under each failure, and exits 1 when
-any fails. With a valid adapter it goes on to the settings Hyperion relies on and that otherwise
+any fails. With a valid adapter it also runs the check a claim runs on the agent-context files
+([ADR 0017](adr/0017-agent-context-trust.md)): a `FAIL` names the file and commit a claim would
+refuse and lists the steps that make it trusted, and a check that cannot finish says unknown. It
+reads the claim's verdict cache and does not write it. With a valid adapter it goes on to the settings Hyperion relies on and that otherwise
 show only when a step fails, reading them as the App with a token of `metadata` read (revoked
 after): the repository allows auto-merge and the merge method `merge.auto` names (and when
 `merge.auto` is `squash`, that the repository's default squash commit title is `PR_TITLE` and
