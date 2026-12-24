@@ -6,11 +6,12 @@ worktree  = "../gh-hyperion-{slug}"
 max_lanes = 4
 
 [commands]
-verify  = "go vet ./... && go test ./..."
-# agy lanes have no Stop hook to run verify; match CI's test job ahead of scrub
+# verify and pre_pr are one command, so what passes when a turn ends also passes at the push;
+# pre_pr stays set because agy lanes have no Stop hook to run verify
+verify  = '(test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }) && go vet ./... && go test ./... && scripts/scrub.sh'
 pre_pr  = '(test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }) && go vet ./... && go test ./... && scripts/scrub.sh'
 # what a headless lane may also run, so it can check its work before the turn ends
-lane_allow = ["go test", "go vet", "gofmt -l", "gofmt -d"]
+lane_allow = ["go test", "go vet", "gofmt -l", "gofmt -d", "gofmt -w"]
 
 [gates]
 human = ["needs:human"]
