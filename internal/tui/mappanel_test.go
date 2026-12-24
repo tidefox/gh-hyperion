@@ -101,7 +101,7 @@ func TestThePanelShowsTheSummaryUnderTheQuestion(t *testing.T) {
 func TestThePanelWithNothingToSayIsAsBefore(t *testing.T) {
 	m := panelOn(t, 160, 44, "PVTI_41", t.TempDir())
 	got := panel(m)
-	if strings.Contains(got, "Summary") || !strings.HasPrefix(strings.TrimLeft(got, "\n"), "Cart total with coupons\nacme/widgets#41\n\nThis lane") {
+	if strings.Contains(got, "Summary") || !strings.HasPrefix(strings.TrimLeft(got, "\n"), "Cart total with coupons\nacme/widgets#41\n\nLatest steps\n") || !strings.Contains(got, "\n\nThis lane") {
 		t.Errorf("the panel changed:\n%s", got)
 	}
 }

@@ -61,12 +61,13 @@ type row struct {
 
 // laneFacts is what the state directory and a lane's worktree say of an item, beyond the View.
 type laneFacts struct {
-	latest string    // what it does now, else the last thing it said
-	tail   []string  // the end of its output, for a peek
-	acts   []string  // the latest things it did or said, for a card of the map
-	news   time.Time // when it last finished or asked
-	diff   *diffStat // nil when not counted
-	doing  LaneBlock // its latest running call, else its last block (boardcard.go)
+	latest         string     // what it does now, else the last thing it said
+	tail           []string   // the end of its output, for a peek
+	steps          []laneStep // what it did, for the map (mapsteps.go)
+	inTurn, parked bool
+	news           time.Time // when it last finished or asked
+	diff           *diffStat // nil when not counted
+	doing          LaneBlock // its latest running call, else its last block (boardcard.go)
 	// Where the lane is on its path, and whether that step failed (path.go).
 	step              pathStep
 	failed, pathKnown bool
@@ -769,7 +770,8 @@ type rowJob struct {
 	item, worktree   string
 	needsYou, parked bool
 	verify           string // the project's verify command
-	verifying        bool   // the View saw it running, as the Stop hook's run of it
+	theme            Theme
+	verifying        bool // the View saw it running, as the Stop hook's run of it
 }
 
 // pollRows reads the facts of the lanes on the list, unless a read is still running.
@@ -783,7 +785,7 @@ func (m *Model) pollRows() tea.Cmd {
 			continue
 		}
 		for _, it := range g.Items {
-			j := rowJob{it: it, item: it.ID, needsYou: g.Name == view.GroupNeedsYou, verify: m.verify,
+			j := rowJob{it: it, item: it.ID, needsYou: g.Name == view.GroupNeedsYou, verify: m.verify, theme: m.theme,
 				verifying: it.Telemetry != nil && it.Telemetry.Verifying()}
 			if i := slices.IndexFunc(m.v.Lanes, func(l view.Lane) bool { return l.Item == it.ID }); i >= 0 {
 				j.worktree, j.parked = m.v.Lanes[i].Worktree, m.v.Lanes[i].Parked != nil
@@ -868,12 +870,8 @@ func (r *rowReader) read(j rowJob, open func(string) (*LaneLog, error), now time
 	if j.parked {
 		f.latest = "parked at a usage limit"
 	}
-	f.acts = lastActs(out.Blocks, j)
-	// What no block says ends the list: a park, or a verify that only the View saw.
-	if n := len(f.acts); j.parked || f.latest == verifyingNow && (n == 0 || f.acts[n-1] != verifyingNow) {
-		f.acts = append(f.acts, f.latest)
-		f.acts = f.acts[max(0, len(f.acts)-mapActs):]
-	}
+	f.steps = newStepReader(j.theme, orElse(j.worktree, out.Worktree), j.verify).steps(out.Blocks)
+	f.inTurn, f.parked = out.inTurn(), j.parked
 	if j.needsYou {
 		kind, reason, answer := pendingAsk(entries)
 		f.kind, f.asks, f.answer = kind, oneLineText(reason), oneLineText(answer)

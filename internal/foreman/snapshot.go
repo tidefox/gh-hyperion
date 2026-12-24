@@ -107,6 +107,7 @@ type SnapshotItem struct {
 // SnapshotContract is an item's contract. The text is the item body's, so a viewer treats it
 // as untrusted.
 type SnapshotContract struct {
+	Goal       string   `json:"goal,omitempty"`
 	Acceptance []string `json:"acceptance,omitempty"`
 	Paths      []string `json:"paths,omitempty"`
 	DoneWhen   string   `json:"done_when,omitempty"`
@@ -122,7 +123,7 @@ func contractOf(body string) *SnapshotContract {
 	if err != nil || len(s.Acceptance) == 0 && len(s.Paths) == 0 && s.DoneWhen == "" && len(s.DependsOn) == 0 {
 		return nil
 	}
-	return &SnapshotContract{Acceptance: s.Acceptance, Paths: s.Paths, DoneWhen: s.DoneWhen, DependsOn: s.DependsOn}
+	return &SnapshotContract{Goal: s.Goal, Acceptance: s.Acceptance, Paths: s.Paths, DoneWhen: s.DoneWhen, DependsOn: s.DependsOn}
 }
 
 // SnapshotPR is a lane's open pull request as its tick last saw it.
