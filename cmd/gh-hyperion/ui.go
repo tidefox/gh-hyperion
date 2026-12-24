@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"flag"
 	"fmt"
@@ -10,12 +11,14 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/mattn/go-isatty"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/conductor"
 	"github.com/tidefox/gh-hyperion/internal/driver"
+	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/tui"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 	"github.com/tidefox/gh-hyperion/internal/view"
@@ -62,11 +65,118 @@ var (
 )
 
 func uiCmd(args []string, stdout, stderr io.Writer) int {
-	return openUI(args, "", stdout, stderr)
+	return openUI(args, "", false, stdout, stderr)
 }
 
-// openUI is hyp ui. startFailed is why a foreman could not be started before it, or "".
-func openUI(args []string, startFailed string, stdout, stderr io.Writer) int {
+// foremanRestarter is tui.Restarter for the UI that a bare hyp opened (ADR 0037). It starts a
+// foreman as that hyp did: with the last run's model, effort and width, never its end time.
+type foremanRestarter struct {
+	dir  string
+	from int64 // how much of foreman.out there was before the last restart
+}
+
+// run is the record of the last run, whether one holds the lock, and the project's state
+// directory.
+func (r *foremanRestarter) run() (info foreman.RunInfo, held bool, state string, err error) {
+	_, name, jr, err := foremanProject(r.dir)
+	if err != nil {
+		return info, false, "", err
+	}
+	info, held, err = foreman.ReadRun(jr, name)
+	return info, held, filepath.Join(jr.Root, name), err
+}
+
+func (r *foremanRestarter) Restart() error {
+	info, held, state, err := r.run()
+	if err != nil {
+		return err
+	}
+	// Looked at again: it may have been started or stopped since the screen's state was read.
+	if held || info.Since.IsZero() || !info.Stopped.IsZero() {
+		return tui.ErrNotRestarted
+	}
+	if end := runEndTime(filepath.Join(state, "foreman.log"), info.Since); !end.IsZero() && !clock().Before(end) {
+		return fmt.Errorf("%w: its end time, %s, has passed", tui.ErrNotRestarted, end.Format(time.RFC3339))
+	}
+	r.from = 0
+	if st, err := os.Stat(filepath.Join(state, foremanOutFile)); err == nil {
+		r.from = st.Size()
+	}
+	return ensureForeman(r.dir)
+}
+
+// Why is the crash the foreman wrote to standard error, else the error it logged, else the
+// last thing it wrote there.
+func (r *foremanRestarter) Why() string {
+	info, _, state, err := r.run()
+	if err != nil {
+		return err.Error()
+	}
+	var crash, last, logged string
+	out := filepath.Join(state, foremanOutFile)
+	if b, err := os.ReadFile(out); err == nil && int64(len(b)) > r.from {
+		for _, l := range strings.Split(string(b[r.from:]), "\n") {
+			if strings.HasPrefix(l, "panic:") || strings.HasPrefix(l, "fatal error:") {
+				crash = l
+			}
+			if strings.TrimSpace(l) != "" && !strings.HasPrefix(l, "\t") {
+				last = l
+			}
+		}
+	}
+	for _, msg := range runLog(filepath.Join(state, "foreman.log"), info.Since) {
+		if strings.HasPrefix(msg, "error: ") {
+			logged = msg
+		}
+	}
+	why := cmp.Or(crash, logged, last)
+	if why == "" {
+		return "it left no error, so it may have been killed"
+	}
+	return why + " (see " + out + " and foreman.log)"
+}
+
+// runLog is the messages the run that started at since wrote to the log at path.
+func runLog(path string, since time.Time) []string {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, l := range strings.Split(string(b), "\n") {
+		stamp, msg, ok := strings.Cut(l, " foreman: ")
+		at, err := time.Parse(time.RFC3339, stamp)
+		if ok && err == nil && !at.Before(since.Truncate(time.Second)) {
+			out = append(out, msg)
+		}
+	}
+	return out
+}
+
+// runEndTime is the end time the run's start line names (foreman.Claiming.Start); zero when it
+// had none or logged no start.
+func runEndTime(path string, since time.Time) time.Time {
+	for _, msg := range runLog(path, since) {
+		if !strings.HasPrefix(msg, "started: ") {
+			continue
+		}
+		_, rest, ok := strings.Cut(msg, ", until ")
+		if !ok {
+			break
+		}
+		stamp, _, _ := strings.Cut(rest, " ")
+		end, err := time.Parse(time.RFC3339, stamp)
+		if err != nil {
+			break
+		}
+		return end
+	}
+	return time.Time{}
+}
+
+// openUI is hyp ui. startFailed is why a foreman could not be started before it, or "". With
+// restart, a foreman that ends without a stop is started again.
+func openUI(args []string, startFailed string, restart bool, stdout, stderr io.Writer) int {
 	var dir, theme string
 	var plain bool
 	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
@@ -113,6 +223,9 @@ func openUI(args []string, startFailed string, stdout, stderr io.Writer) int {
 	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: cfgDir, Pace: tui.PaceReader(vo.Root, cfgDir),
 		Providers: tui.ProviderReader(vo.Root, cfgDir),
 		Slots:     a.Project.MaxLanes, Verify: vo.Verify, StartFailed: startFailed, Version: buildVersion()}
+	if restart {
+		o.Restart = &foremanRestarter{dir: dir}
+	}
 	if a.Lab.Conversation {
 		talk := openTalker(ctx, dir, filepath.Dir(adapterPath), stderr)
 		// A turn runs in its own process group: quitting must not leave it behind.

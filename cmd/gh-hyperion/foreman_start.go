@@ -182,6 +182,8 @@ const bareUsage = `  gh-hyperion
       never its end time; with no earlier run, the defaults of hyp foreman start, and paused
       until hyp foreman resume. A pause or a halt stays set. If the foreman cannot start, the
       UI opens and its foreman panel says why.
+      While that UI is open, a foreman that ends without a stop is started again the same way,
+      at most 3 times, unless its end time has passed (docs/adr/0037-open-as-an-app.md).
       In a linked worktree the foreman is rooted at the main checkout and takes its adapter.
       On a terminal, in a git repository with no .hyperion.toml, it says so and offers to
       write a starter one, as hyp init does; only y writes it, and nothing is started.
@@ -229,7 +231,7 @@ func bareCmd(stdout, stderr io.Writer) int {
 	if err := ensureForeman("."); err != nil {
 		why = "foreman start: " + err.Error()
 	}
-	return openUI(nil, why, stdout, stderr)
+	return openUI(nil, why, true, stdout, stderr)
 }
 
 // firstRunPause is why a project's first foreman starts paused (ADR 0037).
