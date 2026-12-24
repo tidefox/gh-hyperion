@@ -459,7 +459,7 @@ func TestHarnessLaunch(t *testing.T) {
 		"bad model":   {[]string{"claude"}, "a b", have("claude"), "one word"},
 		"colon model": {[]string{"claude"}, "a:b", have("claude"), "one word"},
 		"none found":  {[]string{"claude", "agy"}, "m", have(), "claude, agy"},
-		"unknown":     {[]string{"codex"}, "m", have("codex"), "unknown harness"},
+		"unknown":     {[]string{"no-such-harness"}, "m", have("no-such-harness"), "unknown harness"},
 	} {
 		if _, err := Harness(tc.order, tc.model, base, "/bin/hyp", tc.have); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: err = %v, want %q", name, err, tc.want)

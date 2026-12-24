@@ -1,0 +1,5 @@
+codex
+exec
+--model
+claude-opus-5-5
+do the work

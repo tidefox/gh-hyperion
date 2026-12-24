@@ -56,7 +56,7 @@ func TestMapModelClassAndFallback(t *testing.T) {
 		{"harness has no mapping even when other does", adapter.Models{Agy: adapter.ModelSet{Large: al}}, "claude", "large", "", "", "maps no model classes"},
 		{"empty models", adapter.Models{}, "agy", "small", "", "", "maps no model classes"},
 		{"unknown class", adapter.Models{Claude: adapter.ModelSet{Large: cl}}, "claude", "xlarge", "", "", "unknown model class"},
-		{"unknown harness", adapter.Models{Claude: adapter.ModelSet{Large: cl}}, "codex", "large", "", "", "unknown harness"},
+		{"unknown harness", adapter.Models{Claude: adapter.ModelSet{Large: cl}}, "no-such-harness", "large", "", "", "unknown harness"},
 	}
 
 	for _, tc := range cases {
@@ -247,7 +247,7 @@ func TestPickHarness(t *testing.T) {
 	if _, err := PickHarness([]string{"claude", "agy"}, found()); err == nil || !strings.Contains(err.Error(), "no harness") {
 		t.Fatalf("none installed: err = %v", err)
 	}
-	if _, err := PickHarness([]string{"codex"}, found("codex")); err == nil || !strings.Contains(err.Error(), "unknown harness") {
+	if _, err := PickHarness([]string{"no-such-harness"}, found("no-such-harness")); err == nil || !strings.Contains(err.Error(), "unknown harness") {
 		t.Fatalf("unknown harness: err = %v", err)
 	}
 }

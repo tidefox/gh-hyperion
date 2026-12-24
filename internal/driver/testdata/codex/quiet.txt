@@ -1,0 +1,3 @@
+Read the brief and started on the change.
+go test ./... passed for every package.
+The retry test covers a rate limit that resets in 2h.
