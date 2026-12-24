@@ -28,7 +28,8 @@ const (
 var privateNames = []string{stateName + "/**", "*.json", "*.pem", "*.tmp", "*.toml", "*.txt", "app-id", "board-token", "claude-oauth-token"}
 
 // ConfigFile is where the setting or credential called name is: in the home when it is there,
-// else in the old XDG config directory, whether or not it exists.
+// else in the old XDG config directory. One that is in neither is named in the old directory,
+// or in the home once the state is there.
 func ConfigFile(name string) (string, error) { return This().ConfigFile(name) }
 
 // StateDir is the one directory all of the state is read from and written to.
@@ -49,7 +50,12 @@ func (h Host) ConfigFile(name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(old, name), nil
+	p := filepath.Join(old, name)
+	// Once the state is in the home, a file in neither place is written there.
+	if dir != "" && !there(p) && there(filepath.Join(dir, stateName)) {
+		return filepath.Join(dir, name), nil
+	}
+	return p, nil
 }
 
 // StateDir is the package's StateDir on h: the home's state/ when there is one; else the old

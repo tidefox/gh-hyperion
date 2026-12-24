@@ -1,6 +1,6 @@
 // Package home finds every file Hyperion keeps on a host (docs/adr/0037-open-as-an-app.md):
 // in its one directory, ~/.hyperion or HYPERION_HOME, else in the old XDG config and state
-// directories, which are read until the operator moves them. Nothing here moves a file.
+// directories, which are read until the operator moves them (Move, run by hyp home move).
 package home
 
 import (

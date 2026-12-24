@@ -34,6 +34,27 @@ are `docs/adr/0012-host-app-identity.md`; this page is the setup.
    Claude Code trusts the repository), with the fix under each failure, and exits 1 when any
    fails.
 
+## Move an existing machine to `~/.hyperion`
+
+Hyperion's one directory is `~/.hyperion`, or `HYPERION_HOME` (ADR 0037). This page names the
+old XDG paths, which are still read. To move a machine across:
+
+```sh
+hyp foreman stop          # in each project; finish its lanes with hyp lane done
+hyp home move --dry-run   # lists each step, changes nothing
+hyp home move
+hyp doctor                # says nothing about an old location once it is done
+```
+
+Close any open `hyp ui` first. The command refuses, naming them, while any project on the
+machine has a foreman running, a lane in flight, or a claim, plan or conversation turn under
+way. It keeps file modes and overwrites nothing: where both places hold a different file of one
+name, both stay and it says so. If it stops part way, the setup still works and you can run it
+again. Only files `hyp` reads are moved. Others stay, such as a deny list that a project's own
+script reads from `~/.config/hyperion/`, and so does a key that `HYPERION_APP_KEY` names. If
+you use `HYPERION_HOME`, set it for every shell and service that runs `hyp`, not only for the
+move.
+
 ## A second host on the same board
 
 A second machine joins a project by being set up the way this page says (the App key, the

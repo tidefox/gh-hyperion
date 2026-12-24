@@ -45,9 +45,10 @@ A host may choose who runs a lane and where without a commit, in a file of its o
 or `HYPERION_HOME`, when it is there, else from `$XDG_CONFIG_HOME/hyperion` (default
 `~/.config/hyperion`). State is one directory as a whole: the home's `state/` when there is
 one; else `$XDG_STATE_HOME/hyperion` (default `~/.local/state/hyperion`) when that exists or
-there is no home; else the home's `state/`. hyp moves nothing. Where a path below names an old
-directory, the same order applies. A new lane's private Claude Code config directory is in the
-home's `lanes/` once there is a home.
+there is no home; else the home's `state/`. A setting in neither place is written to the home
+once the home has its state. Where a path below names an old directory, the same order applies.
+A new lane's private Claude Code config directory is in the home's `lanes/` once there is a
+home. hyp moves nothing by itself; `hyp home move` does (`docs/host-identity.md`).
 
 The overlay is read after `.hyperion.toml`, by `hyp` commands that load the
 project's adapter, and from there only: never from the checkout or a lane's worktree, which an
