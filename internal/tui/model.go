@@ -50,6 +50,9 @@ type Options struct {
 	Slots int
 	// Verify is the project's verify command, to know a call of it in a lane's stream.
 	Verify string
+	// StartFailed is why a `hyp foreman start` made before the UI opened failed, for the
+	// foreman panel; "" when none did.
+	StartFailed string
 }
 
 // Model is the UI's state. It is a value: Update returns the next one. A view keeps its own
@@ -101,7 +104,7 @@ type Model struct {
 	pace    pacePanel // the pacing panel, when open (pace.go)
 
 	fm          foremanPanel // the foreman panel, when open (foreman.go)
-	startFailed string       // why the last `hyp foreman start` from here failed
+	startFailed string       // why the last `hyp foreman start`, from here or before, failed
 
 	conductor conductorState // the full harness, and the bottom line's note (conductor.go)
 	talk      talkState      // the conductor's conversations (talk.go)
@@ -142,7 +145,7 @@ func New(o Options) Model {
 	m := Model{
 		talk: newTalkState(o.Talk),
 		dir:  o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace,
-		slots: o.Slots, verify: o.Verify,
+		slots: o.Slots, verify: o.Verify, startFailed: o.StartFailed,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
 	}

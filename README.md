@@ -178,6 +178,9 @@ hyp foreman start --model claude-sonnet-5-6 --for 8h
 hyp ui                      # watch it work
 ```
 
+From then on, `hyp` on its own in the project does both: it starts the foreman if none runs,
+with the last run's model, effort and lane width (not its end time), and opens the UI.
+
 > [!TIP]
 > Nothing claimed? The foreman passes over an item with no size, one larger than `M`, or one
 > missing `class`, `acceptance`, `paths` or `done_when`. `hyp ui` and the foreman's log say why.
@@ -190,6 +193,7 @@ hyp ui                      # watch it work
 | See what needs you | `hyp brief --me` |
 | See and answer what finished lanes suggest | `hyp follow-ups`, then `add <id>` or `drop <id>` |
 | See every lane and its pull request | `hyp status` |
+| Start the foreman if none runs, and open the UI | `hyp` |
 | Watch and steer on one screen | `hyp ui` |
 | Follow one lane as it works | `hyp lane tail --follow <item>` |
 | Stop new claims for a while | `hyp foreman pause`, then `hyp foreman resume` |
@@ -197,8 +201,8 @@ hyp ui                      # watch it work
 | Stop the foreman | `hyp foreman stop` |
 
 Stopping the foreman, or closing the UI, leaves running lanes running. There is one foreman per
-project on a machine, and it does not come back by itself after a reboot: run
-`hyp foreman start` again.
+project on a machine, and it does not come back by itself after a reboot: run `hyp` or
+`hyp foreman start` again. Hyperion ships no service manager unit and needs none.
 
 > [!NOTE]
 > Lanes that Hyperion starts run Claude Code with no terminal (`claude -p`). To work an item in

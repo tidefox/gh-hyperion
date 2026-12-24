@@ -15,7 +15,7 @@ import (
 )
 
 const usage = `usage:
-` + attributionUsage + `
+` + bareUsage + "\n" + attributionUsage + `
   gh-hyperion commits check [-C dir] <base> <head>
       Checks the form of every non-merge commit message in base..head: a
       conventional-commit subject of at most 72 characters, a blank line after
@@ -113,6 +113,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 2
 	}
 	switch {
+	case len(args) == 0:
+		return bareCmd(stdout, stderr)
 	case len(args) >= 2 && args[0] == "attribution" && args[1] == "check":
 		return attributionCheck(args[2:], stdout, stderr)
 	case len(args) >= 2 && args[0] == "commits" && args[1] == "check":
