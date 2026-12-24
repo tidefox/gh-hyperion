@@ -209,29 +209,14 @@ func (m Model) pathLine(w int) string {
 	}
 	t, g, on := m.theme, m.theme.Glyphs, m.theme.Colours.Background
 	it := m.viewItem(m.pane.log.item)
-	mark := t.blue(g.cell(g.Pending))
-	switch {
-	case step == stepMerged:
-		mark = t.green(g.cell(g.Pass))
-	case it.Status == view.GroupNeedsYou:
-		mark = t.orange(g.NeedsYou)
-	case failed:
-		mark = t.red(g.cell(g.Fail))
-	}
+	mark := m.stepMark(it, step, failed)
 	if m.sideBySide() {
 		var whole []seg
-		for i, name := range stepNames {
+		for i, s := range m.pathSteps(it, step, failed) {
 			if i > 0 {
 				whole = append(whole, t.border(" "+g.Line+" "))
 			}
-			switch s := pathStep(i); {
-			case s == step:
-				whole = append(whole, mark, t.bold(" "+name))
-			case s < step:
-				whole = append(whole, t.green(g.cell(g.Pass)), t.second(" "+name))
-			default:
-				whole = append(whole, t.dim(g.Open+" "+name))
-			}
+			whole = append(whole, s...)
 		}
 		if segsWidth(whole) <= w {
 			return t.line(w, on, whole, nil)
@@ -245,16 +230,52 @@ func (m Model) pathLine(w int) string {
 		left = left[2:]
 	}
 	var right []seg
-	if n := len(it.Checks); n > 0 {
-		met := 0
-		for _, c := range it.Checks {
-			if c.State == view.CheckMet {
-				met++
-			}
-		}
-		right = []seg{t.second(fmt.Sprintf("%d of %d done", met, n))}
+	if len(it.Checks) > 0 {
+		right = []seg{t.second(checksMet(it.Checks) + " done")}
 	}
 	return t.line(w, on, left, right)
+}
+
+// checksMet is how many of the checks are met, of how many.
+func checksMet(checks []view.Check) string {
+	met := 0
+	for _, c := range checks {
+		if c.State == view.CheckMet {
+			met++
+		}
+	}
+	return fmt.Sprintf("%d of %d", met, len(checks))
+}
+
+// stepMark is the mark of the step a lane is on.
+func (m Model) stepMark(it view.Item, step pathStep, failed bool) seg {
+	t, g := m.theme, m.theme.Glyphs
+	switch {
+	case step == stepMerged:
+		return t.green(g.cell(g.Pass))
+	case it.Status == view.GroupNeedsYou:
+		return t.orange(g.NeedsYou)
+	case failed:
+		return t.red(g.cell(g.Fail))
+	}
+	return t.blue(g.cell(g.Pending))
+}
+
+// pathSteps is every step of a lane's path with its mark: passed, the one it is on, or ahead.
+func (m Model) pathSteps(it view.Item, step pathStep, failed bool) [][]seg {
+	t, g := m.theme, m.theme.Glyphs
+	out := make([][]seg, len(stepNames))
+	for i, name := range stepNames {
+		switch s := pathStep(i); {
+		case s == step:
+			out[i] = []seg{m.stepMark(it, step, failed), t.bold(" " + name)}
+		case s < step:
+			out[i] = []seg{t.green(g.cell(g.Pass)), t.second(" " + name)}
+		default:
+			out[i] = []seg{t.dim(g.Open + " " + name)}
+		}
+	}
+	return out
 }
 
 // closing is what an idle lane waits for, with its mark; "" while it works, and where the journal
