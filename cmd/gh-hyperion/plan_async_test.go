@@ -44,6 +44,7 @@ func TestPlanHoldsClaimLockAgainstConcurrentClaimAndPlan(t *testing.T) {
 	t.Cleanup(func() { lane.LockWait = oldWait })
 
 	e := newPlanEnv(t, planAnswer, writeAll)
+	trustRepo(t, e.root) // for the claim below
 	br := &blockingRunner{
 		started: make(chan struct{}),
 		release: make(chan struct{}),

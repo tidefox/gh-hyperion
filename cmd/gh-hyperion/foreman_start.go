@@ -96,6 +96,10 @@ func foremanStartCmd(args []string, stdout, stderr io.Writer) int {
 // startForeman starts hyp foreman run with args in a session of its own and returns once it
 // has held the run lock, or with why it did not. env is its environment; nil is this one.
 func startForeman(f *runFlags, args, env []string) (pid int, outPath string, err error) {
+	// The main checkout's adapter, which the foreman takes.
+	if err := requireTrust(mainCheckoutDir(f.dir)); err != nil {
+		return 0, "", err
+	}
 	root, name, jr, err := foremanProject(f.dir)
 	if err != nil {
 		return 0, "", err

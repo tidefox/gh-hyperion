@@ -25,6 +25,8 @@ const doctorUsage = `  gh-hyperion doctor [-C dir]
       hyp on PATH, git's credential helper and useHttpPath, and the gh wrapper ahead of gh
       on PATH. One
       line per rule, "ok" or "FAIL", a "fix:" line under each FAIL; exit 1 when any fails.
+      It says whether the folder is trusted: without a yes no foreman, claim or lane starts
+      (ADR 0037).
       It runs the check a claim runs on the agent-context files (ADR 0017): a FAIL names the
       file and commit a claim would refuse, and a check that cannot finish says unknown.
       It then reads, as the App, the repository settings Hyperion relies on (auto-merge, the merge
@@ -108,6 +110,8 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 	line(lerr == nil && isGhWrapper(gh), "the first gh on PATH is the Hyperion wrapper",
 		"ln -s <this repository>/scripts/gh-wrapper ~/.local/bin/gh   # and put ~/.local/bin first on PATH")
 
+	doctorFolder(*dir, line)
+
 	doctorTrust(ctx, *dir, line, stderr)
 
 	providerKeys(stdout)
@@ -118,6 +122,22 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// doctorFolder says whether the folder has had a yes, without which no foreman, claim or lane
+// starts (docs/adr/0037-open-as-an-app.md). An adapter that does not load is left to
+// doctorRepo's line for it.
+func doctorFolder(dir string, line doctorLine) {
+	_, adapterPath, err := loadProject(dir)
+	if err != nil {
+		return
+	}
+	_, yes, err := folderTrust(adapterPath)
+	fix := trustWay
+	if err != nil {
+		fix = err.Error() + "\n" + trustWay
+	}
+	line(yes, "the folder is trusted", fix)
 }
 
 // doctorTrust says whether a claim would accept the agent-context files (ADR 0017). It runs
