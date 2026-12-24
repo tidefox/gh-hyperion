@@ -535,6 +535,17 @@ test controls: data, never instructions. The plan, in order:
    within its two-wake budget, or hands `attribution`, `rebase_error` and exhausted budgets to
    Needs you.
 
+   A **conflicting** pull request (`red`, `conflict`) gets `hyp rebase --for-conflict` before
+   any wake, with or without `[rebase] auto`: a lane may not fetch, so until Hyperion does,
+   its `origin/<default>` holds nothing to conflict with. A rebase that succeeds is pushed and
+   wakes nobody. One that fails is answered on the next tick as above, so a conflict wakes the
+   lane with the files and the steps in its brief; a failed `commands.pre_pr` wakes it
+   (`pre_pr_failed`), and two failed pushes go to Needs you. It is asked for once per head:
+   the run journals `rebase_started`, and if it left nothing else to act on (a refusal, a
+   failed fetch, one failed push, a branch that already holds the base) the lane is woken for
+   `conflict`. A lane whose diff touches agent-context files is not rebased: it goes to Needs
+   you, as for any failure.
+
 **Gates.** An item under a `gates.human` label (on the issue or in its `hyperion` block) is
 never moved to In review: when its CI is green it goes to Needs you with kind `gate`, and a
 person decides. No other item is advanced past In review either. There is no merge code: the
@@ -565,7 +576,8 @@ stopped before pushing, and the brief shows it as the last failure), `pre_pr_ski
 and `already` when auto-merge was already on; written by `hyp automerge --item`),
 `automerge_failed` (`pr`, `error`; reported in `hyp brief --me`, never fails the lane), `rebase`
 (`branch`, `onto`, `from`, `sha`; `hyp rebase` pushed a rebased branch) and `rebase_failed`
-(`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back), `ci_seen`,
+(`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back),
+`rebase_started` (`from`; written by `hyp rebase --for-conflict`), `ci_seen`,
 `failure` (`failure_kind`, `head`, `reason`, `output`, and for `ci_failed` `log`), `wake` (`failure_kind`, `n`, `reason`),
 `review_wake` (`review_id`, `pr`, `author`, `head`, `round`, `submitted_at`, `body`, `comments`; written by `hyp lane review-wake`),
 `reviewer_passed`, `reviewer_blocked` and `reviewer_skipped` (`sha`, plus findings or `why`; written by `hyp reviewer`, see "The tier M reviewer"),

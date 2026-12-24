@@ -23,7 +23,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
 
-const rebaseUsage = `  gh-hyperion rebase [-C dir] [--json]
+const rebaseUsage = `  gh-hyperion rebase [-C dir] [--json] [--for-conflict]
       Brings a lane's branch up to date with the default branch, as Hyperion and never as
       the lane: fetches it (the App, read-only), rebases the branch onto it with the lane's
       hooks off, checks the attribution trailers, runs commands.verify, and pushes with
@@ -33,7 +33,8 @@ const rebaseUsage = `  gh-hyperion rebase [-C dir] [--json]
       trailer the branch is as it was. A conflict is not resolved here; the answer names
       its files and what the retry budget says (wake or needs-you), and the foreman acts
       on it. Exit 0 when the branch is up to date or was rebased and pushed, 3 when it
-      could not be, 1 on an error, 2 on bad usage.`
+      could not be, 1 on an error, 2 on bad usage. The foreman passes --for-conflict for a
+      pull request that conflicts: the start is journaled, so it asks once per head.`
 
 // The outcomes of a rebase, as the JSON answer names them.
 const (
@@ -67,6 +68,7 @@ func rebaseCmd(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dir := fs.String("C", ".", "a directory in the lane's worktree")
 	asJSON := fs.Bool("json", false, "print JSON")
+	forConflict := fs.Bool("for-conflict", false, "journal the start: the foreman's rebase of a conflicting branch")
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		fmt.Fprintln(stderr, "usage:\n"+rebaseUsage)
 		return 2
@@ -74,7 +76,7 @@ func rebaseCmd(args []string, stdout, stderr io.Writer) int {
 	// Fetch, verify and push each have their own limits; this is over all three.
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
 	defer cancel()
-	res, err := doRebase(ctx, *dir, stdout, stderr)
+	res, err := doRebase(ctx, *dir, *forConflict, stdout, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "rebase:", err)
 		return 1
@@ -122,7 +124,7 @@ func short(sha string) string {
 // reads the lane's config or runs its commands does. The rebase runs with the lane's hooks
 // off and no credential in its environment, and so does the verify, which runs code the lane
 // wrote; the token is minted only afterwards, inside push.
-func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebaseResult, error) {
+func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr io.Writer) (rebaseResult, error) {
 	jr, err := journal.New("")
 	if err != nil {
 		return rebaseResult{}, err
@@ -145,6 +147,21 @@ func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebase
 		return rebaseResult{}, fmt.Errorf("commands.verify: %w", err)
 	}
 	wt := rec.Worktree
+	// A lane still working is a refusal to try again later, so it is checked before the start
+	// is journaled. Whatever ends the attempt after that, the foreman does not repeat it.
+	if err := checkLaneIdle(jr, rec, a, clock()); err != nil {
+		return rebaseResult{}, err
+	}
+	g := rebaseGit{wt: wt}
+	if forConflict {
+		from, err := g.run(ctx, "rev-parse", "HEAD")
+		if err != nil {
+			return rebaseResult{}, err
+		}
+		if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindRebaseStarted, map[string]any{"from": from}); err != nil {
+			return rebaseResult{}, fmt.Errorf("the journal cannot be written: %w", err)
+		}
+	}
 	branch, err := push.Branch(ctx, wt)
 	if err != nil {
 		return rebaseResult{}, err
@@ -153,10 +170,6 @@ func doRebase(ctx context.Context, dir string, stdout, stderr io.Writer) (rebase
 	if rec.Branch != "" && branch != rec.Branch {
 		return res, fmt.Errorf("the worktree is on %s, but the lane's branch is %s", branch, rec.Branch)
 	}
-	if err := checkLaneIdle(jr, rec, a, clock()); err != nil {
-		return res, err
-	}
-	g := rebaseGit{wt: wt}
 	if err := g.ready(ctx); err != nil {
 		return res, err
 	}

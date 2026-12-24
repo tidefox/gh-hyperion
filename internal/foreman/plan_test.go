@@ -115,7 +115,7 @@ func TestPlan(t *testing.T) {
 		{"green and already in review", facts(func(f *Facts) { f.Item.Status = board.InReview; f.PR = verdict(watch.Green, "") }), ActNone, "", ""},
 		{"green under a human gate", facts(func(f *Facts) { f.Gated = "risk:high"; f.PR = verdict(watch.Green, "") }), ActNeedsYou, "gate", "hyp:needs-you"},
 		{"red: wake", facts(func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision reopen"},
-		{"red conflict: wake", facts(func(f *Facts) { f.PR = verdict(watch.Red, "conflict") }), ActWake, "conflict", "hyp:brief hyp:wake-decision reopen"},
+		{"red conflict: rebase first", facts(func(f *Facts) { f.PR = verdict(watch.Red, "conflict") }), ActRebase, "conflict", "hyp:rebase"},
 		{"red, wakes used", facts(used("ci_failed"), func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActNeedsYou, "ci_failed", "hyp:needs-you"},
 		{"red, but another kind's budget is used", facts(used("conflict"), func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision reopen"},
 		{"red, a human must act", facts(func(f *Facts) { f.PR = verdict(watch.Red, "action_required") }), ActNeedsYou, "action_required", "hyp:needs-you"},

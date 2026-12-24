@@ -23,7 +23,7 @@ const (
 	ActNone      = "none"      // nothing to do this tick
 	ActPush      = "push"      // the lane ended its turn with unpushed work: Hyperion pushes it
 	ActAutoMerge = "automerge" // the pull request opened with merge.auto set: arm GitHub's auto-merge
-	ActRebase    = "rebase"    // the pull request is green and behind the default branch: Hyperion rebases it
+	ActRebase    = "rebase"    // the pull request conflicts, or is green and behind the default branch: Hyperion rebases it
 	ActWake      = "wake"      // send the lane back to work
 	ActEscalate  = "escalate"  // routed lane failed repeatedly: move up one model class and restart
 	ActPark      = "park"      // the lane hit a harness usage limit: wait for the reset
@@ -544,12 +544,27 @@ func Plan(f Facts) Step {
 		s.Ops = []Op{hyp("in-review", "--pr", v.URL, f.Item.ID)}
 		return s
 	case watch.Red:
-		// If hyp rebase already failed with a conflict on this head, its journal entry holds
-		// the conflicting files and git output: wake directly so the brief keeps them instead
-		// of replacing Last failure with GitHub's bare conflict line.
+		// A conflicting branch is rebased before its lane is woken, whatever rebase.auto says:
+		// nothing else has fetched the base since the claim, and a lane may not. A failed
+		// rebase's journal entry holds what the woken lane needs (for a conflict, the files and
+		// the steps), so it is answered directly, keeping GitHub's bare conflict line out of
+		// Last failure. One attempt per head: a rebase that left nothing else to read falls
+		// through to the wake below. A lane gated on agent-context files goes to a person there.
 		if v.Kind == watch.KindConflict {
-			if kind, why, ok := rebaseFailedAt(f.Entries, f.Head); ok && kind == watch.KindConflict {
-				return wake(watch.KindConflict, why)
+			if kind, why, ok := rebaseFailedAt(f.Entries, f.Head); ok {
+				return wake(kind, why)
+			}
+			if why, ok := prePRFailedSincePush(f.Entries); ok {
+				return wake(KindPrePRFailed, why)
+			}
+			if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
+				return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n))
+			}
+			if len(ctxFiles) == 0 && !conflictRebaseStarted(f.Entries, f.Head) {
+				s.Action, s.Kind = ActRebase, v.Kind
+				s.Reason = v.Reason + ": rebasing to fetch the base"
+				s.Ops = []Op{{Op: "hyp", Argv: []string{"rebase", "-C", f.Worktree, "--for-conflict"}, Note: "fetch the base and rebase the conflicting branch"}}
+				return s
 			}
 		}
 		s.Record = &Failure{Kind: v.Kind, Head: v.Head, Reason: v.Reason, Output: failureOutput(*v)}
@@ -696,6 +711,20 @@ func rebaseFailedAt(entries []journal.Entry, head string) (kind, reason string, 
 		}
 	}
 	return "", "", false
+}
+
+// conflictRebaseStarted says whether hyp rebase --for-conflict already started at head since
+// the lane's latest push, rebase, claim or Needs you.
+func conflictRebaseStarted(entries []journal.Entry, head string) bool {
+	for i := len(entries) - 1; i >= 0; i-- {
+		switch e := entries[i]; e.Kind {
+		case lanerec.KindRebaseStarted:
+			return str(e, "from") == head
+		case lanerec.KindPush, lanerec.KindRebase, lanerec.KindClaim, lanerec.KindNeedsYou:
+			return false
+		}
+	}
+	return false
 }
 
 // prePRFailedSincePush says whether commands.pre_pr failed (for example on a rebased tree
