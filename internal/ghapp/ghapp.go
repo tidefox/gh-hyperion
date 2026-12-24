@@ -243,26 +243,32 @@ func NewClient(api, token string, h *http.Client) *Client {
 // base on api.github.com, and decodes its data into out. A response with errors is an error
 // whatever else it holds: a partial answer is never read as a whole one.
 func (c *Client) GraphQL(ctx context.Context, query string, vars map[string]any, out any) error {
+	_, err := c.graphQL(ctx, query, vars, out)
+	return err
+}
+
+func (c *Client) graphQL(ctx context.Context, query string, vars map[string]any, out any) (http.Header, error) {
 	var resp struct {
 		Data   json.RawMessage `json:"data"`
 		Errors []struct {
 			Message string `json:"message"`
 		} `json:"errors"`
 	}
-	if err := c.do(ctx, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp); err != nil {
-		return err
+	header, err := c.exchange(ctx, http.MethodPost, "/graphql", map[string]any{"query": query, "variables": vars}, &resp)
+	if err != nil {
+		return header, err
 	}
 	if len(resp.Errors) > 0 {
 		msgs := make([]string, len(resp.Errors))
 		for i, e := range resp.Errors {
 			msgs[i] = e.Message
 		}
-		return fmt.Errorf("POST /graphql: %s", strings.Join(msgs, "; "))
+		return header, fmt.Errorf("POST /graphql: %s", strings.Join(msgs, "; "))
 	}
 	if out == nil {
-		return nil
+		return header, nil
 	}
-	return json.Unmarshal(resp.Data, out)
+	return header, json.Unmarshal(resp.Data, out)
 }
 
 // Comment adds a comment to an issue or pull request.
@@ -757,17 +763,23 @@ func (e *StatusError) Error() string {
 // do sends one request, a GET more than once if it fails (see send). Errors carry the status
 // and GitHub's message, never the token.
 func (c *Client) do(ctx context.Context, method, path string, in, out any) error {
+	_, err := c.exchange(ctx, method, path, in, out)
+	return err
+}
+
+// exchange is do that also returns the answer's headers, nil when there was no answer.
+func (c *Client) exchange(ctx context.Context, method, path string, in, out any) (http.Header, error) {
 	var body io.Reader
 	if in != nil {
 		b, err := json.Marshal(in)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		body = bytes.NewReader(b)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, c.api+path, body)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("X-GitHub-Api-Version", apiVersion)
@@ -777,13 +789,13 @@ func (c *Client) do(ctx context.Context, method, path string, in, out any) error
 	}
 	resp, data, err := c.send(req, 1<<20, false)
 	if err != nil {
-		return fmt.Errorf("%s %s: %w", method, strings.SplitN(path, "?", 2)[0], err)
+		return nil, fmt.Errorf("%s %s: %w", method, strings.SplitN(path, "?", 2)[0], err)
 	}
 	if resp.StatusCode/100 != 2 {
-		return &StatusError{Method: method, Path: strings.SplitN(path, "?", 2)[0], Code: resp.StatusCode, Status: resp.Status, Message: apiError(data)}
+		return resp.Header, &StatusError{Method: method, Path: strings.SplitN(path, "?", 2)[0], Code: resp.StatusCode, Status: resp.Status, Message: apiError(data)}
 	}
 	if out == nil || len(data) == 0 {
-		return nil
+		return resp.Header, nil
 	}
-	return json.Unmarshal(data, out)
+	return resp.Header, json.Unmarshal(data, out)
 }

@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -114,6 +115,7 @@ func opError(err error, stderr, stdout string) error {
 // foremanLog writes a line to standard output and to foreman.log. A file that cannot be
 // written is said once and never stops the foreman.
 type foremanLog struct {
+	mu   sync.Mutex // the loop and the CI poll beside it both log
 	out  io.Writer
 	file *os.File
 }
@@ -121,6 +123,12 @@ type foremanLog struct {
 // Each line of a message of several starts with the entry's time and mark, for whoever filters
 // the log; those after the first are indented, so that none is read as an entry of its own.
 func (l *foremanLog) line(s string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.write(s)
+}
+
+func (l *foremanLog) write(s string) {
 	mark := clock().UTC().Format("2006-01-02T15:04:05Z") + " foreman: "
 	line := mark + strings.ReplaceAll(strings.TrimRight(s, "\n"), "\n", "\n"+mark+"  ")
 	fmt.Fprintln(l.out, line)
@@ -130,7 +138,7 @@ func (l *foremanLog) line(s string) {
 	if _, err := fmt.Fprintln(l.file, line); err != nil {
 		l.file.Close()
 		l.file = nil
-		l.line("cannot write foreman.log (" + err.Error() + "); logging to standard output only")
+		l.write("cannot write foreman.log (" + err.Error() + "); logging to standard output only")
 	}
 }
 
@@ -283,6 +291,7 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 		return run.gate(ctx, claiming.Budget(), true)
 	}
 
+	polls := newCIPolls(jr, name, time.Duration(interval)*time.Second, log.line)
 	started := false
 	boardLanes := 0
 	loop := &foreman.Loop{
@@ -295,6 +304,7 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 				why := mainSkew(root)
 				claiming.Adapter(why)
 				if why != "" {
+					polls.setLanes(nil) // no tick could act on what a poll sees
 					return nil, foreman.ErrSkipTick
 				}
 			}
@@ -307,6 +317,7 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 			}
 			boardLanes = len(rep.rows)
 			lanes := loopLanes(jr, name, rep.rows, log.line)
+			polls.setLanes(lanes)
 			if !started {
 				// The start says what holds the claims; the default branch is read before a claim.
 				gate, err := run.gate(ctx, claiming.Budget(), false)
@@ -352,7 +363,14 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	if f.plan {
 		holdFirstPlan(loop, jr, name, []string{"plan", "-C", root, "--json"})
 	}
-	if err := loop.Run(ctx); err != nil {
+	stopPolls := func() {}
+	if !once && !dry {
+		loop.Changed = polls.Changed
+		stopPolls = polls.start(ctx)
+	}
+	err = loop.Run(ctx)
+	stopPolls()
+	if err != nil {
 		log.line("error: " + err.Error())
 		return 1
 	}

@@ -23,7 +23,10 @@ GitHub, the journal and the turn locks again on every tick, so it may be stopped
 any time.
 
 - It ticks every `--interval` seconds (at least 5) and, having looked at the turn locks every 2 s,
-  as soon as a headless turn ends.
+  as soon as a headless turn ends. Ten seconds after a lane is closed one more tick shows its item
+  as it is now and fills its slot.
+- Between the ticks it polls the lanes' open pull requests, by the rules of **CI between the
+  ticks** here, and looks at a lane at once when its verdict changes.
 - It makes each plan itself, with the code of `hyp tick`, and carries out the **ops** the plan
   lists, in order, stopping at the first that fails. It runs only `hyp` commands from a short
   list (`brief`, `wake-decision`, `needs-you`, `in-review`, `board`, `lane`, `push`, `rebase`,
@@ -50,12 +53,45 @@ any time.
   is refused, naming the first. `hyp status`, `next` and `brief` find it by that lock. While it is
   held, `hyp tick` plans nothing and `hyp foreman can-claim` stops with `foreman_run` for anyone
   else.
-- `--dry` prints each tick's ops and runs none, writes no snapshot and takes no lock (planning
-  still journals what it sees, as `hyp tick` does).
+- `--dry` prints each tick's ops and runs none, makes no snapshot, polls nothing and takes no lock
+  (planning still journals what it sees, as `hyp tick` does).
 - An interrupt ends the loop and every command it was running (pushes, rebases, the plan, a
   reviewer). It stops no lane. A `hyp push` that is interrupted or terminated ends its
   `commands.pre_pr` too, and journals nothing unless the branch had already been pushed. A
   `hyp rebase` ends its `commands.verify` and, unless it had pushed, puts the branch back.
+
+**CI between the ticks.** A poll beside the loop reads this host's lanes' open pull requests, so
+that a count on a card is seconds old and a verdict is acted on without waiting for a tick.
+
+| A pull request | Looked at every |
+|---|---|
+| whose checks run or have yet to start, from the push, and again from when they start | 10 s for 4 minutes, 20 s to 10, 30 s to 20 |
+| that is green and waits for a review or a merge | 30 s for 30 minutes |
+| older than that | 60 s, which with the usual `--interval` is the tick |
+| that is red or past a deadline | the tick |
+
+- A pace no faster than `--interval` is left to the tick, whose own reading also puts the next
+  poll off. With no open pull request, with `--once` and while the foreman is halted there is none.
+- Each reading goes into the board snapshot with its own time (`seen`), beside the board as the
+  last tick read it; a reading older than the one there is dropped. A new failure is read once
+  more in full, for its reason.
+- The poll decides nothing (ADR 0006). When it sees a pull request turn green, red or conflicting,
+  or merged or closed, the loop makes that lane's plan at once, with a reading of its own, as a
+  tick does. `deadlines.ci_minutes` and `ci_start_minutes` are judged by the tick alone.
+- One GraphQL query reads all the pull requests of a repository, for 1 point of the 5,000 or more
+  an hour that GitHub gives an App installation. (A conditional REST request that answers 304 is
+  free, but GraphQL has none, and REST does not say which checks are required.) Polls may cost
+  480 points an hour and 30 more in a burst, whatever the number of lanes and repositories; one
+  repository costs at most 360, and 2 for each new failure.
+- Below half of the hour's points left the polls are 2 times slower, below 35% 3 times, and below
+  20% they stop until the limit is renewed. When GitHub refuses one for its rate they all wait as
+  long as it says, or a minute that doubles up to an hour; after another failure that
+  repository's wait 30 s, doubling up to 10 minutes. The ticks go on through all of it.
+- The limit is one for all the repositories that an owner installed the App on. Foremen of several
+  projects each have the cap above, but all read the same count of points left, so they slow down
+  and stop together. With no App the polls use the board's token, and share its limit.
+- The log has a line for a verdict that changed, a slower pace, a stop and a first failure, never
+  one for each poll.
 
 **With no terminal.** `hyp foreman run` lives as long as its terminal; these three commands need
 none. They go by the run lock alone, so they find and stop a foreman run by hand too.

@@ -48,7 +48,13 @@ type Loop struct {
 	Claim   *Claiming
 	Running func() int
 
-	running  map[string]bool // by headless item: its turn lock was held at the last look
+	// Changed, when set, names the items whose CI verdict a poll between the ticks saw change
+	// (CIPoll): their lanes are looked at at once.
+	Changed func() []string
+
+	lanes    map[string]LoopLane // by item, as the last tick read them
+	settle   time.Time           // when to tick again after a lane was closed; zero for none
+	running  map[string]bool     // by headless item: its turn lock was held at the last look
 	rechecks map[string]recheck
 	left     map[string]bool // stranded lanes already logged
 	closed   int             // lanes closed in this tick, which have left their slots already
@@ -94,7 +100,8 @@ func opAllowed(op Op) error {
 
 // Run ticks now and then every Interval until ctx ends (or once). It also ticks as soon as a
 // headless lane's turn ends, looks at one lane again when its plan names a time, and at a
-// pushed lane as soon as its push ends. Only a first tick that cannot read the lanes is an
+// pushed lane as soon as its push ends. A tick follows a lane that was closed, so that its slot
+// and its item are seen as they are now. Only a first tick that cannot read the lanes is an
 // error. When it returns, what it started beside itself has ended.
 func (l *Loop) Run(ctx context.Context) error {
 	l.running, l.rechecks, l.left = map[string]bool{}, map[string]recheck{}, map[string]bool{}
@@ -121,14 +128,18 @@ func (l *Loop) Run(ctx context.Context) error {
 				wake = r.at
 			}
 		}
-		if (len(l.running) > 0 || len(l.pushes) > 0) && now.Add(l.Poll).Before(wake) {
+		if !l.settle.IsZero() && l.settle.Before(wake) {
+			wake = l.settle
+		}
+		if (len(l.running) > 0 || len(l.pushes) > 0 || l.Changed != nil && len(l.lanes) > 0) && now.Add(l.Poll).Before(wake) {
 			wake = now.Add(l.Poll)
 		}
 		if err := l.Sleep(ctx, wake.Sub(now)); err != nil {
 			return nil
 		}
 		ended := l.turnEnded()
-		if due := !l.Now().Before(next); due || ended {
+		settled := !l.settle.IsZero() && !l.Now().Before(l.settle)
+		if due := !l.Now().Before(next); due || ended || settled {
 			if err := l.tick(ctx); err != nil && ctx.Err() == nil {
 				l.Log("status failed: " + err.Error())
 			}
@@ -142,8 +153,26 @@ func (l *Loop) Run(ctx context.Context) error {
 			l.afterPushes(ctx, done)
 		}
 		l.lookAgain(ctx)
+		l.lookAtChanged(ctx)
 	}
 	return nil
+}
+
+// closeSettle is the wait before the tick that follows a closed lane: a read of the board can lag
+// a few seconds behind a write.
+const closeSettle = 10 * time.Second
+
+// lookAtChanged looks at the lanes whose verdict a poll saw change. The plan reads the pull
+// request again and decides, as in a tick.
+func (l *Loop) lookAtChanged(ctx context.Context) {
+	if l.Changed == nil {
+		return
+	}
+	for _, item := range l.Changed() {
+		if lane, ok := l.lanes[item]; ok && ctx.Err() == nil {
+			l.look(ctx, lane, false)
+		}
+	}
 }
 
 // turnEnded looks at every headless lane's turn lock and says whether one was let go.
@@ -162,6 +191,7 @@ func (l *Loop) turnEnded() bool {
 }
 
 func (l *Loop) tick(ctx context.Context) error {
+	l.settle = time.Time{} // first, so that a tick that fails is not tried again at once
 	lanes, err := l.Lanes(ctx)
 	if errors.Is(err, ErrSkipTick) {
 		return nil
@@ -171,7 +201,9 @@ func (l *Loop) tick(ctx context.Context) error {
 	}
 	l.closed = 0
 	running := map[string]bool{}
+	l.lanes = map[string]LoopLane{}
 	for _, lane := range lanes {
+		l.lanes[lane.Item] = lane
 		if lane.Headless {
 			running[lane.Item] = l.running[lane.Item]
 		}
@@ -263,6 +295,9 @@ func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 	if ok {
 		if step.Action == ActClose {
 			l.closed++
+			if !l.Dry {
+				l.settle = l.Now().Add(closeSettle)
+			}
 		}
 		if l.Claim != nil {
 			l.Claim.Observe(step)
