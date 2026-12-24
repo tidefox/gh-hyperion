@@ -196,7 +196,7 @@ func TestAMergedCardGlidesToTheBaseBranch(t *testing.T) {
 	from := mapCardOf(t, m, "PVTI_39")
 	v := running(draftView())
 	it := v.Groups[0].Items[1]
-	it.Status, it.DoneAt = "Done", draftNow
+	it.Status, it.DoneAt, it.Merged = "Done", draftNow, true
 	v.Groups[0].Items = v.Groups[0].Items[:1]
 	v.Columns[4].Items = v.Groups[0].Items
 	v.Columns[5].Items = append([]view.Item{it}, v.Columns[5].Items...)

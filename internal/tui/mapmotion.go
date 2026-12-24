@@ -40,6 +40,7 @@ type mapMotion struct {
 	took   time.Duration // 0 when nothing glides
 	zoomed time.Time     // when the wheel last changed the level
 
+	news  mapNews
 	rams  map[string]ram       // the cards just merged (mapspace.go)
 	lit   map[string]time.Time // when the lanes just claimed took off
 	rings []ring
@@ -145,7 +146,7 @@ func (m *Model) glide(was, shown mapScene, w, h int) {
 	}
 	if was.zoom != is.zoom {
 		mo.rings, mo.rams = nil, nil // they are at places of the level that is left
-	} else if mo.happened(was.l, shown.l, is.l, now) {
+	} else if mo.happened(was.l, is.l, now) {
 		mo.due = false
 	}
 	if was.zoom != is.zoom {
@@ -160,6 +161,7 @@ func (m *Model) glide(was, shown mapScene, w, h int) {
 // nextFrame asks for the next picture, as soon as what moves needs one.
 func (m *Model) nextFrame() tea.Cmd {
 	mo := &m.chart.motion
+	m.playMerges()
 	if mo.due || !m.moving() {
 		return nil
 	}
@@ -312,6 +314,9 @@ func (m Model) drawCheers(g *grid, l mapLayout) {
 	}
 	for id, r := range m.chart.motion.rams {
 		c, ok := l.find(id)
+		if r.edge {
+			c.x, c.y = r.toX, r.toY
+		}
 		p := float64(m.now().Sub(r.at)-ramHits) / float64(cheerFor-ramHits)
 		if !ok || p < 0 || p >= 1 {
 			continue

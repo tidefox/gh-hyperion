@@ -150,6 +150,7 @@ func (m Model) View() tea.View {
 	screen, cursor := m.screen()
 	v := tea.NewView(screen)
 	v.AltScreen, v.MouseMode, v.Cursor = true, tea.MouseModeCellMotion, cursor
+	v.ReportFocus = m.chart.motion.on // a merge is shown again to one who was away (mapnews.go)
 	return v
 }
 

@@ -169,6 +169,9 @@ type Item struct {
 	Waits string `json:"waits,omitempty"`
 	// DoneAt is when the lane of a Done item was closed; zero if no journal here says.
 	DoneAt time.Time `json:"done_at,omitzero"`
+	// Merged says that the lane was closed because its pull request was merged, not stopped or
+	// given up.
+	Merged bool `json:"merged,omitempty"`
 	// PR is the item's open pull request as its lane's tick last saw it; nil if none.
 	PR *foreman.SnapshotPR `json:"pr,omitempty"`
 	// Contract is the snapshot's; nil if the item has none.
@@ -455,8 +458,8 @@ func boardNumber(it foreman.SnapshotItem) string {
 	return it.ID
 }
 
-// history fills From, Waits and DoneAt from the item's journal. A journal that cannot be read
-// leaves them empty: proof, lane or events report it.
+// history fills From, Waits, DoneAt and Merged from the item's journal. A journal that cannot be
+// read leaves them empty: proof, lane or events report it.
 func (b builder) history(it *Item) {
 	if it.Status != board.NeedsYou && it.Status != board.Done {
 		return
@@ -469,9 +472,12 @@ func (b builder) history(it *Item) {
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
 		if it.Status == board.Done {
-			if e.Kind == lanerec.KindClose {
-				it.DoneAt = e.Time
+			switch e.Kind {
+			case lanerec.KindClose:
+				it.DoneAt, it.Merged = e.Time, str(e, "status") == board.Done
 				return
+			case lanerec.KindClaim:
+				return // the board says Done before its lane is closed
 			}
 			continue
 		}
