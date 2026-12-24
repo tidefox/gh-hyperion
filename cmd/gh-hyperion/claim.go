@@ -19,11 +19,13 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/agentctx"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
+	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/planner"
 	"github.com/tidefox/gh-hyperion/internal/push"
+	"github.com/tidefox/gh-hyperion/internal/trust"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
@@ -82,6 +84,8 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       Code sets; a later change of level is not seen. $HYPERION_EFFORT is for launched lanes and
       is not read. An unknown $CLAUDE_EFFORT warns and records none; an unknown --effort is
       refused. Another harness refuses --effort and ignores $CLAUDE_EFFORT.
+      A folder not yet trusted is refused before any change, here and by lane start: run hyp
+      there once (docs/adr/0037-open-as-an-app.md).
       Exit 0 on a claim, 1 on a refusal or API error, 2 on bad usage.
   gh-hyperion brief [-C dir] [--stdout] [<item>]
       Writes the lane's .hyperion/brief.md again, from the issue as it is now, the
@@ -178,6 +182,10 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "claim:", err)
 		return 1
 	}
+	if err := requireTrust(o.dir); err != nil {
+		fmt.Fprintln(stderr, "claim:", err)
+		return 1
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), claimWait)
 	defer cancel()
 	info, err := doClaim(ctx, o, stderr)
@@ -187,6 +195,48 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 	}
 	return printJSON(stdout, stderr, "claim", info)
 }
+
+// folderTrust says whether the repository of the adapter at adapterPath has had a yes. It only
+// reads: it asks nothing and saves nothing. With an error it has not.
+func folderTrust(adapterPath string) (trust.Repo, bool, error) {
+	root, err := filepath.Abs(filepath.Dir(adapterPath))
+	if err != nil {
+		return trust.Repo{}, false, err
+	}
+	repo, err := trust.Find(context.Background(), root)
+	if err != nil {
+		return repo, false, err
+	}
+	dir, err := home.Dir(append(repo.Checkouts, root)...)
+	if err != nil {
+		return repo, false, err
+	}
+	yes, err := trust.Store{Dir: dir}.Trusted(repo)
+	if err != nil {
+		err = fmt.Errorf("cannot read the trust file, so this folder counts as not trusted: %w", err)
+	}
+	return repo, yes, err
+}
+
+// requireTrust is why a command with nobody to ask may not run in dir's project, or nil
+// (docs/adr/0037-open-as-an-app.md). The commands call it before they change anything. A
+// running foreman's own claims and reopens do not: trust never stops one.
+func requireTrust(dir string) error {
+	_, adapterPath, err := loadProject(dir)
+	if err != nil {
+		return err
+	}
+	repo, yes, err := folderTrust(adapterPath)
+	switch {
+	case err != nil:
+		return fmt.Errorf("%w\n%s", err, trustWay)
+	case !yes:
+		return fmt.Errorf("the folder %q is not trusted\n%s", repo.Path, trustWay)
+	}
+	return nil
+}
+
+const trustWay = "run hyp there once, on a terminal, and answer its question"
 
 // claudeTokenPath is the Claude Code token file in the config directory.
 func claudeTokenPath() (string, error) {

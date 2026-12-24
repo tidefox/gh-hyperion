@@ -12,6 +12,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
 	"github.com/tidefox/gh-hyperion/internal/gittest"
+	"github.com/tidefox/gh-hyperion/internal/home"
 )
 
 // TestMain clears inherited GIT_* variables (so tests running git never touch the caller's
@@ -28,6 +29,10 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv("XDG_CONFIG_HOME", dir)
+	// No test reads or writes the host's trust. A test's own hyp process keeps its parent's.
+	if os.Getenv("HYP_TEST_HELPER") == "" && os.Getenv("HYP_TEST_FOREMAN") == "" {
+		os.Setenv(home.Env, filepath.Join(dir, "home"))
+	}
 	code := m.Run()
 	os.RemoveAll(dir)
 	if err := leftInSourceTree(); err != nil {

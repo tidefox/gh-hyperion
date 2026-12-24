@@ -16,9 +16,11 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
+	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/trust"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
@@ -111,6 +113,13 @@ func newClaimEnvOn(t *testing.T, adapterToml, project, items string, ops ...func
 	g("add", ".")
 	g("-c", "commit.gpgsign=false", "commit", "-q", "-m", "chore: start")
 	g("update-ref", "refs/remotes/origin/main", "HEAD")
+	yes, err := trust.Find(context.Background(), root) // the operator has said yes to it
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := (trust.Store{Dir: os.Getenv(home.Env)}).Add(yes); err != nil {
+		t.Fatal(err)
+	}
 	ctxAPI := newFakeContextAPI(t, root)
 	mountFakeContextAPI(t, ctxAPI)
 	jr, _ := journal.New("")

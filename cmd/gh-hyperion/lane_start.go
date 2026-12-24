@@ -52,6 +52,10 @@ func laneStartCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
 		return 2
 	}
+	if err := requireTrust(o.dir); err != nil {
+		fmt.Fprintln(stderr, "lane start:", err)
+		return 1
+	}
 	var res started
 	if reopen {
 		res, err = doLaneReopen(o.dir, rest[0], prompt, fresh)

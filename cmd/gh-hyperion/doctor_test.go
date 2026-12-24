@@ -13,6 +13,7 @@ import (
 func doctorHost(t *testing.T) (lane string, api *fakeAPI, gitconfig string, fakes *doctorFakes) {
 	t.Helper()
 	lane, api, _ = hostSetup(t)
+	trustRepo(t, lane)
 	root := t.TempDir()
 	gitconfig = filepath.Join(root, "gitconfig")
 	os.WriteFile(gitconfig, []byte("[credential \"https://github.com\"]\n\thelper = !hyp credential\n\tuseHttpPath = true\n"), 0o644)
@@ -40,7 +41,7 @@ func doctor(t *testing.T, lane string) (code int, out string) {
 func TestDoctorPassesOnAHostThatIsSetUp(t *testing.T) {
 	lane, _, _, _ := doctorHost(t)
 	code, out := doctor(t, lane)
-	if code != 0 || strings.Contains(out, "FAIL") || len(lines(out, "ok")) != 18 {
+	if code != 0 || strings.Contains(out, "FAIL") || len(lines(out, "ok")) != 19 {
 		t.Fatalf("code %d\n%s", code, out)
 	}
 }

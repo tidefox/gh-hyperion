@@ -217,6 +217,10 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	if err := lane.CheckEffort(o.effort); err != nil {
 		return fail(err)
 	}
+	// Asked here alone, at the start: a running foreman is not stopped by it.
+	if err := requireTrust(f.dir); err != nil {
+		return fail(err)
+	}
 	a, adapterPath, err := loadProject(f.dir)
 	if err != nil {
 		return fail(err)

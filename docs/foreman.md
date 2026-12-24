@@ -75,6 +75,12 @@ none. They go by the run lock alone, so they find and stop a foreman run by hand
   `pid` while it runs, and `model`, `effort` (both `""` for the harness's default) and `max_lanes`
   as it started. Nothing restarts a foreman.
 
+**Trust.** `hyp foreman start`, `hyp foreman run` (`--dry` too), `hyp claim` and `hyp lane start`
+(`--reopen` too) ask nothing, so in a repository that has had no yes they refuse before any change
+and say to run `hyp` there once, on a terminal (`docs/adr/0037-open-as-an-app.md`). A foreman that
+is already running is not stopped: it asked at its start only, and its own claims and reopens go
+on. `hyp doctor` says whether the folder is trusted.
+
 **Looking again sooner.** When a plan names `recheck_seconds`, the loop looks at that one lane
 again a second after, instead of at the next interval, once per lane at a time and moving no
 interval tick. Only a screen given with `hyp tick --screen` makes a plan name a time.
