@@ -8,10 +8,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 )
@@ -53,7 +56,7 @@ func foremanStartCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "foreman start: a dry run takes no lock, so there is nothing to start: use hyp foreman run --dry")
 		return 2
 	}
-	pid, out, err := startForeman(f, args)
+	pid, out, err := startForeman(f, args, nil)
 	if err != nil {
 		fmt.Fprintln(stderr, "foreman start:", err)
 		return 1
@@ -63,8 +66,8 @@ func foremanStartCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 // startForeman starts hyp foreman run with args in a session of its own and returns once it
-// has held the run lock, or with why it did not.
-func startForeman(f *runFlags, args []string) (pid int, outPath string, err error) {
+// has held the run lock, or with why it did not. env is its environment; nil is this one.
+func startForeman(f *runFlags, args, env []string) (pid int, outPath string, err error) {
 	root, name, jr, err := foremanProject(f.dir)
 	if err != nil {
 		return 0, "", err
@@ -97,7 +100,7 @@ func startForeman(f *runFlags, args []string) (pid int, outPath string, err erro
 	// The project's root is given last, so it wins: the foreman must not depend on a directory
 	// that may be removed, such as a lane's worktree.
 	cmd := exec.Command(bin, append(append([]string{"foreman", "run"}, args...), "-C", root)...)
-	cmd.Dir = root
+	cmd.Dir, cmd.Env = root, env
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // no terminal, and not its starter's group
 	cmd.Stderr = out
 	if !f.logfile {
@@ -136,6 +139,89 @@ func startForeman(f *runFlags, args []string) (pid int, outPath string, err erro
 		case <-time.After(foremanPoll):
 		}
 	}
+}
+
+const bareUsage = `  gh-hyperion
+      With no arguments, in a project and on a terminal: starts the foreman as hyp foreman
+      start does, unless one runs, then opens the UI as hyp ui does (docs/adr/0036-bare-hyp.md).
+      The foreman takes the model, effort and lane width of the project's last foreman run,
+      never its end time; with no earlier run, the defaults of hyp foreman start. A pause or a
+      halt stays set. If the foreman cannot start, the UI opens and its foreman panel says why.
+      With no terminal or outside a project it prints this usage and starts nothing.`
+
+// bareStart starts the foreman for a bare hyp; tests replace it.
+var bareStart = startForeman
+
+// bareCmd is hyp with no arguments.
+func bareCmd(stdout, stderr io.Writer) int {
+	if _, err := adapter.Find("."); err != nil || !uiTerminal() {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	why := ""
+	if err := ensureForeman("."); err != nil {
+		why = "foreman start: " + err.Error()
+	}
+	return openUI(nil, why, stdout, stderr)
+}
+
+// ensureForeman starts the foreman of dir's project unless one runs, with what the last one
+// was started with.
+func ensureForeman(dir string) error {
+	a, _, err := loadProject(dir)
+	if err != nil {
+		return err
+	}
+	jr, err := journal.New("")
+	if err != nil {
+		return err
+	}
+	last, held, err := foreman.ReadRun(jr, a.Project.Name)
+	if err != nil || held {
+		return err
+	}
+	args, env := lastRunArgs(last, a.Project.MaxLanes, os.Environ())
+	_, f, ok := parseRunFlags(append([]string{"-C", dir}, args...), io.Discard)
+	if !ok {
+		return fmt.Errorf("the last run's settings are not usable: %s", strings.Join(args, " "))
+	}
+	if _, _, err = bareStart(f, args, env); err != nil {
+		// Another may have started one since the look above: then there is nothing to say.
+		if _, held, _ := foreman.ReadRun(jr, a.Project.Name); held {
+			return nil
+		}
+	}
+	return err
+}
+
+// lastRunArgs are the flags and environment that give a foreman the model, effort and lane
+// width of last, the record of an earlier run or zero. maxLanes is project.max_lanes, which
+// may be lower than it was then.
+func lastRunArgs(last foreman.RunInfo, maxLanes int, environ []string) (args, env []string) {
+	if last.Since.IsZero() {
+		return nil, environ
+	}
+	// "" is the harness's default, which no flag says: the variable that would set another
+	// is left out.
+	var drop []string
+	for _, v := range []struct{ flag, variable, value string }{
+		{"--model", "HYPERION_MODEL", last.Model},
+		{"--effort", "HYPERION_EFFORT", last.Effort},
+	} {
+		if v.value == "" {
+			drop = append(drop, v.variable)
+			continue
+		}
+		args = append(args, v.flag, v.value)
+	}
+	if last.MaxLanes > 0 {
+		args = append(args, "--max-lanes", strconv.Itoa(min(last.MaxLanes, maxLanes)))
+	}
+	env = slices.DeleteFunc(slices.Clone(environ), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(drop, name)
+	})
+	return args, env
 }
 
 func foremanStopCmd(args []string, stdout, stderr io.Writer) int {

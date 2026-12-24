@@ -51,7 +51,18 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       ones when it does not answer; --theme tidefox-blue uses that theme instead, and NO_COLOR
       draws marks and bold only. Exit 0 on quit, 1 on an error, 2 on bad usage.`
 
+// The UI's ties to the terminal and the screen; tests replace them.
+var (
+	uiTerminal = func() bool { return isatty.IsTerminal(os.Stdout.Fd()) && isatty.IsTerminal(os.Stdin.Fd()) }
+	runUI      = tui.Run
+)
+
 func uiCmd(args []string, stdout, stderr io.Writer) int {
+	return openUI(args, "", stdout, stderr)
+}
+
+// openUI is hyp ui. startFailed is why a foreman could not be started before it, or "".
+func openUI(args []string, startFailed string, stdout, stderr io.Writer) int {
 	var dir, theme string
 	var plain bool
 	fs := flag.NewFlagSet("ui", flag.ContinueOnError)
@@ -74,7 +85,7 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 		}
 		th = named
 	}
-	if !isatty.IsTerminal(os.Stdout.Fd()) || !isatty.IsTerminal(os.Stdin.Fd()) {
+	if !uiTerminal() {
 		fmt.Fprintln(stderr, "ui: needs a terminal (hyp brief and hyp status print for a pipe)")
 		return 1
 	}
@@ -93,14 +104,14 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: cfgDir, Pace: tui.PaceReader(vo.Root, cfgDir),
-		Slots: a.Project.MaxLanes, Verify: vo.Verify}
+		Slots: a.Project.MaxLanes, Verify: vo.Verify, StartFailed: startFailed}
 	if a.Lab.Conversation {
 		talk := openTalker(ctx, dir, filepath.Dir(adapterPath), stderr)
 		// A turn runs in its own process group: quitting must not leave it behind.
 		defer talk.close()
 		o.Talk = talk
 	}
-	if err := tui.Run(ctx, o, os.Stdin, stdout); err != nil {
+	if err := runUI(ctx, o, os.Stdin, stdout); err != nil {
 		fmt.Fprintln(stderr, "ui:", err)
 		return 1
 	}
