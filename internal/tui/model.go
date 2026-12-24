@@ -142,6 +142,7 @@ func New(o Options) Model {
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
 	}
+	m.loading = m.src != nil // Init's load: a tick that comes before it is back starts no other
 	m.buildRows()
 	return m
 }
