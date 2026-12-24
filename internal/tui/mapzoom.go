@@ -7,8 +7,20 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
-// The map's closer level (docs/ui-design.md, "Map"): larger cards that say how each lane is
-// getting on. A card is as high as what it says, so the tracks are not evenly apart.
+// The map's other levels (docs/ui-design.md, "Map"). Further out every item is one line, so that
+// a full board fits on a screen. Closer, larger cards say how each lane is getting on: a card is
+// as high as what it says, so the tracks are not evenly apart.
+
+// mapZoom is how near the map is looked at.
+type mapZoom int
+
+const (
+	zoomLines mapZoom = iota - 1 // one line an item
+	zoomCards                    // the level the map opens on
+	zoomClose
+)
+
+const mapMinLine = 13 // the narrowest a column is at one line an item: all five fit 80 columns
 
 const (
 	mapCloseCard = 44 // the narrowest a card is drawn close up, where the screen has the room
@@ -17,6 +29,19 @@ const (
 	mapActs      = 3  // the acts and words a lane's card ends with
 	mapAskLines  = 6  // the most lines of a question on a card
 )
+
+// mapLineWidth is the width of a column at one line an item, on a map of w cells: a fifth of
+// what the margins, the gaps and the base branch's line leave.
+func mapLineWidth(w int) int { return max(mapMinLine, min((w-13)/5, mapMaxCard)) }
+
+// drawMapLine draws an item as its one line: its mark, its number and its title.
+func (m Model) drawMapLine(g *grid, c mapCard, on Colour, edge seg) {
+	t := m.theme
+	mark, _ := m.cardMarks(c.it, c.col)
+	g.put(c.x, c.y, on, edge, t.text(strings.Repeat(" ", c.w-1)))
+	g.put(c.x+1, c.y, on, t.cutSegs([]seg{mark.strong(), t.text(" "), t.dim(cardNumber(c.it)), t.text(" "),
+		t.bold(shortTitle(clean(c.it.Title)))}, c.w-2)...)
+}
 
 // mapRow is one line of a card close up.
 type mapRow struct{ left, right []seg }
@@ -140,8 +165,13 @@ func actWords(b LaneBlock, j rowJob) string {
 	return ""
 }
 
-// zoomMap draws the map's cards close up, or not, and keeps the selected one on screen.
+// zoomMap goes a level nearer or further out, where there is one, and keeps the selected card on
+// screen.
 func (m *Model) zoomMap(in bool) {
-	m.chart.close = in
+	d := mapZoom(-1)
+	if in {
+		d = 1
+	}
+	m.chart.zoom = max(zoomLines, min(m.chart.zoom+d, zoomClose))
 	m.reveal()
 }
