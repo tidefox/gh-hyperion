@@ -24,6 +24,7 @@ func bareEnv(t *testing.T) (e *claimEnv, starts *[]bareStarts, opened *[]tui.Opt
 	t.Helper()
 	e = effortEnv(t, headlessAdapter)
 	t.Chdir(e.root)
+	trustRepo(t, e.root)
 	starts, opened = &[]bareStarts{}, &[]tui.Options{}
 	oldTerminal, oldUI, oldStart := uiTerminal, runUI, bareStart
 	t.Cleanup(func() { uiTerminal, runUI, bareStart = oldTerminal, oldUI, oldStart })

@@ -172,6 +172,8 @@ func startForeman(f *runFlags, args, env []string) (pid int, outPath string, err
 const bareUsage = `  gh-hyperion
       With no arguments, in a project and on a terminal: starts the foreman as hyp foreman
       start does, unless one runs, then opens the UI as hyp ui does (docs/adr/0036-bare-hyp.md).
+      A repository not yet trusted is asked about first, as hyp ui does; without a yes nothing
+      starts (docs/adr/0037-open-as-an-app.md).
       The foreman takes the model, effort and lane width of the project's last foreman run,
       never its end time; with no earlier run, the defaults of hyp foreman start. A pause or a
       halt stays set. If the foreman cannot start, the UI opens and its foreman panel says why.
@@ -186,6 +188,21 @@ func bareCmd(stdout, stderr io.Writer) int {
 	if _, err := adapter.Find(mainCheckoutDir(".")); err != nil || !uiTerminal() {
 		fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	// Before anything starts: the main checkout's adapter, which the foreman takes, and this
+	// directory's, which the UI takes. In one repository that is one question.
+	for _, dir := range []string{mainCheckoutDir("."), "."} {
+		if _, err := adapter.Find(dir); err != nil {
+			continue // the UI says so
+		}
+		a, adapterPath, err := loadProject(dir)
+		if err != nil {
+			fmt.Fprintln(stderr, "hyp:", err)
+			return 1
+		}
+		if !trusted(a, adapterPath, stdout, stderr) {
+			return 1
+		}
 	}
 	why := ""
 	if err := ensureForeman("."); err != nil {
