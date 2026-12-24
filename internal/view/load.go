@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/foreman"
@@ -29,6 +30,7 @@ const DefaultPoll = time.Second
 type Loader struct {
 	Options Options
 
+	mu   sync.Mutex // held for a whole Reload: the caches below are plain maps
 	fp   string
 	last View
 	have bool
@@ -47,7 +49,11 @@ func NewLoader(o Options) *Loader { return &Loader{Options: o} }
 //
 // The View's Built time, and so its snapshot age, is the time of the build that made it: a
 // viewer that wants ages to tick on screen counts from Snapshot.Taken itself.
+//
+// Calls at the same time wait for each other.
 func (l *Loader) Reload() (v View, changed bool, err error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
 	// Fingerprint before building: a file that changes while the build reads it is seen as
 	// changed by the next Reload and read again, never lost.
 	fp, err := Fingerprint(l.Options.Root, l.Options.Project)
