@@ -10,6 +10,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/tidefox/gh-hyperion/internal/home"
 )
 
 // Host holds the keys only the per-host overlay may set (docs/adapter.md, "The host
@@ -47,24 +49,29 @@ var hostKeyList = []string{
 	"models.agy.small", "models.agy.medium", "models.agy.large",
 }
 
-// OverlayPath is where the host overlay of project name lives: $XDG_CONFIG_HOME/hyperion/
-// <name>.toml, else ~/.config/hyperion/<name>.toml. It is "" when neither can be worked out.
-// A relative $XDG_CONFIG_HOME is ignored, as the XDG specification says.
-func OverlayPath(name string, getenv func(string) string, home func() (string, error)) string {
-	dir := getenv("XDG_CONFIG_HOME")
-	if dir == "" || !filepath.IsAbs(dir) {
-		h, err := home()
-		if err != nil || h == "" {
-			return ""
-		}
-		dir = filepath.Join(h, ".config")
+// hostOverlay is where the host overlay <name>.toml is (home.ConfigFile), or "" when there
+// is no directory to look in. A HYPERION_HOME that cannot be used is an error.
+func hostOverlay(name string) (string, error) {
+	p, err := home.ConfigFile(name + ".toml")
+	if err != nil && os.Getenv(home.Env) == "" {
+		return "", nil
 	}
-	return filepath.Join(dir, "hyperion", name+".toml")
+	return p, err
 }
 
 // LoadFrom is Load with the overlay directory given: the directory holding <project>.toml.
-// An empty overlayDir reads no overlay. Load itself uses $XDG_CONFIG_HOME/hyperion.
+// An empty overlayDir reads no overlay. Load itself finds the file through internal/home.
 func LoadFrom(dir, overlayDir string) (*Adapter, string, error) {
+	return load(dir, func(name string) (string, error) {
+		if overlayDir == "" {
+			return "", nil
+		}
+		return filepath.Join(overlayDir, name+".toml"), nil
+	})
+}
+
+// load is Load with where the overlay of a project is.
+func load(dir string, overlayFor func(name string) (string, error)) (*Adapter, string, error) {
 	path, err := Find(dir)
 	if err != nil {
 		return nil, "", err
@@ -77,9 +84,9 @@ func LoadFrom(dir, overlayDir string) (*Adapter, string, error) {
 	if err != nil {
 		return nil, path, err
 	}
-	var overlay string
-	if overlayDir != "" {
-		overlay = filepath.Join(overlayDir, a.Project.Name+".toml")
+	overlay, err := overlayFor(a.Project.Name)
+	if err != nil {
+		return nil, path, fmt.Errorf("host overlay: %w", err)
 	}
 	if err := a.applyOverlay(overlay, path, md); err != nil {
 		return nil, path, err

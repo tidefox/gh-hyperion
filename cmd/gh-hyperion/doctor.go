@@ -74,7 +74,7 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 
 	app, err := loadApp()
 	line(err == nil, "the App's ID and key load", fmt.Sprint(err)+
-		"\nthe ID is on the App's settings page; the key is ~/.config/hyperion/app.pem (mode 600)")
+		"\nthe ID is on the App's settings page; the key is app.pem in ~/.hyperion or ~/.config/hyperion (mode 600)")
 
 	remote, oerr := push.Origin(ctx, *dir)
 	var inst int64

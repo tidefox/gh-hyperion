@@ -801,7 +801,7 @@ func recordCloseUsage(ctx context.Context, stateRoot string, claim journal.Entry
 		}
 	}
 	if harness != "" {
-		if cfgDir, err := configDir(); err == nil {
+		if cfgDir, err := quota.DefaultConfigDir(); err == nil {
 			if cfg, err := quota.LoadConfig(cfgDir); err == nil && len(cfg.PoolsForHarness(harness)) > 0 {
 				if err := quota.PollHarnessSince(ctx, stateRoot, cfg, harness, model, since, clock()); err != nil {
 					fmt.Fprintf(stderr, "lane done: usage poll (%s): %v\n", harness, err)

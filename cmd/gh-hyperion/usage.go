@@ -123,7 +123,7 @@ func usageList(stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage:", err)
 		return 1
 	}
-	cfgDir, err := configDir()
+	cfgDir, err := quota.DefaultConfigDir()
 	if err != nil {
 		fmt.Fprintln(stderr, "usage:", err)
 		return 1
@@ -199,7 +199,7 @@ func usageShow(root, pool string, stdout, stderr io.Writer) int {
 	}
 	sort.Strings(names)
 	fmt.Fprintf(stdout, "pool %s: newest reading %s ago\n", pool, ago(now.Sub(newest)))
-	if cfgDir, err := configDir(); err != nil {
+	if cfgDir, err := quota.DefaultConfigDir(); err != nil {
 		fmt.Fprintf(stdout, "  mode: unknown (%v)\n", err)
 	} else {
 		fmt.Fprintf(stdout, "  %s\n", paceModeLine(root, cfgDir, pool, now))

@@ -107,7 +107,7 @@ func paceCmd(args []string, stdout, stderr io.Writer) int {
 	if err := o.Validate(); err != nil {
 		return bad(err.Error())
 	}
-	cfgDir, err := configDir()
+	cfgDir, err := quota.DefaultConfigDir()
 	if err != nil {
 		fmt.Fprintln(stderr, "pace:", err)
 		return 1

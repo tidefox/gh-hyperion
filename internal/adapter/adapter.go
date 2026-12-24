@@ -314,20 +314,11 @@ func Find(dir string) (string, error) {
 }
 
 // Load finds the adapter above dir, then reads and checks it, and lets this host's overlay
-// ($XDG_CONFIG_HOME/hyperion/<project>.toml) set the host keys (ADR 0019). Only the checkout's
-// adapter goes through here; a read of the default branch uses Parse and never sees the
-// overlay.
+// (<project>.toml, found through internal/home) set the host keys (ADR 0019). Only the
+// checkout's adapter goes through here; a read of the default branch uses Parse and never
+// sees the overlay.
 func Load(dir string) (*Adapter, string, error) {
-	return LoadFrom(dir, overlayDirFromEnv())
-}
-
-// overlayDirFromEnv is the directory of overlay files, or "" when no home can be found.
-func overlayDirFromEnv() string {
-	p := OverlayPath("x", os.Getenv, os.UserHomeDir)
-	if p == "" {
-		return ""
-	}
-	return filepath.Dir(p)
+	return load(dir, hostOverlay)
 }
 
 // Parse reads and checks adapter text. path names the file in errors and its directory is

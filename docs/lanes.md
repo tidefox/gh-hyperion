@@ -139,7 +139,7 @@ be taking it from the agent. What constrains a lane lives in the state directory
 | `<item>.stream.jsonl` | A headless lane's stream, every turn's (`[lab] lane_runner`, above). Mode 0600; kept after `hyp lane done`, without partial messages |
 | `<item>.runner.log` | The output of a headless lane's runner started by `hyp lane start`, every turn's. Mode 0600; kept after `hyp lane done` |
 | `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done`. An operator-run lane has none |
-| `<item>.claude/` | A Claude Code lane's private config directory (`CLAUDE_CONFIG_DIR`, "What a lane inherits" below). Mode 0700; holds `.claude.json`, which `hyp claim` seeds, and what Claude Code adds while the lane runs. Removed by `hyp lane done`, `hyp lane sweep` and the undo of a failed claim. A `--self` lane and an `agy` lane have none |
+| `<item>.claude/` | A Claude Code lane's private config directory (`CLAUDE_CONFIG_DIR`, "What a lane inherits" below, which also says where it is). Mode 0700; holds `.claude.json`, which `hyp claim` seeds, and what Claude Code adds while the lane runs. Removed by `hyp lane done`, `hyp lane sweep` and the undo of a failed claim. A `--self` lane and an `agy` lane have none |
 
 The adapter the Stop hook runs `commands.verify` from is `root`'s, not the worktree's: a
 branch that edits `.hyperion.toml` is verified by the adapter on the project's main checkout
@@ -260,6 +260,9 @@ joined to the user's, and a deny wins over any allow. The lane's Claude Code set
 - **Reading credential files:** `~/.config/hyperion/` (the App key, the board token, the
   Claude Code token), `~/.config/gh/`, `~/.claude/.credentials.json`, `~/.git-credentials` and
   `~/.ssh/`, and the `.credentials.json` in the lane's own config directory (named per lane).
+- **Reading and editing Hyperion's own files** (ADR 0037): the old config and state
+  directories, and everything in the home but `lanes/`. A lane whose config directory is under
+  the old state directory is not denied that one.
 
 These rules catch mistakes, not attacks. A Bash rule matches the start of a command, so
 `sh -c`, an alias or a binary called by its full path gets past it. A Read rule does not stop
@@ -271,7 +274,8 @@ isolated. That is a known limit, and `hyp doctor` prints an `info` line saying s
 `agy` is in `harness.order`.
 
 **A Claude Code lane's private config directory** (`docs/adr/0021-lane-private-claude-config.md`).
-`hyp claim` creates `<state>/hyperion/<project>/<item>.claude/` (mode 0700), writes
+`hyp claim` creates `~/.hyperion/lanes/<project>/<item>.claude/` (in `HYPERION_HOME` when set;
+`<state>/<project>/` while there is no home; mode 0700), writes
 `.claude.json` in it, and starts the lane with `CLAUDE_CONFIG_DIR` set to it, so the lane loads
 none of the user's `CLAUDE.md`, `settings.json` (hooks, allow rules), skills, plugins or MCP
 servers. `.claude.json` is the only file Hyperion writes there: onboarding marked complete

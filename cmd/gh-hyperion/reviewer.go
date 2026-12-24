@@ -261,7 +261,7 @@ func reviewerRunsSince(jr *journal.Journal, project string, since time.Time) (in
 // vendor, means not low.
 func reviewerLowPools(ctx context.Context, jr *journal.Journal, now time.Time) map[string]bool {
 	low := map[string]bool{}
-	cfgDir, err := configDir()
+	cfgDir, err := quota.DefaultConfigDir()
 	if err != nil {
 		return low
 	}

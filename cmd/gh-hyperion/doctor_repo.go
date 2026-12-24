@@ -20,6 +20,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/ghapp"
+	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/push"
@@ -448,16 +449,19 @@ func orNone(list []string) string {
 // info line stating that known limit plainly. It reports only: the context is a known limit,
 // not a rule that fails.
 func agentContext(order []string, stdout io.Writer) {
-	home, _ := os.UserHomeDir()
+	userHome, _ := os.UserHomeDir()
 	for _, h := range order {
 		d, err := driver.Get(h)
 		if err != nil {
 			continue
 		}
-		ctxInfo := d.AgentContext(home)
+		ctxInfo := d.AgentContext(userHome)
 		if ctxInfo.Isolated {
 			// A lane's own directory, so nothing in the user's config reaches it (ADR 0021).
-			root, err := journal.DefaultRoot()
+			root, err := home.LanesDir()
+			if err == nil && root == "" {
+				root, err = journal.DefaultRoot()
+			}
 			if err != nil {
 				root = "<state>/hyperion"
 			}

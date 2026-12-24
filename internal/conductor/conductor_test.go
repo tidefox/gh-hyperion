@@ -154,7 +154,10 @@ func TestLaunchArguments(t *testing.T) {
 				"Bash(gh-hyperion push:*)", "Bash(gh-hyperion automerge:*)", "Bash(gh-hyperion credential:*)",
 				"Read(~/.config/hyperion/**)", "Read(~/.config/gh/**)",
 				"Read(~/.claude/.credentials.json)", "Read(~/.git-credentials)", "Read(~/.ssh/**)",
-				"Read(/" + filepath.Dir(h) + "/.config/hyperion/**)"},
+				// The home and both old directories.
+				"Read(/" + filepath.Dir(h) + "/.hyperion/**)",
+				"Read(/" + filepath.Dir(h) + "/.config/hyperion/**)",
+				"Read(/" + filepath.Dir(h) + "/.local/state/hyperion/**)"},
 			"defaultMode":                  "dontAsk",
 			"disableBypassPermissionsMode": "disable",
 		},

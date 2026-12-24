@@ -45,7 +45,7 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       predicted paths overlap a running lane's, passes over an L or XL item (M is the largest
       the foreman claims, ADR 0029; a named one refuses; split it with hyp board split, or
       claim it with --self), and refuses when a host quota pool configured
-      for the chosen harness ($XDG_CONFIG_HOME/hyperion/pools.toml) would cross its weekly
+      for the chosen harness (pools.toml, docs/adapter.md) would cross its weekly
       pace or window reserve or lacks a fresh reading (ADR 0013).
       With <item> (an ID, or owner/name#12) it claims that Ready item instead of picking one.
       Then: draft to issue (in --repo, else the remote of project.base), git worktree add -b
@@ -238,13 +238,13 @@ func requireTrust(dir string) error {
 
 const trustWay = "run hyp there once, on a terminal, and answer its question"
 
-// claudeTokenPath is the Claude Code token file in the config directory.
+// claudeTokenPath is where the Claude Code token file is.
 func claudeTokenPath() (string, error) {
-	dir, err := configDir()
+	p, err := home.ConfigFile(lane.ClaudeTokenFile)
 	if err != nil {
 		return "", fmt.Errorf("no config directory to look for %s in: %w", lane.ClaudeTokenFile, err)
 	}
-	return filepath.Join(dir, lane.ClaudeTokenFile), nil
+	return p, nil
 }
 
 // readClaudeToken reads the owner's Claude Code token (ADR 0021). Errors name the file, never
@@ -562,7 +562,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		if _, err := readClaudeToken(); err != nil {
 			return lane.Info{}, fmt.Errorf("%s is still Ready: %w", lane.Describe(item), err)
 		}
-		if info.ConfigDir, err = jr.File(info.Project, info.Item, lanerec.ConfigExt); err != nil {
+		if info.ConfigDir, err = lanerec.ConfigDir(jr, info.Project, info.Item); err != nil {
 			return lane.Info{}, err
 		}
 		if info, err = lane.Harness([]string{chosenHarness}, choice.Model, info, hyp, lookPath); err != nil {
@@ -961,6 +961,7 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal
 		b, err = d.Settings(driver.SettingsSpec{
 			Hyp: hyp, StopSeconds: a.Deadlines.LaneTurnMinutes*60 + stopMargin, Project: info.Project, Item: info.Item,
 			Worktree: info.Worktree, BriefPath: lane.Dir + "/" + lane.FileBrief, DenyMore: deny,
+			Private: home.This().PrivateFromLane(info.ConfigDir),
 		})
 		if err != nil {
 			return err
@@ -1067,7 +1068,7 @@ func checkLargeClaimQuota(ctx context.Context, jr *journal.Journal, project, har
 	if minRemainingPct <= 0 {
 		return nil, nil
 	}
-	cfgDir, err := configDir()
+	cfgDir, err := quota.DefaultConfigDir()
 	if err != nil {
 		return nil, err
 	}
@@ -1101,7 +1102,7 @@ func checkLargeClaimQuota(ctx context.Context, jr *journal.Journal, project, har
 }
 
 // checkClaimQuota refuses the claim when any host quota pool configured for harness
-// ($XDG_CONFIG_HOME/hyperion/pools.toml) would cross its weekly pace or window reserve or
+// (pools.toml) would cross its weekly pace or window reserve or
 // lacks a fresh reading (ADR 0013). For harnesses with a poll source (such as agy), it polls
 // before checking when the snapshot is missing or older than max_age; a failing or
 // unparseable read writes nothing so the staleness or missing rule refuses the claim. When
@@ -1111,7 +1112,7 @@ func checkClaimQuota(ctx context.Context, jr *journal.Journal, project, harness,
 }
 
 func checkClaimQuotaWithPoll(ctx context.Context, jr *journal.Journal, project, harness, model, size string, items []board.Item, local []lane.Info, now time.Time, doPoll bool, stderr io.Writer) error {
-	cfgDir, err := configDir()
+	cfgDir, err := quota.DefaultConfigDir()
 	if err != nil {
 		return err
 	}
@@ -1154,7 +1155,7 @@ func readHarnessSnapshot(stateRoot, harness, preferredPool string) (quota.Snapsh
 		return quota.Snapshot{}, false
 	}
 	var cfg quota.Config
-	if cfgDir, err := configDir(); err == nil {
+	if cfgDir, err := quota.DefaultConfigDir(); err == nil {
 		if loaded, err := quota.LoadConfig(cfgDir); err == nil {
 			cfg = loaded
 		}

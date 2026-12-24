@@ -16,7 +16,7 @@ func TestClaimGivesAClaudeLaneAPrivateConfigDirAndNoTokenAtRest(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), "users-own"))
 	info := claimed(t, e)
 
-	dir, _ := e.jr.File(info.Project, info.Item, lanerec.ConfigExt)
+	dir, _ := lanerec.ConfigDir(e.jr, info.Project, info.Item)
 	if info.ConfigDir != dir || info.Launch.Env[lane.ClaudeConfigEnv] != dir {
 		t.Fatalf("config dir %q, env %v; want %q", info.ConfigDir, info.Launch.Env, dir)
 	}

@@ -64,7 +64,7 @@ func paceSimulateCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "pace simulate:", err)
 		return 1
 	}
-	cfgDir, err := configDir()
+	cfgDir, err := quota.DefaultConfigDir()
 	if err != nil {
 		fmt.Fprintln(stderr, "pace simulate:", err)
 		return 1

@@ -196,6 +196,8 @@ func TestItems(t *testing.T) {
 }
 
 func TestDefaultRoot(t *testing.T) {
+	// With no home, so that the host's own does not answer.
+	t.Setenv("HYPERION_HOME", filepath.Join(t.TempDir(), "none"))
 	t.Setenv("XDG_STATE_HOME", "/state")
 	if got, err := DefaultRoot(); err != nil || got != "/state/hyperion" {
 		t.Errorf("got %q, %v", got, err)

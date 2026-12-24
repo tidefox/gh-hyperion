@@ -1,6 +1,6 @@
 // Package journal is a lane's append-only record of attempts, wakes, timeouts and session
 // ids (docs/plan.md, "Memory"). One JSON object per line, in
-// $XDG_STATE_HOME/hyperion/<project>/<item>.jsonl (default ~/.local/state).
+// <state>/<project>/<item>.jsonl, where the state directory is home.StateDir.
 //
 // The journal only grows: there is no rewrite, no delete and no edit. A retry reads it to
 // start informed; the brief is built from it. Entries are facts the code saw, never an
@@ -21,6 +21,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/home"
 )
 
 // Entry is one line of a journal.
@@ -36,17 +38,13 @@ type Journal struct {
 	Now  func() time.Time // the clock; tests replace it
 }
 
-// DefaultRoot is $XDG_STATE_HOME/hyperion (when absolute), else ~/.local/state/hyperion.
+// DefaultRoot is the host's one state directory (home.StateDir).
 func DefaultRoot() (string, error) {
-	// The XDG specification says to ignore a relative path.
-	if d := os.Getenv("XDG_STATE_HOME"); filepath.IsAbs(d) {
-		return filepath.Join(d, "hyperion"), nil
-	}
-	home, err := os.UserHomeDir()
+	dir, err := home.StateDir()
 	if err != nil {
 		return "", fmt.Errorf("journal: no state directory: %w", err)
 	}
-	return filepath.Join(home, ".local", "state", "hyperion"), nil
+	return dir, nil
 }
 
 // New returns a Journal under root, or under DefaultRoot when root is empty.

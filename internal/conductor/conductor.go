@@ -23,6 +23,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/board"
 	"github.com/tidefox/gh-hyperion/internal/driver"
+	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 )
@@ -126,29 +127,35 @@ func loadRoot(ctx context.Context, dir string) (*adapter.Adapter, string, error)
 	return a, root, nil
 }
 
-// secretPaths are the credential files the deny rules name, beyond the usual ones: hyp's
-// config directory and the App key, wherever the environment puts them.
+// secretPaths are the paths the deny rules name beyond the usual ones: all of Hyperion's
+// (home.Private) and the App key, wherever the environment puts them.
 func secretPaths(environ []string) (paths, warnings []string) {
 	env := map[string]string{}
 	for _, kv := range environ {
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}
-	dir := env["XDG_CONFIG_HOME"]
-	if dir == "" && env["HOME"] != "" {
-		dir = filepath.Join(env["HOME"], ".config")
+	host := home.Host{
+		Getenv: func(k string) string { return env[k] },
+		UserHome: func() (string, error) {
+			if env["HOME"] == "" {
+				return "", errors.New("HOME is not set")
+			}
+			return env["HOME"], nil
+		},
 	}
-	if filepath.IsAbs(dir) {
-		dir = filepath.Join(dir, "hyperion")
-		paths = append(paths, dir+"/**")
-	}
+	paths = host.Private()
 	if key := env["HYPERION_APP_KEY"]; key != "" {
 		if abs, err := filepath.Abs(key); err == nil {
 			paths = append(paths, abs)
 		}
 	}
 	if env[board.TokenEnv] != "" {
-		if _, err := os.Stat(filepath.Join(dir, board.TokenFile)); err != nil {
+		file, err := host.ConfigFile(board.TokenFile)
+		if err == nil {
+			_, err = os.Stat(file)
+		}
+		if err != nil {
 			warnings = append(warnings, board.TokenEnv+" is not passed to the conversation; for its board reads, put the token in the "+
 				board.TokenFile+" file of the config directory, or log in with gh")
 		}

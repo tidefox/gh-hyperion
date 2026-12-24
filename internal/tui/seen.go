@@ -18,12 +18,15 @@ type seenStore struct {
 	at   map[string]time.Time
 }
 
+// SeenFile is the name of that file for a project, in Options.ConfigDir.
+func SeenFile(project string) string { return "ui-seen-" + project + ".json" }
+
 // openSeen reads what was seen of the project. A missing or damaged file is an empty one.
 func openSeen(dir, project string) seenStore {
 	s := seenStore{at: map[string]time.Time{}}
 	// The project's name becomes part of a file's.
 	if dir != "" && project != "" && filepath.Base(project) == project {
-		s.path = filepath.Join(dir, "ui-seen-"+project+".json")
+		s.path = filepath.Join(dir, SeenFile(project))
 		maps.Copy(s.at, readSeen(s.path))
 	}
 	return s

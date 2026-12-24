@@ -77,7 +77,7 @@ func doLaneHeadless(ctx context.Context, dir, item, prompt string, out io.Writer
 	}
 	// The park is filed under the pool the claim gates look at.
 	pool := rec.Harness
-	if cfgDir, err := configDir(); err == nil {
+	if cfgDir, err := quota.DefaultConfigDir(); err == nil {
 		if cfg, err := quota.LoadConfig(cfgDir); err == nil {
 			if pools := harnessPools(cfg, rec.Harness); len(pools) > 0 {
 				pool = pools[0]
