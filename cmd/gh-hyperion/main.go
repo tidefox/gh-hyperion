@@ -23,7 +23,7 @@ const usage = `usage:
   gh-hyperion commits check-msg <file>
       Checks one commit message the same way, as the commit-msg hook does: exit 1 with
       the reason when it fails. Comment lines (#) and leading blank lines are ignored.
-` + checkfixUsage + "\n" + initUsage + "\n" + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + rulingUsage + "\n" + followUpsUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + nextUsage + "\n" + planUsage + "\n" + automergeUsage + "\n" + reviewerUsage + "\n" + issueUsage + "\n" + labelsUsage + "\n" + ghUsage + "\n" + tokenUsage + "\n" + credentialUsage + "\n" + doctorUsage + "\n" + usageUsage + "\n" + paceUsage + "\n" + ciLedgerUsage + "\n" + statsUsage + "\n" + uiUsage
+` + checkfixUsage + "\n" + initUsage + "\n" + adapterUsage + "\n" + boardUsage + "\n" + pushUsage + "\n" + rebaseUsage + "\n" + fetchUsage + "\n" + appUsage + "\n" + watchUsage + "\n" + wakeUsage + "\n" + needsYouUsage + "\n" + rulingUsage + "\n" + followUpsUsage + "\n" + chokeUsage + "\n" + foremanUsage + "\n" + nextUsage + "\n" + planUsage + "\n" + automergeUsage + "\n" + reviewerUsage + "\n" + issueUsage + "\n" + labelsUsage + "\n" + ghUsage + "\n" + tokenUsage + "\n" + credentialUsage + "\n" + doctorUsage + "\n" + usageUsage + "\n" + paceUsage + "\n" + ciLedgerUsage + "\n" + statsUsage + "\n" + uiUsage + "\n" + harnessUsage
 
 func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
 
@@ -60,6 +60,7 @@ var commands = []command{
 	{"follow-ups", []string{"add", "drop"}},
 	{"foreman", []string{"run", "start", "stop", "show", "pause", "halt", "resume", "can-claim"}},
 	{"gh", nil},
+	{"harness", []string{"setup"}},
 	{"hook", []string{"heartbeat", "no-wait", "verify", "conductor-guard"}},
 	{"in-review", nil},
 	{"init", nil},
@@ -178,6 +179,8 @@ func runWith(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return labelsCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "automerge":
 		return automergeCmd(args[1:], stdout, stderr)
+	case len(args) >= 1 && args[0] == "harness":
+		return harnessCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "reviewer":
 		return reviewerCmd(args[1:], stdout, stderr)
 	case len(args) >= 1 && args[0] == "gh":
