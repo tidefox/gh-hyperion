@@ -8,8 +8,8 @@ import (
 	"strings"
 )
 
-// What runs beside the watch loop: a `hyp push` runs the project's own checks, and `hyp plan`
-// asks a model, so neither may hold up the other lanes.
+// What runs beside the watch loop: `hyp push` and `hyp rebase` run the project's own checks,
+// and `hyp plan` asks a model, so none may hold up the other lanes.
 // The loop only starts them and looks at them again; it stays a single thread of its own.
 
 // Proc is a hyp command that runs beside the loop. Ending the context it was started with ends
@@ -54,40 +54,41 @@ func (p *proc) Wait() (string, error) {
 	return p.out, p.err
 }
 
-// maxPushes is how many pushes run at once, so that parallel test suites do not overload the
-// host.
+// maxPushes is how many pushes and rebases run at once, so that parallel test suites do not
+// overload the host.
 const maxPushes = 2
 
 type runningPush struct {
-	proc Proc
-	lane LoopLane
-	op   int // its number in the plan, for the log
+	proc    Proc
+	command string // "push" or "rebase"
+	lane    LoopLane
+	op      int // its number in the plan, for the log
 }
 
-// startPush starts the lane's push, or notes that the lane waits for a free slot. A push past
-// the cap is not queued: the lane is planned again when a slot frees.
+// startPush starts the lane's push or rebase, or notes that the lane waits for a free slot. One
+// past the cap is not queued: the lane is planned again when a slot frees.
 func (l *Loop) startPush(ctx context.Context, lane LoopLane, op int, argv []string) {
 	if len(l.pushes) >= maxPushes {
 		l.waiting[lane.Item] = lane
 		if !l.waitSaid[lane.Item] {
 			l.waitSaid[lane.Item] = true
-			l.Log(fmt.Sprintf("%s push waits: %d pushes already running", lane.Item, len(l.pushes)))
+			l.Log(fmt.Sprintf("%s %s waits: %d pushes or rebases already running", lane.Item, argv[0], len(l.pushes)))
 		}
 		return
 	}
-	l.pushes[lane.Item] = runningPush{proc: l.Start(ctx, argv), lane: lane, op: op}
+	l.pushes[lane.Item] = runningPush{proc: l.Start(ctx, argv), command: argv[0], lane: lane, op: op}
 	delete(l.waitSaid, lane.Item)
-	l.Log(fmt.Sprintf("%s push running in the background (%d of %d)", lane.Item, len(l.pushes), maxPushes))
+	l.Log(fmt.Sprintf("%s %s running in the background (%d of %d)", lane.Item, argv[0], len(l.pushes), maxPushes))
 }
 
-// reapPush waits for the item's push, logs how it ended and frees its slot.
+// reapPush waits for the item's push or rebase, logs how it ended and frees its slot.
 func (l *Loop) reapPush(ctx context.Context, item string) (LoopLane, bool) {
 	p := l.pushes[item]
 	_, err := p.proc.Wait()
 	delete(l.pushes, item)
 	switch {
 	case err == nil:
-		l.Log(item + " push finished")
+		l.Log(item + " " + p.command + " finished")
 	case ctx.Err() == nil: // else the foreman ended it, which says nothing about the lane
 		l.Log(fmt.Sprintf("%s stopped: op %d (hyp) failed: %v", item, p.op, err))
 	}
@@ -103,8 +104,8 @@ func (l *Loop) pushItems() []string {
 	return items
 }
 
-// reapPushes reaps every push that has ended, waiting for none, and returns the lanes of those
-// that succeeded and how many ended.
+// reapPushes reaps every push and rebase that has ended, waiting for none, and returns the
+// lanes of those that succeeded and how many ended.
 func (l *Loop) reapPushes(ctx context.Context) (done []LoopLane, ended int) {
 	for _, item := range l.pushItems() {
 		if !l.pushes[item].proc.Done() {
@@ -118,8 +119,8 @@ func (l *Loop) reapPushes(ctx context.Context) (done []LoopLane, ended int) {
 	return done, ended
 }
 
-// afterPushes looks at once at the lanes whose push has just succeeded, so that auto-merge is
-// armed, and then, a slot being free, at the lanes whose push waited for one.
+// afterPushes looks at once at the lanes whose push or rebase has just succeeded, so that
+// auto-merge is armed, and then, a slot being free, at the lanes that waited for one.
 func (l *Loop) afterPushes(ctx context.Context, done []LoopLane) {
 	var waiting []LoopLane
 	for _, lane := range l.waiting {
@@ -138,8 +139,8 @@ func (l *Loop) afterPushes(ctx context.Context, done []LoopLane) {
 	}
 }
 
-// drain waits for every push, the waiting ones included, and for the plan: --once ends only
-// when what it started has.
+// drain waits for every push and rebase, the waiting ones included, and for the plan: --once
+// ends only when what it started has.
 func (l *Loop) drain(ctx context.Context) {
 	for len(l.pushes) > 0 && ctx.Err() == nil {
 		var done []LoopLane

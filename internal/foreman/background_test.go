@@ -58,7 +58,7 @@ func newBgLoop(end time.Duration, items ...string) *bgLoop {
 	}
 	b.Start = func(ctx context.Context, argv []string) Proc {
 		name := "plan"
-		if argv[0] == "push" {
+		if argv[0] != "plan" {
 			name = argv[1]
 		}
 		b.event("start " + name)
@@ -159,7 +159,7 @@ func TestLoopRunsTwoPushesBesideItself(t *testing.T) {
 	b.wantLog(t, "A push finished", 1)
 	b.wantLog(t, "B stopped: op 1 (hyp) failed: push: refused by the fake", 1)
 	b.wantLog(t, "C stopped: op 1 (hyp) failed: timed out after 2h5m0s", 1)
-	b.wantLog(t, "C push waits: 2 pushes already running", 1)
+	b.wantLog(t, "C push waits: 2 pushes or rebases already running", 1)
 }
 
 func TestLoopTickReapsAFinishedPush(t *testing.T) {

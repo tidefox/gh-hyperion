@@ -724,15 +724,15 @@ func doTick(ctx context.Context, dir, ref, text string, budget foreman.ClaimGate
 	case l.Local && !foreman.Operator(l.Entries):
 		return foreman.Step{Item: item.ID, Ref: item.Ref(), Action: foreman.ActNone, Reason: paneLaneLeft}, nil
 	}
-	// No second act while the lane's push runs, whoever started it: the lock outlives a
-	// foreman's memory of it. Nothing else of the lane is read, so it costs no call.
+	// No second act while the lane's push or rebase runs, whoever started it: the lock
+	// outlives a foreman's memory of it. Nothing else of the lane is read, so it costs no call.
 	if l.Local {
 		pushing, err := lanePushRunning(e.jr, e.a.Project.Name, item.ID)
 		if err != nil {
 			return foreman.Step{}, err
 		}
 		if pushing {
-			return foreman.Step{Item: item.ID, Ref: item.Ref(), Action: foreman.ActNone, Reason: "a push is running for this lane"}, nil
+			return foreman.Step{Item: item.ID, Ref: item.Ref(), Action: foreman.ActNone, Reason: "a push is running for this lane, or a rebase"}, nil
 		}
 	}
 	f := foreman.Facts{
