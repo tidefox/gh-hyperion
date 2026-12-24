@@ -28,7 +28,18 @@ const (
 	stepMerged
 )
 
-var stepNames = [...]string{"Claimed", "Building", "Verify", "Push", "CI", "Approval", "Merged"}
+var stepNames = [...]string{"Claimed", "Building", "Verify", "Push", "CI", "Review", "Merged"}
+
+// place is where the step's check runs, of one that is a check.
+func (s pathStep) place() checkPlace {
+	switch s {
+	case stepVerify:
+		return localCheck
+	case stepCI:
+		return cloudCheck
+	}
+	return noCheck
+}
 
 // The snapshot's verdicts; the UI does not import the watcher (imports_test.go). The board's
 // statuses are in board.go.
@@ -253,12 +264,12 @@ func (m Model) stepMark(it view.Item, step pathStep, failed bool) seg {
 	switch {
 	case step == stepMerged:
 		return t.green(g.cell(g.Pass))
-	case it.Status == view.GroupNeedsYou:
-		return t.orange(g.NeedsYou)
+	case m.needOf(it) != needNone:
+		return t.needMark(m.needOf(it))
 	case failed:
 		return t.red(g.cell(g.Fail))
 	}
-	return t.blue(g.cell(g.Pending))
+	return t.ran(step.place(), g.cell(g.Pending))
 }
 
 // pathSteps is every step of a lane's path with its mark: passed, the one it is on, or ahead.
@@ -266,13 +277,25 @@ func (m Model) pathSteps(it view.Item, step pathStep, failed bool) [][]seg {
 	t, g := m.theme, m.theme.Glyphs
 	out := make([][]seg, len(stepNames))
 	for i, name := range stepNames {
-		switch s := pathStep(i); {
+		s := pathStep(i)
+		switch {
 		case s == step:
-			out[i] = []seg{m.stepMark(it, step, failed), t.bold(" " + name)}
+			out[i] = []seg{m.stepMark(it, step, failed), t.text(" ")}
 		case s < step:
-			out[i] = []seg{t.green(g.cell(g.Pass)), t.second(" " + name)}
+			out[i] = []seg{t.green(g.cell(g.Pass)), t.text(" ")}
 		default:
-			out[i] = []seg{t.dim(g.Open + " " + name)}
+			out[i] = []seg{t.dim(g.Open + " ")}
+		}
+		if mark := t.placeMark(s.place()); mark.s != "" {
+			out[i] = append(out[i], mark, t.text(" "))
+		}
+		switch {
+		case s == step:
+			out[i] = append(out[i], t.bold(name))
+		case s < step:
+			out[i] = append(out[i], t.second(name))
+		default:
+			out[i] = append(out[i], t.dim(name))
 		}
 	}
 	return out
@@ -321,14 +344,14 @@ func (m Model) closing() (mark seg, words string) {
 	case step == stepMerged:
 		return t.green(g.Pass), "Merged."
 	case step == stepApproval:
-		return mark, "Waiting for approval, on GitHub." + idle
+		return t.needMark(needReview), "Waiting for your review, on GitHub." + idle
 	case step == stepCI && failed:
-		return t.red(g.Fail), "CI failed. The foreman takes it from here."
+		return t.red(g.Fail + " " + g.Cloud), "CI failed. The foreman takes it from here."
 	case step == stepCI:
 		if p := it.PR; p != nil && p.Head != "" && p.Head == foreman.Pushed(entries) && p.Checks.Counted > 0 {
-			return mark, fmt.Sprintf("Waiting for CI, %d of %d checks passed.%s", p.Checks.Passed, p.Checks.Counted, idle)
+			return t.cloud(g.Cloud), fmt.Sprintf("Waiting for CI, %d of %d checks passed.%s", p.Checks.Passed, p.Checks.Counted, idle)
 		}
-		return mark, "Waiting for CI." + idle
+		return t.cloud(g.Cloud), "Waiting for CI." + idle
 	case step == stepPush && !failed:
 		return mark, "Verified. The push comes next."
 	}

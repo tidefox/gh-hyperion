@@ -10,7 +10,6 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
@@ -294,9 +293,41 @@ func listGroups(v view.View) []view.Group {
 	return out
 }
 
+// needingFirst moves the lanes whose pull request is to review from Working to Needs you, after
+// those the View has there.
+func (m Model) needingFirst(groups []view.Group) []view.Group {
+	at := slices.IndexFunc(groups, func(g view.Group) bool { return g.Name == view.GroupWorking })
+	if at < 0 {
+		return groups
+	}
+	var review, rest []view.Item
+	for _, it := range groups[at].Items {
+		if m.needOf(it) == needReview {
+			review = append(review, it)
+		} else {
+			rest = append(rest, it)
+		}
+	}
+	if len(review) == 0 {
+		return groups
+	}
+	var out []view.Group
+	if at == 0 {
+		out = append(out, view.Group{Name: view.GroupNeedsYou})
+	}
+	for _, g := range groups {
+		if g.Name == view.GroupWorking {
+			g.Items = rest
+		}
+		out = append(out, g)
+	}
+	out[0].Items = append(slices.Clone(out[0].Items), review...)
+	return slices.DeleteFunc(out, func(g view.Group) bool { return len(g.Items) == 0 })
+}
+
 // buildRows lists the list's groups, each followed by its items unless the group is folded.
 func (m *Model) buildRows() {
-	m.groups = listGroups(m.v)
+	m.groups = m.needingFirst(listGroups(m.v))
 	m.rows = m.talkRows()
 	if !m.listsTalks() {
 		m.rows = m.rows[:min(1, len(m.rows))]
@@ -310,6 +341,16 @@ func (m *Model) buildRows() {
 			m.rows = append(m.rows, row{group: gi, item: ii})
 		}
 	}
+}
+
+// regroupRows builds the rows again after the lanes' facts were read, with the cursor on the same one.
+func (m *Model) regroupRows() {
+	key := m.cursorKey()
+	m.buildRows()
+	if at := slices.IndexFunc(m.rows, func(r row) bool { return m.keyOf(r) == key }); at >= 0 {
+		m.cursor = at
+	}
+	m.cursor = max(0, min(m.cursor, len(m.rows)-1))
 }
 
 // listsTalks says whether the conversations are listed under the Conductor row: while the
@@ -579,18 +620,19 @@ func (m Model) rowLines(i, w int) []listed {
 	g := m.groups[r.group]
 	sel := m.marked(i)
 	if r.item < 0 {
-		name := t.bold(g.Name)
-		switch {
-		case g.Name == view.GroupNeedsYou:
+		name := t.head(g.Name)
+		if g.Name == view.GroupNeedsYou {
 			name = t.orange(g.Name).strong()
-		case t.Colours.Secondary != "":
-			name = t.second(g.Name).strong()
 		}
 		left := []seg{name}
 		if m.collapsed[g.Name] {
 			left = []seg{t.dim(t.Glyphs.Collapsed + " "), name}
 		}
-		add(m.listLine(w, sel, left, []seg{t.dim(strconv.Itoa(len(g.Items)))}))
+		count := []seg{t.dim(strconv.Itoa(len(g.Items)))}
+		if blocked, review := m.needs(g.Items); g.Name == view.GroupNeedsYou {
+			count = t.needCounts(blocked, review, w-segsWidth(left)-3)
+		}
+		add(m.listLine(w, sel, left, count))
 		if i > 0 && m.rows[i-1].item < 0 && m.rows[i-1].talk == rowLane {
 			out = append([]listed{empty}, out...)
 		}
@@ -614,12 +656,9 @@ func (m Model) rowLines(i, w int) []listed {
 	add(m.listLine(w, sel, []seg{mark.strong(), t.text(" "), t.bold(clean(it.Title))}, age))
 
 	now := m.doing(it, ready)
-	if it.Status == view.GroupNeedsYou {
-		now = t.orange(now.s)
-	}
 	var changed []seg
 	if d := f.diff; d != nil && !ready {
-		changed = []seg{t.dim(t.lineCounts(d.added, d.removed))}
+		changed = t.changed(d.added, d.removed)
 	}
 	add(m.listLine(w, sel, []seg{t.text("  "), now}, changed))
 	if sel && m.peek == it.ID {
@@ -651,25 +690,18 @@ func (m Model) doing(it view.Item, ready bool) seg {
 		}
 		return t.second("Ready for a free lane")
 	}
-	if it.Status != view.GroupNeedsYou {
-		return t.second(f.latest)
+	switch need := m.needOf(it); {
+	case need != needNone && f.answer != "":
+		return t.orange("answered: " + f.answer)
+	case need != needNone:
+		s := t.needWord(need)
+		s.s = m.needLine(it)
+		return s
+	case f.latest == verifyingNow:
+		return t.placed(localCheck, t.local(f.latest))
 	}
-	kind, reason := f.kind, f.asks
-	if kind == "" && reason == "" { // no journal read: the View says why it waits
-		if k, r, ok := strings.Cut(it.Waits, ": "); ok {
-			kind, reason = k, oneLineText(r)
-		}
-	}
-	switch {
-	case f.answer != "":
-		return t.second("answered: " + f.answer)
-	case kind == foreman.KindRuling:
-		ask, _ := parseChoices(reason)
-		return t.second("Asks: " + oneLineText(ask))
-	case kind == foreman.KindGate:
-		return t.second("Ready for your approval")
-	case reason != "":
-		return t.second(oneLineText(reason))
+	if c := m.ciOf(it); c.alone(m, it) {
+		return c.says(m, 1000, 1) // the line cuts it
 	}
 	return t.second(f.latest)
 }
@@ -719,15 +751,19 @@ func (m Model) stateMark(it view.Item) seg {
 		}
 		return mark
 	}
+	need := m.needOf(it)
 	switch p := it.PR; {
-	case it.Status == view.GroupNeedsYou:
-		return t.orange(t.Glyphs.NeedsYou)
+	case need != needNone:
+		return t.needMark(need)
 	case p != nil && len(p.Checks.Failing) > 0:
 		return t.red(pick(t.Glyphs.Fail, "x"))
 	case p != nil && p.Checks.Counted > 0 && p.Checks.Passed == p.Checks.Counted:
 		return t.green(pick(t.Glyphs.Pass, "+"))
 	}
-	return t.blue(m.workingMark())
+	if c := m.ciOf(it); c.alone(m, it) {
+		return c.mark(m)
+	}
+	return t.ran(m.checkedAt(it), m.workingMark())
 }
 
 func (m Model) workingMark() string {
@@ -788,7 +824,7 @@ func (m *Model) pollRows() tea.Cmd {
 			continue
 		}
 		for _, it := range g.Items {
-			j := rowJob{it: it, item: it.ID, needsYou: g.Name == view.GroupNeedsYou, verify: m.verify, theme: m.theme,
+			j := rowJob{it: it, item: it.ID, needsYou: it.Status == view.GroupNeedsYou, verify: m.verify, theme: m.theme,
 				verifying: it.Telemetry != nil && it.Telemetry.Verifying()}
 			if i := slices.IndexFunc(m.v.Lanes, func(l view.Lane) bool { return l.Item == it.ID }); i >= 0 {
 				j.worktree, j.parked = m.v.Lanes[i].Worktree, m.v.Lanes[i].Parked != nil
@@ -889,7 +925,7 @@ func (r *rowReader) read(j rowJob, open func(string) (*LaneLog, error), now time
 	return f
 }
 
-const verifyingNow = "Running the full verify"
+const verifyingNow = "Running the local verify"
 
 // doingNow is what the lane does now: the verify, else the latest call still running, else the
 // last thing it said.

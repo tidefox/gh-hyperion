@@ -5,7 +5,6 @@ import (
 	"html"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -54,7 +53,7 @@ var colourNames = func() map[string]string {
 		"background": p.Background, "panel": p.Panel, "raised": p.Raised, "selected": p.Selected,
 		"needs-you-surface": p.NeedsYouSurface, "added": p.Added, "removed": p.Removed, "border": p.Border,
 		"text": p.Text, "secondary": p.Secondary, "dim": p.Dim,
-		"blue": p.Blue, "orange": p.Orange, "green": p.Green, "red": p.Red,
+		"blue": p.Blue, "orange": p.Orange, "green": p.Green, "red": p.Red, "local": p.Local, "cloud": p.Cloud,
 	} {
 		out[fmt.Sprint(c)] = name
 	}
@@ -179,78 +178,6 @@ func draftCells(t *testing.T, name string, w int) [][]cell {
 	return out
 }
 
-// draftChange is a place where the screen rightly differs from its drawing: the text at line
-// row (from 1) that says was, is said as now, which takes the same cells. With no now it is left
-// out, and what follows it moves up.
-type draftChange struct {
-	row      int
-	was, now string
-	why      string
-}
-
-func (c draftChange) apply(t *testing.T, name string, cells [][]cell) {
-	t.Helper()
-	row := cells[c.row-1]
-	was, now := []rune(c.was), []rune(c.now)
-	if c.now != "" && len(was) != len(now) {
-		t.Fatalf("%s line %d: %q and %q are not as long", name, c.row, c.was, c.now)
-	}
-	for x := 0; x+len(was) <= len(row); x++ {
-		same := true
-		for i, r := range was {
-			same = same && row[x+i].ch == string(r)
-		}
-		if !same {
-			continue
-		}
-		if c.now == "" {
-			end := row[len(row)-1]
-			copy(row[x:], row[x+len(was):])
-			for i := len(row) - len(was); i < len(row); i++ {
-				row[i] = end
-			}
-			return
-		}
-		ink := row[x]
-		for i, r := range now {
-			row[x+i].ch = string(r)
-			if was[i] == ' ' {
-				row[x+i].fg, row[x+i].bold = ink.fg, ink.bold
-			}
-		}
-		return
-	}
-	t.Fatalf("%s line %d does not say %q", name, c.row, c.was)
-}
-
-// withMap adds the Map view's name to a drawing's top line, before the others: the drawings are older
-// than that view. The names after it move along into the empty cells before the facts.
-func withMap(t *testing.T, name string, row []cell) {
-	t.Helper()
-	const names, add = " Lanes   Board   Telemetry ", " Map  "
-	text := []rune(strings.TrimRight(rowText(row), " "))
-	at := strings.Index(string(text), names)
-	end := at + len(names)
-	if at < 0 || strings.TrimSpace(string(text[end:end+len(add)])) != "" {
-		t.Fatalf("%s: no room for the Map view's name on %q", name, string(text))
-	}
-	plain := row[end]
-	second := plain
-	for _, c := range row[at:end] {
-		if c.ch != " " && !c.bold {
-			second = c
-			break
-		}
-	}
-	copy(row[at+len(add):end+len(add)], slices.Clone(row[at:end]))
-	for i, r := range add {
-		row[at+i] = plain
-		if r != ' ' {
-			row[at+i] = cell{ch: string(r), fg: second.fg, bg: second.bg}
-		}
-	}
-}
-
 func rowText(row []cell) string {
 	var s strings.Builder
 	for _, c := range row {
@@ -261,14 +188,14 @@ func rowText(row []cell) string {
 
 // matchesDraft compares a screen with its drawing. With HYP_UI_DRAFT_OUT set it also writes the
 // screen there as NAME.txt and as NAME.html, to look at beside the drawing. HYP_UI_DRAFT_COLS=41-122
-// compares only those columns, for work on one part.
-func matchesDraft(t *testing.T, name string, m Model, w, h int, changes ...draftChange) {
+// compares only those columns, for work on one part. With -update the screen becomes the drawing.
+func matchesDraft(t *testing.T, name string, m Model, w, h int) {
 	t.Helper()
-	got, want := screenCells(t, screenOf(m), w, h), draftCells(t, name, w)
-	withMap(t, name, want[0])
-	for _, c := range changes {
-		c.apply(t, name, want)
+	got := screenCells(t, screenOf(m), w, h)
+	if *update {
+		writeDraft(t, name, got)
 	}
+	want := draftCells(t, name, w)
 	if dir := os.Getenv("HYP_UI_DRAFT_OUT"); dir != "" {
 		writeScreen(t, dir, name, got)
 	}
@@ -297,6 +224,38 @@ func matchesDraft(t *testing.T, name string, m Model, w, h int, changes ...draft
 	}
 	if off > 0 {
 		t.Errorf("%s: %d of %d cells are not as drawn", name, off, (to-from+1)*h)
+	}
+}
+
+// writeDraft writes the cells as the drawing's two files.
+func writeDraft(t *testing.T, name string, rows [][]cell) {
+	t.Helper()
+	var text, runs strings.Builder
+	for _, row := range rows {
+		line := make([]cell, len(row))
+		for x, c := range row {
+			if line[x] = c.settled(); line[x].ch == " " {
+				line[x].fg = "-"
+			}
+		}
+		text.WriteString(rowText(line) + "\n")
+		var out []string
+		for x := 0; x < len(line); {
+			from, ink := x, line[x]
+			for x < len(line) && line[x].fg == ink.fg && line[x].bg == ink.bg && line[x].bold == ink.bold {
+				x++
+			}
+			if ink.bold {
+				ink.fg += "+bold"
+			}
+			out = append(out, fmt.Sprintf("%d %s %s", x-from, ink.fg, ink.bg))
+		}
+		runs.WriteString(strings.Join(out, " | ") + "\n")
+	}
+	for ext, s := range map[string]string{".txt": text.String(), ".cells": runs.String()} {
+		if err := os.WriteFile(filepath.Join(draftDir, name+ext), []byte(s), 0o644); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 

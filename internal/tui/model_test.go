@@ -519,5 +519,5 @@ func TestItemsFromBuildFixture(t *testing.T) {
 // hasHeader says whether the screen has a group's header: its name and, at the end of the
 // list, its count.
 func hasHeader(screen, name string, n int) bool {
-	return regexp.MustCompile(regexp.QuoteMeta(name) + ` +` + strconv.Itoa(n) + `\b`).MatchString(screen)
+	return regexp.MustCompile(regexp.QuoteMeta(name) + ` +(! )?` + strconv.Itoa(n) + `\b`).MatchString(screen)
 }

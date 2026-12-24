@@ -17,8 +17,8 @@ func TestATestIsDrawnAsItsAnswerSays(t *testing.T) {
 		"go test ./... | tail -3":           {"ok  \tacme/cart\t0.2s", "ok go test ./... | tail -3   ok acme/cart 0.2s"},
 		"go test ./... | grep cart":         {"ok  \tacme/cart\t0.2s", "> go test ./... | grep cart   ok acme/cart 0.2s"},
 		"go test ./...; git status --short": {"M cart.go", "> go test ./...; git status --short   M cart.go"},
-		lookVerify + " 2>&1 | grep -c ok":   {"12", "> Full verify   12"},
-		lookVerify + " 2>&1 | tail -1":      {"ok  \tacme/tax\t0.2s", "ok Full verify   ok acme/tax 0.2s"},
+		lookVerify + " 2>&1 | grep -c ok":   {"12", "> = Local verify   12"},
+		lookVerify + " 2>&1 | tail -1":      {"ok  \tacme/tax\t0.2s", "ok = Local verify   ok acme/tax 0.2s"},
 	} {
 		has(t, plain(answered(t, command, c[0])), []string{c[1]}, nil)
 	}

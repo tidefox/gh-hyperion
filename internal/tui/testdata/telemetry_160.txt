@@ -1,9 +1,9 @@
- hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                             1 lane  [! 1 needs you]
+ hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                               1 lane  [! 1 blocked]
 
                                         |                                                                                 |
-  Needs you                          1  |  Select an item in a lane to read its work.                                     | This lane                   lane 2
+  Needs you                ! 1 blocked  |  Select an item in a lane to read its work.                                     | This lane                   lane 2
   ! fix: widget cache                   |                                                                                 | Harness                Claude Code
-                                        |                                                                                 | Model                   Sonnet 5.5
+    Blocked                             |                                                                                 | Model                   Sonnet 5.5
                                         |                                                                                 | Effort                        high
   Working                            2  |                                                                                 | Cost                         $0.84
  >x feat: widget sizes             43m  |                                                                                 | Time                       43m 00s
@@ -28,11 +28,11 @@
                                         |                                                                                 | Setup
                                         |                                                                                 | Refused commands                 2
                                         |                                                                                 | Wakes                            1
-                                        |                                                                                 |
+                                        |                                                                                 | ----------------------------------
                                         |                                                                                 | Pull request                   #21
                                         |                                                                                 | Verdict                       wait
                                         |                                                                                 | Reason              checks pending
-                                        |                                                                                 | Checks               1 of 4 passed
+                                        |                                                                                 | % CI                 1 of 4 passed
                                         |                                                                                 | Failing                       lint
                                         |                                                                                 | Pending                       test
                                         |                                                                                 | Not started            attribution

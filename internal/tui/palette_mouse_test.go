@@ -69,7 +69,7 @@ func TestAClickOnAnActWithAQuestionAsksIt(t *testing.T) {
 func TestAClickElsewhereInThePaletteDoesNothing(t *testing.T) {
 	f := &fakeHyp{}
 	m := paletteOn(t, f, nil)
-	x, y := cellOf(t, m, "acts ", "acts")
+	x, y := cellOf(t, m, "Acts ", "Acts")
 	if got := clickAt(m, x, y); plain(got) != plain(m) {
 		t.Errorf("the heading took a click:\n%s", plain(got))
 	}

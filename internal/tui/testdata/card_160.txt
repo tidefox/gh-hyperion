@@ -1,9 +1,9 @@
- hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                             1 lane  [! 1 needs you]
+ hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                               1 lane  [! 1 blocked]
 
                                         |                                                                                 |
-  Needs you                          1  |  feat: widget sizes  #13                                             Normal v   | This lane                   lane 2
+  Needs you                ! 1 blocked  |  feat: widget sizes  #13                                             Normal v   | This lane                   lane 2
  >! feat: widget sizes                  |                                                                                 | Harness                Claude Code
- >                                      |  ----------------------------------------------------------------------------   | Model                       sonnet
+ >  Blocked                             |  ----------------------------------------------------------------------------   | Model                       sonnet
                                         |   Edited /w/widgets/list.go                                            +2 -1    |
   Working                            1  |   12   a                                                                        |
   * feat: widget colours                |   13 - b                                                                        |
@@ -11,7 +11,7 @@
                                         |   14 + B2                                                                       |
   Up next                            1  |   15   c                                                                        |
   o docs: widget guide                  |                                                                                 |
-    Ready for a free lane               |  | ! Which cache should widgets use?                                       0s   |
+    Ready for a free lane               |  | ! Blocked  Which cache should widgets use?                              0s   |
                                         |  | [A]  an LRU of 100 entries                                                   |
                                         |  | [B]  a TTL of one minute                                                     |
                                         |  |      Recommended.                                                            |

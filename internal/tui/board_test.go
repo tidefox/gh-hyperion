@@ -70,7 +70,7 @@ func TestBKeySwitchesBetweenListAndBoard(t *testing.T) {
 func TestCardShowsWhatIsKnown(t *testing.T) {
 	m := press(start(t, 200, 24, boardView()), "b")
 	s := plain(m)
-	for _, want := range []string{"#12 ", "fix: widget cache", "! Needs you", "lane 1", "#9 ", "ok done", "fix: widget crash"} {
+	for _, want := range []string{"#12 ", "fix: widget cache", "! Blocked", "lane 1", "#9 ", "ok done", "fix: widget crash"} {
 		if !strings.Contains(s, want) {
 			t.Errorf("board lacks %q:\n%s", want, s)
 		}

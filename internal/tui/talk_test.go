@@ -163,7 +163,7 @@ func TestDiscussProposeYesFollow(t *testing.T) {
 		t.Fatalf("sent %q", f.sent)
 	}
 	has(t, plain(m), []string{
-		"! Change the board", "2 to add",
+		"? Review  Change the board", "2 to add",
 		"+ feat(widgets): store sizes", "Files       internal/widget/store.go", "Done when   go test ./internal/widget",
 		"+ feat(widgets): show sizes", "Waits on    slice 1",
 		"/bin/hyp board apply -C /work/acme-widgets --yes /state/aaaa.json",

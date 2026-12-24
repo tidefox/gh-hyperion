@@ -1,23 +1,23 @@
- hyperion  acme-widgets     Lanes   Board   Telemetry                            5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   main ✓   ◆ 3 need you
+ hyperion  acme-widgets     Map   Lanes   Board   Telemetry         5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   ☁ main ✓   ◆ 1 blocked   ◇ 2 review
 
                                         ▏                                                                                 ▏
   ◈ Conductor                        c  ▏  Conductor  your own Claude Code session                             Opus 5.6   ▏ What it can see
     2 changes wait for your yes         ▏  ────────────────────────────────────────────────────────────────────────────   ▏ Board                      15 open
                                         ▏                                                                                 ▏ Lanes                       4 of 4
-  Needs you                          2  ▏                                                                                 ▏ Selected                   nothing
+  Needs you    ◆ 1 blocked  ◇ 1 review  ▏                                                                                 ▏ Selected                   nothing
   ◆ Pick the rounding rule          4m  ▏    Customers want to pay with gift cards. Get it going.                         ▏
-    Asks: which rule for tax?           ▏                                                                                 ▏ This conversation
+    Blocked: Which rounding rule shou…  ▏                                                                                 ▏ This conversation
                                         ▏                                                                                 ▏ Cost                         $0.22
-  ◆ Fix empty cart crash           new  ▏  ▸ Read the board and the payment code   11 files                         14s   ▏ Context                31k of 200k
-    Ready for your approval      +9 −2  ▏                                                                                 ▏
+  ◇ Fix empty cart crash           new  ▏  ▸ Read the board and the payment code   11 files                         14s   ▏ Context                31k of 200k
+    Review: approve PR #52       +9 −2  ▏                                                                                 ▏
                                         ▏  This fits in two small slices. The second needs the first, because both        ▏ It may
   Working                            2  ▏  touch the checkout total. Nothing is written until you say yes.                ▏ ✓ Read the board and lanes
   ● Cart total with coupons        12m  ▏                                                                                 ▏ ✓ Propose board changes
-    Running the full verify    +35 −10  ▏                                                                                 ▏
-                                        ▏    ◆ Change the board                                2 to add, 2 to promote     ▏ Only after your yes
-  ● Search by colour                3m  ▏                                                                                 ▏ ◆ Write to the board
-    Reading internal/search             ▏    + Store gift cards and their balance                      P1  S  routine     ▏ ◆ Pass a note to a lane
-                                        ▏      Files       internal/giftcard                                              ▏ ◆ Hold or stop a lane
+    ⌂ Running the local verify +35 −10  ▏                                                                                 ▏
+                                        ▏    ◇ Review  Change the board                        2 to add, 2 to promote     ▏ Only after your yes
+  ● Search by colour                3m  ▏                                                                                 ▏ ◇ Write to the board
+    Reading internal/search             ▏    + Store gift cards and their balance                      P1  S  routine     ▏ ◇ Pass a note to a lane
+                                        ▏      Files       internal/giftcard                                              ▏ ◇ Hold or stop a lane
   Up next                            2  ▏      Done when   Balance never goes below zero                                  ▏
   ○ Export orders as CSV                ▏                                                                                 ▏ Never
     Waits on #41                        ▏    + Pay with a gift card at checkout                        P1  M  routine     ▏ ✕ Approve or merge

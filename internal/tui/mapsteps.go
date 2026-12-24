@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
@@ -31,6 +30,9 @@ type laneStep struct {
 	title, note string
 	took        time.Duration
 	began       time.Time
+	at          checkPlace // of a check: where it runs
+	need        need       // of one that waits for the operator
+	edited      *diffStat  // of edits: the lines its note counts
 }
 
 // stepClass is what a block is a step of; blocks of one class in a row are one step.
@@ -157,6 +159,7 @@ func (r stepReader) step(c stepClass, run []LaneBlock) laneStep {
 			s.title = verb + path.Base(first.path)
 		}
 		s.note = r.m.theme.lineCounts(added, removed)
+		s.edited = &diffStat{added, removed}
 	case stepOfTests:
 		s.title, s.note = testName(last), "passed"
 		if len(run) > 1 {
@@ -202,7 +205,7 @@ func (r stepReader) alone(s *laneStep, b LaneBlock) {
 	}
 	switch {
 	case verify:
-		s.title, s.note = "Full verify", said
+		s.title, s.note, s.at = localVerify, said, localCheck
 		if ok {
 			s.note = "passed"
 		}
@@ -267,31 +270,29 @@ func (m Model) stepsOf(it view.Item) []laneStep {
 		}
 		return out
 	}
-	switch {
-	case it.Status == view.GroupNeedsYou:
-		title, note := "Needs you", m.doing(it, false).s
-		switch {
-		case f.answer != "":
-			title = "You answered"
-			note = f.answer
-		case strings.HasPrefix(note, "Asks: "):
-			title, note = "Asked you", strings.TrimPrefix(note, "Asks: ")
-		case note == waitTitles[foreman.KindGate], f.pathKnown && f.step == stepApproval:
-			title, note = "Ready for you", "approve on GitHub"
-		}
+	waits := func(title, note string) []laneStep {
 		out = withCI()
-		return add(stepAsks, title, note)
+		out = add(stepAsks, title, note)
+		out[len(out)-1].need = m.needOf(it)
+		return out
+	}
+	switch need := m.needOf(it); {
+	case f.answer != "" && it.Status == view.GroupNeedsYou:
+		return waits("You answered", f.answer)
+	case need == needBlocked && m.asksRuling(it):
+		return waits("Blocked: asked you", m.needSays(it))
+	case need != needNone:
+		return waits(need.word(), m.needSays(it))
 	case !f.pathKnown:
 		return out
 	case f.step == stepCI:
 		return withCI()
-	case f.step == stepApproval:
-		out = withCI()
-		return add(stepAsks, "Ready for you", "approve on GitHub")
 	case f.parked:
 		return add(stepBroke, "Parked", "at a usage limit")
 	case f.latest == verifyingNow && !runs:
-		return add(stepRuns, "Full verify", "")
+		out = add(stepRuns, localVerify, "")
+		out[len(out)-1].at = localCheck
+		return out
 	case f.inTurn && !runs:
 		return add(stepRuns, "Thinking", f.latest)
 	}
@@ -304,13 +305,36 @@ func (t Theme) stepMarkOf(s laneStep) seg {
 	case stepBroke:
 		return t.red(t.Glyphs.cell(t.Glyphs.Fail))
 	case stepRuns:
-		return t.blue(t.Glyphs.cell(t.Glyphs.Pending))
+		return t.ran(s.at, t.Glyphs.cell(t.Glyphs.Pending))
 	case stepAsks:
-		return t.orange(t.Glyphs.NeedsYou)
+		return t.needMark(s.need)
 	case stepWaits:
 		return t.dim(t.Glyphs.Open)
 	}
 	return t.green(t.Glyphs.cell(t.Glyphs.Pass))
+}
+
+// stepTitle is a step's title in the look the view gives it. One of a check says where that runs:
+// under way in the place's colour, else with its mark.
+func (t Theme) stepTitle(s laneStep, title seg) seg {
+	switch {
+	case s.state == stepAsks && s.need != needNone:
+		title.fg = t.Colours.Orange
+	case s.at != noCheck:
+		if s.state == stepRuns {
+			title.fg = t.ran(s.at, "").fg
+		}
+		title = t.placed(s.at, title)
+	}
+	return title
+}
+
+// stepNote is a step's note in the view's style, the lines of an edit in their colours.
+func (t Theme) stepNote(s laneStep, style func(string) seg) []seg {
+	if s.edited != nil {
+		return t.changed(s.edited.added, s.edited.removed)
+	}
+	return []seg{style(clean(s.note))}
 }
 
 // stepTime is how long a step took, or has run so far.

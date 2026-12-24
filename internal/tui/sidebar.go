@@ -190,17 +190,23 @@ func (p *factPanel) line(left, right []seg) {
 
 // section starts one, under a ruled line. The first has an empty one, as it is under the panel's edge.
 func (p *factPanel) section(title seg, right string, extra ...seg) {
-	if len(p.out) == 0 {
-		p.line(nil, nil)
-	} else {
-		p.line([]seg{p.m.theme.border(strings.Repeat(p.m.theme.Glyphs.Line, p.w))}, nil)
-	}
-	title.fg, title.bold = p.m.theme.Colours.Text, true
 	var end []seg
 	if right != "" {
 		end = []seg{p.m.theme.dim(right)}
 	}
-	p.line(append([]seg{title}, extra...), end)
+	p.sectionOf(title, end, extra...)
+}
+
+// sectionOf is section with what sums it up in colours of its own.
+func (p *factPanel) sectionOf(title seg, right []seg, extra ...seg) {
+	t := p.m.theme
+	if len(p.out) == 0 {
+		p.line(nil, nil)
+	} else {
+		p.line([]seg{t.border(strings.Repeat(t.Glyphs.Line, p.w))}, nil)
+	}
+	title.fg, title.bold = t.head("").fg, true
+	p.line(append([]seg{title}, extra...), right)
 }
 
 // field is a name and its value at the other end. A value with no room beside the name has the
@@ -295,7 +301,7 @@ func (p *factPanel) item(it view.Item) {
 			p.line([]seg{t.bold(l)}, nil)
 		}
 		if it.Ref != "" {
-			ref := t.dim(clean(it.Ref))
+			ref := t.second(clean(it.Ref)).strong()
 			ref.url = title.url
 			p.line([]seg{ref}, nil)
 		}
@@ -350,10 +356,14 @@ func (p *factPanel) item(it view.Item) {
 		if run.Window > 0 {
 			v += " of " + formatTokens(run.Window)
 		}
-		p.field("Context", t.text(v), p.old(run.ContextAt)...)
+		full := float64(run.Context) / float64(max(1, run.Window))
+		if run.Window == 0 {
+			full = 0
+		}
+		p.field("Context", t.levelText(full, v), p.old(run.ContextAt)...)
 		// The meter is for a context that is filling: a waiting or closed lane's is not.
 		if run.Window > 0 && run.Closed.IsZero() && it.Status != view.GroupNeedsYou {
-			p.line(t.meter(p.w, float64(run.Context)/float64(run.Window), t.Colours.Blue, -1), nil)
+			p.line(t.meter(p.w, full, t.level(full), -1), nil)
 		}
 	}
 
@@ -396,8 +406,8 @@ func (p *factPanel) item(it view.Item) {
 
 const maxFiles = 8
 
-// activity is the lane's tool calls from the first to now, and under them what each third of
-// that time was mostly spent on.
+// activity is the lane's tool calls from the first to now, each cell in the colour of the kind of
+// work most of its calls did, and under them the kinds there are.
 func (p *factPanel) activity(run view.Telemetry) {
 	m, t := p.m, p.m.theme
 	n := len(run.Calls)
@@ -422,42 +432,88 @@ func (p *factPanel) activity(run view.Telemetry) {
 	in := func(at time.Time, parts int) int {
 		return max(0, min(parts-1, int(float64(at.Sub(first)+time.Millisecond)/float64(span)*float64(parts))))
 	}
-	counts := make([]int, p.w)
-	for _, c := range run.Calls {
-		counts[in(c, p.w)]++
-	}
-	p.line(t.activity(counts), nil)
-
-	if len(run.Work) != n {
-		return
-	}
-	var thirds [3]map[string]int
+	counts, did := make([]int, p.w), make([]map[string]int, p.w)
 	for i, c := range run.Calls {
-		k := in(c, len(thirds))
-		if thirds[k] == nil {
-			thirds[k] = map[string]int{}
+		k := in(c, p.w)
+		counts[k]++
+		if len(run.Work) == n {
+			if did[k] == nil {
+				did[k] = map[string]int{}
+			}
+			did[k][run.Work[i]]++
 		}
-		thirds[k][run.Work[i]]++
 	}
-	var kinds []string
-	for _, third := range thirds {
-		best := ""
-		for _, k := range []string{view.WorkRead, view.WorkEdit, view.WorkTest, view.WorkRun} {
-			if third[k] > third[best] {
-				best = k
+	kinds := make([]string, p.w)
+	for i, work := range did {
+		for _, k := range workKinds {
+			if work[k] > work[kinds[i]] {
+				kinds[i] = k
 			}
 		}
-		if best != "" && !slices.Contains(kinds, best) {
-			kinds = append(kinds, best)
-		}
 	}
-	p.line([]seg{t.dim(strings.Join(kinds, "   "))}, nil)
+	p.line(t.activity(counts, kinds), nil)
+	if legend := t.workLegend(run.Work, p.w); len(run.Work) == n && legend != nil {
+		p.line(legend, nil)
+	}
+}
+
+// workKinds are the kinds of work a call does, in the order the legend has them.
+var workKinds = []string{view.WorkRead, view.WorkEdit, view.WorkTest, view.WorkRun}
+
+// workShort names them where the legend has no room for the whole names.
+var workShort = map[string]string{view.WorkRead: "read", view.WorkEdit: "edit", view.WorkTest: "test", view.WorkRun: "run"}
+
+// work is a text in the colour of a kind of work: an edit has Hyperion's blue, a test that of a
+// local check, and reading and other commands no hue of their own.
+func (t Theme) work(kind, s string) seg {
+	switch kind {
+	case view.WorkRead:
+		return t.dim(s)
+	case view.WorkTest:
+		return t.local(s)
+	case view.WorkRun:
+		return t.second(s)
+	}
+	return t.blue(s)
+}
+
+// workLegend names the kinds among work that have a cell in the strip or could have had one, each
+// after a sample of its colour.
+func (t Theme) workLegend(work []string, w int) []seg {
+	sample := "\u25a0 " // ■
+	if t.Glyphs.Name == "plain" || t.Colours.Blue == "" {
+		sample = ""
+	}
+	draw := func(short bool) (out []seg) {
+		for _, k := range workKinds {
+			if !slices.Contains(work, k) {
+				continue
+			}
+			if len(out) > 0 {
+				out = append(out, t.text("   "))
+			}
+			if sample != "" {
+				out = append(out, t.work(k, sample))
+			}
+			if short {
+				k = workShort[k]
+			}
+			out = append(out, t.second(k))
+		}
+		return out
+	}
+	out := draw(false)
+	if segsWidth(out) > w {
+		out = draw(true)
+	}
+	return t.cutSegs(out, w)
 }
 
 // activity is a strip of one cell per count, each as high as its share of the busiest, rounded
 // up so that a cell with one call never looks like one with none. A cell with none is a
-// baseline in the border's colour, or blank where there is no colour.
-func (t Theme) activity(counts []int) []seg {
+// baseline in the border's colour, or blank where there is no colour. kinds is the kind of work of
+// each cell, where it is known.
+func (t Theme) activity(counts []int, kinds []string) []seg {
 	levels, zero := []rune("\u2581\u2582\u2583\u2584\u2585\u2586\u2587\u2588"), "\u2581"
 	if t.Glyphs.Name == "plain" {
 		levels, zero = []rune(".:-=+*#"), "_"
@@ -466,10 +522,14 @@ func (t Theme) activity(counts []int) []seg {
 	}
 	busiest := max(1, slices.Max(counts))
 	var out []seg
-	for _, n := range counts {
+	for i, n := range counts {
 		s := t.border(zero)
 		if n > 0 {
-			s = t.blue(string(levels[(n*len(levels)-1)/busiest]))
+			kind := ""
+			if i < len(kinds) {
+				kind = kinds[i]
+			}
+			s = t.work(kind, string(levels[(n*len(levels)-1)/busiest]))
 		}
 		if last := len(out) - 1; last >= 0 && out[last].fg == s.fg {
 			out[last].s += s.s
@@ -498,14 +558,19 @@ func (p *factPanel) doneWhen(it view.Item) {
 			met++
 		}
 	}
-	p.section(t.text("Done when"), fmt.Sprintf("%d of %d", met, len(it.Checks)))
+	sum := t.dim(fmt.Sprintf("%d of %d", met, len(it.Checks)))
+	if met == len(it.Checks) {
+		sum = t.green(sum.s)
+	}
+	p.sectionOf(t.text("Done when"), []seg{sum})
 	for _, c := range it.Checks {
-		mark, text := t.second(t.Glyphs.Open+" "), t.second
+		mark, text := t.dim(t.Glyphs.Open+" "), t.second
 		switch c.State {
 		case view.CheckMet:
-			mark = t.green(pick(t.Glyphs.Pass, "+") + " ")
+			mark, text = t.green(pick(t.Glyphs.Pass, "+")+" "), t.green
 		case view.CheckNow:
-			mark, text = t.blue(p.m.workingMark()+" "), t.text
+			at := p.m.checkedAt(it)
+			mark, text = t.ran(at, p.m.workingMark()+" "), func(s string) seg { return t.ran(at, s).strong() }
 		}
 		p.list(mark, text, c.Text)
 	}
@@ -522,15 +587,14 @@ func (p *factPanel) files(run view.Telemetry) {
 	for _, f := range run.Files {
 		added, removed = added+f.Added, removed+f.Removed
 	}
-	sum := "none yet"
+	sum := []seg{t.dim("none yet")}
 	if len(run.Files) > 0 {
-		sum = t.lineCounts(added, removed)
+		sum = t.changed(added, removed)
 	}
-	p.section(t.text("Files"), sum)
+	p.sectionOf(t.text("Files"), sum)
 	for _, f := range run.Files[:min(len(run.Files), maxFiles)] {
-		counts := t.lineCounts(f.Added, f.Removed)
-		room := max(1, p.w-cells.StringWidth(counts)-2)
-		p.line([]seg{t.second(t.cutPath(clean(f.Path), room))}, []seg{t.dim(counts)})
+		counts := t.changed(f.Added, f.Removed)
+		p.line(t.pathSegs(t.cutPath(clean(f.Path), max(1, p.w-segsWidth(counts)-2))), counts)
 	}
 	if more := len(run.Files) - maxFiles; more > 0 {
 		p.line([]seg{t.dim(fmt.Sprintf("%d more", more))}, nil)
@@ -559,10 +623,9 @@ func (p *factPanel) pullRequest(it view.Item) {
 	if pr == nil {
 		return
 	}
-	number := t.dim(fmt.Sprintf("#%d", pr.PR))
+	number := t.second(fmt.Sprintf("#%d", pr.PR)).strong()
 	number.url = pr.URL
-	p.line(nil, nil)
-	p.line([]seg{t.bold("Pull request")}, []seg{number})
+	p.sectionOf(t.text("Pull request"), []seg{number})
 	field := func(name, value string) {
 		if value != "" {
 			p.field(name, t.text(clean(value)))
@@ -571,13 +634,23 @@ func (p *factPanel) pullRequest(it view.Item) {
 	if pr.Draft {
 		field("State", "draft")
 	}
+	if n := p.m.needOf(it); n == needReview {
+		p.field("State", t.needWord(n))
+	}
 	field("Verdict", pr.Verdict)
 	field("Reason", pr.Reason)
-	field("Checks", fmt.Sprintf("%d of %d passed", pr.Checks.Passed, pr.Checks.Counted))
+	checks := t.text(fmt.Sprintf("%d of %d passed", pr.Checks.Passed, pr.Checks.Counted))
+	if pr.Checks.Counted > 0 && pr.Checks.Passed == pr.Checks.Counted {
+		checks = t.green(checks.s)
+	}
+	name := t.cloud("CI")
+	p.field("", checks, t.placed(cloudCheck, name))
 	if len(pr.Checks.Failing) > 0 {
 		p.field("Failing", t.red(clean(strings.Join(pr.Checks.Failing, ", "))))
 	}
-	field("Pending", strings.Join(pr.Checks.Pending, ", "))
+	if len(pr.Checks.Pending) > 0 {
+		p.field("Pending", t.cloud(clean(strings.Join(pr.Checks.Pending, ", "))))
+	}
 	field("Not started", strings.Join(pr.Checks.NotStarted, ", "))
 	field("Advisory", strings.Join(pr.Checks.Advisory, ", "))
 	if !pr.Seen.IsZero() {

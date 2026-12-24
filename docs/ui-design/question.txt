@@ -1,19 +1,19 @@
- hyperion  acme-widgets     Lanes   Board   Telemetry                            5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   main ✓   ◆ 2 need you
+ hyperion  acme-widgets     Map   Lanes   Board   Telemetry         5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   ☁ main ✓   ◆ 1 blocked   ◇ 1 review
 
                                         ▏                                                                                 ▏
   ◈ Conductor                        c  ▏  Pick the rounding rule  #42                                         Normal ▾   ▏ This lane                   lane 3
     Ask, plan, or hand over work        ▏                                                                                 ▏ Harness                Claude Code
-                                        ▏  ✓ Claimed ─ ◆ Building ─ ○ Verify ─ ○ Push ─ ○ CI ─ ○ Approval ─ ○ Merged      ▏ Model                   Sonnet 5.6
-  Needs you                          2  ▏  ────────────────────────────────────────────────────────────────────────────   ▏ Effort                      medium
+                                        ▏  ✓ Claimed ─ ◆ Building ─ ○ ⌂ Verify ─ ○ Push ─ ○ ☁ CI ─ ○ Review ─ ○ Merged    ▏ Model                   Sonnet 5.6
+  Needs you    ◆ 1 blocked  ◇ 1 review  ▏  ────────────────────────────────────────────────────────────────────────────   ▏ Effort                      medium
   ◆ Pick the rounding rule          4m  ▏                                                                                 ▏ Cost                         $0.12
-    Asks: which rule for tax?           ▏  Tax is added in two places, and they round differently. I can make them        ▏ Time                        8m 20s
+    Blocked: Which rounding rule shou…  ▏  Tax is added in two places, and they round differently. I can make them        ▏ Time                        8m 20s
                                         ▏  agree, but the choice changes what a customer pays, so it is yours.            ▏ Tokens out                    5.2k
-  ◆ Fix empty cart crash           new  ▏                                                                                 ▏ Context                41k of 200k
-    Ready for your approval      +9 −2  ▏  ▸ Explored tax and receipts   9 files, 5 searches                         9s   ▏ ──────────────────────────────────
+  ◇ Fix empty cart crash           new  ▏                                                                                 ▏ Context                41k of 200k
+    Review: approve PR #52       +9 −2  ▏  ▸ Explored tax and receipts   9 files, 5 searches                         9s   ▏ ──────────────────────────────────
                                         ▏  ▸ Compared 200 sample orders   3 differ by one cent                       6s   ▏ Done when                   0 of 2
   Working                            2  ▏                                                                                 ▏ ○ One rounding rule
   ● Cart total with coupons        12m  ▏                                                                                 ▏ ○ Receipts match the total
-    Running the full verify    +35 −10  ▏    ◆ Which rounding rule should tax use?                                 4m     ▏ ──────────────────────────────────
+    ⌂ Running the local verify +35 −10  ▏    ◆ Blocked  Which rounding rule should tax use?                        4m     ▏ ──────────────────────────────────
                                         ▏                                                                                 ▏ Files                     none yet
   ● Search by colour                3m  ▏    Both pass today's tests. They differ by a cent on some orders.               ▏ ──────────────────────────────────
     Reading internal/search             ▏                                                                                 ▏ Setup
@@ -41,4 +41,4 @@
                                         ▏                                                                                 ▏
                                         ▏                                                                                 ▏
                                         ▏                                                                                 ▏
- a b c answer   esc back   n next that needs you   c conductor   ctrl+p all commands
+ a b c answer   esc back   n next that needs you   ctrl+p all commands

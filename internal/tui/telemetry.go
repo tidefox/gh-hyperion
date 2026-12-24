@@ -298,7 +298,7 @@ func (m Model) trendsBody(w int) (body []string, events map[int]int) {
 // where there is no room beside the name.
 func (m Model) panelHead(w int, title string, right ...seg) []string {
 	t := m.theme
-	on, left := t.Colours.Panel, []seg{t.bold(title)}
+	on, left := t.Colours.Panel, []seg{t.head(title)}
 	if segsWidth(left)+segsWidth(right) < w {
 		return []string{t.line(w, on, left, right)}
 	}
@@ -512,7 +512,23 @@ func (m Model) lanesPanel(w, _ int) []string {
 		}
 	}
 	axis = padTo(axis, max(0, current-2), "")
-	return append(out, t.line(w, on, []seg{t.dim(strings.Repeat(" ", laneIndent) + axis), t.bold("now")}, nil))
+	out = append(out, t.line(w, on, []seg{t.dim(strings.Repeat(" ", laneIndent) + axis), t.bold("now")}, nil))
+	legend := []seg{t.text(strings.Repeat(" ", laneIndent))}
+	for i, s := range [][2]string{{view.BarWorking, "working"}, {view.BarNeedsYou, "needs you"}, {view.BarMerged, "merged"}, {view.BarFailed, "failed"}} {
+		if i > 0 {
+			legend = append(legend, t.text("   "))
+		}
+		legend = append(legend, t.barCell(s[0]), t.second(" "+s[1]))
+	}
+	return append(out, t.line(w, on, legend, nil))
+}
+
+// numbered is a text that starts with an item's number, that number bold.
+func (t Theme) numbered(s string, style func(string) seg) []seg {
+	if n, rest, ok := strings.Cut(s, " "); ok && strings.HasPrefix(n, "#") {
+		return []seg{t.bold(n), style(" " + rest)}
+	}
+	return []seg{style(s)}
 }
 
 // barCell is one minute of a lane in a state. Where there are no colours, or no blocks, each
@@ -583,8 +599,8 @@ func (m Model) todayPanel(w, _ int) []string {
 			out = m.spaced(m.spaced(out, w), w)
 		}
 		first = false
-		out = append(out, t.line(w, on, []seg{t.second(padTo(label, labelCells, "")), t.bold(padTo(value, valueCells, "")),
-			ink(t.spark(values, sparkTop(values, least)))}, nil))
+		out = append(out, t.line(w, on, append([]seg{t.second(padTo(label, labelCells, "")), t.bold(padTo(value, valueCells, ""))},
+			t.trend(values, sparkTop(values, least), ink)...), nil))
 	}
 	when := func(ok bool, v float64) float64 {
 		if ok {
@@ -608,8 +624,8 @@ func (m Model) todayPanel(w, _ int) []string {
 		})
 	row("Claim to merge", said(today.ClaimToMerge > 0, formatAge(today.ClaimToMerge)), t.blue, minutes,
 		func(d view.DayNumbers) float64 { return when(d.ClaimToMerge > 0, d.ClaimToMerge.Minutes()) })
-	row("Woken lanes", said(today.Known, strconv.Itoa(today.Wakes)), t.orange, counts, func(d view.DayNumbers) float64 { return float64(d.Wakes) })
-	row("Commands refused", said(today.Known, strconv.Itoa(today.Refused)), t.second, counts, func(d view.DayNumbers) float64 { return float64(d.Refused) })
+	row("Woken lanes", said(today.Known, strconv.Itoa(today.Wakes)), t.red, counts, func(d view.DayNumbers) float64 { return float64(d.Wakes) })
+	row("Commands refused", said(today.Known, strconv.Itoa(today.Refused)), t.red, counts, func(d view.DayNumbers) float64 { return float64(d.Refused) })
 	if first {
 		out = append(out, m.panelNote(w, t.dim("no journal yet: no numbers")))
 	}
@@ -654,7 +670,7 @@ func (m Model) costPanel(w, h int) []string {
 			out = append(out, t.fill(w, on))
 		}
 		b := t.hbar(c.CostUSD/costs[0].CostUSD, bar)
-		out = append(out, t.line(w, on, []seg{t.second(padTo(m.costName(c), name, t.Glyphs.Ellipsis)), t.text("  "), b},
+		out = append(out, t.line(w, on, append(t.numbered(padTo(m.costName(c), name, t.Glyphs.Ellipsis), t.second), t.text("  "), b),
 			[]seg{t.text(fmt.Sprintf("$%.2f", c.CostUSD))}))
 	}
 	if more := len(costs) - fit; more > 0 {
@@ -700,7 +716,8 @@ func (m Model) eventsPanel(w, h int, at map[int]int) []string {
 		}
 		mark, what := m.eventWords(i)
 		at[i+1] = len(out)
-		out = append(out, m.zone.Mark(eventID(i+1), t.line(w, on, []seg{t.dim(eventTime(e.Time, m.now())), t.text(" "), cur, mark, t.text(" " + orElse(refs[e.Item], clean(e.Item)) + " " + what)}, nil)))
+		out = append(out, m.zone.Mark(eventID(i+1), t.line(w, on, []seg{t.dim(eventTime(e.Time, m.now())), t.text(" "), cur, mark,
+			t.bold(" " + orElse(refs[e.Item], clean(e.Item))), t.text(" " + what)}, nil)))
 	}
 	return out
 }

@@ -111,13 +111,13 @@ func TestCardSaysItsStateByRule(t *testing.T) {
 		{view.Item{Status: "Inbox", Contract: &foreman.SnapshotContract{Paths: []string{"a"}, Acceptance: []string{"b"}}}, "missing done when, size"},
 		{view.Item{Status: "Ready"}, "next free lane"},
 		{view.Item{Status: "Ready", WaitsOn: []string{"#1", "#2"}}, "waits on #1, #2"},
-		{view.Item{Status: "Needs you"}, "◆ Needs you"},
-		{view.Item{Status: "Needs you", Waits: "ruling: a or b?"}, "◆ Needs your answer"},
-		{view.Item{Status: "Needs you", Waits: "gate: a human gate holds it"}, "◆ Waits for your approval"},
-		{view.Item{Status: "Needs you", Waits: "conflict: still there"}, "◆ Needs you: still there"},
-		{view.Item{Status: "In review", PR: pr(3, 6)}, "● Checks running"},
-		{view.Item{Status: "In review", PR: pr(6, 6)}, "✓ Checks passed"},
-		{view.Item{Status: "In review", PR: pr(5, 6, "lint")}, "✕ Failed lint"},
+		{view.Item{Status: "Needs you"}, "◆ Blocked"},
+		{view.Item{Status: "Needs you", Waits: "ruling: a or b?"}, "◆ Blocked: a or b?"},
+		{view.Item{Status: "Needs you", Waits: "gate: a human gate holds it"}, "◇ Review: ready to approve"},
+		{view.Item{Status: "Needs you", Waits: "conflict: still there"}, "◆ Blocked: still there"},
+		{view.Item{Status: "In review", PR: pr(3, 6)}, "☁ CI running"},
+		{view.Item{Status: "In review", PR: pr(6, 6)}, "◇ Review: approve PR #7"},
+		{view.Item{Status: "In review", PR: pr(5, 6, "lint")}, "☁ CI failed: lint"},
 		{view.Item{Status: "In progress", Lane: "9"}, "no sign of work yet"},
 		{view.Item{Status: "Done"}, "✓ done"},
 	} {
@@ -149,7 +149,7 @@ func TestCardSaysWhatTheLaneIsDoing(t *testing.T) {
 		{call("Bash", "go test ./internal/cart"), view.WorkTest, "● Testing"},
 		{call("Bash", "git log"), view.WorkRead, "● Reading"},
 		{call("Bash", "sleep 5"), "", "● Running a command"},
-		{call("Bash", "cd x && "+draftVerify+" 2>&1 | tail"), "", "● Full verify"},
+		{call("Bash", "cd x && "+draftVerify+" 2>&1 | tail"), "", "⌂ Local verify"},
 		{call("Bash", draftVerify+" -run TestCart"), "", "● Running a command"},
 		{LaneBlock{Kind: BlockText, Text: "I will"}, "", "● Working"},
 	} {
@@ -169,14 +169,14 @@ func TestCardSaysWhatTheLaneIsDoing(t *testing.T) {
 		t.Errorf("31 of 62 seconds is a share of %v", got)
 	}
 	m.v.VerifyTook = 0
-	if got := m.cardState(it); got.share >= 0 || got.text.s != "● Full verify  31s" {
+	if got := m.cardState(it); got.share >= 0 || got.text.s != "⌂ Local verify  31s" {
 		t.Errorf("with no earlier verify: %+v", got)
 	}
 
 	// The Stop hook's verify runs after the turn, so only the events show it.
 	m.facts["PVTI_x"] = laneFacts{doing: LaneBlock{Kind: BlockCard, Card: []string{"turn ended"}}}
 	m.v.Events = []view.Event{{Event: opbrief.Event{Item: "PVTI_x", Kind: view.EventVerifyStarted, Time: at}}}
-	if got := m.cardState(it).text.s; got != "● Full verify  31s" {
+	if got := m.cardState(it).text.s; got != "⌂ Local verify  31s" {
 		t.Errorf("the Stop hook's verify says %q", got)
 	}
 	m.v.Events = append([]view.Event{{Event: opbrief.Event{Item: "PVTI_x", Kind: view.EventVerifyPassed, Time: draftNow}}}, m.v.Events...)

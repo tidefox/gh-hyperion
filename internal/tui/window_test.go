@@ -146,7 +146,7 @@ func TestQuotaMarkIsAtEvenPace(t *testing.T) {
 	if top := topOf(m); !strings.Contains(top, "5h ###..... 34%    week #####|###... 71%") {
 		t.Errorf("top line %q", top)
 	}
-	if top := topOf(send(m, tea.WindowSizeMsg{Width: 80, Height: 24})); strings.Contains(top, "week") || !strings.Contains(top, "1 needs you") {
+	if top := topOf(send(m, tea.WindowSizeMsg{Width: 80, Height: 24})); strings.Contains(top, "week") || !strings.Contains(top, "1 blocked") {
 		t.Errorf("a narrow top line has the bars, or lost the count: %q", top)
 	}
 }
@@ -215,7 +215,7 @@ func TestUnbuiltKeysDoNothingAndAreNotHinted(t *testing.T) {
 			}
 		}
 		out := plain(help)
-		for _, want := range []string{"keys here", "next needing you", "telemetry", "q ctrl+c", "close"} {
+		for _, want := range []string{"Keys here", "next needing you", "telemetry", "q ctrl+c", "close"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%d columns: ? lacks %q:\n%s", w, want, out)
 			}

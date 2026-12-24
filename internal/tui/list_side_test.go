@@ -65,7 +65,7 @@ func TestAPathIsCutWhereItsNameSurvives(t *testing.T) {
 // A cell with a call never looks like one with none.
 func TestActivityStripTellsNoCallsFromOne(t *testing.T) {
 	for _, th := range []Theme{NewTheme(PlainGlyphs()), NewTheme(NerdGlyphs())} {
-		segs := th.activity([]int{9, 0, 1})
+		segs := th.activity([]int{9, 0, 1}, nil)
 		var s string
 		for _, x := range segs {
 			s += x.s
@@ -115,7 +115,7 @@ func TestTheSecondLine(t *testing.T) {
 		if size[1] < 44 {
 			continue
 		}
-		for _, want := range []string{"Asks: which of them?", "Ready for your approval", "the same failure twice", "Waits on #41, #42", "Ready for a free lane"} {
+		for _, want := range []string{"Blocked: which of them?", "Review: ready to approve", "Blocked: the same failure twice", "Waits on #41, #42", "Ready for a free lane"} {
 			if !strings.Contains(out, want) {
 				t.Errorf("%v: no %q:\n%s", size, want, out)
 			}
@@ -142,7 +142,7 @@ func TestWhatALaneDoesNow(t *testing.T) {
 		{call("Bash", "go test ./internal/cart", "Run the cart tests"), "Running go test ./internal/cart"},
 		{call("Bash", "make seed", "Seed the sample data"), "Seed the sample data"},
 		{call("Bash", "make seed", ""), "Running make seed"},
-		{call("Bash", "cd /x && "+j.verify, "all of it"), "Running the full verify"},
+		{call("Bash", "cd /x && "+j.verify, "all of it"), "Running the local verify"},
 		{LaneBlock{Kind: BlockTool, Tool: "Read", Text: "x", Status: ToolOK}, "Looking at the cart."},
 	} {
 		if got := doingNow([]LaneBlock{said, c.block}, j); got != c.want {
@@ -150,7 +150,7 @@ func TestWhatALaneDoesNow(t *testing.T) {
 		}
 	}
 	j.verifying = true // the Stop hook's run, which is no call
-	if got := doingNow([]LaneBlock{said}, j); got != "Running the full verify" {
+	if got := doingNow([]LaneBlock{said}, j); got != "Running the local verify" {
 		t.Errorf("the hook's verify: %q", got)
 	}
 }

@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry     [! 1 needs you]
+ hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry       [! 1 blocked]
 
 
  < Lanes   feat: widget sizes #13
@@ -11,7 +11,7 @@
   14 + B2
   15   c
 
- | ! Which cache should widgets use?                                        0s
+ | ! Blocked  Which cache should widgets use?                               0s
  | [A]  an LRU of 100 entries
  | [B]  a TTL of one minute
  |      Recommended.

@@ -1,9 +1,9 @@
- hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                             1 lane  [! 1 needs you]
+ hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                               1 lane  [! 1 blocked]
 
                                         |                                                                                 |
-  Needs you                          1  |  feat: widget sizes  #13                                             Normal v   | This lane                   lane 2
+  Needs you                ! 1 blocked  |  feat: widget sizes  #13                                             Normal v   | This lane                   lane 2
   ! fix: widget cache                   |                                                                                 | Harness                Claude Code
-                                        |  + Claimed - * Building - o Verify - o Push - o CI - o Approval - o Merged      | Model                       sonnet
+    Blocked                             |  + Claimed - * Building - o = Verify - o Push - o % CI - o Review - o Merged    | Model                       sonnet
                                         |  ----------------------------------------------------------------------------   |
   Working                            2  |  Claimed by the foreman, 11:59                                                  |
  >* feat: widget sizes                  |                                                                                 |

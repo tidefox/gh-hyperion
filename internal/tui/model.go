@@ -252,6 +252,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.tookRestart(msg)
 	case rowsMsg:
 		m.facts, m.busy = msg, false
+		m.regroupRows()
 		m.reveal()
 	case actMsg:
 		m.pace.touched = m.pace.touched && msg.err != nil // a refused act keeps what was set

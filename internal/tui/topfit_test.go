@@ -17,7 +17,7 @@ func TestAnOldSnapshotsAgeIsKeptOnANarrowTerminal(t *testing.T) {
 		"paused": func() { v.Foreman.Halted, v.Foreman.Paused = nil, &foreman.Pause{Since: testNow, Reason: "test"} },
 	} {
 		set()
-		has(t, plain(start(t, 80, 24, v)), []string{" hyperion", "Lanes", "foreman " + name, "snapshot 3h old", "1 needs you"}, []string{"Board", "Telemetry"})
+		has(t, plain(start(t, 80, 24, v)), []string{" hyperion", "Lanes", "foreman " + name, "snapshot 3h old", "1 blocked"}, []string{"Board", "Telemetry"})
 	}
 	// With room for them all nothing is given up.
 	has(t, plain(start(t, 120, 24, v)), []string{"Board", "Telemetry", "stale: snapshot 3h old"}, nil)

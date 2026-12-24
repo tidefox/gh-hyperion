@@ -1,10 +1,10 @@
- hyperion  acme-widgets     Map   Lanes   Board   Telemetry       ◆ 2 need you
+ hyperion   Map   Lanes   Board   Telemetry            ◆ 1 blocked   ◇ 1 review
 
 
-         Building  1             Checks  1               Needs you  2
+         Building  1             Checks  ⌂ 1 local       Needs you  ◆ 1  ◇ 1
 ────────────────────────────────────────────────────────────────────────────────
  as… ┄┄━━━━━━━━━━━━━━━━━━━━━━━━━━  ● Cart total with … ─────────────────────────
-                                     Running the full…
+                                     ⌂ Local verify
   ·   ·   ·   ·   ·   ·   ·   ·      #41    12m  $0.31    ·   ·   ·   ·   ·   ·
 
 upl…  ·━━  ● Search by colour  ─────────────────────────────────────────────────
@@ -12,11 +12,11 @@ ree…         Reading internal…
   ·   ·      #44     3m  $0.06    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
 
   ·   ·━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌ ◆ Pick the roundin… ─
-                                                         ▌   Asks: Which roun…
+                                                         ▌   Blocked: Which r…
   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ▌   #42     8m  $0.12
 
-  ·   ·━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ◆ Fix empty ca… new ─
-                                                             Ready for your… ✓
+  ·   ·━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ◇ Fix empty ca… new ─
+                                                             Review PR #52   ✓
   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·      #39    20m  $0.18
 
   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪·····▪▪▪▪
@@ -26,5 +26,5 @@ ree…         Reading internal…
   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·····················▪▪▪▪
 
 ────────────────────────────────────────────────────────────────────────────────
- ■·······  Hyperion  2 lanes at work, 2 wait for you
+ ■·······  Hyperion  2 lanes at work, 1 blocked, 1 to review
  ←→↑↓ choose   enter open   n next   t telemetry   + zoom in   ctrl+p commands

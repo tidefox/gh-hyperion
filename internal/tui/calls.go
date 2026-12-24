@@ -42,10 +42,14 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 		failed, passed = r == view.Failed, b.Status == ToolOK && r == view.Passed
 	}
 
-	mark, end := open, ""
+	at := noCheck
+	if m.isVerify(b) {
+		at = localCheck
+	}
+	mark, end := open, []seg(nil)
 	switch {
 	case b.Status == ToolRunning:
-		mark = t.blue(g.Pending + " ").strong()
+		mark = t.ran(at, g.Pending+" ").strong()
 	case b.Status == ToolDenied || failed:
 		mark = bad
 	case b.Status == ToolNoResult:
@@ -59,10 +63,10 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 	case b.background && !failed: // it may still run
 		what, said = []seg{t.text(orElse(b.desc, b.Text))}, t.second("goes on in the background")
 		if m.isVerify(b) {
-			what[0].s = "Full verify"
+			what = []seg{t.placeMark(at), t.text(" " + localVerify)}
 		}
 	case m.isVerify(b):
-		what = []seg{t.text("Full verify")}
+		what = []seg{t.placeMark(at), t.text(" " + localVerify)}
 		switch {
 		case b.Status == ToolRunning:
 			said = t.second(orElse(b.desc, b.Text))
@@ -101,7 +105,7 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 		case b.Status == ToolRunning && b.Tool == "Write":
 			verb = "Writing "
 		case b.Status == ToolOK && b.created:
-			mark, verb, end = t.green("+ ").strong(), "Wrote ", t.counts(b)
+			mark, verb, end = t.green("+ ").strong(), "Wrote ", t.changed(b.Added, b.Removed)
 		case b.Status == ToolOK:
 			mark = good
 		case verb == "":
@@ -113,7 +117,7 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 		if file == "" { // a denial whose call is not in the stream
 			verb = b.Tool
 		}
-		what = []seg{t.second(verb), t.text(file)}
+		what = append([]seg{t.second(verb)}, t.pathSegs(file)...)
 	case class == classRead, class == classSearch:
 		verb := "Read "
 		about := b.Text
@@ -128,6 +132,9 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 			verb = strings.Replace(strings.Replace(verb, "Read", "Reading", 1), "Searched", "Searching", 1)
 		}
 		what = []seg{t.second(verb), t.text(about)}
+		if file != "" {
+			what = append(what[:1], t.pathSegs(file)...)
+		}
 		if b.seek != "" && b.path != "" {
 			said = t.second("for " + b.seek)
 		}
@@ -151,16 +158,18 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 		}
 	}
 
-	took := t.dim(end)
+	took := end
 	switch {
 	case b.Status == ToolRunning:
 		for i := range what {
-			if i == 0 || file != "" {
+			if at == noCheck && (i == 0 || file != "") {
 				what[i] = t.bold(what[i].s)
+			} else if at != noCheck {
+				what[i] = t.ran(at, what[i].s).strong()
 			}
 		}
 		if !b.Started.IsZero() {
-			took = t.blue(clockText(m.now().Sub(b.Started)))
+			took = []seg{t.ran(at, clockText(m.now().Sub(b.Started)))}
 		}
 	case b.Status == ToolDenied:
 		said = t.second("refused")
@@ -169,28 +178,28 @@ func (m Model) callLine(b LaneBlock, w int, sel bool, lead []seg, open seg) stri
 	case failed && said.s == "":
 		said = t.second("failed")
 	}
-	if took.s == "" && !b.Started.IsZero() && !b.Ended.IsZero() {
-		took = t.dim(tookText(b.Ended.Sub(b.Started)))
+	if took == nil && !b.Started.IsZero() && !b.Ended.IsZero() {
+		took = []seg{t.dim(tookText(b.Ended.Sub(b.Started)))}
 	}
 
 	// A long call leaves what came of it up to a third of the line.
-	room := w - segsWidth(lead) - mark.width() - took.width() - 1
+	room := w - segsWidth(lead) - mark.width() - segsWidth(took) - 1
 	if said.s != "" {
 		said.s = "   " + said.s
 		room = max(room*2/3, room-said.width())
 	}
-	last1 := &what[len(what)-1]
-	if over := segsWidth(what) - room; over > 0 && file != "" && last1.width() > over+4 {
-		last1.s = cells.TruncateLeft(last1.s, over+cells.StringWidth(g.Ellipsis), g.Ellipsis)
+	if over := segsWidth(what) - room; over > 0 && file != "" && segsWidth(what[1:]) > over+4 {
+		cut := t.pathSegs(cells.TruncateLeft(file, over+cells.StringWidth(g.Ellipsis), g.Ellipsis))
+		for i := range cut {
+			if b.Status == ToolRunning {
+				cut[i] = t.bold(cut[i].s)
+			}
+		}
+		what = append(what[:1:1], cut...)
 	}
 	what = t.cutSegs(what, max(1, room))
 	line := append(append(slices.Clone(lead), mark), what...)
-	return m.headed(w, sel, append(line, said), []seg{took})
-}
-
-// counts is the lines an edit added and removed.
-func (t Theme) counts(b LaneBlock) string {
-	return fmt.Sprintf("+%d %s%d", b.Added, t.Glyphs.Minus, b.Removed)
+	return m.headed(w, sel, append(line, said), took)
 }
 
 // lastLine is the last line with something on it. go test ends in a bare FAIL: then it is the

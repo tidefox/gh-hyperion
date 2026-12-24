@@ -175,9 +175,9 @@ func TestTheFullVerifyIsDrawnTheSameWhoeverRunsIt(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := plain(look{stream: stream, journal: claim, took: time.Minute}.open(t, 100, 30))
-			has(t, s, []string{"running Full verify   ", "0:30", meter, "+ * Verify oooo"}, nil)
+			has(t, s, []string{"running = Local verify   ", "0:30", meter, "+ * Verify oooo"}, nil)
 			// How long it takes is not known: no meter.
-			has(t, plain(look{stream: stream, journal: claim}.open(t, 100, 30)), []string{"running Full verify", "0:30"}, []string{meter})
+			has(t, plain(look{stream: stream, journal: claim}.open(t, 100, 30)), []string{"running = Local verify", "0:30"}, []string{meter})
 			// Longer than ever before: full, and inside its line.
 			m := look{stream: stream, journal: claim, took: time.Second}.open(t, 100, 30)
 			for _, l := range strings.Split(plain(m), "\n") {
@@ -191,9 +191,9 @@ func TestTheFullVerifyIsDrawnTheSameWhoeverRunsIt(t *testing.T) {
 		return plain(look{journal: claim, stream: []string{lineTurn, hookLine("hook_started", 30, nil),
 			hookLine("hook_response", 10, map[string]any{"exit_code": exit, "output": output})}}.open(t, 100, 30))
 	}
-	has(t, ended(0, ""), []string{"ok Full verify   passed", "20s"}, nil)
+	has(t, ended(0, ""), []string{"ok = Local verify   passed", "20s"}, nil)
 	has(t, ended(0, `{"decision":"block","reason":"verify failed (try 1 of 2): go vet\nwidgets/list.go:4: oops"}`),
-		[]string{"FAIL Full verify   widgets/list.go:4: oops"}, []string{"passed"})
+		[]string{"FAIL = Local verify   widgets/list.go:4: oops"}, []string{"passed"})
 }
 
 func TestTheFirstLineSaysWhoClaimedIt(t *testing.T) {
@@ -217,9 +217,9 @@ func TestTheEndSaysWhatAnIdleLaneWaitsFor(t *testing.T) {
 		stream  []string
 		want    string
 	}{
-		"ci":       {[]journal.Entry{claim, push}, pr("wait", 1), nil, "o Waiting for CI, 1 of 4 checks passed. Nothing is being spent while this waits."},
-		"red":      {[]journal.Entry{claim, push}, pr("red", 3), nil, "FAIL CI failed. The foreman takes it from here."},
-		"approval": {[]journal.Entry{claim, push}, pr("green", 4), nil, "o Waiting for approval, on GitHub."},
+		"ci":       {[]journal.Entry{claim, push}, pr("wait", 1), nil, "% Waiting for CI, 1 of 4 checks passed. Nothing is being spent while this waits."},
+		"red":      {[]journal.Entry{claim, push}, pr("red", 3), nil, "FAIL % CI failed. The foreman takes it from here."},
+		"approval": {[]journal.Entry{claim, push}, pr("green", 4), nil, "? Waiting for your review, on GitHub."},
 		"merged":   {[]journal.Entry{claim, push, entryAt(time.Minute, "close", "status", "Done")}, view.Item{}, nil, "ok Merged."},
 		"held":     {[]journal.Entry{claim, entryAt(time.Minute, foreman.KindHold)}, view.Item{}, nil, "o Held by you, until you release it."},
 		"working":  {[]journal.Entry{claim}, view.Item{}, nil, ""},

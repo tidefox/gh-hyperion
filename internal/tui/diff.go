@@ -218,12 +218,15 @@ func diffRows(t Theme, l diffLine, w, digits int) []string {
 }
 
 // fileHead is the line a file's diff stands under.
-func (t Theme) fileHead(w int, on Colour, lead []seg, name, counts string) string {
-	room := w - 2 - segsWidth(lead) - cells.StringWidth(counts) - 1
+func (t Theme) fileHead(w int, on Colour, lead []seg, name string, added, removed int) string {
+	counts := t.changed(added, removed)
+	room := w - 2 - segsWidth(lead) - segsWidth(counts) - 1
 	if n := cells.StringWidth(name); n > room && room > 4 { // the end of a path says the most
 		name = cells.TruncateLeft(name, n-room+cells.StringWidth(t.Glyphs.Ellipsis), t.Glyphs.Ellipsis)
 	}
-	return t.inset(w, 1, on, append(lead, t.bold(name)), []seg{t.second(counts)})
+	file := t.pathSegs(name)
+	file[len(file)-1].bold = true
+	return t.inset(w, 1, on, append(lead, file...), counts)
 }
 
 // digits is the width of the widest line number.
@@ -246,7 +249,7 @@ func (m Model) editBox(b LaneBlock, w int, open, sel bool) []string {
 			lead = append([]seg{t.blue(t.Glyphs.Cursor + " ").strong()}, lead...)
 		}
 	}
-	return append([]string{t.fileHead(w, on, lead, m.inTree(b.path), t.counts(b))}, t.diffBody(b, w, open)...)
+	return append([]string{t.fileHead(w, on, lead, m.inTree(b.path), b.Added, b.Removed)}, t.diffBody(b, w, open)...)
 }
 
 // diffBody is an edit's diff: the first lines of it, or all that is kept.
@@ -410,7 +413,7 @@ func (diffView) lines(m Model, w int) []string {
 	it := m.viewItem(d.item)
 	title := []seg{t.bold(clean(orElse(it.Title, d.name)))}
 	if it.Title != "" && it.Ref != "" {
-		title = append(title, t.second("  "+shortRef(it)))
+		title = append(title, t.second("  "+shortRef(it)).strong())
 	}
 	rule := say(t.border(strings.Repeat(t.Glyphs.Line, w)))
 	switch {
@@ -428,7 +431,7 @@ func (diffView) lines(m Model, w int) []string {
 	if d.cut || d.diff.more > 0 {
 		about = append(about, t.bold("   too long, the end is left out"))
 	}
-	sum := []seg{t.green(fmt.Sprintf("+%d", d.diff.added)), t.text(" "), t.red(fmt.Sprintf("%s%d", t.Glyphs.Minus, d.diff.removed))}
+	sum := t.changed(d.diff.added, d.diff.removed)
 	out := []string{"", t.line(w, on, title, sum), t.line(w, on, about, nil), rule}
 	if len(d.diff.lines) == 0 {
 		return append(out, say(t.second("No committed changes.")))
@@ -453,7 +456,7 @@ func (d wholeDiff) rows(t Theme, i, w int) []string {
 		return diffRows(t, l, w, d.digits)
 	}
 	f := d.diff.files[l.num-1]
-	return []string{"", t.fileHead(w, t.Colours.Raised, nil, f.name, fmt.Sprintf("+%d %s%d", f.added, t.Glyphs.Minus, f.removed))}
+	return []string{"", t.fileHead(w, t.Colours.Raised, nil, f.name, f.added, f.removed)}
 }
 
 // lastDiffTop is the first line of the last screenful.

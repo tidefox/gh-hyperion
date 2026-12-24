@@ -669,7 +669,7 @@ func (m Model) invite(w int) []string {
 			out = append(out, t.line(w, on, []seg{s}, nil))
 		}
 	}
-	add(t.bold("What should we work on?"))
+	add(t.head("What should we work on?"))
 	add(t.second("Say it in your own words. I read the board and the code, ask what is not clear, and propose small slices. " +
 		"Nothing is written until you say yes."))
 	out = append(out, t.fill(w, on))
@@ -792,7 +792,7 @@ func (m Model) talkTop(w int) string {
 	if !m.sideBySide() {
 		left = append(left, t.second(m.oneCell("\u2039", "<")+" Lanes   "))
 	}
-	left = append(left, t.bold("Conductor"))
+	left = append(left, t.head("Conductor"))
 	what := "your own Claude Code session"
 	if c.old && c.title != "" {
 		what = clean(c.title)
@@ -1137,7 +1137,7 @@ func (m *Model) follows(i int) tea.Cmd {
 	if !ok || !m.streamable(it) {
 		return nil
 	}
-	for _, g := range listGroups(m.v) {
+	for _, g := range m.needingFirst(listGroups(m.v)) {
 		if slices.ContainsFunc(g.Items, func(o view.Item) bool { return o.ID == it.ID }) {
 			delete(m.collapsed, g.Name)
 		}
@@ -1320,7 +1320,7 @@ func (talkSide) lines(m Model, w int) []string {
 	t, on := m.theme, m.theme.Colours.Panel
 	var out []string
 	add := func(left, right []seg) { out = append(out, t.line(w, on, left, right)) }
-	head := func(s string) { add(nil, nil); add([]seg{t.bold(s)}, nil) }
+	head := func(s string) { add(nil, nil); add([]seg{t.head(s)}, nil) }
 	fact := func(k, v string) {
 		if v != "" {
 			add([]seg{t.second(k)}, []seg{t.text(v)})
@@ -1363,7 +1363,7 @@ func (talkSide) lines(m Model, w int) []string {
 		items []string
 	}{
 		{"It may", t.green(m.tickMark()), []string{"Read the board and lanes", "Propose board changes"}},
-		{"Only after your yes", t.orange(t.Glyphs.NeedsYou), []string{"Write to the board", "Pass a note to a lane", "Hold or stop a lane"}},
+		{"Only after your yes", t.needMark(needReview), []string{"Write to the board", "Pass a note to a lane", "Hold or stop a lane"}},
 		{"Never", t.red(m.crossMark()), []string{"Approve or merge", "Pass a human gate"}},
 	} {
 		head(l.name)
@@ -1410,7 +1410,7 @@ func (m Model) talkListRow(i, w int) []string {
 		case m.talk.running == c:
 			mark = t.blue(m.workingMark())
 		case c.open() != nil:
-			mark = t.orange(t.Glyphs.NeedsYou)
+			mark = t.needMark(needReview)
 		}
 	}
 	return []string{m.listLine(w, sel, []seg{t.text("  "), mark, t.text(" "), t.second(clean(ref.Title))},

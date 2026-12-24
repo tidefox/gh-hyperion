@@ -1,19 +1,19 @@
- hyperion  acme-widgets     Lanes   Board   Telemetry                            5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   main ✓   ◆ 2 need you
+ hyperion  acme-widgets     Map   Lanes   Board   Telemetry         5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   ☁ main ✓   ◆ 1 blocked   ◇ 1 review
 
 
-  Inbox 7                      │  Ready 3                      │  Working 3                    │  In review 1                  │  Done today 9
+  Inbox 7                      │  Ready 3                      │  Working 3       ◆ 1 blocked  │  In review 1      ◇ 1 review  │  Done today 9
 ───────────────────────────────┼───────────────────────────────┼───────────────────────────────┼───────────────────────────────┼────────────────────────────────
                                │                               │                               │                               │
    draft               P3  S   │   #45                 P1  M   │   #42                 P1  S   │   #39                P1  XS   │   #38                 P1  M
    Dark mode for receipts      │   Export orders as CSV        │   Pick the rounding rule      │   Fix empty cart crash        │   Send receipts by email
-   idea                        │   waits on #41                │   ◆ Needs your answer         │   ◆ Waits for your approval   │   ✓ $0.42   18m
-                               │                               │   lane 3   $0.12   4m         │   PR #52   6 of 6 ✓   +9 −2   │
+   idea                        │   waits on #41                │   ◆ Blocked: Which roundin…   │   ◇ Review: approve PR #52    │   ✓ $0.42   18m
+                               │                               │   lane 3   $0.12   4m         │   PR #52   ☁ 6 of 6   +9 −2   │
                                │                               │                               │                               │
                                │                               │                               │                               │
    draft               P2  M   │   #46                 P1  S   │                               │                               │   #37                P2  XS
    Bulk edit of prices         │   Faster image upload         │   #41                 P1  M   │                               │   Trim spaces in names
    idea                        │   next free lane              │   Cart total with coupons     │                               │   ✓ $0.09   5m
-                               │                               │   ● Full verify  ━━━━━━━━━━   │                               │
+                               │                               │   ⌂ Local verify  ━━━━━━━━━   │                               │
                                │                               │   lane 1   +35 −10   $0.31    │                               │
    5 more                      │                               │                               │                               │
                                │   #47                 P2  S   │                               │                               │   #36                 P1  S

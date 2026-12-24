@@ -426,10 +426,10 @@ func (m Model) needsYou() []view.Item {
 	return nil
 }
 
-// nextNeedsYou selects the item after the one on screen among those that need the operator,
+// nextNeedsYou selects the item after the one on screen among those that are blocked or to review,
 // from any view; with a card open it opens that item's.
 func (m *Model) nextNeedsYou() {
-	items := m.needsYou()
+	items := m.needing()
 	if len(items) == 0 {
 		return
 	}

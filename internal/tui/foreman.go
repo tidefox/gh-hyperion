@@ -319,7 +319,7 @@ func (m Model) foremanHead() []string {
 	if m.boxPadded() {
 		add()
 	}
-	add(t.bold("Foreman"), t.dim("   claims items and watches lanes"))
+	add(t.head("Foreman"), t.dim("   claims items and watches lanes"))
 	state := m.foremanPart(false)
 	if state == nil {
 		add(t.bold("state not known"))
@@ -359,11 +359,11 @@ func (m Model) foremanHead() []string {
 		wrap(t.red, m.restart.note)
 	}
 	add()
-	title := "log"
+	title := "Log"
 	if m.fm.bottom != "" {
 		title += " · scrolled up, " + strconv.Itoa(len(r.Log)-m.logEnd()) + " lines below"
 	}
-	add(t.dim(title))
+	add(t.sub(title))
 	return out
 }
 

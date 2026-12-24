@@ -23,7 +23,7 @@ func (m Model) helpBody() []string {
 	if m.boxPadded() {
 		out = append(out, "")
 	}
-	head := " " + m.theme.Group.Render("keys here")
+	head := " " + m.theme.Group.Render("Keys here")
 	if note, old := m.snapshotNote(); m.haveV && !old { // an old one is on the top line
 		head += m.theme.Muted.Render("   the board as read: " + note)
 	}

@@ -1,9 +1,9 @@
- hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                             [! 1 needs you]
+ hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                               [! 1 blocked]
 
                                         |
-  Needs you                          1  |  feat: widget sizes  #13                                           Normal v
+  Needs you                ! 1 blocked  |  feat: widget sizes  #13                                           Normal v
   ! fix: widget cache                   |
-                                        |  --------------------------------------------------------------------------
+    Blocked                             |  --------------------------------------------------------------------------
                                         |
   Working                            2  |  Plan
  >x feat: widget sizes                  |  - add the sizes to the widget list

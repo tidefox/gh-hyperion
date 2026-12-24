@@ -67,7 +67,7 @@ func TestTheCardSaysWhereItsCIIs(t *testing.T) {
 	} {
 		m := inCI(mapOn(t, 200, 50, draftView()), "PVTI_44", c.pr)
 		it := m.viewItem("PVTI_44")
-		if got := m.cardNow(it, mapChecks, 60, 1).s; got != c.want {
+		if got := m.cardNow(it, mapChecks, 60, 1).s; got != "☁ "+c.want {
 			t.Errorf("%s: %q, not %q", name, got, c.want)
 		}
 		if got := m.workOn(it) == workCI; got != c.runs {
@@ -82,7 +82,7 @@ func TestCIIsOnTheCardAtEveryLevel(t *testing.T) {
 		has(t, plain(inCI(mapOn(t, w, 50, draftView()), "PVTI_44", p)), []string{"CI running"}, nil)
 	}
 	m := inCI(mapOn(t, 200, 50, draftView()), "PVTI_44", p)
-	has(t, plain(m), []string{"CI running  3 of 6", "Running the full verify"}, nil)
+	has(t, plain(m), []string{"CI running  3 of 6", "Running the local verify"}, nil)
 	large := press(m, "+")
 	has(t, cardText(t, large, "PVTI_44"), []string{"CI running  3 of 6  4m", "3 of 6"}, []string{"Waiting for CI"})
 	has(t, plain(press(large, "+")), []string{"CI running", "3 of 6"}, nil)
@@ -107,9 +107,9 @@ func TestCIFitsItsLines(t *testing.T) {
 		want string
 	}{
 		{c, mapMinCard - 5, 1, "CI running 3 of 6"}, {c, 10, 1, "CI running"}, {c, 22, 1, "CI running  3 of 6  4m"},
-		{old, 26, 1, "CI running  seen 1h ago"},
-		{failed, 60, 1, "CI failed  build on an old system, lint"}, {failed, 36, 1, "CI failed  build on an old system +1"},
-		{failed, 23, 1, "CI failed  2 checks"}, {failed, 10, 1, "CI failed"},
+		{old, 26, 1, "☁ CI running  seen 1h ago"},
+		{failed, 60, 1, "☁ CI failed  build on an old system, lint"}, {failed, 36, 1, "CI failed  build on an old system +1"},
+		{failed, 23, 1, "☁ CI failed  2 checks"}, {failed, 10, 1, "CI failed"},
 	} {
 		if got := x.c.says(m, x.w, x.n).s; got != x.want {
 			t.Errorf("%d cells: %q, not %q", x.w, got, x.want)
@@ -120,7 +120,7 @@ func TestCIFitsItsLines(t *testing.T) {
 // What asks the operator keeps its words and its orange, and CI has a line of its own.
 func TestCIRunsBesideAQuestion(t *testing.T) {
 	m := inCI(mapOn(t, 200, 50, draftView()), "PVTI_42", ciChecks("pending", foreman.SnapshotChecks{Counted: 6, Passed: 3}))
-	has(t, plain(m), []string{"Asks: Which", "CI running  3 of 6"}, nil)
+	has(t, plain(m), []string{"Blocked: Which", "CI running  3 of 6"}, nil)
 	it := m.viewItem("PVTI_42")
 	if mark, _ := m.cardMarks(it, mapYou); mark.s != m.theme.Glyphs.NeedsYou {
 		t.Errorf("its mark is %q", mark.s)

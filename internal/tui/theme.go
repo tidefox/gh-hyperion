@@ -25,8 +25,8 @@ type Palette struct {
 	// Text.
 	Text, Secondary, Dim Colour
 	// Blue is Hyperion's own, Orange is what needs the operator and nothing else, Green passed
-	// or added, Red failed or removed.
-	Blue, Orange, Green, Red Colour
+	// or added, Red failed or removed. Local is a check on this machine, Cloud one of CI.
+	Blue, Orange, Green, Red, Local, Cloud Colour
 }
 
 // drawnOn pairs each text colour with the surfaces it is drawn on, where it reaches
@@ -43,7 +43,9 @@ func (p Palette) drawnOn() map[Colour][]Colour {
 	add(p.Blue)
 	add(p.Orange, p.NeedsYouSurface)
 	add(p.Green, p.NeedsYouSurface, p.Added)
-	add(p.Red, p.Removed)
+	add(p.Red, p.NeedsYouSurface, p.Removed)
+	add(p.Local, p.NeedsYouSurface)
+	add(p.Cloud, p.NeedsYouSurface)
 	return on
 }
 
@@ -52,7 +54,8 @@ func (p Palette) drawnOn() map[Colour][]Colour {
 func ansiPalette() Palette {
 	return Palette{
 		Border: "8", Dim: "8",
-		Blue: "4", Orange: "3", Green: "2", Red: "1",
+		// The bright blue: headings are in it, and the other is hard to read on black.
+		Blue: "12", Orange: "3", Green: "2", Red: "1", Local: "6", Cloud: "5",
 	}
 }
 
@@ -62,7 +65,8 @@ func tidefoxBlue() Palette {
 		Background: "#141414", Panel: "#242424", Raised: "#333333", Selected: "#2d3951",
 		NeedsYouSurface: "#493729", Added: "#313d24", Removed: "#3b2424", Border: "#5b5b5b",
 		Text: "#f2f2f2", Secondary: "#d9d9d9", Dim: "#a6a6a6",
-		Blue: "#73a2ff", Orange: "#f2a56d", Green: "#a5e366", Red: "#f08383",
+		Blue: "#73a2ff", Orange: "#f2a56d", Green: "#a5e366", Red: "#f18787",
+		Local: "#5fd3d3", Cloud: "#cf9bf5",
 	}
 }
 
@@ -123,6 +127,9 @@ type Glyphs struct {
 	// The top line's marks: items that need the operator, CI passed, failed and running, and
 	// the parts of a quota bar with its mark at even pace.
 	NeedsYou, Pass, Fail, Pending, BarFull, BarEmpty, Pace string
+	// Review is an item to approve; NeedsYou beside it is one that is blocked. Local and Cloud
+	// are where a check runs.
+	Review, Local, Cloud string
 	// Open is a step not begun or something at rest, Back the way to the view before, Line a
 	// ruled line's cell, and Minus stands before a count of removed lines.
 	Open, Back, Line, Minus string
@@ -146,6 +153,9 @@ func NerdGlyphs() Glyphs {
 		Move:      "\u2191\u2193",
 		MoveAll:   "\u2190\u2192\u2191\u2193",
 		NeedsYou:  "\u25c6", // ◆
+		Review:    "\u25c7", // ◇
+		Local:     "\u2302", // ⌂
+		Cloud:     "\u2601", // ☁
 		Pass:      "\u2713", // ✓
 		Fail:      "\u2715", // ✕
 		Pending:   "\u25cf", // ●
@@ -182,6 +192,9 @@ func PlainGlyphs() Glyphs {
 		Move:      "up/down",
 		MoveAll:   "arrows",
 		NeedsYou:  "!",
+		Review:    "?",
+		Local:     "=",
+		Cloud:     "%",
 		Pass:      "ok",
 		Fail:      "FAIL",
 		Pending:   "running",
@@ -264,7 +277,7 @@ func themeFrom(p Palette, g Glyphs) Theme {
 		Glyphs:   g,
 		Title:    fg(p.Blue).Bold(true),
 		Muted:    fg(p.Dim),
-		Group:    lipgloss.NewStyle().Bold(true),
+		Group:    fg(p.Blue).Bold(true),
 		Item:     lipgloss.NewStyle(),
 		Selected: selected,
 		NeedsYou: fg(p.Orange).Bold(true),

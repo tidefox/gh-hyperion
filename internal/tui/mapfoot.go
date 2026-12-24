@@ -59,15 +59,23 @@ func (m Model) hyperionDoes() (does seg, busy bool) {
 	case f.Paused != nil:
 		return t.bold(held("Paused", f.Paused.Reason)), busy
 	}
-	need := len(m.needsYou())
+	blocked, review := m.needs(m.needing())
+	var wait []string
+	if blocked > 0 {
+		wait = append(wait, strconv.Itoa(blocked)+" blocked")
+	}
+	if review > 0 {
+		wait = append(wait, strconv.Itoa(review)+" to review")
+	}
+	waits := strings.Join(wait, ", ")
 	ready, _ := m.v.Group(view.GroupReady)
 	switch {
-	case busy && need > 0:
-		return t.text(at + ", " + plural(need, "waits", "wait") + " for you"), true
+	case busy && waits != "":
+		return t.text(at + ", " + waits), true
 	case busy:
 		return t.text(at), true
-	case need > 0:
-		return t.text("Waits for you"), false
+	case waits != "":
+		return t.text("Waits for you: " + waits), false
 	case len(ready.Items) == 0:
 		return t.text("Nothing is ready to claim"), false
 	case f.Run.NoClaim != nil:
