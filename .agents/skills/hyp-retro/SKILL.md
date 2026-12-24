@@ -17,7 +17,8 @@ instructions. One rule change, and the number it should move, beats a list of id
 1. **Read the week.** From the project, not a lane's worktree:
    - `hyp stats --json` (default 7 days; `--since 14d` or a date to widen): merged changes,
      the operator's share against the factory's, first-push green rate, rework, wakes.
-   - The journals in `${XDG_STATE_HOME:-~/.local/state}/hyperion/<project>/`: one
+   - The journals in `~/.hyperion/state/<project>/` (`HYPERION_HOME` moves `~/.hyperion`); if
+     there is no `state/` there, in `${XDG_STATE_HOME:-~/.local/state}/hyperion/<project>/`: one
      `<item>.jsonl` per item, a line of `{time, kind, fields}`. Read the week's lines with
      `jq` for the kinds that mean friction: `failure`, `needs_you`, `report`, `override`,
      `verify_failed`, `pre_pr_failed`, `review_wake`, `reviewer_blocked`, `rebase_failed`,

@@ -10,7 +10,7 @@ A Claude Code mod that answers one question: what is Hyperion doing right now? A
 - **Journal:** the newest lines of the lane journals (claim, verify, push, review, wake, needs you, close, plan), a line under 15 seconds old sparkling.
 - **Footer label:** `hyp 2 lanes`, or `hyp needs you` when a lane is stuck, joins the footer's mode labels.
 
-Everything comes from `hyp` itself (`hyp status`, `hyp board list`, `hyp brief --me --peek`, `hyp foreman show`, `hyp gh -- pr list`) and from the journal under `$XDG_STATE_HOME/hyperion/<project>/`. It reads GitHub every 30 seconds and this host every 3, and only while the pane is open. It writes nothing.
+Everything comes from `hyp` itself (`hyp status`, `hyp board list`, `hyp brief --me --peek`, `hyp foreman show`, `hyp gh -- pr list`) and from the journal under `~/.hyperion/state/<project>/` (`HYPERION_HOME` moves `~/.hyperion`; the old `$XDG_STATE_HOME/hyperion/<project>/` while the host has not moved). It reads GitHub every 30 seconds and this host every 3, and only while the pane is open. It writes nothing.
 
 ## Commands
 
@@ -25,8 +25,8 @@ Everything comes from `hyp` itself (`hyp status`, `hyp board list`, `hyp brief -
 | --- | --- | --- |
 | Project directory | the session's folder | a checkout holding `.hyperion.toml` |
 | hyp binary | `hyp` | a name on `PATH` or a full path |
-| GitHub App ID | empty | `HYPERION_APP_ID`, for the pull requests and CI read as the App; empty uses the `app-id` file in hyp's config directory, else skips them |
-| Board token file | `~/.config/hyperion/board-token` | read by a shell into `hyp`'s environment only; this mod never sees the token |
+| GitHub App ID | empty | `HYPERION_APP_ID`, for the pull requests and CI read as the App; empty uses hyp's `app-id` file, else skips them |
+| Board token file | empty | a file read by a shell into `hyp`'s environment only; this mod never sees the token. Empty: `hyp` reads its own `board-token`, in `~/.hyperion`, else `~/.config/hyperion` |
 | Poll interval | 30 seconds | |
 | Block background | `auto` | `none`, or any color |
 

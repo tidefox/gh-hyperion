@@ -74,9 +74,9 @@ good will.
 ## What lives where
 
 The agent can edit every file in its worktree, so **nothing that constrains a lane is read
-from the worktree** (ADR 0005). The state directory, `$XDG_STATE_HOME/hyperion/<project>/`
-(default `~/.local/state`), is where the journal is and where the rest lives, outside every
-worktree.
+from the worktree** (ADR 0005). The state directory, `~/.hyperion/state/<project>/` (or the
+old XDG one, `docs/adapter.md`, "The host overlay"), is where the journal is and where the rest
+lives, outside every worktree.
 
 | Where | File | Who reads it, and for what |
 |---|---|---|

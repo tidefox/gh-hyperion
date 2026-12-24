@@ -15,7 +15,27 @@ set -euo pipefail
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
-deny=${HYPERION_DENY:-${XDG_CONFIG_HOME:-$HOME/.config}/hyperion/deny.txt}
+# The deny list is HYPERION_DENY; else deny.txt in ~/.hyperion (or HYPERION_HOME) when it is
+# there; else in the old config directory.
+deny=${HYPERION_DENY:-}
+missing=$deny
+if [ -z "$deny" ]; then
+	home=${HYPERION_HOME:-$HOME/.hyperion}
+	# A relative one would take the list from the checkout being checked.
+	case $home in /*) ;; *)
+		echo "scrub: HYPERION_HOME must be an absolute path, not $home" >&2
+		exit 1
+		;;
+	esac
+	deny=$home/deny.txt
+	missing=$deny
+	# Anything there under that name is the list, so a broken one fails instead of the old one
+	# being read in its place.
+	if [ ! -e "$deny" ] && [ ! -L "$deny" ]; then
+		deny=${XDG_CONFIG_HOME:-$HOME/.config}/hyperion/deny.txt
+		missing="$missing or $deny"
+	fi
+fi
 base=${SCRUB_BASE:-$(git rev-parse -q --verify '@{u}' || git rev-parse -q --verify origin/main || true)}
 if [ -z "$base" ]; then
 	echo "scrub: no base to compare with; set SCRUB_BASE" >&2
@@ -35,7 +55,7 @@ gitleaks git --no-banner --redact --log-opts="$range" . || fail "gitleaks found 
 words=$(mktemp)
 trap 'rm -f "$words"' EXIT
 if [ ! -f "$deny" ]; then
-	fail "no deny list at $deny (one word per line, # for comments)"
+	fail "no deny list at $missing (one word per line, # for comments)"
 else
 	grep -v -e '^[[:space:]]*$' -e '^[[:space:]]*#' "$deny" >"$words" || true
 	if [ ! -s "$words" ]; then

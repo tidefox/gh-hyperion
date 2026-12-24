@@ -1,6 +1,6 @@
 {
   "name": "hyperion",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "author": {
     "name": "tidefox"
   },
@@ -28,8 +28,8 @@
     "boardTokenFile": {
       "type": "string",
       "title": "Board token file",
-      "description": "A file holding the board token. Read by a shell into hyp's environment only, never by this mod",
-      "default": "~/.config/hyperion/board-token"
+      "description": "A file holding the board token. Read by a shell into hyp's environment only, never by this mod. Empty: hyp reads its own board-token file, in ~/.hyperion, else the old config directory",
+      "default": ""
     },
     "pollSeconds": {
       "type": "number",

@@ -117,8 +117,9 @@ look, for example to take the item that fixes the branch. `hyp status` (not with
 `hyp brief --me` read the branch themselves and say that claims wait.
 
 **The log.** Every line the foreman logs goes to standard output and is also appended to
-`foreman.log` in the project's state directory (`$XDG_STATE_HOME/hyperion/<project>/`, created
-if needed), so the log survives the terminal and needs no redirect. If the file cannot be
+`foreman.log` in the project's state directory (`~/.hyperion/state/<project>/`; which directory
+holds the state is in `docs/adapter.md`, "The host overlay"), created
+if needed, so the log survives the terminal and needs no redirect. If the file cannot be
 opened or written, the foreman prints one line saying so and goes on with standard output alone.
 `--logfile=false` turns the file off.
 
@@ -188,7 +189,7 @@ only says it would fetch. Its time limit is 330 seconds, over fetch's own 5 minu
 lane's session is ever killed to enforce either):
 
 - `hyp foreman pause [-C dir] [--reason text]` writes `foreman.pause` in the project's state
-  directory (`$XDG_STATE_HOME/hyperion/<project>/foreman.pause`, mode 0600); `hyp foreman
+  directory (`~/.hyperion/state/<project>/foreman.pause`, mode 0600); `hyp foreman
   resume [-C dir]` removes it. Neither needs a GitHub credential. While paused, `hyp status`
   prints a leading pause line (`--json` stays the lane array), `hyp tick` withholds
   `claim_next` (setting `claim_blocked: "paused"`), and the foreman claims nothing;
@@ -322,7 +323,7 @@ Rules the verdict keeps:
 - At most 500 checks are read; more is an error, since a verdict from some of them could
   miss a failure.
 - **The token:** reads are the App's (`HYPERION_APP_ID`, else
-  `$XDG_CONFIG_HOME/hyperion/app-id`), minted for the one repository with
+  `~/.hyperion/app-id`), minted for the one repository with
   `pull_requests`, `checks`, `statuses`, `contents` and `metadata` read, which ADR 0003 gives
   the App. An App that is configured and fails is an error, not a reason to fall back. Without
   an App, the board's user token does the same read-only work. Exit 0 whenever a verdict
@@ -440,7 +441,7 @@ two cannot disagree). It changes nothing on GitHub or the board. Sections, in th
 `--json` prints the report for a skill (`.agents/skills/hyp-brief`); `--markdown` prints it for
 a phone or a post. Neither format, nor the text one, uses colour.
 
-The time a brief began is kept in `$XDG_STATE_HOME/hyperion/<project>/operator-brief.json`, written
+The time a brief began is kept in `~/.hyperion/state/<project>/operator-brief.json`, written
 after the output has been printed; a brief that did not finish does not count as read. An
 entry journaled while a brief runs shows in the next one. `--peek` leaves the time alone, and
 so does a brief taken from inside a lane's worktree, so an agent in a lane cannot move it.
