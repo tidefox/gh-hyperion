@@ -35,6 +35,7 @@ const doctorUsage = `  gh-hyperion doctor [-C dir]
       board token's project scope and that the board opens, and checks that any harness in
       harness.order needing folder trust ahead of time (Claude Code) has already trusted this
       repository. A setting it cannot read is a FAIL.
+      An "info" line says when an old XDG directory is still in use (hyp home move).
       Last, one "info" line per path a lane's harness loads from outside the repository (user
       instruction files, skills and their links, plugins, settings, MCP configuration), with
       whether the user can write it; those never fail the run. It writes nothing.`
@@ -115,6 +116,7 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 
 	doctorTrust(ctx, *dir, line, stderr)
 
+	doctorHome(stdout)
 	providerKeys(stdout)
 	specOnlyDrivers(stdout)
 
