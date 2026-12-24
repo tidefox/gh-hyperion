@@ -91,6 +91,7 @@ type foremanView struct{}
 func (foremanView) own(m Model) []binding {
 	key := []string{"s"}
 	return []binding{
+		{actResume, []string{"r"}, "r"},
 		{actPower, key, "s"},
 		{actBack, []string{"f"}, ""},
 	}
@@ -98,6 +99,11 @@ func (foremanView) own(m Model) []binding {
 
 func (foremanView) does(m Model, a action) string {
 	switch a {
+	case actResume:
+		if m.v.Foreman.Paused == nil && m.v.Foreman.Halted == nil {
+			return ""
+		}
+		return "resume"
 	case actPower:
 		if !m.haveV || m.v.Foreman.Run.State == "" {
 			return ""
@@ -121,7 +127,7 @@ func (foremanView) does(m Model, a action) string {
 }
 
 func (foremanView) hinted(Model) []named {
-	return []named{{act: actPower}, {act: actBack}, {act: actMove}, {act: actCommands}}
+	return []named{{act: actResume}, {act: actPower}, {act: actBack}, {act: actMove}, {act: actCommands}}
 }
 
 func (foremanView) run(m *Model, a action, key string) tea.Cmd {
@@ -130,6 +136,9 @@ func (foremanView) run(m *Model, a action, key string) tea.Cmd {
 		d = -1
 	}
 	switch a {
+	case actResume:
+		resume := actNamed("resume")
+		m.palette = palette{step: paletteConfirm, act: resume, args: resume.args(m.dir, "", "")}
 	case actPower:
 		name, args := m.foremanArgs()
 		m.palette = palette{step: paletteConfirm, act: actNamed(name), args: args}

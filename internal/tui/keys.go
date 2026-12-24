@@ -48,6 +48,7 @@ const (
 	actStop    // the conductor's running turn
 	actForeman // the foreman panel
 	actPower   // start or stop the foreman
+	actResume  // end the foreman's pause or halt
 	actMap     // the map of the lanes, and back to their list
 	actZoomIn  // the map a level nearer
 	actZoomOut // and a level further out

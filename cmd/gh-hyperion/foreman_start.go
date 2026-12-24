@@ -179,8 +179,9 @@ const bareUsage = `  gh-hyperion
       A repository not yet trusted is asked about first, as hyp ui does; without a yes nothing
       starts (docs/adr/0037-open-as-an-app.md).
       The foreman takes the model, effort and lane width of the project's last foreman run,
-      never its end time; with no earlier run, the defaults of hyp foreman start. A pause or a
-      halt stays set. If the foreman cannot start, the UI opens and its foreman panel says why.
+      never its end time; with no earlier run, the defaults of hyp foreman start, and paused
+      until hyp foreman resume. A pause or a halt stays set. If the foreman cannot start, the
+      UI opens and its foreman panel says why.
       In a linked worktree the foreman is rooted at the main checkout and takes its adapter.
       With no terminal or outside a project it prints this usage and starts nothing.`
 
@@ -215,8 +216,35 @@ func bareCmd(stdout, stderr io.Writer) int {
 	return openUI(nil, why, stdout, stderr)
 }
 
+// firstRunPause is why a project's first foreman starts paused (ADR 0037).
+const firstRunPause = "first run of this project's foreman: nothing is claimed or planned until you resume"
+
+// pauseFirstRun pauses a project before its first foreman starts, so that trusting a folder
+// spends no quota by itself. A pause the operator set already is left as it is.
+func pauseFirstRun(jr *journal.Journal, project string) error {
+	p, err := foreman.ReadPause(jr, project)
+	if err != nil || p != nil {
+		return err
+	}
+	_, err = foreman.SetPause(jr, project, firstRunPause, clock())
+	return err
+}
+
+// holdFirstPlan has loop start no plan while the first-run pause stands: the planner calls a
+// model. Each tick reads the pause before it would start one, and an unreadable one holds too.
+func holdFirstPlan(loop *foreman.Loop, jr *journal.Journal, project string, argv []string) {
+	lanes := loop.Lanes
+	loop.Lanes = func(ctx context.Context) ([]foreman.LoopLane, error) {
+		loop.PlanArgv = argv
+		if p, err := foreman.ReadPause(jr, project); err != nil || p != nil && p.Reason == firstRunPause {
+			loop.PlanArgv = nil
+		}
+		return lanes(ctx)
+	}
+}
+
 // ensureForeman starts the foreman of dir's project unless one runs, with what the last one
-// was started with.
+// was started with; a project's first one starts paused.
 func ensureForeman(dir string) error {
 	a, _, err := loadProject(mainCheckoutDir(dir))
 	if err != nil {
@@ -234,6 +262,11 @@ func ensureForeman(dir string) error {
 	_, f, ok := parseRunFlags(append([]string{"-C", dir}, args...), io.Discard)
 	if !ok {
 		return fmt.Errorf("the last run's settings are not usable: %s", strings.Join(args, " "))
+	}
+	if last.Since.IsZero() { // none on record
+		if err := pauseFirstRun(jr, a.Project.Name); err != nil {
+			return fmt.Errorf("cannot pause the first run: %w", err)
+		}
 	}
 	if _, _, err = bareStart(f, args, env); err != nil {
 		// Another may have started one since the look above: then there is nothing to say.

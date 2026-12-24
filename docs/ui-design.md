@@ -333,6 +333,8 @@ a loop inside the UI.
   shows `hyp foreman start` or `hyp foreman stop` and runs it on `y`, like every act. A start that
   fails shows what the command said, and the panel keeps it until a foreman runs. Nothing restarts
   a foreman by itself.
+- **Resume.** While a pause or a halt stands, `r` in the panel shows `hyp foreman resume` and runs
+  it on `y`; it ends both.
 - **Quitting** leaves a running foreman running, and says so on the terminal, with the command that
   stops it.
 

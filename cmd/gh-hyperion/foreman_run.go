@@ -337,7 +337,7 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 		},
 	}
 	if f.plan {
-		loop.PlanArgv = []string{"plan", "-C", root, "--json"}
+		holdFirstPlan(loop, jr, name, []string{"plan", "-C", root, "--json"})
 	}
 	if err := loop.Run(ctx); err != nil {
 		log.line("error: " + err.Error())

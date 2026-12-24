@@ -75,6 +75,13 @@ none. They go by the run lock alone, so they find and stop a foreman run by hand
   `pid` while it runs, and `model`, `effort` (both `""` for the harness's default) and `max_lanes`
   as it started. Nothing restarts a foreman.
 
+**The first run.** Bare `hyp` in a project with no earlier foreman run on record pauses it, as
+`hyp foreman pause` does, before it starts the foreman, so that trusting a folder spends no quota
+by itself (`docs/adr/0037-open-as-an-app.md`). The pause's reason says that it is the first run.
+While that pause stands, the foreman claims nothing and starts no `hyp plan` (see **The queue**);
+`hyp foreman resume`, or `r` in the UI's foreman panel, ends it. A pause already set is left as it
+is, a later run gets none, and `hyp foreman start` adds none.
+
 **Trust.** `hyp foreman start`, `hyp foreman run` (`--dry` too), `hyp claim` and `hyp lane start`
 (`--reopen` too) ask nothing, so in a repository that has had no yes they refuse before any change
 and say to run `hyp` there once, on a terminal (`docs/adr/0037-open-as-an-app.md`). A foreman that
@@ -129,7 +136,8 @@ plan finishes (its source, whether it called the planner, the writes and how man
 `up to date` if it had logged as running) and any failed run; the journal is `hyp plan`'s own
 (`plan`, `plan_fallback`, `shaped`, `plan_held`). A planner that is down is a fallback, not an
 error, and is asked again after ten minutes at the earliest. Its time limit is 8 minutes, over
-the planner's own timeout and the board writes.
+the planner's own timeout and the board writes. The foreman starts no plan while the pause of a
+project's first run stands (see **The first run**); any other pause or a halt does not hold it.
 
 **Pushes.** A `hyp push` the plan asks for runs `commands.pre_pr`, which may take as long as a
 lane's turn, so the foreman starts it as its own bounded background process (two hours and five
