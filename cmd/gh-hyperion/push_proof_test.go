@@ -536,7 +536,7 @@ func TestInReviewPostsAndUpdatesOneAppProofComment(t *testing.T) {
 	e.beat(t, hook.Beat{Event: "Stop"})
 	e.gh.pr = "pr_green.json"
 	e.gh.head = head
-	step := e.tick(t, "alive", "done\n")
+	step := e.tick(t, "done\n")
 	if step.Action != foreman.ActReview || len(step.Ops) != 1 || step.Ops[0].Op != "hyp" {
 		t.Fatalf("tick step = %+v", step)
 	}

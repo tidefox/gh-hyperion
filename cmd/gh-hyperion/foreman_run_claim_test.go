@@ -22,8 +22,7 @@ import (
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
-// The claim side of hyp foreman run: the behaviour the Rex-driven tests of rex/foreman.lua
-// check, with no Rex, on a clock that only the foreman's sleeping moves.
+// The claim side of hyp foreman run, on a clock that only the foreman's sleeping moves.
 
 // claimRunEnv is a project with a fake board, a green default branch, and a claim and a fetch
 // that are scripted.
@@ -54,7 +53,7 @@ func newClaimRunEnv(t *testing.T, adapterToml, items string) *claimRunEnv {
 		clock, foremanSleep, foremanFetch, foremanClaim, foremanStart = oldClock, oldSleep, oldFetch, oldClaim, oldStart
 	})
 	clock = func() time.Time { return r.now }
-	// git alone is on PATH: there is no rex to find.
+	// git alone is on PATH.
 	git, err := exec.LookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -166,7 +165,7 @@ func TestForemanRunClaimsNothing(t *testing.T) {
 		"claim=false":         {headlessAdapter, noLanes, []string{"--claim=false"}, "not claiming", 1},
 		"every slot is taken": {headlessAdapter, "claim-items-running.json", nil, "claimed:", 0},
 		"the window is over":  {headlessAdapter, noLanes, []string{"--until", "2026-12-23T09:00:00Z"}, "claim window ended at 2026-12-23T09:00:00Z", 1},
-		"pane lanes":          {claimAdapter, noLanes, nil, "not claiming: this project's lanes are pane lanes", 1},
+		"no headless mode":    {claimAdapter + "\n[harness]\norder = [\"agy\"]\n", noLanes, nil, "not claiming: the agy harness has no headless mode", 1},
 		"dry":                 {headlessAdapter, noLanes, []string{"--dry"}, "would claim the next item", 1},
 	} {
 		t.Run(name, func(t *testing.T) {

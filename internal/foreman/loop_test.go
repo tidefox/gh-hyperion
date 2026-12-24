@@ -130,7 +130,7 @@ func TestLoopStopsALaneAtItsFirstFailedOpAndGoesOn(t *testing.T) {
 	f.Once = true
 	f.lanes = []LoopLane{{Item: "A", Headless: true}, {Item: "B", Headless: true}}
 	f.steps["A"] = []Step{{Item: "A", Action: ActWake, Ops: []Op{hypOp("brief", "A"), hypOp("wake-decision", "A"), {Op: "reopen"}}}}
-	f.steps["B"] = []Step{{Item: "B", Action: ActClose, Ops: []Op{hypOp("board", "B"), {Op: "close_pane"}}}}
+	f.steps["B"] = []Step{{Item: "B", Action: ActClose, Ops: []Op{hypOp("board", "B"), {Op: "stop_turn"}}}}
 	f.fail["brief A"] = errors.New("no brief")
 	f.run(t)
 	if got := strings.Join(f.acts, ","); got != "plan A,brief A,plan B,board B,stop B" {
@@ -142,12 +142,11 @@ func TestLoopStopsALaneAtItsFirstFailedOpAndGoesOn(t *testing.T) {
 }
 
 // The risk: a plan that gets the foreman to merge, to run what is not listed, or to spend a
-// wake on a lane it cannot type into.
-func TestLoopRefusesAMergeAnUnlistedCommandAndAPaneOp(t *testing.T) {
+// wake on an op it cannot carry out.
+func TestLoopRefusesAMergeAnUnlistedCommandAndAnUnknownOp(t *testing.T) {
 	for name, ops := range map[string][]Op{
 		"merge":    {hypOp("board", "Merge", "A")},
 		"unlisted": {hypOp("claim", "A")},
-		"pane op":  {hypOp("wake-decision", "A"), {Op: "send", Text: "status?"}},
 		"unknown":  {{Op: "shell"}},
 	} {
 		f := newFakeLoop(time.Second)
@@ -163,9 +162,9 @@ func TestLoopRefusesAMergeAnUnlistedCommandAndAPaneOp(t *testing.T) {
 
 func TestLoopLeavesAPaneLaneAndADryRunRunsNothing(t *testing.T) {
 	f := newFakeLoop(2 * time.Minute)
-	f.lanes = []LoopLane{{Item: "P", Pane: true}, {Item: "A", Headless: true}}
+	f.lanes = []LoopLane{{Item: "P", Stranded: true}, {Item: "A", Headless: true}}
 	f.Dry = true
-	f.steps["A"] = []Step{{Item: "A", Action: ActWake, Ops: []Op{hypOp("brief", "A"), {Op: "reopen"}, {Op: "close_pane"}}}}
+	f.steps["A"] = []Step{{Item: "A", Action: ActWake, Ops: []Op{hypOp("brief", "A"), {Op: "reopen"}, {Op: "stop_turn"}}}}
 	f.run(t)
 	if got := strings.Join(f.acts, ","); got != "plan A,plan A,plan A" {
 		t.Fatalf("acts %q", got)
@@ -193,7 +192,7 @@ func TestLoopInterruptRunsNoFurtherOp(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	f := newFakeLoop(time.Minute)
 	f.lanes = []LoopLane{{Item: "A", Headless: true}, {Item: "B", Headless: true}}
-	f.steps["A"] = []Step{{Item: "A", Action: ActClose, Ops: []Op{hypOp("board", "A"), {Op: "close_pane"}}}}
+	f.steps["A"] = []Step{{Item: "A", Action: ActClose, Ops: []Op{hypOp("board", "A"), {Op: "stop_turn"}}}}
 	f.Hyp = func(context.Context, []string) (string, error) { cancel(); return "", nil }
 	f.Sleep = func(ctx context.Context, _ time.Duration) error { return ctx.Err() }
 	if err := f.Run(ctx); err != nil {

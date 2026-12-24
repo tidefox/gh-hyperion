@@ -37,9 +37,6 @@ reviewers = ["tidefox"]
 reviewer  = "none"                       # tier M reviewer off: a choice, not a gap
 
 # Trials (docs/adapter.md). To undo one, delete its line.
-# lane_runner: Claude Code lanes claimed while it is set run headless (`claude -p`; the default
-# is "pane"); running lanes keep their runner.
 # conversation: `hyp ui` has the conductor, and a note box under each lane's conversation.
 [lab]
-lane_runner  = "headless"
 conversation = true

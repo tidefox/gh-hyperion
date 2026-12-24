@@ -248,7 +248,6 @@ func TestPlanParkWaitResumeLifecycle(t *testing.T) {
 			Worktree:   "/repo-wt",
 			Branch:     "feat/widget",
 			Entries:    entries,
-			Pane:       PaneAlive,
 			Harness:    "claude",
 			Pool:       "claude",
 			Screen:     screen,
@@ -262,7 +261,8 @@ func TestPlanParkWaitResumeLifecycle(t *testing.T) {
 		{Time: t0.Add(-30 * time.Minute), Kind: lanerec.KindClaim, Fields: map[string]any{"harness": "claude"}},
 	}
 
-	// 1. Limit message in pane: parks instead of treating as choked, spends no wake, posts nothing.
+	// 1. Limit message on the screen: parks instead of treating as choked, spends no wake, posts
+	// nothing.
 	step := Plan(baseFacts(claim, t0))
 	if step.Action != ActPark || step.Kind != "" || step.Record != nil {
 		t.Fatalf("park step = %+v, want action=park kind=\"\" record=nil", step)
@@ -279,14 +279,7 @@ func TestPlanParkWaitResumeLifecycle(t *testing.T) {
 		}
 	}
 
-	// Also parks when the harness printed the limit message and exited.
-	exited := baseFacts(claim, t0)
-	exited.Pane = PaneExited
-	if s := Plan(exited); s.Action != ActPark {
-		t.Fatalf("exited pane with limit banner: action = %q, want park", s.Action)
-	}
-
-	// 2. After journaling parked, ticks before reset do nothing (even with choked/exited/red PR).
+	// 2. After journaling parked, ticks before reset do nothing (even with choked/red PR).
 	parkedEntries := append(append([]journal.Entry{}, claim...), journal.Entry{
 		Time: t0,
 		Kind: lanerec.KindParked,
@@ -299,7 +292,6 @@ func TestPlanParkWaitResumeLifecycle(t *testing.T) {
 		},
 	})
 	waiting := baseFacts(parkedEntries, t0.Add(time.Hour))
-	waiting.Pane = PaneExited
 	waiting.PR = &watch.Verdict{PR: 7, Verdict: watch.Red, Kind: watch.KindCIFailed, Reason: "tests red"}
 	if s := Plan(waiting); s.Action != ActNone || len(s.Ops) != 0 || !strings.Contains(s.Reason, "parked until") {
 		t.Fatalf("while parked before reset: got %+v, want action=none waiting for reset", s)
@@ -312,28 +304,16 @@ func TestPlanParkWaitResumeLifecycle(t *testing.T) {
 		t.Fatalf("merged PR while parked: got %+v, want close", s)
 	}
 
-	// 3. At/after reset with alive pane: resumes with send + enter + hyp lane resume, spending no wake.
-	atReset := baseFacts(parkedEntries, resetAt)
-	sResume := Plan(atReset)
+	// 3. At/after reset: resumes with reopen + hyp lane resume, spending no wake.
+	sResume := Plan(baseFacts(parkedEntries, resetAt))
 	if sResume.Action != ActResume || sResume.Kind != "" {
-		t.Fatalf("resume alive step = %+v, want action=resume kind=\"\"", sResume)
+		t.Fatalf("resume step = %+v, want action=resume kind=\"\"", sResume)
 	}
-	if got := parkOpSummary(sResume.Ops); got != "send key:enter hyp:lane:resume" {
-		t.Fatalf("resume alive ops = %q, want %q", got, "send key:enter hyp:lane:resume")
-	}
-
-	// 4. At/after reset with exited pane: resumes with reopen + hyp lane resume.
-	atResetExited := baseFacts(parkedEntries, resetAt.Add(time.Minute))
-	atResetExited.Pane = PaneExited
-	sReopen := Plan(atResetExited)
-	if sReopen.Action != ActResume {
-		t.Fatalf("resume exited step = %+v, want action=resume", sReopen)
-	}
-	if got := parkOpSummary(sReopen.Ops); got != "reopen hyp:lane:resume" {
-		t.Fatalf("resume exited ops = %q, want %q", got, "reopen hyp:lane:resume")
+	if got := parkOpSummary(sResume.Ops); got != "reopen hyp:lane:resume" {
+		t.Fatalf("resume ops = %q, want %q", got, "reopen hyp:lane:resume")
 	}
 
-	// 5. After journaling resumed: the unchanged screen does not immediately re-park, and
+	// 4. After journaling resumed: the unchanged screen does not immediately re-park, and
 	// choke.Detect uses resumed as the fresh baseline so the lane reads as working.
 	resumedEntries := append(append([]journal.Entry{}, parkedEntries...), journal.Entry{
 		Time:   resetAt,
@@ -455,8 +435,6 @@ func parkOpSummary(ops []Op) string {
 			} else if len(o.Argv) >= 1 {
 				out = append(out, "hyp:"+o.Argv[0])
 			}
-		case "key":
-			out = append(out, "key:"+o.Key)
 		default:
 			out = append(out, o.Op)
 		}

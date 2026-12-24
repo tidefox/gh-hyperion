@@ -104,12 +104,11 @@ func TestChokeAlreadyPushedLaneStaysTurnEnded(t *testing.T) {
 	}
 
 	// End-to-end with Plan: an already-pushed lane in review with a missing pane does not wake
-	// as choked, and a red PR still wakes for ci_failed (reopening the pane).
+	// as choked, and a red PR still wakes for ci_failed.
 	chokeMissing := Detect(ChokeInput{Entries: pushed, Pane: PaneMissing, Now: at.Add(25 * time.Minute)})
 	inReview := Plan(facts(func(f *Facts) {
 		f.Item.Status = board.InReview
 		f.Entries = pushed
-		f.Pane = PaneMissing
 		f.Head = "abc123"
 		f.Pushed = "abc123"
 		f.Choke = chokeMissing
@@ -121,7 +120,6 @@ func TestChokeAlreadyPushedLaneStaysTurnEnded(t *testing.T) {
 
 	redCI := Plan(facts(func(f *Facts) {
 		f.Entries = pushed
-		f.Pane = PaneMissing
 		f.Head = "abc123"
 		f.Pushed = "abc123"
 		f.Choke = chokeMissing

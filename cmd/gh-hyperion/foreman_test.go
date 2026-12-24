@@ -95,10 +95,10 @@ func (e *laneEnvT) pushed(t *testing.T, head string, pr int) {
 	e.jr.Append("acme-widgets", "PVTI_claim0102", "push", map[string]any{"sha": head, "branch": e.info.Branch, "pr": pr})
 }
 
-func (e *laneEnvT) tick(t *testing.T, pane, screen string) foreman.Step {
+func (e *laneEnvT) tick(t *testing.T, screen string) foreman.Step {
 	t.Helper()
 	var out, errb bytes.Buffer
-	args := []string{"tick", "-C", e.root, "--pane", pane, "--screen", "-", "PVTI_claim0102"}
+	args := []string{"tick", "-C", e.root, "--screen", "-", "PVTI_claim0102"}
 	if code := runWith(args, strings.NewReader(screen), &out, &errb); code != 0 {
 		t.Fatalf("tick: code %d, stderr %q", code, &errb)
 	}
@@ -115,8 +115,6 @@ func opNames(s foreman.Step) string {
 		switch o.Op {
 		case "hyp":
 			parts = append(parts, "hyp:"+o.Argv[0])
-		case "key":
-			parts = append(parts, "key:"+o.Key)
 		default:
 			parts = append(parts, o.Op)
 		}
@@ -129,12 +127,12 @@ func TestTickFollowsALaneThroughItsTurns(t *testing.T) {
 	jr := e.jr
 
 	// Just claimed: working, nothing to do.
-	if s := e.tick(t, "alive", "claude is thinking\n"); s.Action != "none" || !strings.Contains(s.Reason, "working") {
+	if s := e.tick(t, "claude is thinking\n"); s.Action != "none" || !strings.Contains(s.Reason, "working") {
 		t.Fatalf("fresh lane: %+v", s)
 	}
 	// The turn ends with nothing committed: a human is needed.
 	e.beat(t, hook.Beat{Event: "Stop"})
-	if s := e.tick(t, "alive", "done\n"); s.Action != "needs-you" || s.Kind != "no_commits" {
+	if s := e.tick(t, "done\n"); s.Action != "needs-you" || s.Kind != "no_commits" {
 		t.Fatalf("no commits: %+v", s)
 	}
 	// With a commit, Hyperion pushes: the lane has no credential.
@@ -145,7 +143,7 @@ func TestTickFollowsALaneThroughItsTurns(t *testing.T) {
 		t.Fatal(err)
 	}
 	head := e.commit(t)
-	s := tickPast(t, e, "alive", "done\n")
+	s := tickPast(t, e, "done\n")
 	if s.Action != "push" || len(s.Ops) != 1 || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree {
 		t.Fatalf("push: %+v", s)
 	}
@@ -155,8 +153,8 @@ func TestTickFollowsALaneThroughItsTurns(t *testing.T) {
 
 	// Pushed: CI is red, so the lane is woken. The failure is journaled for the brief.
 	e.pushed(t, head, 7)
-	s = e.tick(t, "alive", "done\n")
-	if s.Action != "wake" || s.Kind != "ci_failed" || opNames(s) != "hyp:brief hyp:wake-decision hyp:lane close_pane reopen" || s.PR != 7 {
+	s = e.tick(t, "done\n")
+	if s.Action != "wake" || s.Kind != "ci_failed" || opNames(s) != "hyp:brief hyp:wake-decision hyp:lane reopen" || s.PR != 7 {
 		t.Fatalf("red: %+v (%s)", s, opNames(s))
 	}
 	// The fresh session is told the diff stat and the end of the log this tick fetched.
@@ -169,12 +167,12 @@ func TestTickFollowsALaneThroughItsTurns(t *testing.T) {
 		t.Fatalf("journal tail %+v", last)
 	}
 	// A second tick before the wake lands does not journal the same failure again.
-	e.tick(t, "alive", "done\n")
+	e.tick(t, "done\n")
 	if es2, _ := jr.Read("acme-widgets", "PVTI_claim0102"); countKind(es2, "failure") != 1 {
 		t.Errorf("failure journaled %d times", countKind(es2, "failure"))
 	}
 
-	// The wake is recorded by the op `hyp wake-decision --record`; run it as the script would.
+	// The wake is recorded by the op `hyp wake-decision --record`; run it as the foreman would.
 	var argv []string
 	for _, o := range s.Ops {
 		if o.Op == "hyp" && o.Argv[0] == "wake-decision" {
@@ -185,18 +183,18 @@ func TestTickFollowsALaneThroughItsTurns(t *testing.T) {
 		t.Fatalf("wake-decision: code %d, out %q, err %q", code, out, errb)
 	}
 	// The lane works again (the Stop it was woken from no longer counts), then is green.
-	if s := e.tick(t, "alive", "fixing\n"); s.Action != "none" {
+	if s := e.tick(t, "fixing\n"); s.Action != "none" {
 		t.Fatalf("after the wake: %+v", s)
 	}
 	e.beat(t, hook.Beat{Event: "Stop"})
 	e.gh.pr = "pr_green.json"
-	if s := e.tick(t, "alive", "done\n"); s.Action != "review" || opNames(s) != "hyp:in-review" {
+	if s := e.tick(t, "done\n"); s.Action != "review" || opNames(s) != "hyp:in-review" {
 		t.Fatalf("green: %+v", s)
 	}
 	// Merged by the human: the lane is finished, then the next item is claimed.
 	e.gh.pr = "pr_merged.json"
-	s = e.tick(t, "alive", "done\n")
-	if s.Action != "close" || !s.ClaimNext || opNames(s) != "hyp:board hyp:lane close_pane" {
+	s = e.tick(t, "done\n")
+	if s.Action != "close" || !s.ClaimNext || opNames(s) != "hyp:board hyp:lane stop_turn" {
 		t.Fatalf("merged: %+v", s)
 	}
 	for _, o := range s.Ops {
@@ -216,15 +214,13 @@ func countKind(es []journal.Entry, kind string) int {
 	return n
 }
 
-// A tick between a claim and its pane's label sees no pane. The first harness is starting, so
-// the lane is not judged missing, no wake is journaled, and a later tick, past the grace, is
-// not short of budget.
-func TestTickGivesANewClaimGraceBeforeJudgingItsPaneMissing(t *testing.T) {
+// A tick between a claim and its runner's turn lock sees no turn. The first turn is starting,
+// so the lane is not judged, no wake is journaled, and a later tick, past the grace, is not
+// short of budget.
+func TestTickGivesANewClaimGraceBeforeItsFirstTurn(t *testing.T) {
 	e := newLaneEnv(t)
-	for _, pane := range []string{"missing", "exited"} {
-		if s := e.tick(t, pane, ""); s.Action != "none" || len(s.Ops) != 0 || !strings.Contains(s.Reason, "waiting for its pane") {
-			t.Fatalf("pane %s just after the claim: %+v", pane, s)
-		}
+	if s := e.tick(t, ""); s.Action != "none" || len(s.Ops) != 0 || !strings.Contains(s.Reason, "waiting for its turn to start") {
+		t.Fatalf("just after the claim: %+v", s)
 	}
 	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
 	if d, _ := foreman.Decide(es, foreman.KindChoked); d.Wakes != 0 {
@@ -233,44 +229,19 @@ func TestTickGivesANewClaimGraceBeforeJudgingItsPaneMissing(t *testing.T) {
 	now := time.Now()
 	clock = func() time.Time { return now.Add(foreman.ClaimGrace + time.Minute) }
 	t.Cleanup(func() { clock = time.Now })
-	if s := e.tick(t, "missing", ""); s.Action != "wake" || opNames(s) != "hyp:brief hyp:wake-decision reopen" {
+	if s := e.tick(t, ""); s.Action != "wake" || s.Kind != "choked" || opNames(s) != "hyp:brief hyp:wake-decision reopen" {
 		t.Fatalf("past the grace: %+v (%s)", s, opNames(s))
-	}
-}
-
-func TestTickChokeAndPrompt(t *testing.T) {
-	e := newLaneEnv(t)
-	// Half an hour on: a screen unchanged for twenty minutes, and a heartbeat as old: choked.
-	start := time.Now()
-	clock = func() time.Time { return start.Add(30 * time.Minute) }
-	t.Cleanup(func() { clock = time.Now })
-	e.beat(t, hook.Beat{Time: start.Add(time.Minute), Event: "PostToolUse"})
-	p, _ := e.jr.File("acme-widgets", "PVTI_claim0102", ".choke")
-	foreman.ObserveScreen(p, foreman.HashScreen("stuck\n"), start.Add(10*time.Minute))
-	s := e.tick(t, "alive", "stuck\n")
-	if s.Action != "wake" || s.Kind != "choked" || opNames(s) != "hyp:brief hyp:wake-decision key:escape send key:enter" {
-		t.Fatalf("choked: %+v (%s)", s, opNames(s))
-	}
-	// The pane is gone: the session is resumed, not typed into.
-	s = e.tick(t, "missing", "")
-	if s.Action != "wake" || opNames(s) != "hyp:brief hyp:wake-decision reopen" {
-		t.Fatalf("missing pane: %+v (%s)", s, opNames(s))
-	}
-	// A permission prompt is the human's at once.
-	e.beat(t, hook.Beat{Time: start.Add(29 * time.Minute), Event: "Notification", NotificationType: "permission_prompt"})
-	if s := e.tick(t, "alive", "Allow?\n"); s.Action != "needs-you" || s.Kind != "permission_prompt" || s.Ops[0].Stdin != "screen" {
-		t.Fatalf("prompt: %+v", s)
 	}
 	// An item in Needs you is left alone.
 	e.s.On("Items", "foreman-items-needsyou.json")
-	if s := e.tick(t, "alive", ""); s.Action != "none" || !strings.Contains(s.Reason, "Needs you") {
+	if s := e.tick(t, ""); s.Action != "none" || !strings.Contains(s.Reason, "Needs you") {
 		t.Fatalf("needs you: %+v", s)
 	}
 }
 
 func TestTickUsageAndStrangers(t *testing.T) {
 	e := newLaneEnv(t)
-	for _, args := range [][]string{{}, {"PVTI_claim0102"}, {"--pane", "alive"}, {"--pane", "gone", "PVTI_claim0102"}} {
+	for _, args := range [][]string{{}, {"PVTI_claim0102", "PVTI_claim0104"}, {"--claims", "-1", "PVTI_claim0102"}, {"--pane", "alive", "PVTI_claim0102"}} {
 		if code, _, _ := hyp(append([]string{"tick", "-C", e.root}, args...)...); code != 2 {
 			t.Errorf("%v: code %d, want 2", args, code)
 		}
@@ -278,7 +249,7 @@ func TestTickUsageAndStrangers(t *testing.T) {
 	// An item in a lane this host did not claim is not touched.
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	var out, errb bytes.Buffer
-	if code := run([]string{"tick", "-C", e.root, "--pane", "missing", "PVTI_claim0102"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "held by another host") {
+	if code := run([]string{"tick", "-C", e.root, "PVTI_claim0102"}, &out, &errb); code != 0 || !strings.Contains(out.String(), "held by another host") {
 		t.Fatalf("code %d, out %q, err %q", code, &out, &errb)
 	}
 }
@@ -313,7 +284,7 @@ func TestStatus(t *testing.T) {
 	if code != 0 || json.Unmarshal([]byte(out), &rows) != nil || len(rows) != 2 {
 		t.Fatalf("code %d, out %q, err %q", code, out, errb)
 	}
-	if r := rows[1]; r.Item != "PVTI_claim0102" || r.PR != 7 || r.Verdict != "red" || r.Host != "local" || r.Activity != "working" {
+	if r := rows[1]; r.Item != "PVTI_claim0102" || r.PR != 7 || r.Verdict != "red" || r.Host != "local" || r.Activity != "turn-ended" {
 		t.Errorf("row %+v", r)
 	}
 	if r := rows[0]; r.Host != "other" || r.PR != 0 {
@@ -356,7 +327,7 @@ func TestTickIgnoresAnEarlierRunsPullRequest(t *testing.T) {
 	e.gh.pr = "pr_merged.json" // pull request 3 is merged: the old run's
 	e.beat(t, hook.Beat{Event: "Stop"})
 	queries := e.gh.queries
-	s := tickPast(t, e, "alive", "done\n")
+	s := tickPast(t, e, "done\n")
 	if s.Action != "push" || s.PR != 0 || e.gh.queries != queries {
 		t.Fatalf("a new run read the old run's pull request: %+v (queries %d to %d)", s, queries, e.gh.queries)
 	}
@@ -377,7 +348,7 @@ func TestTickAfterALateIdlePrompt(t *testing.T) {
 
 	// Green: the lane goes to In review, not left as working.
 	e.gh.pr = "pr_green.json"
-	if s := e.tick(t, "alive", "waiting for your input\n"); s.Action != "review" || opNames(s) != "hyp:in-review" {
+	if s := e.tick(t, "waiting for your input\n"); s.Action != "review" || opNames(s) != "hyp:in-review" {
 		t.Fatalf("green after an idle prompt: %+v (%s)", s, opNames(s))
 	}
 	if code, out, _ := hyp("status", "-C", e.root, "--no-checks", "--json"); code != 0 || !strings.Contains(out, `"activity": "turn-ended"`) {
@@ -386,8 +357,8 @@ func TestTickAfterALateIdlePrompt(t *testing.T) {
 
 	// Merged: the lane closes, the item reaches Done, and the lane is freed.
 	e.gh.pr = "pr_merged.json"
-	s := e.tick(t, "alive", "waiting for your input\n")
-	if s.Action != "close" || !s.ClaimNext || opNames(s) != "hyp:board hyp:lane close_pane" {
+	s := e.tick(t, "waiting for your input\n")
+	if s.Action != "close" || !s.ClaimNext || opNames(s) != "hyp:board hyp:lane stop_turn" {
 		t.Fatalf("merged after an idle prompt: %+v (%s)", s, opNames(s))
 	}
 	e.s.On("SetStatus", "set-status-in-progress.json")
@@ -424,7 +395,7 @@ func TestTickClosesAMergedLaneWhateverItsActivity(t *testing.T) {
 			e.pushed(t, head, 7)
 			e.beat(t, b)
 			e.gh.pr = "pr_merged.json"
-			if s := e.tick(t, "alive", "waiting for your input\n"); s.Action != "close" || opNames(s) != "hyp:board hyp:lane close_pane" {
+			if s := e.tick(t, "waiting for your input\n"); s.Action != "close" || opNames(s) != "hyp:board hyp:lane stop_turn" {
 				t.Fatalf("%+v (%s)", s, opNames(s))
 			}
 		})
@@ -537,7 +508,7 @@ func TestForemanBudgetAndTickObeyPauseAndLimits(t *testing.T) {
 	tickArgs := func(extra ...string) foreman.Step {
 		t.Helper()
 		var out, errb bytes.Buffer
-		args := append([]string{"tick", "-C", e.root, "--pane", "alive", "--screen", "-"}, extra...)
+		args := append([]string{"tick", "-C", e.root, "--screen", "-"}, extra...)
 		args = append(args, "PVTI_claim0102")
 		if code := runWith(args, strings.NewReader("done\n"), &out, &errb); code != 0 {
 			t.Fatalf("tick %v: code %d, stderr %q", extra, code, &errb)
@@ -626,28 +597,6 @@ func TestForemanBudgetAndTickObeyPauseAndLimits(t *testing.T) {
 	}
 }
 
-// rex/foreman.lua must ask Go (`foreman can-claim`) before every claim, prior to fetching or
-// launching lane.lua.
-func TestForemanScriptChecksGateBeforeClaim(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("..", "..", "rex", "foreman.lua"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	src := string(b)
-	if !strings.Contains(src, `"foreman", "can-claim"`) {
-		t.Fatal("rex/foreman.lua must call `hyp foreman can-claim`")
-	}
-	start := strings.Index(src, "local function claim_one()")
-	if start < 0 {
-		t.Fatal("no claim_one in rex/foreman.lua")
-	}
-	body := src[start:]
-	gate, fetch, launch := strings.Index(body, "check_claim_gate("), strings.Index(body, "fetch_base()"), strings.Index(body, `"rex", "do", lane_script`)
-	if gate < 0 || fetch < 0 || launch < 0 || gate > fetch || fetch > launch {
-		t.Fatalf("claim_one must check_claim_gate before fetch_base and lane launch (gate=%d fetch=%d launch=%d)", gate, fetch, launch)
-	}
-}
-
 func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 	// Without rebase.auto, an out-of-date green PR moves to In review and does not rebase.
 	t.Run("default off", func(t *testing.T) {
@@ -656,7 +605,7 @@ func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 		e.pushed(t, head, 7)
 		e.beat(t, hook.Beat{Event: "Stop"})
 		e.gh.pr = "pr_behind.json"
-		s := e.tick(t, "alive", "done\n")
+		s := e.tick(t, "done\n")
 		if s.Action != foreman.ActReview || opNames(s) != "hyp:in-review" {
 			t.Fatalf("rebase.auto off: %+v (%s)", s, opNames(s))
 		}
@@ -673,20 +622,20 @@ func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 
 		// Working lane: tick refuses to rebase.
 		e.beat(t, hook.Beat{Event: "PostToolUse", Tool: "Bash"})
-		if s := e.tick(t, "alive", "working\n"); s.Action != foreman.ActNone || !strings.Contains(s.Reason, "working") {
+		if s := e.tick(t, "working\n"); s.Action != foreman.ActNone || !strings.Contains(s.Reason, "working") {
 			t.Fatalf("working lane: %+v", s)
 		}
 
 		// Turn ended + green + behind: tick schedules hyp rebase on the worktree.
 		e.beat(t, hook.Beat{Event: "Stop"})
-		s := e.tick(t, "alive", "done\n")
+		s := e.tick(t, "done\n")
 		if s.Action != foreman.ActRebase || len(s.Ops) != 1 || strings.Join(s.Ops[0].Argv, " ") != "rebase -C "+e.info.Worktree {
 			t.Fatalf("behind green: %+v (%s)", s, opNames(s))
 		}
 
 		// Already in review + behind: still schedules hyp rebase.
 		e.s.On("Items", "foreman-items-inreview.json")
-		s = e.tick(t, "alive", "done\n")
+		s = e.tick(t, "done\n")
 		if s.Action != foreman.ActRebase || strings.Join(s.Ops[0].Argv, " ") != "rebase -C "+e.info.Worktree {
 			t.Fatalf("behind in-review: %+v", s)
 		}
@@ -700,8 +649,8 @@ func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 			"reason":       "rebasing onto origin/main conflicts in a.txt, b.go",
 			"output":       "CONFLICT (content): Merge conflict in a.txt",
 		})
-		s = e.tick(t, "alive", "done\n")
-		if s.Action != foreman.ActWake || s.Kind != "conflict" || opNames(s) != "hyp:brief hyp:wake-decision hyp:lane close_pane reopen" {
+		s = e.tick(t, "done\n")
+		if s.Action != foreman.ActWake || s.Kind != "conflict" || opNames(s) != "hyp:brief hyp:wake-decision hyp:lane reopen" {
 			t.Fatalf("after conflict: %+v (%s)", s, opNames(s))
 		}
 		for _, o := range s.Ops {
@@ -724,7 +673,7 @@ func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 		// Lane adds a fast-forward commit on top of pushed head: plain hyp push (no --force).
 		e.commit(t)
 		e.beat(t, hook.Beat{Event: "Stop"})
-		s = tickPast(t, e, "alive", "done\n")
+		s = tickPast(t, e, "done\n")
 		if s.Action != foreman.ActPush || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree {
 			t.Fatalf("fast-forward commit: %+v", s)
 		}
@@ -739,7 +688,7 @@ func TestTickRebaseOptInConflictAndLeasedForcePush(t *testing.T) {
 			t.Fatal(err)
 		}
 		e.beat(t, hook.Beat{Event: "Stop"})
-		s = tickPast(t, e, "alive", "done\n")
+		s = tickPast(t, e, "done\n")
 		if s.Action != foreman.ActPush || len(s.Ops) != 1 || strings.Join(s.Ops[0].Argv, " ") != "push -C "+e.info.Worktree+" --force" {
 			t.Fatalf("rebased lane push: %+v", s)
 		}
@@ -763,7 +712,7 @@ func newOperatorLaneEnv(t *testing.T) *laneEnvT {
 	return &laneEnvT{claimEnv: e, gh: gh, info: info}
 }
 
-// The foreman never acts on an operator-run lane's session: no pane, no heartbeat, a screen
+// The foreman never acts on an operator-run lane's session: no turn, no heartbeat, a screen
 // that looks like a prompt, red CI, none of it wakes, reopens, nudges or asks for a human.
 // It still closes the lane when its pull request merges.
 func TestTickLeavesAnOperatorLaneAlone(t *testing.T) {
@@ -778,9 +727,8 @@ func TestTickLeavesAnOperatorLaneAlone(t *testing.T) {
 			t.Fatalf("%s: %+v (%s)", what, s, opNames(s))
 		}
 	}
-	quiet(e.tick(t, "missing", ""), "no pane, no heartbeat")
-	quiet(e.tick(t, "exited", ""), "pane exited")
-	quiet(e.tick(t, "alive", "Do you want to proceed?\n 1. Yes\n 2. No\n"), "a screen that asks a question")
+	quiet(e.tick(t, ""), "no turn, no heartbeat")
+	quiet(e.tick(t, "Do you want to proceed?\n 1. Yes\n 2. No\n"), "a screen that asks a question")
 	// Never judged: no choke observation was kept for it either.
 	if p, _ := e.jr.File("acme-widgets", "PVTI_claim0102", ".choke"); fileExists(p) {
 		t.Errorf("the foreman read a screen of an operator lane: %s", p)
@@ -789,7 +737,7 @@ func TestTickLeavesAnOperatorLaneAlone(t *testing.T) {
 	head := e.commit(t)
 	e.pushed(t, head, 7)
 	e.gh.pr = "pr_mixed.json" // a failing check
-	quiet(e.tick(t, "missing", ""), "red CI")
+	quiet(e.tick(t, ""), "red CI")
 	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
 	for _, kind := range []string{"wake", "failure", "needs_you"} {
 		if n := countKind(es, kind); n != 0 {
@@ -800,12 +748,12 @@ func TestTickLeavesAnOperatorLaneAlone(t *testing.T) {
 	// Commits the session has not pushed are the session's: the foreman does not push them.
 	e.commit(t)
 	e.gh.pr = "pr_green.json"
-	if s := e.tick(t, "missing", ""); s.Action != "none" || len(s.Ops) != 0 {
+	if s := e.tick(t, ""); s.Action != "none" || len(s.Ops) != 0 {
 		t.Errorf("unpushed commits on top of a green push: %+v", s)
 	}
 
 	e.gh.pr = "pr_merged.json"
-	if s := e.tick(t, "missing", ""); s.Action != "close" || opNames(s) != "hyp:board hyp:lane" {
+	if s := e.tick(t, ""); s.Action != "close" || opNames(s) != "hyp:board hyp:lane" {
 		t.Fatalf("merged: %+v (%s)", s, opNames(s))
 	}
 }
@@ -815,7 +763,7 @@ func TestTickMovesAnOperatorLaneToReviewOnGreenCI(t *testing.T) {
 	head := e.commit(t)
 	e.pushed(t, head, 7)
 	e.gh.pr = "pr_green.json"
-	if s := e.tick(t, "missing", ""); s.Action != "review" || opNames(s) != "hyp:in-review" {
+	if s := e.tick(t, ""); s.Action != "review" || opNames(s) != "hyp:in-review" {
 		t.Fatalf("%+v (%s)", s, opNames(s))
 	}
 }
@@ -896,7 +844,7 @@ func TestTickJournalsTheFailedJobsLogTail(t *testing.T) {
 	head := e.commit(t)
 	e.pushed(t, head, 7)
 	e.beat(t, hook.Beat{Event: "Stop"})
-	if s := e.tick(t, "alive", "done\n"); s.Action != "wake" || s.Kind != "ci_failed" {
+	if s := e.tick(t, "done\n"); s.Action != "wake" || s.Kind != "ci_failed" {
 		t.Fatalf("red: %+v", s)
 	}
 	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")
@@ -934,7 +882,7 @@ func TestTickJournalsTheFailedJobsLogTail(t *testing.T) {
 	}
 
 	// Ticking again, before the wake lands, neither journals nor downloads the log again.
-	e.tick(t, "alive", "done\n")
+	e.tick(t, "done\n")
 	if es2, _ := e.jr.Read("acme-widgets", "PVTI_claim0102"); countKind(es2, "failure") != 1 || e.gh.logFetches != 1 {
 		t.Errorf("failure journaled %d times, log read %d times", countKind(es2, "failure"), e.gh.logFetches)
 	}
@@ -947,7 +895,7 @@ func TestTickWakesWhenTheLogIsGone(t *testing.T) {
 	head := e.commit(t)
 	e.pushed(t, head, 7)
 	e.beat(t, hook.Beat{Event: "Stop"})
-	if s := e.tick(t, "alive", "done\n"); s.Action != "wake" || s.Kind != "ci_failed" {
+	if s := e.tick(t, "done\n"); s.Action != "wake" || s.Kind != "ci_failed" {
 		t.Fatalf("red: %+v", s)
 	}
 	es, _ := e.jr.Read("acme-widgets", "PVTI_claim0102")

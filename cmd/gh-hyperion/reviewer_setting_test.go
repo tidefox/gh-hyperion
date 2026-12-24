@@ -97,7 +97,7 @@ func TestOffReviewerJournalsASkipAndTheLaneIsPushed(t *testing.T) {
 	rv := &scriptedReviewer{out: blockingAnswer()}
 	useReviewer(t, rv)
 
-	s := e.tick(t, "alive", "done\n")
+	s := e.tick(t, "done\n")
 	if s.Action != foreman.ActReviewer || !strings.Contains(s.Reason, "reviewer is off") {
 		t.Fatalf("tick = %s (%s), want the step that journals the skip, saying it is off", s.Action, s.Reason)
 	}
@@ -112,7 +112,7 @@ func TestOffReviewerJournalsASkipAndTheLaneIsPushed(t *testing.T) {
 	if _, has := got[0]["model"]; has {
 		t.Errorf("a skipped-off review names a model: %+v", got[0])
 	}
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActPush {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActPush {
 		t.Errorf("tick after the skip = %s, want push", s.Action)
 	}
 	// A head is skipped once.
@@ -132,14 +132,14 @@ func TestOnReviewerIsNotSkippedAsOff(t *testing.T) {
 
 // tickPast ticks a lane and, when the plan is the reviewer step, runs it and ticks again:
 // with the reviewer off (the default) that step only journals a skip.
-func tickPast(t *testing.T, e *laneEnvT, pane, screen string) foreman.Step {
+func tickPast(t *testing.T, e *laneEnvT, screen string) foreman.Step {
 	t.Helper()
-	s := e.tick(t, pane, screen)
+	s := e.tick(t, screen)
 	if s.Action == foreman.ActReviewer {
 		if _, errb, code := e.reviewer(t); code != 0 {
 			t.Fatalf("reviewer: code %d, stderr %q", code, errb)
 		}
-		s = e.tick(t, pane, screen)
+		s = e.tick(t, screen)
 	}
 	return s
 }

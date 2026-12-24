@@ -12,7 +12,6 @@
     "Read .hyperion/brief.md and carry out the work it describes. Follow the rules it lists."
   ],
   "env": {
-    "CLAUDE_CODE_OAUTH_TOKEN": "tok-example",
     "CLAUDE_CONFIG_DIR": "/state/acme-widgets/lane/claude",
     "HYPERION_HARNESS": "claude-code",
     "HYPERION_MODEL": "claude-opus-5-5"

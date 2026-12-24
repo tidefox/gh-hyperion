@@ -55,11 +55,11 @@ test('the feed reads journal tails newest first and names the pull request', asy
   expect(parseFeed(text, 1).length).toBe(1)
 })
 
-test('the foreman is found by its script, preferring the project', async () => {
-  const ps = '10\t1700000000\trex do rex/foreman.lua project=/x/other\n11\t1700000100\trex do rex/foreman.lua project=/x/mine\n12\t1\tvim notes'
-  expect(parseForeman(ps, '/x/mine')?.pid).toBe(11)
-  expect(parseForeman(ps, '/x/none')?.pid).toBe(10)
-  expect(parseForeman('12\t1\tvim notes', '/x')).toBe(null)
+test('hyp foreman show --json says whether the foreman runs', async () => {
+  expect(parseForeman('{"state":"running","since":"2026-12-12T19:00:00Z","pid":42}')).toEqual({ pid: 42, since: Date.parse('2026-12-12T19:00:00Z') })
+  expect(parseForeman('{"state":"stopped","since":"2026-12-12T19:00:00Z"}')).toBe(null)
+  expect(parseForeman('{"state":"ended_without_stop"}')).toBe(null)
+  expect(parseForeman('not json')).toBe(null)
 })
 
 test("the adapter's project name is read from its [project] table only", async () => {

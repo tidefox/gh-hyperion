@@ -26,28 +26,16 @@ const (
 )
 
 // reopensFresh says whether a wake of this kind starts a fresh session. A choked lane was cut
-// off rather than failed, and only a Claude lane can be reopened.
+// off rather than failed, and only Claude takes a session ID of Hyperion's choosing.
 func reopensFresh(f Facts, kind string) bool {
 	return kind != KindChoked && f.Harness == "claude"
 }
 
-// inPlaceNote is why a failure wake of a lane that is not Claude's stays in its session, or ""
-// when there is nothing to explain.
-func inPlaceNote(f Facts, kind string) string {
-	if kind == KindChoked || f.Harness == "" || f.Harness == "claude" {
-		return ""
-	}
-	return "a " + f.Harness + " lane cannot be reopened: waking it in place, not in a fresh session"
-}
-
 // freshOps ends a wake with a fresh session: the lane's record gets a new session ID (Claude
-// refuses one it has seen, and a later resume must reach the new one), the old pane closes and
-// the harness starts again.
-func freshOps(f Facts, s *Step, hyp func(string, ...string) Op) {
-	s.Ops = append(s.Ops, hyp("", "lane", "fresh-session", f.Item.ID))
-	if f.Pane == PaneAlive {
-		s.Ops = append(s.Ops, Op{Op: "close_pane", Note: "close the failed session before starting a fresh one"})
-	}
+// refuses one it has seen, and a later resume must reach the new one) and the harness starts
+// again.
+func freshOps(f Facts, s *Step, hyp func(...string) Op) {
+	s.Ops = append(s.Ops, hyp("lane", "fresh-session", f.Item.ID))
 	s.Ops = append(s.Ops, Op{Op: "reopen", Prompt: freshPrompt(f, s.Kind, s.Record), Fresh: true, Note: "start a fresh session with the brief and a failure note"})
 }
 

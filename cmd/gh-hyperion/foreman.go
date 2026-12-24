@@ -51,27 +51,23 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       time it did), and "taken", the time of the board read. A reader treats a snapshot whose
       "taken" is older than a few foreman intervals as stale. It makes no call beyond the board
       read status makes anyway; a snapshot that cannot be written is a warning, not a failure.
-  gh-hyperion tick [-C dir] [--pane alive|exited|missing] [--screen file|-]
-                   [--claims n] [--max-claims n] [--until time] <item>
+  gh-hyperion tick [-C dir] [--screen file|-] [--claims n] [--max-claims n]
+                   [--until time] <item>
       What the foreman does next for one lane, as JSON: an action (none, push, reviewer, automerge, rebase, wake,
       escalate, park, resume, needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
-      commands, keys and text for the pane, a session reopen, a pane close), stopping at the
-      first that fails. An operator-run lane gets none of the acts that touch its session (no
-      wake, reopen, keys, pane close, push or rebase, and no choke or Needs you for want of a
-      pane or heartbeat); a merged pull request still closes it, and green CI still moves it
-      to In review. It reads the board, the journal, the heartbeat, the pane's text (--screen,
-      for choke detection), the project's pause file and the pull request's checks; it writes
-      only journal facts (ci_seen, failure: for a ci_failed, with the end of the failing jobs'
-      logs, read once, as a token with actions: read). Never merges; an item under a gates.human label
-      is never advanced; when a lane's diff against its base touches agent-context files
-      (ADR 0017), no automatic wake is planned and a red run or choke goes straight to
-      Needs you naming those files; never kills a lane to enforce a pause or budget. rex/foreman.lua runs
-      it once per lane per tick. A hookless harness's pane that is at its idle prompt with a clean
-      worktree but has not yet stayed still for 30 s (the turn counts as ended only then) comes with
-      "recheck_seconds": how long until it will have, rounded up, and the foreman looks at that
-      lane once more then instead of at the next interval, so the push follows the idle prompt
-      by about 30 s plus a few, not by up to a whole interval more. A lane with a Stop hook has none.
-      While a hyp push of the lane runs, the step is "none".
+      commands, a session reopen, a stop of the lane's turn), stopping at the first that fails.
+      A lane whose turn lock is held is working, and nothing is planned for it but its close. An
+      operator-run lane gets none of the acts that touch its session (no wake, reopen, stop,
+      push or rebase, and no choke or Needs you for want of a turn or heartbeat); a merged pull
+      request still closes it, and green CI still moves it to In review. It reads the board, the
+      journal, the heartbeat, the turn lock, the project's pause file and the pull request's
+      checks; it writes only journal facts (ci_seen, failure: for a ci_failed, with the end of
+      the failing jobs' logs, read once, as a token with actions: read). Never merges; an item
+      under a gates.human label is never advanced; when a lane's diff against its base touches
+      agent-context files (ADR 0017), no automatic wake is planned and a red run or choke goes
+      straight to Needs you naming those files; never kills a lane to enforce a pause or budget.
+      While a hyp push of the lane runs, the step is "none", as it is for a pane lane left from
+      before the pane runner was removed (ADR 0035).
   gh-hyperion in-review [-C dir] [--pr url] [--sha sha] [--json] <item>
       CI is green and no human gate holds the item: moves it to In review and posts one
       line on its issue (as for needs-you), then journals "review_requested". When the
@@ -84,19 +80,19 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
                           [--max-claims n] [--until time | --for dur] [--attended]
                           [--model m] [--effort level] [--plan=false] [--once] [--dry]
                           [--logfile=false]
-      The watch loop with no Rex, for headless and operator-run lanes: every --interval seconds
-      (60; at least 5), when a headless turn on this host ends, and after a plan's
-      recheck_seconds, it plans each lane as tick does and carries the ops out in order,
-      stopping at the first that fails; only the listed hyp commands, never a merge. Then it
-      claims into every free lane slot, as rex/foreman.lua does: behind the gates of can-claim,
+      The watch loop: every --interval seconds (60; at least 5), when a headless turn on this
+      host ends, and after a plan's recheck_seconds, it plans each lane as tick does and carries
+      the ops out in order, stopping at the first that fails; only the listed hyp commands,
+      never a merge. Then it claims into every free lane slot: behind the gates of can-claim,
       after a fetch --ff, starting each headless lane, and backing off once nothing is
-      claimable (--claim=false only watches). It claims only where [lab] lane_runner is
-      "headless". Pushes (two at most) and hyp plan (one at a time, claims waiting for it;
-      --plan=false turns it off) run beside it. A pane lane, or a plan that needs a pane, is logged and left. It
-      writes the board snapshot and foreman.log. One per project on a host: a second is refused,
-      naming the first, and while it runs tick and can-claim give rex/foreman.lua nothing to do.
-      --once ticks once; --dry prints what it would do, runs no op and takes no lock. An
-      interrupt ends it and stops no lane.
+      claimable (--claim=false only watches). It claims only for a harness with a headless
+      mode. Pushes (two at most) and hyp plan (one at a time, claims waiting for it;
+      --plan=false turns it off) run beside it. A pane lane left from before the pane runner
+      was removed (ADR 0035) is logged and left. It writes the board snapshot and foreman.log.
+      One per project on a host: a second is refused, naming the first, and while it runs tick
+      and can-claim answer anyone else that there is nothing to do. --once ticks once; --dry
+      prints what it would do, runs no op and takes no lock. An interrupt ends it and stops no
+      lane.
   gh-hyperion foreman start [the flags of foreman run, but not --dry]
       Starts foreman run with those flags as a process of its own, with no terminal, which
       outlives this command. Returns once it holds the project's lock, or fails with why it did
@@ -115,7 +111,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
   gh-hyperion foreman halt [-C dir] [--reason text] [--json]
       The one stop for the whole project: writes foreman.halt in the project's state directory.
       No new claims, and no lane is woken, nudged, pushed, rebased or escalated, until
-      resume; no lane is killed, and its pane, worktree and journal stay as they are. A merged
+      resume; no lane is killed, and its turn, worktree and journal stay as they are. A merged
       pull request still closes its lane (a board fact, with no claim after it). The running
       foreman honours it on its next tick. hyp status and hyp brief show the halt.
   gh-hyperion foreman resume [-C dir] [--json]
@@ -507,7 +503,6 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 		err   error
 	}
 	locals := make([]statusLocal, len(running))
-	var localItems []string
 	turns := map[string]string{} // the headless lanes' states
 	for i, it := range running {
 		// The lock is looked at before the journal is read: a turn that has let go of it has
@@ -519,11 +514,7 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 			turns[it.ID] = turnState(turn)
 		}
 		locals[i] = statusLocal{item: it, local: l, err: lerr}
-		if lerr == nil && l.Local && !l.Headless && !foreman.Operator(l.Entries) {
-			localItems = append(localItems, it.ID)
-		}
 	}
-	panes := probePanes(ctx, localItems)
 	turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
 
 	rows := []statusRow{}
@@ -538,15 +529,11 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 		}
 		if l.Local {
 			r.Host, r.Branch, r.Worktree = "local", l.Branch, l.Worktree
-			pane := panes[it.ID]
-			if l.Headless {
-				pane = turns[it.ID]
-			}
 			choke := foreman.Detect(foreman.ChokeInput{
 				Beat:      l.Beat,
 				Entries:   l.Entries,
 				Screen:    l.Screen,
-				Pane:      pane,
+				Pane:      turns[it.ID],
 				Headless:  l.Headless,
 				Now:       e.now,
 				TurnLimit: turnLimit,
@@ -627,18 +614,17 @@ func statusLine(r statusRow) string {
 // ---- tick ----
 
 func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	var dir, pane, screen, untilStr string
+	var dir, screen, untilStr string
 	var claims, maxClaims int
 	fs := flag.NewFlagSet("tick", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&dir, "C", ".", "a directory in the project")
-	fs.StringVar(&pane, "pane", "", "alive, exited or missing: the state of the lane's pane")
-	fs.StringVar(&screen, "screen", "", "the lane's pane text: a file, or - for standard input")
+	fs.StringVar(&screen, "screen", "", "text the lane's harness printed, looked at for a usage limit: a file, or - for standard input")
 	fs.IntVar(&claims, "claims", 0, "claims already made in this foreman run")
 	fs.IntVar(&maxClaims, "max-claims", 0, "at most this many claims in this run (0: no limit)")
 	fs.StringVar(&untilStr, "until", "", "end time for claiming in this run (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM)")
 	rest, err := parseInterspersed(fs, args)
-	if err != nil || len(rest) != 1 || (pane != "" && pane != foreman.PaneAlive && pane != foreman.PaneExited && pane != foreman.PaneMissing) || claims < 0 || maxClaims < 0 {
+	if err != nil || len(rest) != 1 || claims < 0 || maxClaims < 0 {
 		fmt.Fprintln(stderr, "usage:\n"+foremanUsage)
 		return 2
 	}
@@ -679,11 +665,7 @@ func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	ctx, cancel := context.WithTimeout(context.Background(), foremanWait)
 	defer cancel()
 	budget := foreman.ClaimGateInput{Claims: claims, MaxClaims: maxClaims, Until: until}
-	step, err := doTick(ctx, dir, rest[0], pane, text, budget, stderr)
-	if errors.Is(err, errNoPane) {
-		fmt.Fprintln(stderr, "tick:", err)
-		return 2
-	}
+	step, err := doTick(ctx, dir, rest[0], text, budget, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "tick:", err)
 		return 1
@@ -691,13 +673,19 @@ func tickCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	return printJSON(stdout, stderr, "tick", step)
 }
 
-// errNoPane is a tick of a pane lane without the state of its pane: bad usage.
-var errNoPane = errors.New("--pane is required for a pane lane")
+// paneLaneLeft is what is said of a lane claimed for a pane before the pane runner was removed
+// (ADR 0035): nothing runs, wakes or closes it.
+const paneLaneLeft = "a pane lane from before the pane runner was removed (ADR 0035): end it with hyp lane stop, or hyp lane done once merged"
 
-// chokeWindow is how long a lane's heartbeat and screen may both stay still.
-const chokeWindow = foreman.DefaultFrozen
+// turnState is a headless lane's state as foreman.ChokeInput.Pane has it, from its turn lock.
+func turnState(running bool) string {
+	if running {
+		return foreman.PaneAlive
+	}
+	return foreman.PaneExited
+}
 
-func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.ClaimGateInput, stderr io.Writer) (foreman.Step, error) {
+func doTick(ctx context.Context, dir, ref, text string, budget foreman.ClaimGateInput, stderr io.Writer) (foreman.Step, error) {
 	e, err := openLaneEnv(ctx, dir)
 	if err != nil {
 		return foreman.Step{}, err
@@ -730,13 +718,11 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	}
 	switch {
 	case l.Headless:
-		// The caller's --pane says nothing of a lane that needs none.
 		if turnErr != nil {
 			return foreman.Step{}, turnErr
 		}
-		pane = turnState(turn)
-	case pane == "" && l.Local && !foreman.Operator(l.Entries):
-		return foreman.Step{}, errNoPane
+	case l.Local && !foreman.Operator(l.Entries):
+		return foreman.Step{Item: item.ID, Ref: item.Ref(), Action: foreman.ActNone, Reason: paneLaneLeft}, nil
 	}
 	// No second act while the lane's push runs, whoever started it: the lock outlives a
 	// foreman's memory of it. Nothing else of the lane is read, so it costs no call.
@@ -751,7 +737,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 	}
 	f := foreman.Facts{
 		Item: item, Gated: lane.Gated(item, e.a.Gates.Human), Local: l.Local, Dir: e.root, Worktree: l.Worktree, Branch: l.Branch,
-		Entries: l.Entries, Pane: pane, Headless: l.Headless, Now: e.now, AutoRebase: e.a.Rebase.Auto, ClaimGate: budget,
+		Entries: l.Entries, Running: l.Headless && turn, Now: e.now, AutoRebase: e.a.Rebase.Auto, ClaimGate: budget,
 		Routed: l.Routed, Model: l.Model, ModelClass: l.ModelClass, Models: e.a.Models,
 	}
 	if !l.Local {
@@ -783,7 +769,7 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 		return foreman.Step{}, fmt.Errorf("the lane's diff against %s: %w", baseRef, err)
 	}
 
-	if !f.Operator { // an operator-run lane has no pane or heartbeat to read
+	if !f.Operator { // an operator-run lane has no turn or heartbeat to read
 		// For the failure note of a fresh wake. Without it the note only lacks the stat.
 		if out, err := gitRaw(ctx, l.Worktree, cleanGit, "diff", "--stat", "--no-ext-diff", "--no-textconv", baseRef+"...HEAD"); err == nil {
 			f.DiffStat = string(out)
@@ -821,17 +807,8 @@ func doTick(ctx context.Context, dir, ref, pane, text string, budget foreman.Cla
 		if text != "" {
 			f.ScreenHash = foreman.HashScreen(text)
 		}
-		chokeText, chokeHash := "", ""
-		if pane == foreman.PaneAlive {
-			chokeText, chokeHash = text, f.ScreenHash
-		}
-		turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
-		if f.Headless {
-			// No screen is kept or read for a lane its turn lock speaks for.
-			f.Choke = foreman.Detect(foreman.ChokeInput{Beat: l.Beat, Entries: l.Entries, Pane: pane, Headless: true, Now: e.now})
-		} else if f.Choke, err = detectChoke(e.jr, e.a.Project.Name, item.ID, chokeHash, chokeText, pane, chokeWindow, turnLimit, e.now); err != nil {
-			return foreman.Step{}, err
-		}
+		// No screen is kept or read for a lane its turn lock speaks for.
+		f.Choke = foreman.Detect(foreman.ChokeInput{Beat: l.Beat, Entries: l.Entries, Pane: turnState(turn), Headless: true, Now: e.now})
 	}
 
 	// Look at the pull request of every lane that has pushed: a merged or closed one ends the

@@ -26,11 +26,10 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/usage"
 )
 
-// A headless lane ([lab] lane_runner = "headless") runs each turn as `claude -p`. The lane's
-// pane runs the runner (`hyp lane headless`), which starts claude, keeps its stream in the
-// state directory and ends when claude does. The hooks are the pane lane's own, so the
-// foreman judges a headless lane as it judges any other. docs/lane-contract.md, "Headless
-// turns", has what was recorded about `claude -p`.
+// A headless lane runs each turn as `claude -p`. A detached runner (`hyp lane headless`)
+// starts claude, keeps its stream in the state directory and ends when claude does. The
+// lane's hooks tell the foreman what the turn does. docs/lane-contract.md, "Headless turns",
+// has what was recorded about `claude -p`.
 
 // KindPermissionDenied is a tool call a headless turn was refused: no one can approve a prompt
 // under -p, so the entry says which rule the lane is missing, or that a deny rule held.
@@ -44,7 +43,7 @@ const (
 	maxDenials     = 10               // journaled per turn: a looping model must not fill the journal
 	maxCommand     = 500              // bytes of a denied command kept
 	stderrTail     = 4000             // bytes of claude's standard error kept for a failure
-	progressEvery  = 10 * time.Second // how often the pane changes while claude says nothing
+	progressEvery  = 10 * time.Second // how often the output changes while claude says nothing
 	afterExitDelay = 5 * time.Second  // how long a process claude left may hold its output open
 )
 
@@ -53,9 +52,9 @@ const (
 // its clock time read again after the reset would name the next day.
 const HeadlessParkedPrefix = "hyperion: parked at a usage limit"
 
-// Headless turns a Claude Code lane's launch into the runner's: the pane runs
-// `hyp lane headless`, which builds claude's own command from the record at every turn, so a
-// later --model or --effort needs no rewrite of the launch.
+// Headless turns a Claude Code lane's launch into the runner's: `hyp lane headless`, which
+// builds claude's own command from the record at every turn, so a later --model or --effort
+// needs no rewrite of the launch.
 func Headless(i Info, hyp string) Info {
 	i.Runner = lanerec.RunnerHeadless
 	i.Launch.Argv = []string{hyp, "lane", "headless", "-C", i.Root, i.Item}
@@ -188,7 +187,7 @@ type Turn struct {
 	Token   func() (string, error) // the owner's Claude Code token (ADR 0021)
 	Allow   []string               // HeadlessAllow and AllowPrefixes, from the adapter as it is now
 	Journal *journal.Journal
-	Out     io.Writer // the lane's pane, nil for none
+	Out     io.Writer // where the turn's progress is shown, nil for nowhere
 	Binary  string    // claude, unless a test says otherwise
 	Environ []string  // the runner's own environment
 	Pool    string    // the quota pool of the stream's readings and a limit's park; the harness's name when empty
@@ -198,14 +197,14 @@ type Turn struct {
 type TurnResult struct {
 	Passed      bool
 	Reason      string // why it did not pass
-	Interrupted bool   // the runner was told to stop (its pane closed): no verdict on the lane
+	Interrupted bool   // the runner was told to stop: no verdict on the lane
 }
 
 // RunTurn runs one turn and returns when claude has ended. The verdict is the journal's: the
 // Stop hook's verify entry or a failure entry written during the turn. The stream's result
 // event is never read for it, since it says success for a lane that ended as failed. A turn
 // that ends with no verdict is journaled as a failure with what is known of why, and the
-// foreman, which finds the pane exited, wakes the lane within its budget. A turn that did not
+// foreman, which finds no turn running, wakes the lane within its budget. A turn that did not
 // pass and hit a usage limit is journaled as a park instead, which spends no wake.
 //
 // An error means the turn could not be run or judged at all.
@@ -480,7 +479,7 @@ func headlessArgs(rec Info, prompt string, resume bool) []string {
 var notSlug = regexp.MustCompile(`[^A-Za-z0-9-]`)
 
 // hasTranscript says whether Claude Code wrote a transcript for the lane's session, under the
-// worktree's path or, behind a symlink, its physical one (as rex/lane.lua looks).
+// worktree's path or, behind a symlink, its physical one.
 func hasTranscript(rec Info) bool {
 	dirs := []string{rec.Worktree}
 	if phys, err := filepath.EvalSymlinks(rec.Worktree); err == nil {
@@ -525,7 +524,7 @@ func launchEnv(environ []string, set map[string]string, drop []string) []string 
 }
 
 // turnStream takes claude's standard output: each whole line goes to the stream file and, for
-// what a person watching the pane should see and what the journal keeps, through the driver's
+// what a person watching the output should see and what the journal keeps, through the driver's
 // parser. It never fails the write, so claude is not stopped by a full disk mid-act; flush
 // reports it.
 type turnStream struct {
@@ -661,7 +660,7 @@ func (s *turnStream) line(line []byte) {
 // reading records the stream's quota windows when a value differs from what this turn last
 // wrote: claude repeats them. A turn's first reading is always written, so the pool's age is
 // that of the latest turn's news, not of the last change. A write that fails is said in the
-// pane and tried again at the next event; it is no verdict on the turn.
+// output and tried again at the next event; it is no verdict on the turn.
 func (s *turnStream) reading(q map[string]driver.QuotaWindow) {
 	if maps.Equal(q, s.quota) {
 		return
@@ -689,7 +688,7 @@ func commandOf(input json.RawMessage) string {
 	return string(input)
 }
 
-// printable drops the control characters of a model's text: the pane is a terminal.
+// printable drops the control characters of a model's text: it may be shown in a terminal.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
 		if r != '\n' && r != '\t' && unicode.IsControl(r) {
@@ -710,9 +709,8 @@ func clipBytes(s string, n int) string {
 	return s[:n] + "..."
 }
 
-// progress keeps the pane changing while claude runs: the foreman reads a pane that stays
-// still beside a silent heartbeat as a stall, and one long tool call is both. The turn's own
-// limit is what ends a hung one.
+// progress says that claude still runs while it says nothing itself, as in one long tool call.
+// The turn's own limit is what ends a hung one.
 func progress(w io.Writer, done <-chan struct{}, start time.Time) {
 	t := time.NewTicker(progressEvery)
 	defer t.Stop()
@@ -731,7 +729,7 @@ type syncWriter struct {
 	w  io.Writer
 }
 
-// Write never fails: a closed pane must not break off the reading of claude's output.
+// Write never fails: a closed output must not break off the reading of claude's.
 func (s *syncWriter) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

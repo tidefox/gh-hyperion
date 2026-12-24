@@ -73,7 +73,7 @@ func TestLaneReportIsNotWokenUntilHandedBack(t *testing.T) {
 	// The item is in Needs you now: even a red pull request wakes nothing.
 	f := foreman.Facts{
 		Item:  board.Item{ID: "PVTI_claim0102", Kind: "issue", Status: board.NeedsYou, Lane: "2", Repo: "acme/widgets", Number: 31},
-		Local: true, Entries: es, Pane: foreman.PaneAlive, Now: time.Now().Add(time.Hour),
+		Local: true, Entries: es, Now: time.Now().Add(time.Hour),
 		PR: &watch.Verdict{Verdict: watch.Red, Kind: watch.KindCIFailed, PR: 7, Head: "abc", Repo: "acme/widgets"},
 	}
 	if st := foreman.Plan(f); st.Action != foreman.ActNone || len(st.Ops) != 0 {

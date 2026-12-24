@@ -28,7 +28,8 @@ adapter file (`.hyperion.toml`). The design and build order are in `docs/plan.md
 
 - Go: one binary, `gh-hyperion`, run as `gh hyperion` (a gh extension) or on its own; short
   alias `hyp`. It holds no state of its own.
-- Lua 5.1 for Rex scripts (`rex/`): `foreman.lua` is the only long-running piece.
+- The only long-running pieces are `hyp foreman run`, the watch loop, and one detached process
+  per running lane turn (`hyp lane start` starts a lane by hand).
 - State lives in GitHub (board, issues, PRs) and git, plus a local append-only journal.
 - Tests run with no network: fake `gh` responses in `testdata/`.
 

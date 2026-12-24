@@ -51,7 +51,7 @@ func TestForemanRoutedLaneEscalatesOnSecondRedCI(t *testing.T) {
 	e.pushed(t, head1, 7)
 	setClaimClock(t, now.Add(10*time.Minute))
 	e.beat(t, hook.Beat{Event: "Stop", Time: now.Add(9 * time.Minute)})
-	s1 := e.tick(t, "alive", "done\n")
+	s1 := e.tick(t, "done\n")
 	if s1.Action != foreman.ActWake || s1.Kind != watch.KindCIFailed || s1.Escalation != nil {
 		t.Fatalf("1st red CI = %+v, want wake without escalation", s1)
 	}
@@ -69,7 +69,7 @@ func TestForemanRoutedLaneEscalatesOnSecondRedCI(t *testing.T) {
 	e.pushed(t, head2, 7)
 	setClaimClock(t, now.Add(20*time.Minute))
 	e.beat(t, hook.Beat{Event: "Stop", Time: now.Add(19 * time.Minute)})
-	s2 := e.tick(t, "alive", "done\n")
+	s2 := e.tick(t, "done\n")
 	if s2.Action != foreman.ActEscalate || s2.Kind != watch.KindCIFailed || s2.Escalation == nil {
 		t.Fatalf("2nd red CI = %+v, want escalate", s2)
 	}
@@ -109,7 +109,7 @@ func TestForemanRoutedLaneEscalatesOnSecondRedCI(t *testing.T) {
 	if rec.ModelClass != "medium" || rec.Model != "claude-sonnet-5-5" || !rec.Routed {
 		t.Fatalf("lane record after escalate = %+v, want medium / claude-sonnet-5-5 / routed", rec)
 	}
-	if rec.Launch.Env["HYPERION_MODEL"] != "claude-sonnet-5-5" || !contains(rec.Launch.Argv, "claude-sonnet-5-5") {
+	if rec.Launch.Env["HYPERION_MODEL"] != "claude-sonnet-5-5" {
 		t.Errorf("launch not updated: %+v", rec.Launch)
 	}
 
@@ -159,9 +159,9 @@ func TestForemanRoutedLaneEscalatesOutOfChokeWakes(t *testing.T) {
 	if _, err := e.jr.Append("acme-widgets", e.info.Item, lanerec.KindWake, map[string]any{"failure_kind": foreman.KindChoked, "n": 2}); err != nil {
 		t.Fatal(err)
 	}
-	// Pane exited after both choke wakes are spent -> escalates small -> medium!
+	// Stale after both choke wakes are spent -> escalates small -> medium!
 	setClaimClock(t, now.Add(35*time.Minute))
-	s := e.tick(t, "exited", "stalled\n")
+	s := e.tick(t, "stalled\n")
 	if s.Action != foreman.ActEscalate || s.Kind != foreman.KindChoked || s.Escalation == nil {
 		t.Fatalf("out of choke wakes = %+v, want escalate/choked", s)
 	}
@@ -189,7 +189,7 @@ func TestForemanPinnedLaneNeverEscalatesEndToEnd(t *testing.T) {
 	}
 	setClaimClock(t, now.Add(15*time.Minute))
 	e.beat(t, hook.Beat{Event: "Stop", Time: now.Add(14 * time.Minute)})
-	s1 := e.tick(t, "alive", "done\n")
+	s1 := e.tick(t, "done\n")
 	if s1.Action != foreman.ActWake || s1.Escalation != nil {
 		t.Fatalf("pinned 2nd red CI = %+v, want normal wake", s1)
 	}
@@ -201,7 +201,7 @@ func TestForemanPinnedLaneNeverEscalatesEndToEnd(t *testing.T) {
 	}
 	setClaimClock(t, now.Add(25*time.Minute))
 	e.beat(t, hook.Beat{Event: "Stop", Time: now.Add(24 * time.Minute)})
-	s2 := e.tick(t, "alive", "done\n")
+	s2 := e.tick(t, "done\n")
 	if s2.Action != foreman.ActNeedsYou || s2.Escalation != nil {
 		t.Fatalf("pinned 3rd red CI = %+v, want needs-you", s2)
 	}
@@ -210,35 +210,5 @@ func TestForemanPinnedLaneNeverEscalatesEndToEnd(t *testing.T) {
 	code, _, errb := hyp("lane", "escalate", "-C", e.root, "--class", "medium", "--model", "claude-sonnet-5-5", "--kind", "ci_failed", "--reason", "test", e.info.Item)
 	if code != 1 || !strings.Contains(errb, "pinned") {
 		t.Fatalf("hyp lane escalate on pinned lane: code %d, err %q, want code 1 pinned refusal", code, errb)
-	}
-}
-
-func TestRexScriptsSupportRoutingAndEscalationStatic(t *testing.T) {
-	foremanBytes, err := os.ReadFile(filepath.Join("..", "..", "rex", "foreman.lua"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	fsrc := string(foremanBytes)
-	for _, want := range []string{
-		`model=auto`,
-		`fresh=true`,
-		`truthy(op.fresh)`,
-		`(large quota threshold)`,
-	} {
-		if !strings.Contains(fsrc, want) {
-			t.Errorf("rex/foreman.lua missing %q", want)
-		}
-	}
-
-	laneBytes, err := os.ReadFile(filepath.Join("..", "..", "rex", "lane.lua"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	lsrc := string(laneBytes)
-	if !strings.Contains(lsrc, "truthy(args.fresh)") {
-		t.Errorf("rex/lane.lua missing fresh=true handling for escalated reopen")
-	}
-	if strings.Contains(lsrc, `if model == "" then`) {
-		t.Errorf("rex/lane.lua should let hyp claim decide when model is omitted (for [models] route = true)")
 	}
 }

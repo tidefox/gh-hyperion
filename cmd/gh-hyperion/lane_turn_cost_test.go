@@ -29,11 +29,11 @@ func TestRecordTurnCost(t *testing.T) {
 	if res.Cost.Source != quota.CostTurns || res.Cost.Windows["seven_day"] != 0.04 {
 		t.Fatalf("with a pool: cost = %+v", res.Cost)
 	}
-	// A pane lane keeps its estimate.
+	// A lane with no turn on record keeps its estimate.
 	fields, res = map[string]any{}, doneResult{}
 	recordTurnCost(claim, []journal.Entry{claim}, "", true, fields, &res)
 	if res.Cost != nil || len(fields) != 0 {
-		t.Fatalf("pane: cost = %+v, fields = %v", res.Cost, fields)
+		t.Fatalf("no turns: cost = %+v, fields = %v", res.Cost, fields)
 	}
 }
 

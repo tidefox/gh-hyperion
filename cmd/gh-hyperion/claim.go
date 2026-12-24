@@ -28,8 +28,8 @@ import (
 )
 
 const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model m] [--effort level] [--harness h] [--max-lanes n] [--repo owner/name] [<item>]
-      Claims the next item for a lane and prints the lane as JSON, for rex/lane.lua.
-      Picks from the Ready column by priority, then board order (hyp plan sets it); claims
+      Claims the next item for a lane and prints the lane as JSON. It starts nothing: hyp
+      lane start claims as this does and starts the lane's runner too. Picks from the Ready column by priority, then board order (hyp plan sets it); claims
       only items authored by the repository owner, the App (when configured), or a login in
       claim.trusted_authors; passes over human-gated items (gates.human labels, on the issue
       or in the item's hyperion block) unless --attended; passes over any Ready item missing
@@ -49,9 +49,10 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       Then: draft to issue (in --repo, else the remote of project.base), git worktree add -b
       {type}/{slug} at the adapter's worktree, the lane's record and harness settings in the
       state directory (never the worktree), for a Claude Code lane its private config
-      directory there too (<item>.claude, with CLAUDE_CONFIG_DIR and the owner's token from
-      the claude-oauth-token file in the launch; no token file, or an unusable one, refuses
-      the claim and says to run claude setup-token; ADR 0021), .hyperion/brief.md, the attribution commit-msg
+      directory there too (<item>.claude, with CLAUDE_CONFIG_DIR in the launch; the runner
+      reads the owner's token from the claude-oauth-token file at each turn; no token file,
+      or an unusable one, refuses the claim and says to run claude setup-token; ADR 0021),
+      .hyperion/brief.md, the attribution commit-msg
       hook, Lane and In progress on the board, and a "claim" line in the journal. Every
       refusal comes before the first change on GitHub. The first change is the item's claim
       lock, the reference refs/hyperion/claims/<item> in the repository of project.base's
@@ -67,7 +68,9 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       attribution trailer names the model that ran. --effort (else $HYPERION_EFFORT) is one of
       low, medium, high, xhigh or max: a Claude Code lane launches with --effort LEVEL, records
       it, and resumes with it; an unknown level, or any lane that is not Claude Code, is refused
-      before the claim changes anything on GitHub. With --self, see below. Does not fetch: run git fetch first.
+      before the claim changes anything on GitHub. A lane it launches runs headless, so a
+      harness with no headless mode (agy) is refused then too (ADR 0035): use --self. With
+      --self, see below. Does not fetch: run git fetch first.
       --self: the session running this command works the lane itself (an operator-run lane).
       It takes any Size. Everything else above is done, but nothing is launched, no harness hooks are written, and the
       foreman leaves the lane alone: it never wakes, nudges, pushes or rebases it, though it
@@ -182,12 +185,6 @@ func claimCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "claim:", err)
 		return 1
 	}
-	// The token goes to the launch alone: it is in what rex/lane.lua is handed, not in the
-	// lane's record on disk.
-	if info, err = launchWithToken(info); err != nil {
-		fmt.Fprintf(stderr, "claim: %s is claimed, but its launch has no token (%v); run lane done on it and fix the token file\n", lane.Describe(board.Item{ID: info.Item, Title: info.Title}), err)
-		return 1
-	}
 	return printJSON(stdout, stderr, "claim", info)
 }
 
@@ -208,20 +205,6 @@ func readClaudeToken() (string, error) {
 		return "", err
 	}
 	return lane.ReadClaudeToken(p)
-}
-
-// launchWithToken adds the token to the launch of a lane the foreman will start with Claude
-// Code. An operator-run lane, which nothing launches, any other harness, and a headless lane,
-// whose runner reads the token itself, are returned as they are.
-func launchWithToken(info lane.Info) (lane.Info, error) {
-	if !harnessTakesToken(info.Harness) || info.Operator() || info.ConfigDir == "" || info.Runner == lanerec.RunnerHeadless {
-		return info, nil
-	}
-	tok, err := readClaudeToken()
-	if err != nil {
-		return info, err
-	}
-	return lane.WithClaudeToken(info, tok), nil
 }
 
 func printJSON(stdout, stderr io.Writer, name string, v any) int {
@@ -503,6 +486,9 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 				return lane.Info{}, err
 			}
 		}
+		if err := checkHeadless(chosenHarness); err != nil {
+			return lane.Info{}, fmt.Errorf("%s is still Ready: %w", lane.Describe(item), err)
+		}
 		choice = chosenModel
 		info.ModelClass = choice.Class
 		info.Routed = choice.Routed
@@ -513,17 +499,14 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 				return lane.Info{}, err
 			}
 		}
-		if harnessTakesToken(chosenHarness) {
-			// A Claude Code lane signs in with the owner's token and runs from a config
-			// directory of its own (ADR 0021). With no usable token the claim refuses here, before
-			// it makes a worktree, and never falls back to the user's own login. A lane that falls
-			// to agy needs neither.
-			if _, err := readClaudeToken(); err != nil {
-				return lane.Info{}, fmt.Errorf("%s is still Ready: %w", lane.Describe(item), err)
-			}
-			if info.ConfigDir, err = jr.File(info.Project, info.Item, lanerec.ConfigExt); err != nil {
-				return lane.Info{}, err
-			}
+		// A Claude Code lane signs in with the owner's token and runs from a config directory of
+		// its own (ADR 0021). With no usable token the claim refuses here, before it makes a
+		// worktree, and never falls back to the user's own login.
+		if _, err := readClaudeToken(); err != nil {
+			return lane.Info{}, fmt.Errorf("%s is still Ready: %w", lane.Describe(item), err)
+		}
+		if info.ConfigDir, err = jr.File(info.Project, info.Item, lanerec.ConfigExt); err != nil {
+			return lane.Info{}, err
 		}
 		if info, err = lane.Harness([]string{chosenHarness}, choice.Model, info, hyp, lookPath); err != nil {
 			return lane.Info{}, err
@@ -531,9 +514,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		if info, err = lane.WithEffort(info, o.effort); err != nil {
 			return lane.Info{}, err
 		}
-		if a.Lab.LaneRunner == adapter.RunnerHeadless && harnessRunsHeadless(info.Harness) && info.ConfigDir != "" {
-			info = lane.Headless(info, hyp)
-		}
+		info = lane.Headless(info, hyp)
 	}
 	if err := checkClaimQuotaWithPoll(ctx, jr, a.Project.Name, info.Harness, info.Model, item.Size, items, local, clock(), !quotaPolled, stderr); err != nil {
 		return lane.Info{}, err
@@ -1181,6 +1162,15 @@ func countRunningForHarness(jr *journal.Journal, project string, items []board.I
 func harnessRunsHeadless(harness string) bool {
 	d, err := driver.Get(harness)
 	return err == nil && d.Caps().Headless
+}
+
+// checkHeadless refuses to launch a lane for a harness that cannot run one: Hyperion opens no
+// terminal (docs/adr/0035-remove-rex-now.md). A lane also signs in with the owner's token.
+func checkHeadless(harness string) error {
+	if harnessRunsHeadless(harness) && harnessTakesToken(harness) {
+		return nil
+	}
+	return fmt.Errorf("the %s harness has no headless mode: work the item yourself with hyp claim --self --harness %s, or put a harness with one first in harness.order", harness, harness)
 }
 
 // harnessTakesToken reports whether a lane of harness signs in with the owner's token and a

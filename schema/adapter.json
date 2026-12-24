@@ -333,9 +333,9 @@
       "additionalProperties": false,
       "properties": {
         "lane_runner": {
-          "description": "How a Claude Code lane runs: \"pane\" is its terminal UI in a Rex pane; \"headless\" runs each turn as claude -p, its stream in the state directory. Fixed for a lane at its claim.",
+          "description": "How a lane runs: \"headless\" runs each turn as claude -p, its stream in the state directory. The only value: the \"pane\" runner was removed (docs/adr/0035).",
           "type": "string",
-          "enum": ["pane", "headless"],
+          "enum": ["headless"],
           "default": "headless"
         },
         "conversation": {

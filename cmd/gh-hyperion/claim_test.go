@@ -33,10 +33,9 @@ func private(t *testing.T, path string) bool {
 	return err == nil && st.Mode().Perm() == 0o600
 }
 
-// claimAdapter is baseAdapter with pane lanes, which most claim and foreman tests are about.
-const claimAdapter = baseAdapter + "\n[lab]\nlane_runner = \"pane\"\n"
+// claimAdapter is what the claim and foreman tests use: baseAdapter as it is.
+const claimAdapter = baseAdapter
 
-// baseAdapter does not set lab.lane_runner, so its lanes are headless.
 const baseAdapter = `[project]
 name = "acme-widgets"
 board = "acme/3"
@@ -154,10 +153,12 @@ func TestClaimPicksAndSetsUpALane(t *testing.T) {
 		info.Brief != filepath.Join(wt, ".hyperion", "brief.md") || info.Base != "origin/main" {
 		t.Fatalf("info = %+v", info)
 	}
-	for _, want := range []string{"claude", "--session-id", info.Session, "--model", "claude-sonnet-5-5", "--settings", info.Settings} {
-		if !contains(info.Launch.Argv, want) {
-			t.Errorf("argv %v lacks %q", info.Launch.Argv, want)
-		}
+	// The launch is the runner, which builds claude's own command at every turn.
+	if want := []string{"/opt/hyp/hyp", "lane", "headless", "-C", e.root, info.Item}; info.Runner != lanerec.RunnerHeadless || !reflect.DeepEqual(info.Launch.Argv, want) {
+		t.Errorf("runner %q, argv %v, want %v", info.Runner, info.Launch.Argv, want)
+	}
+	if info.Session == "" || info.Settings == "" {
+		t.Errorf("no session or settings: %+v", info)
 	}
 	if info.Launch.Env["HYPERION_HARNESS"] != "claude-code" || !contains(info.Launch.Drop, "GH_TOKEN") {
 		t.Errorf("launch = %+v", info.Launch)
@@ -199,11 +200,10 @@ func TestClaimPicksAndSetsUpALane(t *testing.T) {
 		!strings.Contains(string(brief), "make verify") {
 		t.Errorf("brief = %q, %v", brief, err)
 	}
-	// The printed launch holds the owner's token for rex/lane.lua; the records on disk do not.
-	if info.Launch.Env[lane.ClaudeTokenEnv] != testClaudeToken {
-		t.Errorf("the printed launch has no token: %v", info.Launch.Env)
+	// Neither the printed launch nor a record holds the owner's token: the runner reads it.
+	if _, ok := info.Launch.Env[lane.ClaudeTokenEnv]; ok || strings.Contains(out, testClaudeToken) {
+		t.Errorf("the printed lane holds the token: %v", info.Launch.Env)
 	}
-	info = withoutToken(info)
 	rec, err := lane.FindRecord(wt)
 	if err != nil || !reflect.DeepEqual(rec, info) {
 		t.Errorf("lane.json = %+v, %v", rec, err)
@@ -499,9 +499,9 @@ func claimed(t *testing.T, e *claimEnv) lane.Info {
 	return info
 }
 
-// rex/lane.lua reopens a lane from `hyp lane record`: the launch command, the credentials to
-// remove and the settings that hold the hooks. The agent controls the worktree's lane.json, so
-// the answer is the state directory's record whatever that copy says.
+// `hyp lane record` prints a lane's launch command, the credentials to remove and the settings
+// that hold the hooks. The agent controls the worktree's lane.json, so the answer is the state
+// directory's record whatever that copy says.
 func TestLaneRecordIgnoresTheWorktreesCopy(t *testing.T) {
 	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
 	info := claimed(t, e)
@@ -516,8 +516,8 @@ func TestLaneRecordIgnoresTheWorktreesCopy(t *testing.T) {
 		t.Fatalf("code %d, stderr %q", code, errb)
 	}
 	var got lane.Info
-	if err := json.Unmarshal([]byte(out), &got); err != nil || !reflect.DeepEqual(got, withoutToken(info)) {
-		t.Errorf("record = %+v, %v; want %+v", got, err, withoutToken(info))
+	if err := json.Unmarshal([]byte(out), &got); err != nil || !reflect.DeepEqual(got, info) {
+		t.Errorf("record = %+v, %v; want %+v", got, err, info)
 	}
 	if code, _, errb := hyp("lane", "record", "-C", e.root, "PVTI_nope"); code != 1 || !strings.Contains(errb, "no lane record") {
 		t.Errorf("an unknown lane: code %d, stderr %q", code, errb)
@@ -674,92 +674,6 @@ func TestLaneDoneWhenCleanupRemovesTheWorktree(t *testing.T) {
 	}
 	if paths, _ := (lane.Repo{Dir: e.root}).Worktrees(context.Background()); len(paths) != 1 {
 		t.Errorf("a stale worktree entry is left: %v", paths)
-	}
-}
-
-func TestClaimAgyTrustsOnlyWorktreeAndLaneDoneRemovesIt(t *testing.T) {
-	agyAdapter := strings.Replace(claimAdapter, `cleanup = "make clean"`, "", 1) + "\n[harness]\norder = [\"agy\"]\n"
-	e := newClaimEnv(t, agyAdapter, "claim-items.json", writeOps)
-	// Give the user their own agy settings file: claim and lane done must never modify it.
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	userSettingsPath := filepath.Join(home, ".gemini", "antigravity-cli", "settings.json")
-	userSettings := []byte("{\n  \"trustedWorkspaces\": [\"/existing/workspace\"]\n}\n")
-	if err := os.MkdirAll(filepath.Dir(userSettingsPath), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(userSettingsPath, userSettings, 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	info := claimed(t, e)
-	if info.Harness != "agy" {
-		t.Fatalf("harness = %q, want agy", info.Harness)
-	}
-	wantSettings, err := e.jr.File(info.Project, info.Item, lanerec.SettingsExt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if info.Settings != wantSettings || !private(t, info.Settings) {
-		t.Fatalf("settings = %q (want %q), private = %v", info.Settings, wantSettings, private(t, info.Settings))
-	}
-	wantArgv := []string{"agy", "--model", "claude-sonnet-5-5", "--mode", "auto", "--settings", info.Settings, "--prompt-interactive", lane.Prompt}
-	if !reflect.DeepEqual(info.Launch.Argv, wantArgv) {
-		t.Errorf("argv = %q, want %q", info.Launch.Argv, wantArgv)
-	}
-	if _, err := os.Stat(filepath.Join(info.Worktree, lane.Dir, "settings.json")); err == nil {
-		t.Error("the worktree holds a settings file the agent could edit")
-	}
-
-	// The per-session settings file trusts only the lane's canonical worktree.
-	raw, err := os.ReadFile(info.Settings)
-	if err != nil {
-		t.Fatalf("read agy settings: %v", err)
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		t.Fatalf("unmarshal agy settings %q: %v", raw, err)
-	}
-	wantWT := info.Worktree
-	if resolved, err := filepath.EvalSymlinks(wantWT); err == nil {
-		wantWT = resolved
-	}
-	if got := parsed; !reflect.DeepEqual(got, map[string]any{"trustedWorkspaces": []any{wantWT}}) {
-		t.Errorf("agy settings = %#v, want trustedWorkspaces=[%q] only", got, wantWT)
-	}
-	if got, err := os.ReadFile(userSettingsPath); err != nil || string(got) != string(userSettings) {
-		t.Errorf("user settings.json changed at claim: %q, %v", got, err)
-	}
-
-	// After lane done, the per-session trust file is gone and the worktree is no longer trusted.
-	e.s.On("Items", "claim-items-running.json")
-	code, out, errb := hyp("lane", "done", "-C", e.root, "PVTI_claim0102")
-	if code != 0 {
-		t.Fatalf("lane done: code %d, stdout %q, stderr %q", code, out, errb)
-	}
-	if _, err := os.Stat(info.Settings); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("agy settings still exists after lane done: %v", err)
-	}
-	if got, err := os.ReadFile(userSettingsPath); err != nil || string(got) != string(userSettings) {
-		t.Errorf("user settings.json changed at lane done: %q, %v", got, err)
-	}
-}
-
-func TestClaimAgyFailureRemovesTrustSettings(t *testing.T) {
-	agyAdapter := claimAdapter + "\n[harness]\norder = [\"agy\"]\n"
-	e := newClaimEnv(t, agyAdapter, "claim-items.json", func(s *boardtest.Server) {
-		s.On("Repo", "repo.json").On("Convert", "claim-convert.json").OnRaw("SetField", 502, `{"message":"Bad gateway"}`)
-	})
-	code, _, errb := hyp("claim", "-C", e.root)
-	if code != 1 || !strings.Contains(errb, "undone") {
-		t.Fatalf("code %d, stderr %q", code, errb)
-	}
-	settingsPath, err := e.jr.File("acme-widgets", "PVTI_claim0102", lanerec.SettingsExt)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(settingsPath); !errors.Is(err, os.ErrNotExist) {
-		t.Errorf("aborted agy claim left settings file %s: %v", settingsPath, err)
 	}
 }
 
@@ -1531,7 +1445,7 @@ func TestClaimQuotaUnpacedWhenHarnessHasNoPool(t *testing.T) {
 	agyAdapter := claimAdapter + "\n[harness]\norder = [\"agy\"]\n"
 	e := newClaimEnv(t, agyAdapter, "claim-items.json", writeOps)
 	// No snapshot exists at all, yet agy has no pool configured so claim succeeds.
-	if code, _, errb := hyp("claim", "-C", e.root); code != 0 {
+	if code, _, errb := hyp("claim", "-C", e.root, "--self", "--harness", "agy"); code != 0 {
 		t.Fatalf("expected agy claim to be unpaced: code %d, stderr %q", code, errb)
 	}
 }

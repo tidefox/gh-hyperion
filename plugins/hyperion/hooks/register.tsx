@@ -27,10 +27,6 @@ const ROOT_SCRIPT = 'd=$1; case $d in "~"|"~/"*) d="$HOME${d#\\~}";; esac; cd "$
 /** The newest lines of the ten newest journals, `item<TAB>json` each. */
 const FEED_SCRIPT =
   'd="${XDG_STATE_HOME:-$HOME/.local/state}/hyperion/$1"; ls -t "$d"/*.jsonl 2>/dev/null | head -n 10 | while IFS= read -r f; do i=$(basename "$f" .jsonl); tail -n 6 "$f" | awk -v i="$i" \'{print i "\\t" $0}\'; done'
-/** Every foreman process, `pid<TAB>start<TAB>cmdline`. The pattern is split so this shell's own command line does not match it. */
-const FOREMAN_SCRIPT =
-  '[ -d /proc/self ] || exit 0; for p in /proc/[0-9]*; do a=$(tr "\\0" " " < "$p/cmdline" 2>/dev/null); case "$a" in *"forem""an.lua"*) printf "%s\\t%s\\t%s\\n" "${p#/proc/}" "$(stat -c %Y "$p" 2>/dev/null)" "$a";; esac; done'
-
 type Options = { project: string; hyp: string; appId: string; boardTokenFile: string; pollSeconds: number; blockBackground: string }
 
 function optionsOf(raw: Record<string, unknown> | undefined): Options {
@@ -136,12 +132,15 @@ async function pollLocal($: EngineInterface) {
   try {
     const s = await read($, snapshot)
     const p = s.project ?? (await project($))
-    const [feed, foreman] = await Promise.all([p ? sh($, FEED_SCRIPT, [p.name]) : Promise.resolve(null), sh($, FOREMAN_SCRIPT, [])])
+    const [feed, foreman] = await Promise.all([
+      p ? sh($, FEED_SCRIPT, [p.name]) : Promise.resolve(null),
+      p ? hyp($, p.dir, ['foreman', 'show', '-C', p.dir, '--json']) : Promise.resolve(null),
+    ])
     await update($, snapshot, x => ({
       ...x,
       project: x.project ?? p,
       feed: feed ? parseFeed(feed.stdout, FEED_MAX) : x.feed,
-      foreman: parseForeman(foreman.stdout, p?.dir ?? ''),
+      foreman: foreman ? parseForeman(foreman.stdout) : null,
     }))
   } finally {
     localBusy = false

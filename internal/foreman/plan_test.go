@@ -16,8 +16,8 @@ func facts(mods ...func(*Facts)) Facts {
 	f := Facts{
 		Item:  board.Item{ID: "PVTI_x", Kind: "issue", Status: board.InProgress, Lane: "1", Repo: "acme/widgets", Number: 31},
 		Local: true, Dir: "/src/acme-widgets", Worktree: "/src/acme-widgets-x", Branch: "feat/x",
-		Entries: []journal.Entry{entry(0, "claim")}, Pane: PaneAlive,
-		Choke: Choke{State: StateTurnEnded}, Ahead: 1, Head: "abc", Pushed: "abc",
+		Entries: []journal.Entry{entry(0, "claim")},
+		Choke:   Choke{State: StateTurnEnded}, Ahead: 1, Head: "abc", Pushed: "abc",
 		Now: at.Add(time.Hour), // long after the claim at `at`: no grace
 	}
 	for _, m := range mods {
@@ -36,10 +36,6 @@ func ops(s Step) string {
 		switch o.Op {
 		case "hyp":
 			parts = append(parts, "hyp:"+o.Argv[0])
-		case "send":
-			parts = append(parts, "send")
-		case "key":
-			parts = append(parts, "key:"+o.Key)
 		default:
 			parts = append(parts, o.Op)
 		}
@@ -53,10 +49,7 @@ func TestPlan(t *testing.T) {
 			f.Entries = append(f.Entries, entry(10, "wake", "failure_kind", kind), entry(11, "wake", "failure_kind", kind))
 		}
 	}
-	justClaimed := func(f *Facts) { f.Now = at.Add(10 * time.Second) }
-	beat := func(event string, age int) func(*Facts) {
-		return func(f *Facts) { f.Choke.BeatEvent, f.Choke.BeatAgeSecs = event, age }
-	}
+	running := func(f *Facts) { f.Running = true }
 	for _, tc := range []struct {
 		name   string
 		f      Facts
@@ -65,33 +58,22 @@ func TestPlan(t *testing.T) {
 		ops    string
 	}{
 		{"another host's lane", facts(func(f *Facts) { f.Local = false }), ActNone, "", ""},
-		{"a merged pull request closes the lane", facts(func(f *Facts) { f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane close_pane"},
-		{"a human merged it out of Needs you", facts(func(f *Facts) { f.Item.Status = board.NeedsYou; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane close_pane"},
-		{"merged, pane already gone", facts(func(f *Facts) { f.Pane = PaneMissing; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
+		{"a merged pull request closes the lane", facts(func(f *Facts) { f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane stop_turn"},
+		{"a human merged it out of Needs you", facts(func(f *Facts) { f.Item.Status = board.NeedsYou; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane stop_turn"},
 		{"Needs you waits for the human", facts(func(f *Facts) { f.Item.Status = board.NeedsYou; f.PR = verdict(watch.Red, "ci_failed") }), ActNone, "", ""},
 		{"closed without a merge", facts(func(f *Facts) { f.PR = verdict(watch.Closed, "pr_closed") }), ActNeedsYou, "pr_closed", "hyp:needs-you"},
 		{"permission prompt: at once", facts(func(f *Facts) { f.Choke.State = StatePermissionPrompt }), ActNeedsYou, "permission_prompt", "hyp:needs-you"},
 		{"working", facts(func(f *Facts) { f.Choke = Choke{State: StateWorking, Reason: "fresh"} }), ActNone, "", ""},
-		{"choked: nudge", facts(func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActWake, "choked", "hyp:brief hyp:wake-decision key:escape send key:enter"},
-		{"choked, budget used: kill and ask", facts(used("choked"), func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActNeedsYou, "choked", "hyp:needs-you close_pane"},
-		{"harness exited mid-turn: resume", facts(func(f *Facts) { f.Pane = PaneExited; f.Choke = Choke{State: StateWorking} }), ActWake, "choked", "hyp:brief hyp:wake-decision reopen"},
-		{"pane gone mid-turn, budget used", facts(used("choked"), func(f *Facts) { f.Pane = PaneMissing; f.Choke = Choke{State: StateWorking} }), ActNeedsYou, "choked", "hyp:needs-you"},
-		// A foreman tick between a claim and its pane's label sees no pane: the first harness is
-		// starting, and a reopen would run a second one on the same session.
-		{"just claimed, pane missing: wait", facts(justClaimed, func(f *Facts) { f.Pane = PaneMissing; f.Choke = Choke{State: StateWorking} }), ActNone, "", ""},
-		{"just claimed, pane exited: wait", facts(justClaimed, func(f *Facts) { f.Pane = PaneExited; f.Choke = Choke{State: StateWorking} }), ActNone, "", ""},
-		{"just claimed, pane missing, choked: still wait", facts(justClaimed, func(f *Facts) { f.Pane = PaneMissing; f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActNone, "", ""},
-		{"just claimed, pane alive and choked: nudge", facts(justClaimed, func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActWake, "choked", "hyp:brief hyp:wake-decision key:escape send key:enter"},
-		{"just claimed, turn ended, pane gone: carry on", facts(justClaimed, func(f *Facts) { f.Pane = PaneMissing }), ActNone, "", ""},
-		{"just claimed, a merged pull request still closes", facts(justClaimed, func(f *Facts) { f.Pane = PaneMissing; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
-		{"grace over, pane missing: resume", facts(func(f *Facts) { f.Now = at.Add(ClaimGrace); f.Pane = PaneMissing; f.Choke = Choke{State: StateWorking} }), ActWake, "choked", "hyp:brief hyp:wake-decision reopen"},
-		// A harness that beat a moment ago is alive, whatever the pane says.
-		{"pane missing, harness beat a moment ago: no reopen", facts(beat("PostToolUse", 20), func(f *Facts) { f.Pane = PaneMissing; f.Choke.State = StateWorking }), ActNone, "", ""},
-		{"pane exited, harness beat a moment ago: no reopen", facts(beat("verify_start", 20), func(f *Facts) { f.Pane = PaneExited; f.Choke.State = StateWorking }), ActNone, "", ""},
-		{"pane missing, last beat long ago: resume", facts(beat("PostToolUse", int(ClaimGrace/time.Second)), func(f *Facts) { f.Pane = PaneMissing; f.Choke.State = StateWorking }), ActWake, "choked", "hyp:brief hyp:wake-decision reopen"},
-		{"CI red, harness beat a moment ago, pane gone: no reopen", facts(beat("StopBlocked", 5), func(f *Facts) { f.Pane = PaneMissing; f.PR = verdict(watch.Red, "ci_failed") }), ActNone, "", ""},
-		{"CI red, turn ended, pane gone: resume", facts(beat("Stop", 5), func(f *Facts) { f.Pane = PaneMissing; f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision reopen"},
-		{"verify failed twice", facts(func(f *Facts) { f.Choke.TurnFailed = true }), ActWake, "verify_failed", "hyp:brief hyp:wake-decision send key:enter"},
+		{"choked: nudge", facts(func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActWake, "choked", "hyp:brief hyp:wake-decision reopen"},
+		{"choked, budget used: ask", facts(used("choked"), func(f *Facts) { f.Choke = Choke{State: StateChoked, Reason: "frozen"} }), ActNeedsYou, "choked", "hyp:needs-you"},
+		{"a turn died with no Stop hook: wake", facts(func(f *Facts) { f.Choke = Choke{State: StateStale, Reason: "no turn"} }), ActWake, "choked", "hyp:brief hyp:wake-decision reopen"},
+		{"a turn died, budget used", facts(used("choked"), func(f *Facts) { f.Choke = Choke{State: StateStale, Reason: "no turn"} }), ActNeedsYou, "choked", "hyp:needs-you"},
+		// No second turn starts beside a running one.
+		{"a turn runs, though it looks stale: wait", facts(running, func(f *Facts) { f.Choke = Choke{State: StateStale, Reason: "no turn"} }), ActNone, "", ""},
+		{"a turn runs on red CI: wait", facts(running, func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActNone, "", ""},
+		{"a turn runs on unpushed work: wait", facts(running, func(f *Facts) { f.Pushed = "" }), ActNone, "", ""},
+		{"a merged pull request closes even while a turn runs", facts(running, func(f *Facts) { f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane stop_turn"},
+		{"verify failed twice", facts(func(f *Facts) { f.Choke.TurnFailed = true }), ActWake, "verify_failed", "hyp:brief hyp:wake-decision reopen"},
 		{"verify failed, budget used", facts(used("verify_failed"), func(f *Facts) { f.Choke.TurnFailed = true }), ActNeedsYou, "verify_failed", "hyp:needs-you"},
 		{"ended with unpushed work", facts(func(f *Facts) { f.Pushed = "" }), ActPush, "", "hyp:push"},
 		{"ended with new commits since the push", facts(func(f *Facts) { f.Head = "def" }), ActPush, "", "hyp:push"},
@@ -106,7 +88,7 @@ func TestPlan(t *testing.T) {
 		{"pre_pr failed at this head: wake", facts(func(f *Facts) {
 			f.Pushed = ""
 			f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "abc", "reason", "scrub failed"))
-		}), ActWake, "pre_pr_failed", "hyp:brief hyp:wake-decision send key:enter"},
+		}), ActWake, "pre_pr_failed", "hyp:brief hyp:wake-decision reopen"},
 		{"pre_pr failed at this head, wakes used", facts(used("pre_pr_failed"), func(f *Facts) {
 			f.Pushed = ""
 			f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "abc"))
@@ -114,7 +96,7 @@ func TestPlan(t *testing.T) {
 		{"pre_pr failed, woken, nothing committed: wake again", facts(func(f *Facts) {
 			f.Pushed = ""
 			f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "abc"), entry(2, "wake", "failure_kind", "pre_pr_failed"))
-		}), ActWake, "pre_pr_failed", "hyp:brief hyp:wake-decision send key:enter"},
+		}), ActWake, "pre_pr_failed", "hyp:brief hyp:wake-decision reopen"},
 		{"pre_pr failed, then a new commit: push again", facts(func(f *Facts) {
 			f.Pushed, f.Head = "", "def"
 			f.Entries = append(f.Entries, entry(1, "pre_pr_failed", "sha", "abc"), entry(2, "wake", "failure_kind", "pre_pr_failed"))
@@ -132,10 +114,10 @@ func TestPlan(t *testing.T) {
 		{"green asks for review", facts(func(f *Facts) { f.PR = verdict(watch.Green, "") }), ActReview, "", "hyp:in-review"},
 		{"green and already in review", facts(func(f *Facts) { f.Item.Status = board.InReview; f.PR = verdict(watch.Green, "") }), ActNone, "", ""},
 		{"green under a human gate", facts(func(f *Facts) { f.Gated = "risk:high"; f.PR = verdict(watch.Green, "") }), ActNeedsYou, "gate", "hyp:needs-you"},
-		{"red: wake", facts(func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision send key:enter"},
-		{"red conflict: wake", facts(func(f *Facts) { f.PR = verdict(watch.Red, "conflict") }), ActWake, "conflict", "hyp:brief hyp:wake-decision send key:enter"},
+		{"red: wake", facts(func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision reopen"},
+		{"red conflict: wake", facts(func(f *Facts) { f.PR = verdict(watch.Red, "conflict") }), ActWake, "conflict", "hyp:brief hyp:wake-decision reopen"},
 		{"red, wakes used", facts(used("ci_failed"), func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActNeedsYou, "ci_failed", "hyp:needs-you"},
-		{"red, but another kind's budget is used", facts(used("conflict"), func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision send key:enter"},
+		{"red, but another kind's budget is used", facts(used("conflict"), func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }), ActWake, "ci_failed", "hyp:brief hyp:wake-decision reopen"},
 		{"red, a human must act", facts(func(f *Facts) { f.PR = verdict(watch.Red, "action_required") }), ActNeedsYou, "action_required", "hyp:needs-you"},
 		{"red, cancelled", facts(func(f *Facts) { f.PR = verdict(watch.Red, "ci_cancelled") }), ActNeedsYou, "ci_cancelled", "hyp:needs-you"},
 		{"CI never started", facts(func(f *Facts) { f.PR = verdict(watch.NoStart, "ci_no_start") }), ActNeedsYou, "ci_no_start", "hyp:needs-you"},
@@ -146,7 +128,7 @@ func TestPlan(t *testing.T) {
 			t.Errorf("%s: %s/%s [%s] (%s), want %s/%s [%s]", tc.name, s.Action, s.Kind, ops(s), s.Reason, tc.action, tc.kind, tc.ops)
 		}
 		for _, o := range s.Ops {
-			if strings.Contains(strings.Join(o.Argv, " "), "merge") || strings.Contains(strings.ToLower(o.Text), "merge") {
+			if strings.Contains(strings.Join(o.Argv, " "), "merge") || strings.Contains(strings.ToLower(o.Prompt), "merge") {
 				t.Errorf("%s: the plan merges: %+v", tc.name, o)
 			}
 		}
@@ -185,13 +167,13 @@ func TestPlanOpsAreComplete(t *testing.T) {
 	if w := s.Ops[1].Argv; w[0] != "wake-decision" || !contains(w, "--record") || w[len(w)-1] != "ci_failed" || w[len(w)-2] != "PVTI_x" {
 		t.Errorf("wake argv %v", w)
 	}
-	if send := s.Ops[2]; send.Op != "send" || !strings.Contains(send.Text, "brief.md") || strings.Contains(send.Text, "reason of red") {
-		t.Errorf("wake text %q (CI output is never typed into a pane)", send.Text)
+	if re := s.Ops[2]; re.Op != "reopen" || !strings.Contains(re.Prompt, "brief.md") || strings.Contains(re.Prompt, "reason of red") {
+		t.Errorf("wake text %q (CI output is never put in the prompt)", re.Prompt)
 	}
 	if push := Plan(facts(func(f *Facts) { f.Pushed = "" })).Ops[0]; strings.Join(push.Argv, " ") != "push -C /src/acme-widgets-x" {
 		t.Errorf("push argv %v", push.Argv)
 	}
-	if n := Plan(facts(func(f *Facts) { f.Choke.State = StatePermissionPrompt })).Ops[0]; n.Stdin != "screen" || !contains(n.Argv, "permission_prompt") {
+	if n := Plan(facts(func(f *Facts) { f.Choke.State = StatePermissionPrompt })).Ops[0]; !contains(n.Argv, "permission_prompt") {
 		t.Errorf("needs-you op %+v", n)
 	}
 }
@@ -263,7 +245,7 @@ func TestPlanPauseAndBudgetGateClaimAndNeverKillRunningLanes(t *testing.T) {
 				f.ClaimGate = tc.gate
 			})
 			s := Plan(f)
-			if s.Action != ActClose || ops(s) != "hyp:board hyp:lane close_pane" {
+			if s.Action != ActClose || ops(s) != "hyp:board hyp:lane stop_turn" {
 				t.Fatalf("merged lane must still close: %+v (%s)", s, ops(s))
 			}
 			if s.ClaimNext != tc.claimNext || s.ClaimBlocked != tc.claimBlocked {
@@ -290,7 +272,7 @@ func TestPlanPauseAndBudgetGateClaimAndNeverKillRunningLanes(t *testing.T) {
 		}{
 			{"working", func(f *Facts) { f.Choke = Choke{State: StateWorking, Reason: "fresh"} }, ActNone, ""},
 			{"unpushed commits", func(f *Facts) { f.Pushed = "" }, ActPush, "hyp:push"},
-			{"red CI wakes", func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }, ActWake, "hyp:brief hyp:wake-decision send key:enter"},
+			{"red CI wakes", func(f *Facts) { f.PR = verdict(watch.Red, "ci_failed") }, ActWake, "hyp:brief hyp:wake-decision reopen"},
 			{"green CI reviews", func(f *Facts) { f.PR = verdict(watch.Green, "") }, ActReview, "hyp:in-review"},
 		} {
 			t.Run(gname+"/"+tc.name, func(t *testing.T) {
@@ -300,7 +282,7 @@ func TestPlanPauseAndBudgetGateClaimAndNeverKillRunningLanes(t *testing.T) {
 					t.Fatalf("got %s [%s], want %s [%s]", s.Action, ops(s), tc.action, tc.ops)
 				}
 				for _, o := range s.Ops {
-					if o.Op == "close_pane" {
+					if o.Op == "stop_turn" {
 						t.Fatalf("killed running lane's session to enforce %s: %+v", gname, s.Ops)
 					}
 				}
@@ -433,7 +415,7 @@ func TestPlanRebaseAndForcedPush(t *testing.T) {
 			}),
 			action: ActWake,
 			kind:   watch.KindConflict,
-			ops:    "hyp:brief hyp:wake-decision send key:enter",
+			ops:    "hyp:brief hyp:wake-decision reopen",
 		},
 		{
 			name: "rebase conflict woken once, still same head: wakes again",
@@ -446,7 +428,7 @@ func TestPlanRebaseAndForcedPush(t *testing.T) {
 			}),
 			action: ActWake,
 			kind:   watch.KindConflict,
-			ops:    "hyp:brief hyp:wake-decision send key:enter",
+			ops:    "hyp:brief hyp:wake-decision reopen",
 		},
 		{
 			name: "rebase conflict, budget used: needs you",
@@ -468,7 +450,7 @@ func TestPlanRebaseAndForcedPush(t *testing.T) {
 			}),
 			action: ActWake,
 			kind:   KindVerifyFailed,
-			ops:    "hyp:brief hyp:wake-decision send key:enter",
+			ops:    "hyp:brief hyp:wake-decision reopen",
 		},
 		{
 			name: "rebase attribution failure: needs you immediately",
@@ -503,7 +485,7 @@ func TestPlanRebaseAndForcedPush(t *testing.T) {
 			}),
 			action: ActWake,
 			kind:   KindPrePRFailed,
-			ops:    "hyp:brief hyp:wake-decision send key:enter",
+			ops:    "hyp:brief hyp:wake-decision reopen",
 		},
 		{
 			name: "two push failures inside hyp rebase: needs you",
@@ -524,7 +506,7 @@ func TestPlanRebaseAndForcedPush(t *testing.T) {
 			}),
 			action:   ActWake,
 			kind:     watch.KindConflict,
-			ops:      "hyp:brief hyp:wake-decision send key:enter",
+			ops:      "hyp:brief hyp:wake-decision reopen",
 			noRecord: true,
 		},
 		{
@@ -564,14 +546,14 @@ func TestPlanRebaseAndForcedPush(t *testing.T) {
 	}
 }
 
-// An operator-run lane has no pane and no hooks: the operator's own session works it. The plan
-// never wakes, reopens, nudges, pushes, rebases or closes a pane for it, and never calls it
+// An operator-run lane has no turns and no hooks: the operator's own session works it. The plan
+// never wakes, reopens, pushes, rebases or stops a turn for it, and never calls it
 // choked. The acts that do not touch the session stay: closing the lane after a merge, and the
 // board handoffs that a person reads.
 func TestPlanOperatorLane(t *testing.T) {
 	op := func(mods ...func(*Facts)) Facts {
 		return facts(append([]func(*Facts){func(f *Facts) {
-			f.Operator, f.Pane, f.Choke = true, PaneMissing, Choke{}
+			f.Operator, f.Choke = true, Choke{}
 			f.Entries = []journal.Entry{entry(0, "claim", "mode", "operator")}
 		}}, mods...)...)
 	}
@@ -587,8 +569,7 @@ func TestPlanOperatorLane(t *testing.T) {
 		kind   string
 		ops    string
 	}{
-		{"no pane, no heartbeat, long after the claim", op(), ActNone, "", ""},
-		{"pane exited", op(func(f *Facts) { f.Pane = PaneExited }), ActNone, "", ""},
+		{"no heartbeat, long after the claim", op(), ActNone, "", ""},
 		{"unpushed work and a turn that looks ended", op(func(f *Facts) { f.Pushed = ""; f.Choke.State = StateTurnEnded }), ActNone, "", ""},
 		{"new commits since the push", op(func(f *Facts) { f.Head = "def" }), ActNone, "", ""},
 		{"no commits at all", op(func(f *Facts) { f.Pushed = ""; f.Ahead = 0 }), ActNone, "", ""},
@@ -612,8 +593,7 @@ func TestPlanOperatorLane(t *testing.T) {
 		{"green and in review: nothing", op(func(f *Facts) { f.Item.Status = board.InReview; f.PR = verdict(watch.Green, "") }), ActNone, "", ""},
 		{"green under a human gate: a person decides", op(func(f *Facts) { f.Gated = "needs:human"; f.PR = verdict(watch.Green, "") }), ActNeedsYou, "gate", "hyp:needs-you"},
 		{"closed without a merge: a person decides", op(func(f *Facts) { f.PR = verdict(watch.Closed, "pr_closed") }), ActNeedsYou, "pr_closed", "hyp:needs-you"},
-		{"merged: the lane closes, no pane to close", op(func(f *Facts) { f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
-		{"merged, whatever the pane says", op(func(f *Facts) { f.Pane = PaneAlive; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
+		{"merged: the lane closes, with no turn to stop", op(func(f *Facts) { f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
 		{"merged out of Needs you", op(func(f *Facts) { f.Item.Status = board.NeedsYou; f.PR = verdict(watch.Merged, "") }), ActClose, "", "hyp:board hyp:lane"},
 		{"another host's operator lane", op(func(f *Facts) { f.Local = false }), ActNone, "", ""},
 	} {
@@ -627,7 +607,7 @@ func TestPlanOperatorLane(t *testing.T) {
 			}
 			for _, o := range s.Ops {
 				switch o.Op {
-				case "send", "key", "reopen", "close_pane":
+				case "reopen", "stop_turn":
 					t.Errorf("op %s touches the session: %+v", o.Op, s.Ops)
 				}
 				if len(o.Argv) > 0 && (o.Argv[0] == "push" || o.Argv[0] == "rebase" || o.Argv[0] == "wake-decision" || o.Argv[0] == "brief") {
@@ -703,7 +683,7 @@ func TestPlanReviewRequested(t *testing.T) {
 				f.Reviews = []watch.Review{rev("PRR_1", "Dana", watch.ReviewChangesRequested, "abc", 15, "Fix error handling")}
 			}),
 			action: ActWake, kind: KindReviewChanges,
-			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+			ops: "hyp:board hyp:lane hyp:brief reopen",
 		},
 		{
 			name: "changes requested while already In progress skips board move",
@@ -712,16 +692,7 @@ func TestPlanReviewRequested(t *testing.T) {
 				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix it")}
 			}),
 			action: ActWake, kind: KindReviewChanges,
-			ops: "hyp:lane hyp:brief send key:enter",
-		},
-		{
-			name: "changes requested when pane exited reopens session",
-			f: baseInReview(func(f *Facts) {
-				f.Pane = PaneExited
-				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix it")}
-			}),
-			action: ActWake, kind: KindReviewChanges,
-			ops: "hyp:board hyp:lane hyp:brief reopen",
+			ops: "hyp:lane hyp:brief reopen",
 		},
 		{
 			name: "changes requested during active turn waits for Stop",
@@ -775,7 +746,7 @@ func TestPlanReviewRequested(t *testing.T) {
 				f.Reviews = []watch.Review{rev("PRR_late", "dana", watch.ReviewChangesRequested, "oldhead", 12, "Late submit")}
 			}),
 			action: ActWake, kind: KindReviewChanges,
-			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+			ops: "hyp:board hyp:lane hyp:brief reopen",
 		},
 		{
 			name: "changes requested superseded by same reviewer later approval is ignored",
@@ -796,7 +767,7 @@ func TestPlanReviewRequested(t *testing.T) {
 				}
 			}),
 			action: ActWake, kind: KindReviewChanges,
-			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+			ops: "hyp:board hyp:lane hyp:brief reopen",
 		},
 		{
 			name: "review already woken once across restarts does not wake again after pushback reply",
@@ -822,7 +793,7 @@ func TestPlanReviewRequested(t *testing.T) {
 				}
 			}),
 			action: ActWake, kind: KindReviewChanges,
-			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+			ops: "hyp:board hyp:lane hyp:brief reopen",
 		},
 		{
 			name: "third changes requested review on same PR goes to Needs you",
@@ -865,7 +836,7 @@ func TestPlanReviewRequested(t *testing.T) {
 				}
 			}),
 			action: ActWake, kind: KindReviewChanges,
-			ops: "hyp:board hyp:lane hyp:brief send key:enter",
+			ops: "hyp:board hyp:lane hyp:brief reopen",
 		},
 		{
 			name: "pushback with review-reply.md and no code change triggers hyp push without --force",
@@ -893,7 +864,6 @@ func TestPlanReviewRequested(t *testing.T) {
 			f: baseInReview(func(f *Facts) {
 				f.Operator = true
 				f.Item.Status = board.InProgress
-				f.Pane = PaneMissing
 				f.Choke = Choke{}
 				f.Entries = []journal.Entry{entry(0, "claim", "mode", "operator"), entry(10, "push", "sha", "abc", "pr", 7.0)}
 				f.Reviews = []watch.Review{rev("PRR_1", "dana", watch.ReviewChangesRequested, "abc", 15, "Fix")}
@@ -905,7 +875,6 @@ func TestPlanReviewRequested(t *testing.T) {
 			f: baseInReview(func(f *Facts) {
 				f.Operator = true
 				f.Item.Status = board.InReview
-				f.Pane = PaneMissing
 				f.Choke = Choke{}
 				f.Entries = []journal.Entry{entry(0, "claim", "mode", "operator"), entry(10, "push", "sha", "abc", "pr", 7.0)}
 				f.Reviews = []watch.Review{
@@ -927,10 +896,10 @@ func TestPlanReviewRequested(t *testing.T) {
 			if tc.wantReason != "" && s.Reason != tc.wantReason {
 				t.Errorf("reason = %q, want %q", s.Reason, tc.wantReason)
 			}
-			// Review body must never be pasted directly into a pane send op.
+			// Review body must never be pasted directly into a session's prompt.
 			for _, o := range s.Ops {
-				if o.Op == "send" && strings.Contains(o.Text, "Fix error handling") {
-					t.Errorf("review body leaked into pane send op: %q", o.Text)
+				if o.Op == "reopen" && strings.Contains(o.Prompt, "Fix error handling") {
+					t.Errorf("review body leaked into the prompt: %q", o.Prompt)
 				}
 				if tc.action == ActPush && o.Op == "hyp" && contains(o.Argv, "--force") {
 					t.Errorf("no-code-change reply push must not pass --force: %v", o.Argv)

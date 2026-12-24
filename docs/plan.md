@@ -21,12 +21,12 @@ file in the project and calls the project's own commands.
 
 | Choice | Pick | Why |
 |---|---|---|
-| Process model | Stateless CLI + one foreman loop (`hyp foreman run`, ADR 0034; a Rex script until it is built) | No daemon that holds state; anything can crash and restart, and the foreman rebuilds its view from GitHub |
+| Process model | Stateless CLI + one foreman loop (`hyp foreman run`, ADR 0034) | No daemon that holds state; anything can crash and restart, and the foreman rebuilds its view from GitHub |
 | State | GitHub (board, issues, PRs) and git, plus a local journal | Humans and every harness can read it; nothing hidden |
 | Coordinator | None. Deterministic code | An LLM coordinator spends budget on bookkeeping that code does for free |
 | LLM role | Planner only: proposes in checked JSON | It can't act, so it can't advance a gate |
 | UI | Board (web, mobile), `hyp status`, and a minimal terminal UI (`hyp ui`) | The TUI keeps no state, reads only the state directory and the foreman's snapshot, and acts only through `hyp` commands (ADR 0027); its design is `docs/ui-design.md` (ADR 0031) |
-| Language | Go; Lua 5.1 only in `rex/`, until it is removed (ADR 0034) | One static binary |
+| Language | Go | One static binary |
 
 Other shapes considered: event-driven in CI (agent runs in Actions; good later for small items),
 session managers (tmux + worktrees; attended only), local daemon with its own database (more to
@@ -137,8 +137,8 @@ status, each a `hyp` command with one meaning:
 - `hyp lane say <item> "<msg>"` puts a note in the lane's next brief and wakes an idle lane once.
 - `hyp lane hold <item>` and `hyp lane release <item>` stop and restart the foreman's acts on one
   lane; the session is left alone.
-- `hyp lane stop <item> [--to Ready|Inbox]` closes the pane and frees the slot, keeping the branch
-  and worktree.
+- `hyp lane stop <item> [--to Ready|Inbox]` stops the lane's turn and frees the slot, keeping the
+  branch and worktree.
 - `hyp lane override <item> --reason <text>` lifts a Needs you from the same failure twice or from
   the lane's own report, and nothing else: never the owner's approval, a human gate, CI or the
   verdict at the head.
@@ -171,8 +171,8 @@ Inbox (draft) --shape--> Ready --claim--> Lane --commit--> push, PR --> CI wait 
    does it, in the order `docs/adapter.md` ("Claiming a lane") gives, with every refusal
    before the first change on GitHub. A lane is running while its Lane field is set
    (`docs/adr/0005-lane-state.md`).
-4. **Lane:** a Rex pane runs the harness on the brief. The project's own rules apply. The
-   session commits and **ends its turn**; it holds no GitHub credential. (With
+4. **Lane:** a detached process runs the harness headless on the brief. The project's own rules
+   apply. The session commits and **ends its turn**; it holds no GitHub credential. (With
    `hyp claim --self` the operator's own session works the lane instead, and the foreman
    leaves it alone; `docs/adapter.md`, "Operator-run lanes".)
 5. **Push (code):** Hyperion mints an App token for this one repository, pushes the lane's
@@ -218,16 +218,16 @@ never comes back.
    wait (success, failure, cancelled, timed_out, action_required, startup_failure, stale,
    skipped). A required check still queued after `ci_start_minutes` counts as "CI didn't
    start". At a deadline the item fails with a reason; it never keeps waiting.
-3. **Choke detection from outside.** Lane hooks (PostToolUse, Stop, Notification) write a
-   heartbeat file. The foreman reads it and a hash of the pane: heartbeat silent but screen
-   changing = working; Stop = turn ended, read PR state; both frozen for N minutes = choked →
-   Esc + "status?", then kill and Needs you with the last 100 lines saved. A permission prompt is
-   Needs you at once.
+3. **Choke detection from outside.** A lane is working while its turn holds the lane's turn
+   lock, and the runner ends a turn that runs past `deadlines.lane_turn_minutes`. Lane hooks
+   (PostToolUse, Stop) write a heartbeat file: Stop = turn ended, read PR state. A turn that dies
+   with no Stop counts as choked and is woken within the budget. A tool call that no one can
+   approve is refused, not prompted.
 4. **Retries are budgeted.** At most 2 automatic wakes per failure kind per item, then Needs
    you. Each timeout, kill and retry is one line on the item's issue (v1 posts a line for the move to
    Needs you and for In review; wakes are in the journal only).
 
-The foreman learns state from hooks, GitHub and the screen, never from the agent's own claim.
+The foreman learns state from hooks, GitHub and the turn lock, never from the agent's own claim.
 
 ## Pacing on a subscription
 
@@ -381,21 +381,11 @@ is a shell.
 
 ## Processes, not terminals
 
-Status: accepted (`docs/adr/0034-foreman-and-lanes-without-rex.md`), not built yet. The foreman
-is `hyp foreman run` and a lane is a detached process, so Hyperion needs no Rex and no
-multiplexer. The ADR gives the order of work. Until `rex/` is removed, the rest of this plan's
-Rex and pane text, and the section below, describe what runs.
-
-## Rex as the driver
-
-Facts the design depends on: Lua 5.1; `io.popen` and `os.execute` are blocked, so commands go
-through `rex.exec`; commands die when the script ends unless started with `detach = true`;
-`rex.on` handlers register only at top level; a misspelled event name fails silently, so the
-foreman self-tests its events on start (open and close a throwaway pane).
-
-`foreman.lua`: `rex.on("terminal.child_exited")` plus `rex.every(...)`, each tick calling `hyp
-status` and, per lane, `hyp tick`, whose ops it carries out; the decisions are Go. `lane.lua`: run `hyp claim`, then open one lane tab (pane labelled
-`hyp:<item id>`) that starts the harness `claim` chose; it only runs what claim printed.
+Status: accepted (`docs/adr/0034-foreman-and-lanes-without-rex.md`), and built. The foreman is
+`hyp foreman run` and a lane is a detached process, so Hyperion needs no multiplexer
+(`docs/adr/0035-remove-rex-now.md`). On each tick the loop plans each lane, as `hyp tick` does,
+and carries out the plan's ops; the decisions are Go. A lane's turn is `hyp lane headless`,
+which runs the harness `claim` chose from the lane's record.
 
 ## Repo skeleton
 
@@ -414,7 +404,6 @@ internal/
   journal/   append-only JSONL per item
   attribution/ trailer check (pre-push, CI) and the lane's commit-msg stamp
   hook/      `hyp hook <event>`: heartbeat, wait-blocker, verify
-rex/         lane.lua, foreman.lua (built)
 harness/     (not yet: the Claude hooks are `claude --settings <state>/<project>/<item>.settings.json`,
               which claim writes outside the worktree, so no plugin directory is needed; a lane skill would go here)
 schema/      adapter, planner output, brief, journal
@@ -434,14 +423,14 @@ scripts/     scrub.sh (gitleaks, deny list and attribution before push)
 2. **Credentials:** the GitHub App, `hyp` minting a token per act, and Hyperion pushing a
    lane's branch and opening its pull request; the bot user retires (ADR 0003). Exit: a pull
    request opened by the App, from a session that held no GitHub credential.
-3. **Lanes:** `hyp claim` + `lane.lua`; a human starts each lane from Rex. Each worktree gets
+3. **Lanes:** `hyp claim` and `hyp lane start`; a human starts each lane. Each worktree gets
    the attribution `commit-msg` hook. Built, against fakes: `hyp claim`, `hyp brief`,
-   `hyp lane done`, the three `hyp hook`s and `rex/lane.lua`. Exit: five items delivered
+   `hyp lane start`, `hyp lane done` and the three `hyp hook`s. Exit: five items delivered
    through lanes with no hand edits to the queue.
-4. **Foreman:** `foreman.lua` + `hyp watch` + the lane hooks, one lane, attended. Exit: a
+4. **Foreman:** `hyp foreman run` + `hyp watch` + the lane hooks, one lane, attended. Exit: a
    week with no hang and no wrong advance. Built, against fakes: `hyp watch`, `status`, `tick`,
-   `wake-decision`, `needs-you`, `in-review`, `choke`, and `rex/foreman.lua` (run once on the
-   local Rex server with a fake `hyp`). The contract is in `docs/adapter.md` ("The foreman").
+   `wake-decision`, `needs-you`, `in-review`, `choke` and `hyp foreman run`. The contract is in
+   `docs/adapter.md` ("The foreman").
 5. **Planner:** queue shaping with the validator and fallback. Built, against fakes: `hyp plan`
    (and `--dry-run`), the proposal schema `schema/planner.json`, the validator, the fallback
    order, the cache by queue hash and the board writes (block, Size, status, position); one
@@ -474,6 +463,6 @@ Proposed next, in this order:
   is unchecked against the live API.
 - Usage budget source: how the foreman reads remaining agent usage before opening a lane.
   Proposed answer (ADR 0013): the harness's own quota reading where it has one, normalized;
-  the journal's estimates where it has none; limit messages seen in panes as the last word.
+  the journal's estimates where it has none; the harness's own limit messages as the last word.
   Each harness's reading needs a parser built from a real sample, never a guessed layout.
 - Whether drafts stay out of the Issues tab in practice (check once in the UI).

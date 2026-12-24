@@ -10,14 +10,14 @@ import (
 )
 
 // The watch loop of `hyp foreman run`. It decides nothing: Plan does, and the loop carries the
-// ops out in order, as rex/foreman.lua does. It has no clock, board or process of its own, so
-// that it can be tested with no wait.
+// ops out in order. It has no clock, board or process of its own, so that it can be tested
+// with no wait.
 
-// LoopLane is a lane this host runs.
+// LoopLane is a lane this host holds.
 type LoopLane struct {
 	Item, Ref string
 	Headless  bool // its turn lock says whether it runs
-	Pane      bool // it lives in a terminal pane, which this loop does not have: logged and left
+	Stranded  bool // a pane lane from before the pane runner was removed (ADR 0035): logged and left
 }
 
 // Loop is one foreman run. Every func must be set.
@@ -50,7 +50,7 @@ type Loop struct {
 
 	running  map[string]bool // by headless item: its turn lock was held at the last look
 	rechecks map[string]recheck
-	left     map[string]bool // pane lanes already logged
+	left     map[string]bool // stranded lanes already logged
 	closed   int             // lanes closed in this tick, which have left their slots already
 
 	pushes   map[string]runningPush // by item: a lane whose push runs is left alone
@@ -232,10 +232,10 @@ func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 		return
 	}
 	delete(l.waiting, lane.Item) // set again if this look finds no free slot
-	if lane.Pane {
+	if lane.Stranded {
 		if !l.left[lane.Item] {
 			l.left[lane.Item] = true
-			l.Log(lane.Item + " a pane lane: hyp foreman run watches no pane, so it is left")
+			l.Log(lane.Item + " a pane lane, which nothing runs now (ADR 0035): left as it is. End it with hyp lane stop, or hyp lane done once merged")
 		}
 		return
 	}
@@ -277,13 +277,6 @@ func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 // it came to a push, which runs beside the loop or waits for a slot (what follows a push is for
 // the next plan to say), and else whether the plan was carried out.
 func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bool) (pushed, ok bool) {
-	for _, op := range step.Ops {
-		if op.Op == "send" || op.Op == "key" {
-			// Before any op runs: half a wake would spend the budget and wake nobody.
-			l.Log(lane.Item + " the plan needs a pane, so the lane is left")
-			return false, false
-		}
-	}
 	for i, op := range step.Ops {
 		if ctx.Err() != nil {
 			return false, false
@@ -321,8 +314,7 @@ func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bo
 			if err = l.Reopen(ctx, lane.Item, op.Prompt, op.Fresh); err == nil && lane.Headless {
 				l.running[lane.Item] = true // so that even a turn already over is seen to end
 			}
-		case "close_pane":
-			// A headless lane has no pane: closing it is stopping its turn.
+		case "stop_turn":
 			if lane.Headless {
 				err = l.StopTurn(lane.Item)
 			}

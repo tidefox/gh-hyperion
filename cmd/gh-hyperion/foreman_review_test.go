@@ -12,6 +12,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/hook"
+	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
@@ -39,13 +40,13 @@ func TestTickReviewRequestedLifecycle(t *testing.T) {
 
 	// Untrusted reviewer (and bot impersonator) are ignored.
 	e.gh.reviews = "reviews/untrusted.json"
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActNone {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActNone {
 		t.Fatalf("untrusted review should be ignored: %+v", s)
 	}
 
 	// Plain comment review from an allowed reviewer is ignored.
 	e.gh.reviews = "reviews/commented.json"
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActNone {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActNone {
 		t.Fatalf("commented review should be ignored: %+v", s)
 	}
 
@@ -56,7 +57,7 @@ func TestTickReviewRequestedLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.gh.reviews = "reviews/untrusted.json"
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActNone {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActNone {
 		t.Fatalf("worktree adapter must not authorize stranger: %+v", s)
 	}
 
@@ -64,19 +65,27 @@ func TestTickReviewRequestedLifecycle(t *testing.T) {
 	// still working: waits for the turn to end.
 	e.gh.reviews = "reviews/changes_requested.json"
 	now = t0.Add(6 * time.Minute)
-	e.beat(t, hook.Beat{Time: now, Event: "PostToolUse", Tool: "Bash"})
-	if s := e.tick(t, "alive", "working\n"); s.Action != foreman.ActNone || !strings.Contains(s.Reason, "working") {
+	turn, err := e.jr.File("acme-widgets", "PVTI_claim0102", ".turn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	release, ok, err := lane.TryLock(turn)
+	if err != nil || !ok {
+		t.Fatal("the turn lock is not free:", err)
+	}
+	if s := e.tick(t, "working\n"); s.Action != foreman.ActNone || !strings.Contains(s.Reason, "working") {
 		t.Fatalf("review during active turn must wait: %+v", s)
 	}
+	release()
 
 	// Turn ends: tick wakes the lane, moves In review -> In progress, journals review_wake,
 	// and rewrites the brief with "Review to address".
 	e.beat(t, hook.Beat{Time: now, Event: "Stop"})
-	s := e.tick(t, "alive", "done\n")
-	if s.Action != foreman.ActWake || s.Kind != foreman.KindReviewChanges || opNames(s) != "hyp:board hyp:lane hyp:brief hyp:lane close_pane reopen" {
+	s := e.tick(t, "done\n")
+	if s.Action != foreman.ActWake || s.Kind != foreman.KindReviewChanges || opNames(s) != "hyp:board hyp:lane hyp:brief hyp:lane reopen" {
 		t.Fatalf("changes_requested wake: %+v (%s)", s, opNames(s))
 	}
-	// Run the hyp ops just as rex/foreman.lua does (a moment after the Stop beat).
+	// Run the hyp ops as the foreman does (a moment after the Stop beat).
 	now = t0.Add(6*time.Minute + 5*time.Second)
 	for _, o := range s.Ops {
 		if o.Op != "hyp" {
@@ -120,7 +129,7 @@ func TestTickReviewRequestedLifecycle(t *testing.T) {
 	// After the wake, the old Stop before review_wake does not re-trigger; lane is working.
 	e.s.On("Items", "claim-items-running.json")
 	now = t0.Add(7 * time.Minute)
-	if s := e.tick(t, "alive", "addressing review\n"); s.Action != foreman.ActNone || !strings.Contains(s.Reason, "working") {
+	if s := e.tick(t, "addressing review\n"); s.Action != foreman.ActNone || !strings.Contains(s.Reason, "working") {
 		t.Fatalf("after review wake: %+v", s)
 	}
 
@@ -131,7 +140,7 @@ func TestTickReviewRequestedLifecycle(t *testing.T) {
 	}
 	now = t0.Add(8 * time.Minute)
 	e.beat(t, hook.Beat{Time: now, Event: "Stop"})
-	s = e.tick(t, "alive", "done\n")
+	s = e.tick(t, "done\n")
 	if s.Action != foreman.ActPush || opNames(s) != "hyp:push" {
 		t.Fatalf("pushback reply should schedule push: %+v (%s)", s, opNames(s))
 	}
@@ -143,7 +152,7 @@ func TestTickReviewRequestedLifecycle(t *testing.T) {
 
 	// Next tick with the same review still on GitHub: review_wake already recorded -> does NOT
 	// wake again; green CI moves back to In review.
-	s = e.tick(t, "alive", "done\n")
+	s = e.tick(t, "done\n")
 	if s.Action != foreman.ActReview || opNames(s) != "hyp:in-review" {
 		t.Fatalf("same review must not wake twice: %+v (%s)", s, opNames(s))
 	}
@@ -152,7 +161,7 @@ func TestTickReviewRequestedLifecycle(t *testing.T) {
 	e.s.On("Items", "foreman-items-inreview.json")
 	e.gh.reviews = "reviews/three_rounds.json"
 	now = t0.Add(50 * time.Minute)
-	s = e.tick(t, "alive", "done\n")
+	s = e.tick(t, "done\n")
 	if s.Action != foreman.ActNeedsYou || s.Kind != foreman.KindReviewRounds || s.Reason != foreman.ThreeReviewRoundsReason || opNames(s) != "hyp:needs-you" {
 		t.Fatalf("third round: %+v (%s)", s, opNames(s))
 	}

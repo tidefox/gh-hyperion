@@ -6,8 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"os/exec"
-	"strings"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
@@ -17,29 +15,6 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
-
-// closeLanePane closes the Rex pane of an item's lane; no pane at all is not an error. Tests
-// replace it.
-var closeLanePane = closeRexLanePane
-
-func closeRexLanePane(ctx context.Context, item string) error {
-	blocks, err := laneBlocks(ctx, execRex)
-	if err != nil {
-		return fmt.Errorf("could not look for the lane's pane in Rex: %w", err)
-	}
-	id, ok := blocks[item]
-	if !ok {
-		return nil
-	}
-	if _, err := execRex(ctx, "block", "close", id); err != nil {
-		var ee *exec.ExitError
-		if errors.As(err, &ee) && len(ee.Stderr) > 0 {
-			err = fmt.Errorf("%w: %s", err, strings.TrimSpace(string(ee.Stderr)))
-		}
-		return fmt.Errorf("could not close the lane's pane %s: %w", id, err)
-	}
-	return nil
-}
 
 // holdTarget is the lane an operator's hold, release or stop acts on.
 type holdTarget struct {
@@ -220,12 +195,12 @@ func laneStopCmd(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// doLaneStop ends a running lane without losing its work: it ends the lane's session (a
-// headless lane's turn with its processes, else the lane's pane), moves the item to status,
-// frees the slot and journals "stop" and "close". The worktree and the branch stay, and so do
-// the commits and files in them. Nothing changes if the session cannot be ended, since a lane
-// whose session still runs must not lose its slot. Each step after that is safe to repeat, so
-// a run that fails part way is finished by running it again.
+// doLaneStop ends a running lane without losing its work: it ends the lane's turn with its
+// processes, moves the item to status, frees the slot and journals "stop" and "close". The
+// worktree and the branch stay, and so do the commits and files in them. Nothing changes if
+// the turn cannot be ended, since a lane whose session still runs must not lose its slot.
+// Each step after that is safe to repeat, so a run that fails part way is finished by running
+// it again. A pane lane left from before ADR 0035 has a session hyp cannot end.
 func doLaneStop(ctx context.Context, dir, ref, status string, stderr io.Writer) (stopResult, error) {
 	h, err := openHoldTarget(ctx, dir, ref, "stop")
 	if err != nil {
@@ -237,14 +212,15 @@ func doLaneStop(ctx context.Context, dir, ref, status string, stderr io.Writer) 
 	step := func(format string, args ...any) { res.Steps = append(res.Steps, fmt.Sprintf(format, args...)) }
 
 	if foreman.Operator(h.entries) {
-		step("operator-run lane: no pane to close")
+		step("operator-run lane: no turn to end")
 	} else {
 		rec, err := lanerec.ReadState(h.jr, h.a.Project.Name, h.item.ID)
 		switch {
 		case err != nil && !errors.Is(err, lanerec.ErrNoState):
-			// It may be a headless lane, which closing a pane would not end.
 			return stopResult{}, fmt.Errorf("nothing was changed: %w", err)
-		case rec.Runner == lanerec.RunnerHeadless:
+		case err == nil && rec.Runner != lanerec.RunnerHeadless:
+			step("a pane lane (ADR 0035): hyp cannot end its session, so close its terminal")
+		default:
 			// The turn lock stays held until the slot is free, so no new turn slips in.
 			release, ended, err := lane.StopTurn(h.jr, h.a.Project.Name, h.item.ID)
 			if err != nil {
@@ -256,15 +232,6 @@ func doLaneStop(ctx context.Context, dir, ref, status string, stderr io.Writer) 
 			} else {
 				step("no turn was running")
 			}
-			// A pane that showed the turns is only tidied away: the lane needs none.
-			if err := closeLanePane(ctx, h.item.ID); err != nil && !errors.Is(err, exec.ErrNotFound) {
-				fmt.Fprintln(stderr, "lane stop: warning:", err)
-			}
-		default:
-			if err := closeLanePane(ctx, h.item.ID); err != nil {
-				return stopResult{}, fmt.Errorf("nothing was changed: %w", err)
-			}
-			step("pane closed")
 		}
 	}
 	if h.item.Status == status {

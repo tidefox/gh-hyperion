@@ -11,20 +11,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
-// withoutToken is info as the state directory holds it: a claim prints the token in the
-// launch's environment, and writes it nowhere.
-func withoutToken(info lane.Info) lane.Info {
-	env := map[string]string{}
-	for k, v := range info.Launch.Env {
-		if k != lane.ClaudeTokenEnv {
-			env[k] = v
-		}
-	}
-	info.Launch.Env = env
-	return info
-}
-
-func TestClaimGivesAClaudeLaneAPrivateConfigDirAndTheOwnersToken(t *testing.T) {
+func TestClaimGivesAClaudeLaneAPrivateConfigDirAndNoTokenAtRest(t *testing.T) {
 	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(t.TempDir(), "users-own"))
 	info := claimed(t, e)
@@ -50,13 +37,13 @@ func TestClaimGivesAClaudeLaneAPrivateConfigDirAndTheOwnersToken(t *testing.T) {
 	if err := json.Unmarshal(seed, &cfg); err != nil || len(cfg.Projects) != 1 || !cfg.Projects[wt].Trusted {
 		t.Errorf("seed %s, %v", seed, err)
 	}
-	if info.Launch.Env[lane.ClaudeTokenEnv] != testClaudeToken {
-		t.Errorf("the launch has no token: %v", info.Launch.Env)
+	if _, ok := info.Launch.Env[lane.ClaudeTokenEnv]; ok {
+		t.Errorf("the launch holds the token: the runner reads it at each turn")
 	}
 
-	// The token is in the printed launch and nowhere on disk: not the record, not the
-	// worktree's copy, not the settings, the brief or the seed, and the user's own config
-	// directory is not read or written.
+	// The token is nowhere but in its file: not the record, not the worktree's copy, not the
+	// settings, the brief or the seed, and the user's own config directory is not read or
+	// written.
 	for _, p := range []string{lanerec.RecordPath(info.Worktree), info.Brief, info.Settings, filepath.Join(dir, ".claude.json")} {
 		if b, err := os.ReadFile(p); err != nil || strings.Contains(string(b), testClaudeToken) {
 			t.Errorf("%s: err %v, or it holds the token", p, err)
@@ -76,15 +63,12 @@ func TestClaimGivesAClaudeLaneAPrivateConfigDirAndTheOwnersToken(t *testing.T) {
 		t.Errorf("settings do not deny %s", dir)
 	}
 
-	// rex/lane.lua reopens from `lane record --with-token`, and only that adds the token.
-	_, out, _ := hyp("lane", "record", "-C", e.root, info.Item)
-	if strings.Contains(out, testClaudeToken) {
-		t.Errorf("lane record printed the token without --with-token:\n%s", out)
+	code, out, errb := hyp("lane", "record", "-C", e.root, info.Item)
+	if code != 0 || strings.Contains(out, testClaudeToken) {
+		t.Errorf("lane record: code %d, or it printed the token:\n%s%s", code, out, errb)
 	}
-	code, out, errb := hyp("lane", "record", "-C", e.root, "--with-token", info.Item)
-	var got lane.Info
-	if code != 0 || json.Unmarshal([]byte(out), &got) != nil || got.Launch.Env[lane.ClaudeTokenEnv] != testClaudeToken {
-		t.Errorf("--with-token: code %d, %q, stderr %q", code, out, errb)
+	if code, _, _ := hyp("lane", "record", "-C", e.root, "--with-token", info.Item); code != 2 {
+		t.Errorf("--with-token: code %d, want 2: nothing prints the token", code)
 	}
 }
 
@@ -136,7 +120,7 @@ func TestLaneDoneRemovesThePrivateConfigDir(t *testing.T) {
 	}
 }
 
-func TestSelfLaneAndAgyLaneNeedNoTokenAndGetNoConfigDir(t *testing.T) {
+func TestSelfLaneNeedsNoTokenAndGetsNoConfigDir(t *testing.T) {
 	e := newClaimEnv(t, claimAdapter, "claim-items.json", writeOps)
 	os.Remove(filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "hyperion", lane.ClaudeTokenFile))
 	code, out, errb := hyp("claim", "-C", e.root, "--self", "--harness", "claude-code", "--model", "claude-sonnet-5-5")

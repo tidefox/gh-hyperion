@@ -59,19 +59,6 @@ func ReadClaudeToken(path string) (string, error) {
 	return tok, nil
 }
 
-// WithClaudeToken returns a copy of i whose launch environment also holds the token. The
-// token belongs to the launch only: it is added to what a command prints for rex/lane.lua,
-// never to the lane's record, its settings, the brief or the journal.
-func WithClaudeToken(i Info, token string) Info {
-	env := make(map[string]string, len(i.Launch.Env)+1)
-	for k, v := range i.Launch.Env {
-		env[k] = v
-	}
-	env[ClaudeTokenEnv] = token
-	i.Launch.Env = env
-	return i
-}
-
 // ClaudeConfig is the content of the lane's .claude.json: onboarding done, and trust for the
 // lane's worktree alone, with symlinks resolved as Claude Code compares its working directory.
 // It trusts no other path, and nothing is written to the user's own ~/.claude.json.

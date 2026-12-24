@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,9 +9,6 @@ import (
 	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -209,7 +205,7 @@ func TestARunningLaneGoesOnWhileTheDefaultBranchIsRed(t *testing.T) {
 
 	e.pushed(t, e.commit(t), 7)
 	e.beat(t, hook.Beat{Event: "Stop", Time: now})
-	if s := e.tick(t, "alive", "done\n"); s.Action != foreman.ActWake {
+	if s := e.tick(t, "done\n"); s.Action != foreman.ActWake {
 		t.Fatalf("the lane is not woken: %+v", s)
 	}
 }
@@ -257,127 +253,5 @@ func TestBriefShowsThatClaimsWaitForTheDefaultBranch(t *testing.T) {
 	f.fail = true
 	if _, b := e.brief("--json", "--peek"); !strings.Contains(strings.Join(b.Errors, "\n"), "default branch checks:") {
 		t.Errorf("errors with an unreadable branch = %v", b.Errors)
-	}
-}
-
-// The foreman claims nothing while can-claim says the default branch is red, logs it once for
-// a commit, and claims by itself once it is not.
-func TestForemanHoldsClaimsWhileTheDefaultBranchIsRed(t *testing.T) {
-	if _, err := exec.LookPath("rex"); err != nil {
-		t.Skip("rex is not installed")
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if err := exec.CommandContext(ctx, "rex", "--autostart=false", "whoami").Run(); err != nil {
-		t.Skip("no Rex server is running:", err)
-	}
-	script, err := filepath.Abs(filepath.Join("..", "..", "rex", "foreman.lua"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := os.Stat(script); err != nil {
-		t.Fatal(err)
-	}
-
-	harness := `
-local logs = {}
-local claims = 0
-local gates = 0
-local tick_fn, probe_fn, exit_cb = nil, nil, nil
-
-local function ok(out) return { ok = true, code = 0, stdout = out or "", stderr = "" } end
-
-local fake_rex = {
-  args = { project = "/tmp/acme", lane = "/tmp/lane.lua", hyp = "hyp", model = "claude-sonnet-5-5",
-    interval = 5, plan = false, logfile = false },
-  json = rex.json,
-  on = function(ev, fn) if ev == "terminal.child_exited" then exit_cb = fn end end,
-  session = {
-    new_window = function() return { window_id = "w0", block_ids = { "b0" } } end,
-    close_window = function() return true end,
-  },
-  layout = { block = function(t) return t end },
-  every = function(sec, fn)
-    if sec == 0.5 then probe_fn = fn else tick_fn = fn end
-    return { cancel = function() end }
-  end,
-  after = function(_, fn) fn() end,
-  sleep = function() end,
-  stop = function() end,
-  exec = function(argv)
-    if argv[1] == "rex" and argv[2] == "session" then return ok('{"sessions":[{"session_id":"session:a"}]}') end
-    if argv[1] == "rex" and argv[2] == "block" then return ok('{"blocks":[]}') end
-    if argv[1] == "rex" and argv[2] == "do" and argv[3] == "/tmp/lane.lua" then
-      claims = claims + 1
-      return ok('{"item":"PVTI_3","branch":"feat/next"}')
-    end
-    if argv[1] == "hyp" and argv[2] == "status" then return ok("[]") end
-    if argv[1] == "hyp" and argv[2] == "fetch" then return ok() end
-    if argv[1] == "hyp" and argv[2] == "adapter" then return ok("adapter: ok\n") end
-    if argv[1] == "hyp" and argv[2] == "foreman" and argv[3] == "can-claim" then
-      local running = false
-      for _, a in ipairs(argv) do
-        if a == "--running" then running = true end
-      end
-      if running then
-        return ok('{"allow":true,"claim_on_start":true,"try_claim":' .. tostring(claims == 0) .. ',"free_slots":1}')
-      end
-      gates = gates + 1
-      if gates <= 3 then
-        return ok('{"allow":false,"stopped_by":"base_red","reason":"default branch main is red at 0123456789ab: test (failure)",' ..
-          '"base":{"branch":"main","sha":"0123456789abcdef","failing":["test (failure)"]}}')
-      end
-      return ok('{"allow":true}')
-    end
-    error("unexpected exec: " .. table.concat(argv, " "))
-  end,
-}
-
-local env = setmetatable({
-  rex = fake_rex,
-  print = function(s) logs[#logs + 1] = tostring(s) end,
-}, { __index = _G })
-
-local fn, err = loadfile(rex.args.path)
-if not fn then error(err, 0) end
-setfenv(fn, env)
-fn()
-
-exit_cb({ block_id = "b0" })
-probe_fn()
-local claims_while_red = claims
-for _ = 1, 4 do tick_fn() end
-
-return { logs = logs, claims = claims, claims_while_red = claims_while_red }
-`
-	args := `{"path": "` + filepath.ToSlash(script) + `"}`
-	out, err := exec.CommandContext(ctx, "rex", "--autostart=false", "do", "-e", harness, "--args", args, "--json").CombinedOutput()
-	if err != nil {
-		t.Fatalf("rex harness failed: %v\n%s", err, out)
-	}
-	var res struct {
-		Logs           []string `json:"logs"`
-		Claims         int      `json:"claims"`
-		ClaimsWhileRed int      `json:"claims_while_red"`
-	}
-	if err := json.Unmarshal(out, &res); err != nil {
-		t.Fatalf("decode harness output: %v\nraw: %s", err, out)
-	}
-	all := strings.Join(res.Logs, "\n")
-	if res.ClaimsWhileRed != 0 {
-		t.Errorf("claimed %d while the default branch was red\n%s", res.ClaimsWhileRed, all)
-	}
-	if res.Claims != 1 {
-		t.Errorf("claims = %d, want 1 once the branch is not red\n%s", res.Claims, all)
-	}
-	for sub, want := range map[string]int{
-		"not claiming: default branch main is red at 0123456789ab: test (failure)": 1,
-		"claiming nothing more":           0,
-		"no longer red; claiming resumed": 1,
-		"claimed:":                        1,
-	} {
-		if got := strings.Count(all, sub); got != want {
-			t.Errorf("log count for %q = %d, want %d\n%s", sub, got, want, all)
-		}
 	}
 }

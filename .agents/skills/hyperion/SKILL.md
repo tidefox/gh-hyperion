@@ -80,14 +80,15 @@ conflicts. Where a green PR may merge behind its base, rebase only on a conflict
 ## Board, lanes and the foreman
 
 - Promotion from Inbox to Ready is the owner's, unless the project says otherwise.
-- `hyp lane start [<item>]` claims and starts a headless lane with no terminal (`[lab]
-  lane_runner = "headless"`, Claude Code only); `hyp lane tail <item>` shows what it is doing,
-  `hyp lane done <item>` closes it. An operator's own session takes one with `hyp claim --self`
-  (`/hyp-advance`).
-- Foreman: `hyp foreman start -C <dir> --model <model> [--plan=false] --for <h>h`; it returns once
-  the foreman runs as a process of its own, and holds no state. The operator can also start it
-  from `hyp ui` (`f`, then `s`), which passes no flags. The foreman and its lanes run the binary
-  that started them, so keep that file in place while they run.
+- `hyp lane start [<item>]` claims and starts a headless lane with no terminal (Claude Code
+  only); `hyp lane tail <item>` shows what it is doing, `hyp lane done <item>` closes it. An
+  operator's own session takes one with `hyp claim --self` (`/hyp-advance`), which is also how a
+  harness with no headless mode is used.
+- Foreman: `hyp foreman run -C <dir> --model <model> [--plan=false] --for <h>h` is the watch
+  loop, in the foreground. `hyp foreman start` with the same flags returns once it runs as a
+  process of its own. It holds no state. The operator can also start it from `hyp ui` (`f`, then
+  `s`), which passes no flags. The foreman and its lanes run the binary that started them, so
+  keep that file in place while they run.
 - See it with `hyp foreman show -C <dir>` (its log is `foreman.log` in the state directory); stop
   it with `hyp foreman stop -C <dir>`. Stopping the foreman leaves running lanes running; `hyp
   lane stop <item>` ends one lane.

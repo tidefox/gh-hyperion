@@ -419,6 +419,7 @@ func TestSchemaAndCheckAgree(t *testing.T) {
 		{"gates.human", strs("a,b"), false}, {"gates.human", strs("a", "a"), false}, {"gates.human", strs(" "), false},
 		{"harness.order", strs("agy", "claude"), true}, {"harness.order", strs(), false},
 		{"harness.order", strs("claude", "claude"), false}, {"harness.order", strs("codex"), false},
+		{"lab.lane_runner", "headless", true}, {"lab.lane_runner", "pane", false}, {"lab.lane_runner", "tmux", false},
 		{"merge.auto", "squash", true}, {"merge.auto", "merge", true}, {"merge.auto", "rebase", true}, {"merge.auto", "", true},
 		{"merge.auto", "ff", false}, {"merge.auto", "Squash", false}, {"merge.auto", true, false}, {"merge.unknown", "squash", false},
 		{"rebase.auto", true, true}, {"rebase.auto", false, true}, {"rebase.auto", "yes", false}, {"rebase.unknown", true, false},

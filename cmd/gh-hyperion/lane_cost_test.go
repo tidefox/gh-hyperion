@@ -258,7 +258,10 @@ func TestClaimAndLaneDoneRecordSnapshotsAndCost(t *testing.T) {
 		}); err != nil {
 			t.Fatal(err)
 		}
-		info := claimed(t, e)
+		var info lane.Info
+		if code, out, errb := claimAgy(e); code != 0 || json.Unmarshal([]byte(out), &info) != nil {
+			t.Fatalf("claim: code %d, stderr %q", code, errb)
+		}
 
 		// Finish 2 minutes later (still within max_age=5m!): lane done must poll fake agy
 		// (testdata/usage/agy/usage.json reports seven_day=0.275, five_hour=0.10 for Gemini).

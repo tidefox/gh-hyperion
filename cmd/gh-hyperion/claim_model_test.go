@@ -123,8 +123,8 @@ func TestClaimPinnedModelWinsInAllThreeForms(t *testing.T) {
 				if info.Harness != "claude" || info.Model != "claude-opus-5-5" || info.ModelClass != lanerec.ModelClassPinned {
 					t.Fatalf("info = %+v, want claude / claude-opus-5-5 / pinned", info)
 				}
-				if !contains(info.Launch.Argv, "claude-opus-5-5") {
-					t.Errorf("argv = %v, want claude-opus-5-5", info.Launch.Argv)
+				if info.Launch.Env["HYPERION_MODEL"] != "claude-opus-5-5" {
+					t.Errorf("env = %v, want claude-opus-5-5", info.Launch.Env)
 				}
 				es, err := e.jr.Read("acme-widgets", info.Item)
 				if err != nil || len(es) != 1 {
@@ -174,8 +174,6 @@ func TestClaimPinnedModelWinsInAllThreeForms(t *testing.T) {
 }
 
 func TestClaimMapsModelClassesPerHarnessWithFallback(t *testing.T) {
-	agyModelsAdapter := strings.Replace(claimModelsAdapter, "[gates]", "[harness]\norder = [\"agy\"]\n\n[gates]", 1)
-
 	cases := []struct {
 		name      string
 		adapter   string
@@ -187,8 +185,6 @@ func TestClaimMapsModelClassesPerHarnessWithFallback(t *testing.T) {
 		{"claude small", claimModelsAdapter, "model:small", "claude", "claude-haiku-4-5", lanerec.ModelClassSmall},
 		{"claude medium", claimModelsAdapter, "model:medium", "claude", "claude-sonnet-5-5", lanerec.ModelClassMedium},
 		{"claude large", claimModelsAdapter, "model:large", "claude", "claude-opus-5-5", lanerec.ModelClassLarge},
-		{"agy small falls back to medium", agyModelsAdapter, "model:small", "agy", "gemini-4-neon-medium", lanerec.ModelClassMedium},
-		{"agy large", agyModelsAdapter, "model:large", "agy", "gemini-4-neon-high", lanerec.ModelClassLarge},
 	}
 
 	for _, tc := range cases {
@@ -211,7 +207,7 @@ func TestClaimMapsModelClassesPerHarnessWithFallback(t *testing.T) {
 			if info.Harness != tc.wantHarn || info.Model != tc.wantModel || info.ModelClass != tc.wantClass {
 				t.Fatalf("info = %+v, want harness=%q model=%q class=%q", info, tc.wantHarn, tc.wantModel, tc.wantClass)
 			}
-			if !contains(info.Launch.Argv, tc.wantModel) || info.Launch.Env["HYPERION_MODEL"] != tc.wantModel {
+			if info.Launch.Env["HYPERION_MODEL"] != tc.wantModel {
 				t.Errorf("launch = %+v, want model %q", info.Launch, tc.wantModel)
 			}
 			rec, err := lanerec.ReadState(e.jr, "acme-widgets", info.Item)

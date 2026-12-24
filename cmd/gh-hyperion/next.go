@@ -8,10 +8,7 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -268,7 +265,6 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 	laneStates := make([]laneCtx, len(running))
 	laneByPR := map[int]int{}
 	laneByBranch := map[string]int{}
-	var localItems []string
 	turns := map[string]string{} // the headless lanes' states
 	for i, it := range running {
 		turn, terr := lane.TurnRunning(e.jr, e.a.Project.Name, it.ID) // before the journal, as in status
@@ -279,9 +275,6 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 		}
 		prNum := foreman.PRNumber(l.Entries)
 		laneStates[i] = laneCtx{item: it, local: l, prNum: prNum, err: lerr}
-		if lerr == nil && l.Local && !l.Headless && !foreman.Operator(l.Entries) {
-			localItems = append(localItems, it.ID)
-		}
 		if prNum > 0 {
 			laneByPR[prNum] = i
 		}
@@ -289,7 +282,6 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 			laneByBranch[l.Branch] = i
 		}
 	}
-	panes := probePanes(ctx, localItems)
 	turnLimit := time.Duration(e.a.Deadlines.LaneTurnMinutes)*time.Minute + 2*time.Minute
 
 	// Open one read-only GitHub client for origin's repository (App token when configured,
@@ -407,15 +399,11 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 			nl.Host = "local"
 			nl.Branch = ls.local.Branch
 			nl.Worktree = ls.local.Worktree
-			pane := panes[it.ID]
-			if ls.local.Headless {
-				pane = turns[it.ID]
-			}
 			choke := foreman.Detect(foreman.ChokeInput{
 				Beat:      ls.local.Beat,
 				Entries:   ls.local.Entries,
 				Screen:    ls.local.Screen,
-				Pane:      pane,
+				Pane:      turns[it.ID],
 				Headless:  ls.local.Headless,
 				Now:       e.now,
 				TurnLimit: turnLimit,
@@ -1312,179 +1300,20 @@ func nonNegSecs(d time.Duration) int {
 
 // ---- foreman process detection ----
 
-// detectForeman checks whether a foreman runs for the project: `hyp foreman run`, by the lock
-// it holds, else rex/foreman.lua for projectRoot (or a sibling worktree of the same project).
-// For the latter it reads /proc directly on Linux; elsewhere it falls back to `ps`.
-func detectForeman(projectRoot, projectName string, now time.Time) nextForeman {
-	// A lock that cannot be read says nothing either way: the process list is still looked at.
-	if jr, err := journal.New(""); err == nil && projectName != "" {
-		if info, running, err := foreman.RunningForeman(jr, projectName); err == nil && running {
-			f := nextForeman{Running: true, PID: info.PID}
-			if !info.Since.IsZero() {
-				f.Since = info.Since.UTC().Format(time.RFC3339)
-				f.AgeSecs = nonNegSecs(now.Sub(info.Since))
-			}
-			return f
-		}
-	}
-	if _, err := os.Stat("/proc/self"); err == nil {
-		return detectForemanProc("/proc", projectRoot, projectName, os.Getpid(), now)
-	}
-	return detectForemanPS(projectRoot, projectName, os.Getpid())
-}
-
-// detectForemanProc scans a Linux-style /proc directory for a running foreman.lua process
-// watching projectRoot (or a checkout with the same adapter project.name).
-func detectForemanProc(procDir, projectRoot, projectName string, selfPID int, now time.Time) nextForeman {
-	ents, err := os.ReadDir(procDir)
-	if err != nil {
+// detectForeman checks whether `hyp foreman run` holds the project, by its lock.
+func detectForeman(_, projectName string, now time.Time) nextForeman {
+	jr, err := journal.New("")
+	if err != nil || projectName == "" {
 		return nextForeman{}
 	}
-	wantRoot := canonicalDir(projectRoot)
-	var pids []int
-	for _, e := range ents {
-		if !e.IsDir() {
-			continue
-		}
-		if pid, err := strconv.Atoi(e.Name()); err == nil && pid > 0 && pid != selfPID {
-			pids = append(pids, pid)
-		}
-	}
-	sort.Ints(pids)
-
-	var nameFallback *nextForeman
-	for _, pid := range pids {
-		pdir := filepath.Join(procDir, strconv.Itoa(pid))
-		raw, err := os.ReadFile(filepath.Join(pdir, "cmdline"))
-		if err != nil || len(raw) == 0 {
-			continue
-		}
-		argv := splitCmdline(raw)
-		if !isForemanArgv(argv) {
-			continue
-		}
-		cwd, _ := os.Readlink(filepath.Join(pdir, "cwd"))
-		procProj := foremanProjectDir(argv, cwd)
-		matched := false
-		if wantRoot != "" && procProj != "" && procProj == wantRoot {
-			matched = true
-		}
-		info := nextForeman{Running: true, PID: pid}
-		if st, err := os.Stat(pdir); err == nil {
-			since := st.ModTime().UTC()
-			info.Since = since.Format(time.RFC3339)
-			info.AgeSecs = nonNegSecs(now.Sub(since))
-		}
-		if matched {
-			return info
-		}
-		// A foreman started on the main checkout also watches a lane worktree of the same
-		// project: check if procProj holds an adapter naming the same project.
-		if nameFallback == nil && projectName != "" && procProj != "" {
-			if a, _, err := adapter.Load(procProj); err == nil && a.Project.Name == projectName {
-				copyInfo := info
-				nameFallback = &copyInfo
-			}
-		}
-	}
-	if nameFallback != nil {
-		return *nameFallback
-	}
-	return nextForeman{}
-}
-
-func detectForemanPS(projectRoot, projectName string, selfPID int) nextForeman {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, "ps", "-eo", "pid=,args=").Output()
-	if err != nil {
+	info, running, err := foreman.RunningForeman(jr, projectName)
+	if err != nil || !running {
 		return nextForeman{}
 	}
-	wantRoot := canonicalDir(projectRoot)
-	var nameFallback *nextForeman
-	for _, line := range strings.Split(string(out), "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
-		}
-		pid, err := strconv.Atoi(fields[0])
-		if err != nil || pid <= 0 || pid == selfPID {
-			continue
-		}
-		argv := fields[1:]
-		if !isForemanArgv(argv) {
-			continue
-		}
-		procProj := foremanProjectDir(argv, "")
-		if wantRoot != "" && procProj == wantRoot {
-			return nextForeman{Running: true, PID: pid}
-		}
-		if nameFallback == nil && projectName != "" && procProj != "" {
-			if a, _, err := adapter.Load(procProj); err == nil && a.Project.Name == projectName {
-				nameFallback = &nextForeman{Running: true, PID: pid}
-			}
-		}
+	f := nextForeman{Running: true, PID: info.PID}
+	if !info.Since.IsZero() {
+		f.Since = info.Since.UTC().Format(time.RFC3339)
+		f.AgeSecs = nonNegSecs(now.Sub(info.Since))
 	}
-	if nameFallback != nil {
-		return *nameFallback
-	}
-	return nextForeman{}
-}
-
-func splitCmdline(raw []byte) []string {
-	parts := strings.Split(string(raw), "\x00")
-	for len(parts) > 0 && parts[len(parts)-1] == "" {
-		parts = parts[:len(parts)-1]
-	}
-	return parts
-}
-
-var nonForemanPrograms = map[string]bool{
-	"sh": true, "bash": true, "zsh": true, "dash": true, "fish": true,
-	"grep": true, "rg": true, "ag": true, "cat": true, "less": true,
-	"head": true, "tail": true, "vim": true, "nvim": true, "vi": true,
-	"nano": true, "git": true, "ps": true, "pkill": true, "pgrep": true,
-}
-
-func isForemanArgv(argv []string) bool {
-	if len(argv) < 2 {
-		return false
-	}
-	if nonForemanPrograms[filepath.Base(argv[0])] {
-		return false
-	}
-	for _, a := range argv[1:] {
-		if a == "foreman.lua" || (strings.HasSuffix(a, "/foreman.lua") && !strings.ContainsAny(a, " \t\n")) {
-			return true
-		}
-	}
-	return false
-}
-
-func foremanProjectDir(argv []string, cwd string) string {
-	for _, a := range argv[1:] {
-		if val, ok := strings.CutPrefix(a, "project="); ok && val != "" {
-			if !filepath.IsAbs(val) && cwd != "" {
-				val = filepath.Join(cwd, val)
-			}
-			return canonicalDir(val)
-		}
-	}
-	if cwd != "" {
-		return canonicalDir(cwd)
-	}
-	return ""
-}
-
-func canonicalDir(p string) string {
-	if p == "" {
-		return ""
-	}
-	if abs, err := filepath.Abs(p); err == nil {
-		p = abs
-	}
-	if resolved, err := filepath.EvalSymlinks(p); err == nil {
-		return resolved
-	}
-	return filepath.Clean(p)
+	return f
 }

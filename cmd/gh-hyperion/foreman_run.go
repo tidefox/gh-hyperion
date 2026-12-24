@@ -110,8 +110,8 @@ func opError(err error, stderr, stdout string) error {
 	return err
 }
 
-// foremanLog writes a line to standard output and to foreman.log, as rex/foreman.lua does. A
-// file that cannot be written is said once and never stops the foreman.
+// foremanLog writes a line to standard output and to foreman.log. A file that cannot be
+// written is said once and never stops the foreman.
 type foremanLog struct {
 	out  io.Writer
 	file *os.File
@@ -315,7 +315,7 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 		Plan: func(ctx context.Context, item string) (foreman.Step, error) {
 			ctx, cancel := context.WithTimeout(ctx, foremanWait)
 			defer cancel()
-			return doTick(ctx, root, item, "", "", claiming.Budget(), stderr)
+			return doTick(ctx, root, item, "", claiming.Budget(), stderr)
 		},
 		Hyp: func(ctx context.Context, argv []string) (string, error) { return foremanHyp(ctx, argv) },
 		Start: func(ctx context.Context, argv []string) foreman.Proc {
@@ -461,7 +461,7 @@ func quotaKey(w quota.WindowCheck) string {
 func (f *foremanClaims) prepare(ctx context.Context) *foreman.ClaimHold {
 	a, _, err := loadProject(f.root)
 	if err == nil {
-		if why := paneClaim(a); why != "" {
+		if why := headlessRefusal(a); why != "" {
 			return &foreman.ClaimHold{Kind: foreman.HoldLanes, Reason: why}
 		}
 	}
@@ -488,13 +488,14 @@ func (f *foremanClaims) prepare(ctx context.Context) *foreman.ClaimHold {
 	return nil
 }
 
-// paneClaim is why a claim for a would make a pane lane, or "": this foreman opens no pane.
-func paneClaim(a *adapter.Adapter) string {
-	if a.Lab.LaneRunner != adapter.RunnerHeadless {
-		return `this project's lanes are pane lanes, which hyp foreman run cannot open: set [lab] lane_runner = "headless"`
+// headlessRefusal is why the harness a claim for a would take cannot run a lane, or "".
+func headlessRefusal(a *adapter.Adapter) string {
+	h, err := lane.PickHarness(a.Harness.Order, lookPath)
+	if err != nil {
+		return "" // the claim says it
 	}
-	if h, err := lane.PickHarness(a.Harness.Order, lookPath); err == nil && !(harnessRunsHeadless(h) && harnessTakesToken(h)) {
-		return fmt.Sprintf("a %s lane is a pane lane, which hyp foreman run cannot open: only a Claude Code lane runs headless", h)
+	if err := checkHeadless(h); err != nil {
+		return err.Error()
 	}
 	return ""
 }
@@ -522,9 +523,7 @@ func (f *foremanClaims) claim(ctx context.Context) foreman.ClaimResult {
 	}
 	text := fmt.Sprintf("%s %s branch %s", info.Item, info.Ref, info.Branch)
 	// The lane is claimed whatever becomes of its runner, and the next tick looks at it.
-	if info.Runner != lanerec.RunnerHeadless {
-		text += " (a pane lane: open it with rex do rex/lane.lua reopen=" + info.Item + ")"
-	} else if err := foremanStart(f.jr, info); err != nil {
+	if err := foremanStart(f.jr, info); err != nil {
 		text += " (its runner did not start: " + oneLine(err.Error(), 300) + ")"
 	}
 	return foreman.ClaimResult{Outcome: foreman.ClaimMade, Text: text}
@@ -576,7 +575,7 @@ func loopLanes(jr *journal.Journal, project string, rows []statusRow, log func(s
 			continue
 		}
 		headless := rec.Runner == lanerec.RunnerHeadless
-		lanes = append(lanes, foreman.LoopLane{Item: r.Item, Ref: r.Ref, Headless: headless, Pane: !headless && !foreman.Operator(entries)})
+		lanes = append(lanes, foreman.LoopLane{Item: r.Item, Ref: r.Ref, Headless: headless, Stranded: !headless && !foreman.Operator(entries)})
 	}
 	return lanes
 }
@@ -594,8 +593,8 @@ func runningForeman(dir string) (foreman.RunInfo, bool, error) {
 	return foreman.RunningForeman(jr, a.Project.Name)
 }
 
-// heldByRun is why rex/foreman.lua, which asks `hyp tick` and `hyp foreman can-claim`, does
-// nothing while `hyp foreman run` holds the project: two foremen would wake one lane twice.
+// heldByRun is why `hyp tick` and `hyp foreman can-claim` answer that there is nothing to do
+// while `hyp foreman run` holds the project: two foremen would wake one lane twice.
 func heldByRun(info foreman.RunInfo) string {
 	return fmt.Sprintf("hyp foreman run (pid %d) holds this project", info.PID)
 }

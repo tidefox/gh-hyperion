@@ -197,7 +197,6 @@ func TestPlanTreatsStaleAsChokedNotTurnEnded(t *testing.T) {
 	s := Plan(facts(func(f *Facts) {
 		f.Pushed = ""
 		f.Ahead = 2
-		f.Pane = PaneAlive
 		f.Choke = Choke{State: StateStale, Reason: "no sign of life for 25m"}
 	}))
 	if s.Action != ActWake || s.Kind != KindChoked {

@@ -69,17 +69,6 @@ func TestReadClaudeTokenRefusesAnUnusableFileAndNamesTheFix(t *testing.T) {
 	}
 }
 
-func TestWithClaudeTokenLeavesTheRecordAlone(t *testing.T) {
-	i := Info{Launch: Launch{Env: map[string]string{"HYPERION_MODEL": "m"}}}
-	got := WithClaudeToken(i, fakeToken)
-	if got.Launch.Env[ClaudeTokenEnv] != fakeToken || got.Launch.Env["HYPERION_MODEL"] != "m" {
-		t.Errorf("env %v", got.Launch.Env)
-	}
-	if _, ok := i.Launch.Env[ClaudeTokenEnv]; ok {
-		t.Errorf("the token reached the record's own map: %v", i.Launch.Env)
-	}
-}
-
 func TestHarnessPointsClaudeAtThePrivateDirAndHoldsNoToken(t *testing.T) {
 	look := func(string) (string, error) { return "/usr/bin/claude", nil }
 	i := Info{Session: "s", Settings: "/state/x.settings.json", ConfigDir: "/state/x.claude"}

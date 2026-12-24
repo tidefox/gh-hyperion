@@ -229,13 +229,13 @@ type Labels struct {
 
 // Lab holds switches for what is still changing.
 type Lab struct {
-	LaneRunner   string `toml:"lane_runner" json:"lane_runner"`   // how a Claude Code lane runs: "headless" (default) or "pane"
+	LaneRunner   string `toml:"lane_runner" json:"lane_runner"`   // how a lane runs: "headless", the default and the only value
 	Conversation bool   `toml:"conversation" json:"conversation"` // whether /hyp offers the operator intercepts (ADR 0024); default: false
 }
 
 // The values of lab.lane_runner.
 const (
-	RunnerPane     = "pane"     // the harness's own terminal UI in a Rex pane
+	RunnerPane     = "pane"     // the harness's own terminal UI: removed, and refused (ADR 0035)
 	RunnerHeadless = "headless" // each turn as `claude -p`, its stream in the state directory
 )
 
@@ -639,8 +639,12 @@ func (a *Adapter) validate(md toml.MetaData, errs *Errors) {
 		seen[g] = true
 	}
 
-	if r := a.Lab.LaneRunner; r != RunnerPane && r != RunnerHeadless {
-		bad("lab.lane_runner", "must be %q or %q, got %q", RunnerPane, RunnerHeadless, r)
+	switch r := a.Lab.LaneRunner; r {
+	case RunnerHeadless:
+	case RunnerPane:
+		bad("lab.lane_runner", "%q was removed (docs/adr/0035): delete this line, as lanes run headless; work a harness with no headless mode with hyp claim --self", r)
+	default:
+		bad("lab.lane_runner", "must be %q, got %q", RunnerHeadless, r)
 	}
 
 	if f := a.Labels.File; strings.TrimSpace(f) == "" || strings.ContainsAny(f, "\r\n\x00") {

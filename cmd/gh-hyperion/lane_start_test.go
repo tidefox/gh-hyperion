@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
 // TestLaneStartHelper is hyp itself, for a test that needs it as a process.
@@ -29,8 +30,8 @@ func TestLaneStartHelper(t *testing.T) {
 
 const headlessAdapter = baseAdapter
 
-// startEnv is a claim environment whose hyp is a real process, with a fake claude and no Rex
-// on PATH. claude notes what it was given in dir and stays until dir/release exists.
+// startEnv is a claim environment whose hyp is a real process, with a fake claude and little
+// else on PATH. claude notes what it was given in dir and stays until dir/release exists.
 func startEnv(t *testing.T) (e *claimEnv, dir, hypPath string) {
 	t.Helper()
 	e = effortEnv(t, headlessAdapter)
@@ -71,9 +72,6 @@ while [ ! -e "$d/release" ] && [ $i -lt 600 ]; do sleep 0.05; i=$((i+1)); done
 		}
 	}
 	t.Setenv("PATH", bin)
-	if _, err := exec.LookPath("rex"); err == nil {
-		t.Fatal("rex is on PATH")
-	}
 	t.Setenv("HYPERION_EFFORT", "")
 	t.Setenv("GH_TOKEN", "must-not-reach-the-lane")
 	hypBinary = func() (string, error) { return hypPath, nil }
@@ -214,28 +212,45 @@ func TestLaneStartFailureKeepsTheClaim(t *testing.T) {
 	}
 }
 
-func TestLaneStartRefusesPaneAndOperatorLanes(t *testing.T) {
-	for _, tc := range []struct {
-		name, adapter, reason string
-		claim, start          []string
-	}{
-		{"pane", claimAdapter, "pane lane", []string{"claim"}, nil},
-		{"operator", headlessAdapter, "operator-run", []string{"claim", "--self", "--harness", "claude-code"}, []string{"--self", "--harness", "claude-code"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := effortEnv(t, tc.adapter)
-			t.Setenv("HYPERION_EFFORT", "")
-			args := append([]string{"lane", "start", "-C", e.root}, tc.start...)
-			if code, _, errb := hyp(args...); code != 1 || !strings.Contains(errb, tc.reason) || len(e.writes()) != 0 {
-				t.Fatalf("start: code %d, writes %v, stderr %q", code, e.writes(), errb)
-			}
-			if code, _, errb := hyp(append(tc.claim, "-C", e.root)...); code != 0 {
-				t.Fatalf("claim: code %d, stderr %q", code, errb)
-			}
-			if code, _, errb := hyp("lane", "start", "-C", e.root, "--reopen", "PVTI_eff01"); code != 1 || !strings.Contains(errb, tc.reason) {
-				t.Errorf("reopen: code %d, stderr %q", code, errb)
-			}
-		})
+func TestLaneStartRefusesOperatorLanes(t *testing.T) {
+	e := effortEnv(t, headlessAdapter)
+	t.Setenv("HYPERION_EFFORT", "")
+	self := []string{"--self", "--harness", "claude-code"}
+	args := append([]string{"lane", "start", "-C", e.root}, self...)
+	if code, _, errb := hyp(args...); code != 1 || !strings.Contains(errb, "operator-run") || len(e.writes()) != 0 {
+		t.Fatalf("start: code %d, writes %v, stderr %q", code, e.writes(), errb)
+	}
+	if code, _, errb := hyp(append([]string{"claim", "-C", e.root}, self...)...); code != 0 {
+		t.Fatalf("claim: code %d, stderr %q", code, errb)
+	}
+	if code, _, errb := hyp("lane", "start", "-C", e.root, "--reopen", "PVTI_eff01"); code != 1 || !strings.Contains(errb, "operator-run") {
+		t.Errorf("reopen: code %d, stderr %q", code, errb)
+	}
+}
+
+// A harness with no headless mode (docs/adr/0035) gets no lane from a claim or a start: the
+// item stays Ready and the refusal says to work it with --self.
+func TestLaneStartRefusesAHarnessWithNoHeadlessMode(t *testing.T) {
+	e := effortEnv(t, headlessAdapter+"\n[harness]\norder = [\"agy\"]\n")
+	for _, verb := range [][]string{{"lane", "start"}, {"claim"}} {
+		code, _, errb := hyp(append(verb, "-C", e.root)...)
+		if code != 1 || !strings.Contains(errb, "no headless mode") || !strings.Contains(errb, "hyp claim --self") || len(e.writes()) != 0 {
+			t.Errorf("%v: code %d, writes %v, stderr %q", verb, code, e.writes(), errb)
+		}
+	}
+}
+
+// A lane claimed before the pane runner was removed is not reopened.
+func TestLaneStartRefusesToReopenAPaneLane(t *testing.T) {
+	e := effortEnv(t, headlessAdapter)
+	t.Setenv("HYPERION_EFFORT", "")
+	info := claimed(t, e)
+	info.Runner = ""
+	if err := lanerec.WriteState(e.jr, info); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, errb := hyp("lane", "start", "-C", e.root, "--reopen", info.Item); code != 1 || !strings.Contains(errb, "a pane lane") || !strings.Contains(errb, "hyp lane stop") {
+		t.Errorf("code %d, stderr %q", code, errb)
 	}
 }
 

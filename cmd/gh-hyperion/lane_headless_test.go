@@ -34,7 +34,7 @@ func TestClaimAndRunAHeadlessLane(t *testing.T) {
 	if info.Launch.Env[lane.ClaudeTokenEnv] != "" {
 		t.Error("the launch holds the token: the runner reads it itself")
 	}
-	if code, out, errb := hyp("lane", "record", "-C", e.root, "--with-token", info.Item); code != 0 || strings.Contains(out, lane.ClaudeTokenEnv) {
+	if code, out, errb := hyp("lane", "record", "-C", e.root, info.Item); code != 0 || strings.Contains(out, lane.ClaudeTokenEnv) {
 		t.Errorf("lane record: code %d, out %q, stderr %q", code, out, errb)
 	}
 
@@ -66,19 +66,5 @@ func TestClaimAndRunAHeadlessLane(t *testing.T) {
 	}
 	if err != nil || !slices.Contains(s.Permissions.Allow, "Bash(make verify)") || !slices.Contains(s.Permissions.Deny, "Bash(git push:*)") {
 		t.Errorf("settings: %v, allow %q, deny %q", err, s.Permissions.Allow, s.Permissions.Deny)
-	}
-}
-
-func TestClaimKeepsThePaneWhenSet(t *testing.T) {
-	e := effortEnv(t, claimAdapter)
-	t.Setenv("HYPERION_MODEL", "claude-sonnet-5-5")
-	t.Setenv("HYPERION_EFFORT", "")
-	code, out, errb := hyp("claim", "-C", e.root)
-	var info lane.Info
-	if code != 0 || json.Unmarshal([]byte(out), &info) != nil {
-		t.Fatalf("code %d, out %q, stderr %q", code, out, errb)
-	}
-	if info.Runner != "" || info.Launch.Argv[0] != "claude" {
-		t.Errorf("runner = %q, argv = %v", info.Runner, info.Launch.Argv)
 	}
 }

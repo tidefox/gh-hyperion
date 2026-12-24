@@ -15,7 +15,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/hook"
 )
 
-// runEnv is a claimed headless lane with no Rex on PATH, on a clock that only the foreman's
+// runEnv is a claimed headless lane on a clock that only the foreman's
 // sleeping moves. Its hyp ops run in this process and are recorded, as are its reopens.
 type runEnv struct {
 	*laneEnvT
@@ -30,7 +30,7 @@ func newRunEnv(t *testing.T) *runEnv {
 	r := &runEnv{laneEnvT: e, hold: hold, now: time.Now().UTC().Add(time.Minute)} // strictly after the claim
 	clock = func() time.Time { return r.now }
 	e.jr.Now = clock
-	// git alone is on PATH: the lane's checks need it, and there is no rex to find.
+	// git alone is on PATH: the lane's checks need it, and nothing else should.
 	git, err := lookPath("git")
 	if err != nil {
 		t.Fatal(err)
@@ -118,13 +118,13 @@ func TestForemanRunClosesAMergedHeadlessLane(t *testing.T) {
 		return "", nil
 	}
 	out := r.foreman(t, "--once")
-	if got := strings.Join(closed, ","); got != "board move,lane done" || !strings.Contains(out, "op 3: close_pane") || strings.Contains(out, "stopped:") {
+	if got := strings.Join(closed, ","); got != "board move,lane done" || !strings.Contains(out, "op 3: stop_turn") || strings.Contains(out, "stopped:") {
 		t.Fatalf("ops %q, out:\n%s", got, out)
 	}
 }
 
-// One foreman per project: the second is refused by name, rex/foreman.lua gets nothing to do,
-// and status and next find the first by its lock.
+// One foreman per project: the second is refused by name, a tick from outside gets nothing to
+// do, and status and next find the first by its lock.
 func TestForemanRunHoldsItsProject(t *testing.T) {
 	r := newRunEnv(t)
 	release, err := foreman.HoldRun(r.jr, "acme-widgets", foreman.RunInfo{PID: 4242, Since: r.now, Dir: r.root})
@@ -136,7 +136,7 @@ func TestForemanRunHoldsItsProject(t *testing.T) {
 	if code, _, errb := hyp("foreman", "run", "-C", r.root, "--once"); code != 1 || !strings.Contains(errb, "pid 4242") {
 		t.Fatalf("second foreman: code %d, err %q", code, errb)
 	}
-	if s := r.tick(t, "exited", ""); s.Action != foreman.ActNone || len(s.Ops) != 0 || !strings.Contains(s.Reason, "pid 4242") {
+	if s := r.tick(t, ""); s.Action != foreman.ActNone || len(s.Ops) != 0 || !strings.Contains(s.Reason, "pid 4242") {
 		t.Errorf("tick: %+v", s)
 	}
 	if _, out, errb := hyp("foreman", "can-claim", "-C", r.root); !strings.Contains(out, "stop: hyp foreman run") {
