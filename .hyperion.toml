@@ -3,7 +3,7 @@ name      = "gh-hyperion"
 board     = "tidefox/2"
 base      = "origin/main"
 worktree  = "../gh-hyperion-{slug}"
-max_lanes = 4
+max_lanes = 6
 
 [commands]
 # verify and pre_pr are one command, so what passes when a turn ends also passes at the push;
