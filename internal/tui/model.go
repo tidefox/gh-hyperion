@@ -53,6 +53,8 @@ type Options struct {
 	// StartFailed is why a `hyp foreman start` made before the UI opened failed, for the
 	// foreman panel; "" when none did.
 	StartFailed string
+	// Version is this build's, for the bottom line and the ? overlay.
+	Version string
 }
 
 // Model is the UI's state. It is a value: Update returns the next one. A view keeps its own
@@ -86,6 +88,8 @@ type Model struct {
 	scroll  panelScroll  // how far that panel is scrolled
 
 	trends trendsState // the Telemetry view in place of both (telemetry.go)
+
+	version string // Options.Version
 
 	slots  int    // Options.Slots
 	verify string // Options.Verify
@@ -145,7 +149,7 @@ func New(o Options) Model {
 	m := Model{
 		talk: newTalkState(o.Talk),
 		dir:  o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace,
-		slots: o.Slots, verify: o.Verify, startFailed: o.StartFailed,
+		version: o.Version, slots: o.Slots, verify: o.Verify, startFailed: o.StartFailed,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
 	}
@@ -179,6 +183,18 @@ func (m Model) reload() tea.Cmd {
 
 // Update takes one message.
 func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if f, ok := msg.(frameMsg); ok { // the same state, drawn at another moment
+		if int(f) != m.chart.motion.seq {
+			return m, nil
+		}
+		m.chart.motion.due = false
+		return m, m.nextFrame()
+	}
+	var was, shown mapScene
+	if m.moving() {
+		was, shown = m.sceneAtRest(), m.sceneShown()
+	}
+	w, h := m.w, m.h
 	next, cmd := m.update(msg)
 	m = next.(Model)
 	m.follow()
@@ -194,7 +210,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		read = m.pollStream()
 	}
 	m.markOpened()
-	return m, tea.Batch(cmd, read, m.pollSummary())
+	m.glide(was, shown, w, h)
+	return m, tea.Batch(cmd, read, m.pollSummary(), m.nextFrame())
 }
 
 func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {

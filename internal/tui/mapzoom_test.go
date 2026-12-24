@@ -40,7 +40,7 @@ func ctrlWheel(m Model, b tea.MouseButton) Model {
 func TestGoldenMapClose(t *testing.T) {
 	for _, s := range [][2]int{{160, 44}, {80, 30}} {
 		var got strings.Builder
-		for _, l := range strings.Split(plain(do(mapOn(t, s[0], s[1], draftView()), "+")), "\n") {
+		for _, l := range strings.Split(plain(do(mapOn(t, s[0], s[1], draftView()), "+", "+")), "\n") {
 			got.WriteString(strings.TrimRight(l, " ") + "\n")
 		}
 		path := filepath.Join("testdata", fmt.Sprintf("map_close_%d.txt", s[0]))
@@ -65,20 +65,20 @@ func TestKeysAndCtrlWheelZoomTheMap(t *testing.T) {
 	has(t, footer(m), []string{"+ zoom in", "- zoom out"}, nil)
 	has(t, footer(mapOn(t, 80, 30, draftView())), []string{"+ zoom in", "ctrl+p commands"}, nil)
 	for _, in := range []string{"+", "="} {
-		z := press(m, in)
+		z := press(m, in, in)
 		if c := mapCardOf(t, z, "PVTI_41"); z.chart.zoom != zoomClose || len(c.steps) == 0 || far.steps != nil {
 			t.Errorf("%s: the card is %dx%d, was %dx%d", in, c.w, c.h, far.w, far.h)
 		}
 		has(t, footer(z), []string{"- zoom out"}, []string{"+ zoom in"})
-		if back := press(z, "-"); back.chart.zoom != zoomCards || plain(back) != plain(m) {
+		if back := press(z, "-", "-"); back.chart.zoom != zoomCards || plain(back) != plain(m) {
 			t.Errorf("%s then - did not come back", in)
 		}
 	}
-	z := ctrlWheel(m, tea.MouseWheelUp)
+	z := ctrlWheel(ctrlWheel(m, tea.MouseWheelUp), tea.MouseWheelUp)
 	if z.chart.zoom != zoomClose || z.chart.sel != m.chart.sel {
 		t.Errorf("ctrl with the wheel up: level %d, selected %s", z.chart.zoom, z.chart.sel)
 	}
-	if back := ctrlWheel(z, tea.MouseWheelDown); back.chart.zoom != zoomCards || back.chart.sel != m.chart.sel {
+	if back := ctrlWheel(ctrlWheel(z, tea.MouseWheelDown), tea.MouseWheelDown); back.chart.zoom != zoomCards || back.chart.sel != m.chart.sel {
 		t.Errorf("ctrl with the wheel down: level %d, selected %s", back.chart.zoom, back.chart.sel)
 	}
 }
@@ -88,7 +88,7 @@ func TestQueuedAndMergedCardsShowTheirWholeTitleCloseUp(t *testing.T) {
 	long := "docs: say in full how orders are exported and which of their columns can be left out"
 	v.Groups[3].Items[0].Title = long
 	v.Columns[5].Items[0].Title = long
-	m := press(mapOn(t, 80, 30, v), "+")
+	m := press(mapOn(t, 80, 30, v), "+", "+")
 	for _, id := range []string{"PVTI_45", "PVTI_38"} {
 		has(t, unwrapped(strings.ReplaceAll(cardText(t, m, id), "○ ", "")), []string{"can be left out", "docs: say in full"}, nil)
 	}
@@ -109,19 +109,19 @@ func TestTheSelectionStaysOnScreenThroughAZoom(t *testing.T) {
 		for _, card := range m.mapLaid(m.mainWidth()).cards {
 			m.chart.sel = card.it.ID
 			m.reveal()
-			z := press(m, "+")
+			z := press(m, "+", "+")
 			if z.chart.sel != card.it.ID {
 				t.Fatalf("%v: zooming in selected %s for %s", size, z.chart.sel, card.it.ID)
 			}
 			on(z, "in")
-			on(press(z, "-"), "out")
+			on(press(z, "-", "-"), "out")
 		}
 	}
 }
 
 func TestArrowsReachEveryCardCloseUp(t *testing.T) {
 	for _, w := range []int{160, 80} {
-		m := press(mapOn(t, w, 30, draftView()), "+")
+		m := press(mapOn(t, w, 30, draftView()), "+", "+")
 		seen := map[string]bool{}
 		var walk func(m Model)
 		walk = func(m Model) {
@@ -141,7 +141,7 @@ func TestArrowsReachEveryCardCloseUp(t *testing.T) {
 }
 
 func TestClicksTracksAndWaitingLinesCloseUp(t *testing.T) {
-	m := press(mapOn(t, 160, 44, draftView()), "+")
+	m := press(mapOn(t, 160, 44, draftView()), "+", "+")
 	m.chart.sel = "PVTI_45"
 	m.reveal()
 	l := m.mapLaid(m.mainWidth())
@@ -161,7 +161,7 @@ func TestClicksTracksAndWaitingLinesCloseUp(t *testing.T) {
 }
 
 func TestTheZoomIsKeptThroughTheOtherViews(t *testing.T) {
-	m := press(mapOn(t, 160, 44, draftView()), "+")
+	m := press(mapOn(t, 160, 44, draftView()), "+", "+")
 	for _, keys := range [][]string{{"b", "b"}, {"T", "T"}, {"M", "M"}, {"c", "esc", "esc"}, {"enter", "esc"}} {
 		if m = do(m, keys...); m.chart.zoom != zoomClose {
 			t.Errorf("%v lost the zoom", keys)
@@ -181,7 +181,7 @@ func TestEveryLineOfTheMapFitsCloseUp(t *testing.T) {
 	}
 	for _, w := range []int{200, 160, 80, 41, 12} {
 		for _, h := range []int{44, 30, 9} {
-			m := press(mapOn(t, w, h, v), "+")
+			m := press(mapOn(t, w, h, v), "+", "+")
 			for _, k := range []string{"", "left", "left", "down", "right"} {
 				if k != "" {
 					m = press(m, k)
@@ -206,7 +206,7 @@ func TestAKeyOnABusyMapDrawsWithinAFrame(t *testing.T) {
 	for _, zoom := range []string{"", "+"} {
 		m := mapOn(t, 160, 44, v)
 		if zoom != "" {
-			m = press(m, zoom)
+			m = press(m, zoom, zoom)
 		}
 		if n := len(m.mapLaid(m.mainWidth()).cards); n != 24 {
 			t.Fatalf("%d cards", n)

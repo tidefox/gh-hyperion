@@ -12,7 +12,11 @@ is always in sight.
 - **Top line, always:** project, the views (Map, Lanes, Board, Telemetry), whether the foreman runs
   ([Foreman](#foreman)), 5-hour and weekly quota
   with a mark at even pace, lanes in use, main's CI, and how many items need you.
-- **Bottom line, always:** the keys that work here, most useful first.
+- **Bottom line, always:** the keys that work here, most useful first, and at its end, from 120
+  columns, the build's version: a tag, or the last tag and the commit built (`v0.4.0+dc26f40`), with
+  `modified` where files were not committed. `?` says it at every width.
+- **Lines between things.** A ruled line stands between two panes side by side, between the sections
+  of the side panel, and between the board's columns.
 
 The UI opens on the map. The board and the Telemetry view go back to it, or to the lanes when the
 operator went there last (`M`). A lane opened on the map has the screen, with its telemetry beside
@@ -57,10 +61,13 @@ Where a card stands says how far its work has come.
   or the step that failed; number, lane, time and cost. `new` as in the list. A title takes a second
   line where the terminal is at least 33 lines high, and stands without its type and scope
   (`fix(ui):`).
-- **Zoom.** Three levels: one line an item, the cards above, and closer. `+` or `=` goes a level
-  nearer and `-` one further out; ctrl with the wheel over the map does the same where the terminal
-  reports it. The bottom line names the keys that do something, as far as it has room. The level is
-  kept while the UI runs, and the selected card stays selected and on screen.
+- **Zoom.** Five levels: one line an item, small cards without empty lines, the cards above, large
+  cards with the whole title and the lane's latest three steps, and closer. The wheel over the map
+  zooms on what is under the pointer, which stays there; the turns that come within 0.12 seconds are
+  one level. `+` or `=` goes a level nearer and `-` one further out, around the selected card. Under
+  33 lines the cards are small already, and that level is left out. The bottom line names the keys
+  that do something, as far as it has room. The level is kept while the UI runs, and the selected
+  card stays selected and on screen.
 - **One line an item.** Furthest out, so that a full board fits on a screen: each item is its mark,
   its number and its title without type and scope, cut to its column, with no empty line between.
   The five columns share the width, at least 13 cells each, so all of them fit 80 columns. The marks
@@ -85,16 +92,28 @@ Where a card stands says how far its work has come.
   the cards and scrolling is seen. None with `NO_COLOR`.
 - **What waits on what.** A dotted line joins a queued item to the track of each running one it waits
   on.
-- **Moving.** The arrows go to the nearest card in their direction, the wheel over the map up and
-  down. The map scrolls to the selected card where it is wider or higher than the screen; the
-  columns' names stay. `enter` or a second click opens the item: its card, its conversation, or
-  else its telemetry.
-- **Moving the map.** `shift` with the arrows, or `H` `J` `K` `L`, moves it without choosing, and so
-  does dragging it. It stays where it was put until an item is chosen or the level changes. `0` goes
-  to the nearest level at which all of it is on screen.
-- **Overview.** Where the map is larger than the screen, and that at least 80 by 20 cells, the whole
-  of it is drawn small in the lower right corner with the part on screen marked. It moves to the left
-  corner rather than cover the selected card.
+- **Moving.** The arrows go to the nearest card in their direction. The map scrolls to the selected
+  card where it is wider or higher than the screen; the columns' names stay. `enter` or a second
+  click opens the item: its card, its conversation, or else its telemetry.
+- **Moving the map.** It is a canvas: dragging it, `shift` with the arrows or `H` `J` `K` `L`, or a
+  wheel that goes sideways moves it any way, also past its own edges and where all of it fits; a part
+  of it always stays on screen. It stays where it was put until an item is chosen with the keys; a
+  click chooses without moving it. `0` goes back to the nearest level at which all of it is on screen.
+- **Overview.** Where a part of the map is off a screen of at least 80 by 20 cells, the whole of it is
+  drawn small in the lower right corner with the part on screen marked. A press on it, or a drag over
+  it, takes the screen there. It moves to the left corner rather than cover the selected card.
+- **Movement.** What moves is at work, and what waits for the operator stands still:
+  - A lane in a turn has a turning mark, a light that runs along its track, and a bar at the foot of
+    its card: how far a full verify is by the last one's time, else a light that goes to and fro. While
+    an item waits for its CI the light runs on the part of the track still ahead.
+  - A card glides to its new place when its lane goes on, and the map glides from one level or place
+    to the next. What was just merged gets a few sparks.
+  - Some of the ground's dots brighten and fade while the foreman runs.
+  - It is drawn 12 times a second while something is at work, 4 times while only the foreman runs, and
+    not at all otherwise, or with another view or a panel in front. `HYP_UI_MOTION=off` stops it.
+- **What Hyperion does.** The line at the map's foot says it: how many lanes are at work, in CI and
+  waiting for the operator; or that it is halted, paused or not running, and why; or why it claims
+  nothing. At its end is the last thing that happened. A click opens the foreman's panel.
 - **Beside it.** The selected item's telemetry from 160 columns; `t` swaps it in below that. Above
   its numbers, so that the operator can often decide without opening the lane:
   - What the item is for: the goal its contract names, if it names one.
@@ -254,8 +273,8 @@ left out of all that is drawn, typed and pasted.
 
 ## Board and Telemetry
 
-- **Board.** Columns Inbox, Ready, Working, In review and Done today; an item in Needs you sits in
-  the column it came from. A card is filled by its state: Inbox and Done on a panel, the others
+- **Board.** Columns Inbox, Ready, Working, In review and Done today, with a line between each two and
+  one under their names; an item in Needs you sits in the column it came from. A card is filled by its state: Inbox and Done on a panel, the others
   raised, needs you and the selected one on their own surfaces. Its lines are the number (or
   `draft`) with priority and size, the title, the state, and the facts that are known and fit:
   lane or pull request with its checks, lines changed, cost, time.
@@ -374,7 +393,7 @@ do nothing.
 | `m` | Write the lane a note (conversation) | `f` | Foreman |
 | `pgup` `pgdown` | Page; on the map, scroll the panel | | |
 | `s` | Start or stop the foreman (its panel) | `M` | The map, and to the lanes |
-| `+` `=` | Zoom in on the map (also ctrl with the wheel) | `-` | Zoom out |
+| `+` `=` | Zoom in on the map (also the wheel) | `-` | Zoom out |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp` command
 first and runs on a yes. A yes is taken in one place (`internal/tui/yes.go`), by one rule: the

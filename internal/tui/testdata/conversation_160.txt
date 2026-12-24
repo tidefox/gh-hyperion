@@ -1,32 +1,32 @@
  hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                             1 lane  [! 1 needs you]
 
-
-  Needs you                          1     feat: widget sizes  #13                                             Normal v     This lane                   lane 2
-  ! fix: widget cache
-                                           + Claimed - * Building - o Verify - o Push - o CI - o Approval - o Merged        Setup
-                                           ----------------------------------------------------------------------------     Model                       sonnet
-  Working                            2     Claimed by the foreman, 11:59
- >* feat: widget sizes
- >                                         I'll add sizes to the widget list, then run the tests.
-
-  * feat: widget colours                   > Thought it through                                                     10s
-                                           > Explored the widgets   2 files, 1 search                               12s
-
-  Up next                            1      Edited /w/widgets/list.go                                            +2 -1
-  o docs: widget guide                      12   a
-    Ready for a free lane                   13 - b
-                                            13 + B
-                                            14 + B2
-                                            15   c
-
-                                           FAIL go test ./widgets   FAIL acme/widgets 0.4s                          12s
-                                           ok go vet ./...                                                           3s
-                                           FAIL git push   refused
-
-                                           One size was missing. Running the tests again.
-
-                                           running go test ./...                                                   0:42
-
-
-
+                                        |                                                                                 |
+  Needs you                          1  |  feat: widget sizes  #13                                             Normal v   | This lane                   lane 2
+  ! fix: widget cache                   |                                                                                 | ----------------------------------
+                                        |  + Claimed - * Building - o Verify - o Push - o CI - o Approval - o Merged      | Setup
+                                        |  ----------------------------------------------------------------------------   | Model                       sonnet
+  Working                            2  |  Claimed by the foreman, 11:59                                                  |
+ >* feat: widget sizes                  |                                                                                 |
+ >                                      |  I'll add sizes to the widget list, then run the tests.                         |
+                                        |                                                                                 |
+  * feat: widget colours                |  > Thought it through                                                     10s   |
+                                        |  > Explored the widgets   2 files, 1 search                               12s   |
+                                        |                                                                                 |
+  Up next                            1  |   Edited /w/widgets/list.go                                            +2 -1    |
+  o docs: widget guide                  |   12   a                                                                        |
+    Ready for a free lane               |   13 - b                                                                        |
+                                        |   13 + B                                                                        |
+                                        |   14 + B2                                                                       |
+                                        |   15   c                                                                        |
+                                        |                                                                                 |
+                                        |  FAIL go test ./widgets   FAIL acme/widgets 0.4s                          12s   |
+                                        |  ok go vet ./...                                                           3s   |
+                                        |  FAIL git push   refused                                                        |
+                                        |                                                                                 |
+                                        |  One size was missing. Running the tests again.                                 |
+                                        |                                                                                 |
+                                        |  running go test ./...                                                   0:42   |
+                                        |                                                                                 |
+                                        |                                                                                 |
+                                        |                                                                                 |
  up/down scroll   enter open   v detail   esc back   n next that needs you   ctrl+p all commands

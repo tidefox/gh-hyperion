@@ -30,7 +30,7 @@ func fullBoard(ready, merged int) view.View {
 func TestGoldenMapLines(t *testing.T) {
 	for _, s := range [][2]int{{160, 44}, {80, 30}} {
 		var got strings.Builder
-		for _, l := range strings.Split(plain(do(mapOn(t, s[0], s[1], draftView()), "-")), "\n") {
+		for _, l := range strings.Split(plain(do(mapOn(t, s[0], s[1], draftView()), "-", "-")), "\n") {
 			got.WriteString(strings.TrimRight(l, " ") + "\n")
 		}
 		path := filepath.Join("testdata", fmt.Sprintf("map_lines_%d.txt", s[0]))
@@ -52,7 +52,7 @@ func TestMinusAndCtrlWheelZoomOutToOneLineAnItem(t *testing.T) {
 		return ls[len(ls)-1]
 	}
 	has(t, footer(m), []string{"+ zoom in", "- zoom out"}, nil)
-	z := press(m, "-")
+	z := press(m, "-", "-")
 	for _, c := range z.mapLaid(z.mainWidth()).cards {
 		if c.h != 1 {
 			t.Errorf("%s is %d lines high", c.it.ID, c.h)
@@ -62,13 +62,13 @@ func TestMinusAndCtrlWheelZoomOutToOneLineAnItem(t *testing.T) {
 	if further := press(z, "-"); plain(further) != plain(z) {
 		t.Error("- went further than one line an item")
 	}
-	if back := press(z, "+"); back.chart.zoom != zoomCards || plain(back) != plain(m) {
+	if back := press(z, "+", "+"); back.chart.zoom != zoomCards || plain(back) != plain(m) {
 		t.Error("- then + did not come back")
 	}
-	if two := press(press(z, "+"), "+"); two.chart.zoom != zoomClose {
-		t.Errorf("+ twice from the furthest is level %d", two.chart.zoom)
+	if two := press(z, "+", "+", "+", "+"); two.chart.zoom != zoomClose {
+		t.Errorf("+ four times from the furthest is level %d", two.chart.zoom)
 	}
-	w := ctrlWheel(m, tea.MouseWheelDown)
+	w := ctrlWheel(ctrlWheel(m, tea.MouseWheelDown), tea.MouseWheelDown)
 	if w.chart.zoom != zoomLines || w.chart.sel != m.chart.sel {
 		t.Errorf("ctrl with the wheel down: level %d, selected %s", w.chart.zoom, w.chart.sel)
 	}
@@ -76,10 +76,10 @@ func TestMinusAndCtrlWheelZoomOutToOneLineAnItem(t *testing.T) {
 
 func TestAFullBoardFitsOnOneScreen(t *testing.T) {
 	for _, w := range []int{160, 80} {
-		m := press(mapOn(t, w, 44, fullBoard(30, 25)), "-")
+		m := press(mapOn(t, w, 44, fullBoard(30, 25)), "-", "-")
 		l := m.mapLaid(m.mainWidth())
-		if l.w > m.mainWidth() || l.h > m.listHeight()-mapHead {
-			t.Errorf("%d columns: the map is %dx%d, the screen %dx%d", w, l.w, l.h, m.mainWidth(), m.listHeight()-mapHead)
+		if l.w > m.mainWidth() || l.h > m.mapRows() {
+			t.Errorf("%d columns: the map is %dx%d, the screen %dx%d", w, l.w, l.h, m.mainWidth(), m.mapRows())
 		}
 		screen := plain(m)
 		for _, c := range l.cards {
@@ -92,7 +92,7 @@ func TestALineSaysMarkNumberAndTitleCutToItsColumn(t *testing.T) {
 	v := draftView()
 	v.Groups[1].Items[0].Title = "feat(cart): keep the total of a cart with several coupons at zero or above"
 	for _, w := range []int{160, 80} {
-		m := press(mapOn(t, w, 44, v), "-")
+		m := press(mapOn(t, w, 44, v), "-", "-")
 		c := mapCardOf(t, m, "PVTI_41")
 		mark, _ := m.cardMarks(c.it, c.col)
 		line := []rune(strings.Split(plain(m), "\n")[bodyTop+mapHead+c.y])
@@ -103,7 +103,7 @@ func TestALineSaysMarkNumberAndTitleCutToItsColumn(t *testing.T) {
 
 func TestMarksTellTheStatesApartAtOneLine(t *testing.T) {
 	for _, g := range []Glyphs{NerdGlyphs(), PlainGlyphs()} {
-		m := press(mapOn(t, 160, 44, draftView()), "-")
+		m := press(mapOn(t, 160, 44, draftView()), "-", "-")
 		m.theme.Glyphs = g
 		f := m.facts["PVTI_44"]
 		f.step, f.failed, f.pathKnown = stepCI, true, true
@@ -122,7 +122,7 @@ func TestMarksTellTheStatesApartAtOneLine(t *testing.T) {
 }
 
 func TestNeedsYouAndTheSelectionKeepTheirSurfacesAtOneLine(t *testing.T) {
-	m := press(mapOn(t, 160, 44, draftView()), "-")
+	m := press(mapOn(t, 160, 44, draftView()), "-", "-")
 	m.chart.sel = "PVTI_41"
 	m.reveal()
 	got := screenCells(t, screenOf(m), 160, 44)
@@ -136,7 +136,7 @@ func TestNeedsYouAndTheSelectionKeepTheirSurfacesAtOneLine(t *testing.T) {
 
 func TestArrowsClicksTracksAndWaitingLinesAtOneLine(t *testing.T) {
 	for _, w := range []int{160, 80} {
-		m := press(mapOn(t, w, 30, draftView()), "-")
+		m := press(mapOn(t, w, 30, draftView()), "-", "-")
 		seen := map[string]bool{}
 		var walk func(m Model)
 		walk = func(m Model) {
@@ -154,7 +154,7 @@ func TestArrowsClicksTracksAndWaitingLinesAtOneLine(t *testing.T) {
 		}
 	}
 
-	m := press(mapOn(t, 160, 44, draftView()), "-")
+	m := press(mapOn(t, 160, 44, draftView()), "-", "-")
 	screen := strings.Split(plain(m), "\n")
 	marks := m.theme.Glyphs.mapLines()
 	from, to := mapCardOf(t, m, "PVTI_45"), mapCardOf(t, m, "PVTI_41")
@@ -172,7 +172,7 @@ func TestEveryLineOfTheMapFitsAtOneLine(t *testing.T) {
 	v.Groups[1].Items[0].Title = "購物車總金額不得低於零元 👨‍👩‍👧‍👦 \x1b[31mred"
 	for _, w := range []int{200, 160, 80, 41, 12} {
 		for _, h := range []int{44, 9} {
-			m := press(mapOn(t, w, h, v), "-")
+			m := press(mapOn(t, w, h, v), "-", "-")
 			for _, k := range []string{"", "left", "down", "right"} {
 				if k != "" {
 					m = press(m, k)

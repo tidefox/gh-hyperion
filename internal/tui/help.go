@@ -27,6 +27,9 @@ func (m Model) helpBody() []string {
 	if note, old := m.snapshotNote(); m.haveV && !old { // an old one is on the top line
 		head += m.theme.Muted.Render("   the board as read: " + note)
 	}
+	if m.version != "" {
+		head += m.theme.Muted.Render("   hyperion " + m.version)
+	}
 	out = append(out, head, "")
 	for _, b := range under.bindings() {
 		out = append(out, " "+m.theme.Key.Render(padTo(strings.Join(b.keys, " "), 28, m.theme.Glyphs.Ellipsis))+" "+b.what)

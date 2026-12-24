@@ -116,6 +116,7 @@ type Glyphs struct {
 	Alarm     string
 	Stale     string
 	Rule      string
+	Edge      string // a rule at the left edge of its cell, so that nothing shows beside it
 	Ellipsis  string
 	Move      string // the hint for the arrow keys up and down
 	MoveAll   string // ...for all four
@@ -140,6 +141,7 @@ func NerdGlyphs() Glyphs {
 		Alarm:     "\uf071", //
 		Stale:     "\uf017", //
 		Rule:      "\u2502", // │
+		Edge:      "\u258f", // ▏
 		Ellipsis:  "\u2026", // …
 		Move:      "\u2191\u2193",
 		MoveAll:   "\u2190\u2192\u2191\u2193",
@@ -175,6 +177,7 @@ func PlainGlyphs() Glyphs {
 		Alarm:     "!",
 		Stale:     "~",
 		Rule:      "|",
+		Edge:      "|",
 		Ellipsis:  "~",
 		Move:      "up/down",
 		MoveAll:   "arrows",

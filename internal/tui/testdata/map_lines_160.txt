@@ -1,44 +1,44 @@
  hyperion  acme-widgets     Map   Lanes   Board   Telemetry                      5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   main ✓   ◆ 2 need you
 
-
- Queue  2                 Building  1            Checks  1              Needs you  2            main today  9               Pick the rounding rule
-                                                                                                                            acme/widgets#42
-· ○ #45 Export order… ┄┄━━━━━━━━━━━━━━━━━━━━━━━━━ ● #41 Cart total w… ────────────────────────┫  ✓ #38 Send receipts by…
-  ○ #46 Faster image…   ━━ ● #44 Search by co… ───────────────────────────────────────────────┫  ✓ #37 Trim spaces in n…    ◆ Which rounding rule should tax
-·   ·   ·   ·   ·   ·   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌◆ #42 Pick the rou… ─┫  ✓ #36 Keep the cart af…      use?
-                        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◆ #39 Fix empty ca… ─┫  ✓ #35 Show stock on th…    Both pass today's tests. They
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃  ✓ #34 Older work 34        differ by a cent on some orders.
-                                                                                              ┃  ✓ #33 Older work 33
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃  ✓ #32 Older work 32        a) Round each line
-                                                                                              ┃  ✓ #31 Older work 31           Matches the printed receipt.
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃  ✓ #30 Older work 30           Recommended.
-                                                                                              ┃                             b) Round the total once
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·      Fewer steps, but a receipt can
-                                                                                              ┃                                be a cent off.
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·
-                                                                                              ┃                             Latest steps
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   ✓ Read 9 files                9.2s
-                                                                                              ┃                             ✓ Compared 200 sample orders    6s
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   ◆ Asked you
-                                                                                              ┃
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   This lane                   lane 3
-                                                                                              ┃                             Cost                         $0.12
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   Time                        8m 20s
-                                                                                              ┃                             Tokens out                    5.2k
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   Context                41k of 200k
-                                                                                              ┃
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   Done when                   0 of 2
-                                                                                              ┃                             ○ One rounding rule
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   ○ Receipts match the total
-                                                                                              ┃
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   Files                     none yet
-                                                                                              ┃
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   Setup
-                                                                                              ┃                             Model                   Sonnet 5.6
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   Effort                      medium
-                                                                                              ┃                             Refused commands                 0
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·   Wakes                            0
-                                                                                              ┃
-·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   ·
-                                                                                              ┃
+                                                                                                                          ▏
+ Queue  2                 Building  1            Checks  1              Needs you  2            main today  9             ▏ Pick the rounding rule
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────▏ acme/widgets#42
+· ○ #45 Export order… ┄┄━━━━━━━━━━━━━━━━━━━━━━━━━ ● #41 Cart total w… ────────────────────────┫  ✓ #38 Send receipts by…  ▏
+  ○ #46 Faster image…   ━━ ● #44 Search by co… ───────────────────────────────────────────────┫  ✓ #37 Trim spaces in n…  ▏ ◆ Which rounding rule should tax
+·   ·   ·   ·   ·   ·   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━▌◆ #42 Pick the rou… ─┫  ✓ #36 Keep the cart af…  ▏   use?
+                        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◆ #39 Fix empty ca… ─┫  ✓ #35 Show stock on th…  ▏ Both pass today's tests. They
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃  ✓ #34 Older work 34      ▏ differ by a cent on some orders.
+                                                                                              ┃  ✓ #33 Older work 33      ▏
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃  ✓ #32 Older work 32      ▏ a) Round each line
+                                                                                              ┃  ✓ #31 Older work 31      ▏    Matches the printed receipt.
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃  ✓ #30 Older work 30      ▏    Recommended.
+                                                                                              ┃                           ▏ b) Round the total once
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏    Fewer steps, but a receipt can
+                                                                                              ┃                           ▏    be a cent off.
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ ──────────────────────────────────
+                                                                                              ┃                           ▏ Latest steps
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ ✓ Read 9 files                9.2s
+                                                                                              ┃                           ▏ ✓ Compared 200 sample orders    6s
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ ◆ Asked you
+                                                                                              ┃                           ▏ ──────────────────────────────────
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ This lane                   lane 3
+                                                                                              ┃                           ▏ Cost                         $0.12
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ Time                        8m 20s
+                                                                                              ┃                           ▏ Tokens out                    5.2k
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ Context                41k of 200k
+                                                                                              ┃                           ▏ ──────────────────────────────────
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ Done when                   0 of 2
+                                                                                              ┃                           ▏ ○ One rounding rule
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ ○ Receipts match the total
+                                                                                              ┃                           ▏ ──────────────────────────────────
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ Files                     none yet
+                                                                                              ┃                           ▏ ──────────────────────────────────
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ Setup
+                                                                                              ┃                           ▏ Model                   Sonnet 5.6
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ Effort                      medium
+                                                                                              ┃                           ▏ Refused commands                 0
+·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   · ┃ ·   ·   ·   ·   ·   ·   · ▏ Wakes                            0
+                                                                                              ┃                           ▏
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────▏
+ ■·······  Hyperion  2 lanes at work, 2 wait for you                                                                      ▏
  ←→↑↓ choose   enter open   n next that needs you   + zoom in   ctrl+p all commands   M lanes   b board   f foreman   c conductor   ? keys

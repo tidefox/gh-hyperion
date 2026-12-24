@@ -30,6 +30,7 @@ type column struct {
 	x, w        int
 	left, right int
 	on          Colour
+	rule        bool // a line at its left edge, in the first of its empty cells
 }
 
 func (c column) inner() int { return max(1, c.w-c.left-c.right) }
@@ -118,6 +119,7 @@ func (m Model) columns() []column {
 		if !m.swapped() && !m.onTalk() {
 			main = column{p: conversationView{}, left: left, right: right, on: c.Background}
 		}
+		main.rule = true
 	}
 	w := m.w - x
 	if m.teleBeside() {
@@ -125,7 +127,7 @@ func (m Model) columns() []column {
 	}
 	add(main, w)
 	if m.teleBeside() {
-		add(column{p: side, left: 2, right: 2, on: c.Panel}, teleCols)
+		add(column{p: side, left: 2, right: 2, on: c.Panel, rule: true}, teleCols)
 	}
 	return out
 }
@@ -134,8 +136,12 @@ func (m Model) columns() []column {
 func (m Model) draw(c column, h int) []string {
 	t := m.theme
 	out := t.panel(c.p.lines(m, c.inner()), c.inner(), h, c.on)
+	edge := t.fill(c.left, c.on)
+	if c.rule {
+		edge = t.border(t.Glyphs.Edge).draw(c.on) + t.fill(c.left-1, c.on)
+	}
 	for i := range out {
-		out[i] = t.fill(c.left, c.on) + out[i] + t.fill(c.right, c.on)
+		out[i] = edge + out[i] + t.fill(c.right, c.on)
 	}
 	return out
 }
@@ -306,15 +312,28 @@ type footHint struct {
 	x, end int
 }
 
+// versionPart is the build's version at the end of the bottom line, nil on a terminal that needs the
+// room for the keys: ? has it there.
+func (m Model) versionPart() []seg {
+	if m.version == "" || m.w < twoFrom {
+		return nil
+	}
+	return []seg{m.theme.dim(m.version + " ")}
+}
+
 // footHints is the hints the bottom line has room for, the first always, and where each is.
 func (m Model) footHints() []footHint {
 	var out []footHint
+	room := m.w
+	if v := segsWidth(m.versionPart()); v > 0 {
+		room -= v + 3
+	}
 	x := 1 // after the empty cell
 	for i, h := range m.hints() {
 		w := segsWidth(m.hintSegs(h))
 		if i > 0 {
 			x += 3 // the gap
-			if x+w > m.w {
+			if x+w > room {
 				break
 			}
 		}
@@ -333,7 +352,7 @@ func (m Model) hintSegs(h hint) []seg {
 func (m Model) footer() string {
 	t, on := m.theme, m.theme.Colours.Panel
 	if m.conductor.note != "" {
-		return t.line(m.w, on, []seg{t.bold(" " + m.conductor.note)}, nil)
+		return t.line(m.w, on, []seg{t.bold(" " + m.conductor.note)}, m.versionPart())
 	}
 	line := []seg{t.dim(" ")}
 	for i, h := range m.footHints() {
@@ -342,7 +361,7 @@ func (m Model) footer() string {
 		}
 		line = append(line, m.hintSegs(h.hint)...)
 	}
-	return t.line(m.w, on, line, nil)
+	return t.line(m.w, on, line, m.versionPart())
 }
 
 // footClick presses the key of the hint clicked, so that it does what the key does there. A hint

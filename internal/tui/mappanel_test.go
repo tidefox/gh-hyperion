@@ -93,15 +93,15 @@ func TestThePanelShowsTheSummaryUnderTheQuestion(t *testing.T) {
 		t.Fatalf("no summary under the question:\n%s", got)
 	}
 	lines := strings.Split(after, "\n")
-	if len(lines) < summaryRows || !strings.Contains(lines[summaryRows-1], "19 more lines") || lines[summaryRows] != "" {
+	if len(lines) < summaryRows || !strings.Contains(lines[summaryRows-1], "19 more lines") || strings.Trim(lines[summaryRows], "─") != "" {
 		t.Errorf("not %d lines ending in the count:\n%s", summaryRows, got)
 	}
 }
 
 func TestThePanelWithNothingToSayIsAsBefore(t *testing.T) {
 	m := panelOn(t, 160, 44, "PVTI_41", t.TempDir())
-	got := panel(m)
-	if strings.Contains(got, "Summary") || !strings.HasPrefix(strings.TrimLeft(got, "\n"), "Cart total with coupons\nacme/widgets#41\n\nLatest steps\n") || !strings.Contains(got, "\n\nThis lane") {
+	got, rule := panel(m), "\n"+strings.Repeat("─", 34)+"\n"
+	if strings.Contains(got, "Summary") || !strings.HasPrefix(strings.TrimLeft(got, "\n"), "Cart total with coupons\nacme/widgets#41"+rule+"Latest steps\n") || !strings.Contains(got, rule+"This lane") {
 		t.Errorf("the panel changed:\n%s", got)
 	}
 }
