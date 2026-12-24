@@ -3,15 +3,22 @@
 Locked on 2026-12-22 (`docs/adr/0031-ui-design-and-conductor-inside.md`). The rules on what the
 UI may read and do are in `docs/adr/0027-terminal-ui.md`.
 
-**The idea:** each lane is a conversation. Pick one on the left, read its work in the middle,
-see its numbers on the right. What needs the operator is always in sight.
+**The idea:** the lanes are tracks on a map, and each lane is a conversation. See on the map where
+all the work is, open a lane to read it, and see its numbers on the right. What needs the operator
+is always in sight.
 
 ## The window
 
-- **Top line, always:** project, the views (Lanes, Board, Telemetry), whether the foreman runs
+- **Top line, always:** project, the views (Map, Lanes, Board, Telemetry), whether the foreman runs
   ([Foreman](#foreman)), 5-hour and weekly quota
   with a mark at even pace, lanes in use, main's CI, and how many items need you.
 - **Bottom line, always:** the keys that work here, most useful first.
+
+The UI opens on the map. The board and the Telemetry view go back to it, or to the lanes when the
+operator went there last (`M`). A lane opened on the map has the screen, with its telemetry beside
+it where there is room, and `esc` goes back to the map.
+
+The widths of the Lanes view:
 
 | Width in columns | Shows |
 |---|---|
@@ -35,7 +42,33 @@ count of what needs you does what `n` does, or opens the conductor when only its
 rest of the top line takes no click, and none of it does while an overlay is open. A text box that
 had the keys keeps its text.
 
-## Lanes (home)
+## Map (home)
+
+Where a card stands says how far its work has come.
+
+- **Tracks.** Every item in a lane, in review or in Needs you has a track of its own, from the queue
+  to the base branch: solid where the lane has been, thin where it has yet to go. The tracks are in
+  the order of their lanes and an item keeps its track as it moves along it.
+- **Columns.** Queue holds the Ready items. A lane's card is in Building; in Checks from its full
+  verify until its CI has passed; and in Needs you once the item waits for the operator, by its
+  status or because the next step is the approval. What was merged today is behind the base branch's
+  line, the latest first.
+- **Cards.** State and title; what the lane does now, by the same rules as the list's second line,
+  or the step that failed; number, lane, time and cost. `new` as in the list. A title takes a second
+  line where the terminal is at least 33 lines high, and stands without its type and scope
+  (`fix(ui):`).
+- **What waits on what.** A dotted line joins a queued item to the track of each running one it waits
+  on.
+- **Moving.** The arrows go to the nearest card in their direction, the wheel up and down. The map
+  scrolls to the selected card where it is wider or higher than the screen; the columns' names stay.
+  `enter` or a second click opens the item: its card, its conversation, or else its telemetry.
+- **Beside it.** The selected item's telemetry from 160 columns; `t` swaps it in below that.
+- An empty part says so: nothing is ready (and how many are in Inbox), no lane is running.
+
+Still to come: moving the map by hand, zooming out to one line an item, and zooming in to the steps
+of each lane.
+
+## Lanes
 
 - **List.** Conductor first, then Needs you, Working, Up next, each with its count; a folded
   group has a mark. Two lines an item and an empty one: state, title and age, then what it does
@@ -286,7 +319,7 @@ do nothing.
 | `e` | Edit a card (board) | `/` | Filter the cards (board) |
 | `1` to `7` | Days (Telemetry view) | | |
 | `m` | Write the lane a note (conversation) | `f` | Foreman |
-| `s` | Start or stop the foreman (its panel) | | |
+| `s` | Start or stop the foreman (its panel) | `M` | The map, and to the lanes |
 
 A letter answers a question only while its card has the focus. Every act shows its `hyp` command
 first and runs on a yes. A yes is taken in one place (`internal/tui/yes.go`), by one rule: the

@@ -77,6 +77,7 @@ type Model struct {
 
 	board bool       // the board view in place of the lanes (board.go)
 	bd    boardState // where the board's cursor and scrolling are
+	chart mapState   // the map of the lanes, the home view when it is on (map.go)
 
 	trends trendsState // the Telemetry view in place of both (telemetry.go)
 
@@ -271,6 +272,7 @@ func (m *Model) setView(v view.View) {
 		}
 	}
 	m.place()
+	m.settleMap()
 	m.reveal()
 }
 
@@ -278,6 +280,10 @@ func (m *Model) setView(v view.View) {
 func (m *Model) reveal() {
 	if m.board {
 		m.revealBoard()
+		return
+	}
+	if m.onMap() {
+		m.revealMap()
 		return
 	}
 	m.revealList()
@@ -301,6 +307,9 @@ func (m Model) Selected() (view.Item, bool) {
 	if m.board {
 		return m.boardSelected()
 	}
+	if m.onMap() {
+		return m.viewItem(m.chart.sel), m.chart.sel != ""
+	}
 	if m.cursor >= len(m.rows) || m.rows[m.cursor].item < 0 {
 		return view.Item{}, false
 	}
@@ -315,6 +324,9 @@ func (m Model) SelectedGroup() (view.Group, bool) {
 	}
 	if m.board {
 		return m.boardGroup()
+	}
+	if m.onMap() {
+		return view.Group{}, false
 	}
 	if m.cursor >= len(m.rows) || m.rows[m.cursor].group < 0 {
 		return view.Group{}, false

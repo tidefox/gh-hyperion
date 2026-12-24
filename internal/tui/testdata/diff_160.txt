@@ -1,4 +1,4 @@
- hyperion  acme-widgets    [Lanes]  Board   Telemetry                                                                                   1 lane  [! 1 needs you]
+ hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                             1 lane  [! 1 needs you]
 
 
  acme/widgets#13                                                                                                                                          +4 -2

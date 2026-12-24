@@ -282,11 +282,11 @@ func TestAYesIsOnlyToWhatIsOnScreen(t *testing.T) {
 }
 
 func TestARandomWalkNeverWritesUnseen(t *testing.T) {
-	keys := []string{"y", "y", "y", "enter", "enter", "n", "e", "m", "esc", "up", "down", "t", "b", "c", "p", "a", "o", "v", "T", "G", "g",
+	keys := []string{"y", "y", "y", "enter", "enter", "n", "e", "m", "esc", "up", "down", "t", "b", "c", "p", "a", "o", "v", "T", "M", "G", "g",
 		"x", "1", "tab", "space", "/", "l", "ctrl+p", "stop", "edit", "P2", "say", "please"}
 	t.Parallel()
 	wrote := 0
-	for seed := range 18 {
+	for seed := range 30 {
 		r := rand.New(rand.NewSource(int64(seed)))
 		k := newWalker(t, []int{100, 130, 170}[seed%3])
 		walkStates[r.Intn(len(walkStates))].at(k)

@@ -1,4 +1,4 @@
- hyperion  acme-widgets    [Lanes]  Board   Telemetry                                                                                   1 lane  [! 1 needs you]
+ hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry                                                                             1 lane  [! 1 needs you]
 
 
   Needs you                          1     Select an item in a lane to read its work.                                       This lane                   lane 2

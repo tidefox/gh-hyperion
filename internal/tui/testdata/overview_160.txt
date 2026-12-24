@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Lanes   Board  [Telemetry]                                                                                  1 lane  [◆ 1 needs you]
+ hyperion  acme-widgets     Map   Lanes   Board  [Telemetry]                                                                            1 lane  [◆ 1 needs you]
 
 
   Weekly quota                                          71% used  read 2h ago     Lanes, last hour                                                    1 merged

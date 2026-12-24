@@ -5,6 +5,7 @@ import (
 	"html"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -222,6 +223,34 @@ func (c draftChange) apply(t *testing.T, name string, cells [][]cell) {
 	t.Fatalf("%s line %d does not say %q", name, c.row, c.was)
 }
 
+// withMap adds the Map view's name to a drawing's top line, before the others: the drawings are older
+// than that view. The names after it move along into the empty cells before the facts.
+func withMap(t *testing.T, name string, row []cell) {
+	t.Helper()
+	const names, add = " Lanes   Board   Telemetry ", " Map  "
+	text := []rune(strings.TrimRight(rowText(row), " "))
+	at := strings.Index(string(text), names)
+	end := at + len(names)
+	if at < 0 || strings.TrimSpace(string(text[end:end+len(add)])) != "" {
+		t.Fatalf("%s: no room for the Map view's name on %q", name, string(text))
+	}
+	plain := row[end]
+	second := plain
+	for _, c := range row[at:end] {
+		if c.ch != " " && !c.bold {
+			second = c
+			break
+		}
+	}
+	copy(row[at+len(add):end+len(add)], slices.Clone(row[at:end]))
+	for i, r := range add {
+		row[at+i] = plain
+		if r != ' ' {
+			row[at+i] = cell{ch: string(r), fg: second.fg, bg: second.bg}
+		}
+	}
+}
+
 func rowText(row []cell) string {
 	var s strings.Builder
 	for _, c := range row {
@@ -236,6 +265,7 @@ func rowText(row []cell) string {
 func matchesDraft(t *testing.T, name string, m Model, w, h int, changes ...draftChange) {
 	t.Helper()
 	got, want := screenCells(t, screenOf(m), w, h), draftCells(t, name, w)
+	withMap(t, name, want[0])
 	for _, c := range changes {
 		c.apply(t, name, want)
 	}

@@ -347,6 +347,9 @@ func (m Model) from() string {
 	if m.board {
 		return "Board"
 	}
+	if m.onMap() {
+		return "Map"
+	}
 	return "Lanes"
 }
 

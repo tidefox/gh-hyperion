@@ -66,6 +66,9 @@ type laneFacts struct {
 	news   time.Time // when it last finished or asked
 	diff   *diffStat // nil when not counted
 	doing  LaneBlock // its latest running call, else its last block (boardcard.go)
+	// Where the lane is on its path, and whether that step failed (path.go).
+	step              pathStep
+	failed, pathKnown bool
 	// Of an item that waits on the operator, as its journal says: the pending needs_you entry's
 	// kind, reason and time, or the answer given since.
 	kind, asks, answer string
@@ -484,7 +487,7 @@ func (m Model) listWidth() int {
 // peeking says whether the row under the cursor is peeked at.
 func (m Model) peeking() bool {
 	it, ok := m.Selected()
-	return ok && !m.board && m.peek == it.ID
+	return ok && !m.board && !m.onMap() && m.peek == it.ID
 }
 
 // listed is one line of the list; mark is 0 and 1 for a row's first two lines, which take a
@@ -761,6 +764,7 @@ type countedDiff struct {
 type rowsMsg map[string]laneFacts
 
 type rowJob struct {
+	it               view.Item
 	item, worktree   string
 	needsYou, parked bool
 	verify           string // the project's verify command
@@ -778,7 +782,7 @@ func (m *Model) pollRows() tea.Cmd {
 			continue
 		}
 		for _, it := range g.Items {
-			j := rowJob{item: it.ID, needsYou: g.Name == view.GroupNeedsYou, verify: m.verify,
+			j := rowJob{it: it, item: it.ID, needsYou: g.Name == view.GroupNeedsYou, verify: m.verify,
 				verifying: it.Telemetry != nil && it.Telemetry.Verifying()}
 			if i := slices.IndexFunc(m.v.Lanes, func(l view.Lane) bool { return l.Item == it.ID }); i >= 0 {
 				j.worktree, j.parked = m.v.Lanes[i].Worktree, m.v.Lanes[i].Parked != nil
@@ -856,6 +860,7 @@ func (r *rowReader) read(j rowJob, open func(string) (*LaneLog, error), now time
 		}
 	}
 	f.latest = doingNow(out.Blocks, j)
+	f.step, f.failed, f.pathKnown = pathNow(out, j.it, f.latest == verifyingNow)
 	if f.latest == "" && len(f.tail) > 0 { // nothing said yet, or a lane with no stream
 		f.latest = f.tail[len(f.tail)-1]
 	}
@@ -875,12 +880,13 @@ func (r *rowReader) read(j rowJob, open func(string) (*LaneLog, error), now time
 	return f
 }
 
+const verifyingNow = "Running the full verify"
+
 // doingNow is what the lane does now: the verify, else the latest call still running, else the
 // last thing it said.
 func doingNow(blocks []LaneBlock, j rowJob) string {
-	const verifying = "Running the full verify"
 	if j.verifying {
-		return verifying
+		return verifyingNow
 	}
 	var running *LaneBlock
 	said := ""
@@ -888,7 +894,7 @@ func doingNow(blocks []LaneBlock, j rowJob) string {
 		switch b := &blocks[i]; {
 		case b.Kind == BlockTool && b.Status == ToolRunning:
 			if b.Tool == "Bash" && view.RunsVerify(b.Text, j.verify) {
-				return verifying
+				return verifyingNow
 			}
 			if running == nil {
 				running = b
