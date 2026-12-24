@@ -323,6 +323,12 @@ else (`permission_prompt`, `action_required`, `ci_no_start`, `ci_deadline`, `ci_
 `ci_infra`, `pr_closed`, `gate`, `ruling`, and any kind not listed) is `needs-you` at once. A `wake`
 entry also starts the Stop hook's verify tries again.
 
+A failure that comes back after a wake with the same signature (the end of its log, with times,
+SHAs and temp paths taken out) is `needs-you` at once, "same failure twice". A `conflict` is the
+exception: git prints the same text for any later conflict in the same files, so it counts as
+another failure when the lane's branch was pushed after the wake (a `push` or `rebase` entry)
+and the failed rebase was onto another base commit (`onto`). It still uses the budget of 2.
+
 ### Needs you: `hyp needs-you --kind k --reason r <item>`
 
 Moves the item to Needs you and posts **one line** on its issue, as the App (`issues: write`)
