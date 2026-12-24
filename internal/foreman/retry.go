@@ -99,9 +99,19 @@ func Decide(entries []journal.Entry, kind string) (Decision, error) {
 	// before is the signature of the failure the latest wake answered; after is the one that
 	// came back since. Both are empty when the journal holds no log to compare.
 	var before, after string
+	// A failed rebase's text is the same for any later conflict in the same files, so a
+	// conflict is also told apart by the base commit it was onto: beforeBase and afterBase
+	// go with before and after. pushed says a push followed the latest wake, and
+	// afterPushed that it came before the failure did.
+	var beforeBase, afterBase string
+	var pushed, afterPushed bool
 	for _, e := range sinceHandback(entries) {
 		if sig, ok := failureSignature(e, kind); ok {
-			after = sig
+			after, afterBase, afterPushed = sig, str(e, "onto"), pushed
+			continue
+		}
+		if e.Kind == lanerec.KindPush || e.Kind == lanerec.KindRebase {
+			pushed = true
 			continue
 		}
 		if e.Kind != lanerec.KindWake || str(e, "failure_kind") != kind {
@@ -114,11 +124,17 @@ func Decide(entries []journal.Entry, kind string) (Decision, error) {
 		}
 		d.Wakes++
 		before, after = after, ""
+		beforeBase, afterBase = afterBase, ""
+		pushed, afterPushed = false, false
 	}
+	// The lane pushed, and the conflict that came back is with a base it had not met: the
+	// earlier one was answered.
+	newConflict := kind == watch.KindConflict && afterPushed &&
+		beforeBase != "" && afterBase != "" && beforeBase != afterBase
 	switch {
 	case !wakeable[kind]:
 		d.Action, d.Reason = NeedsYou, fmt.Sprintf("%s is not a failure a wake can fix", kind)
-	case before != "" && before == after:
+	case before != "" && before == after && !newConflict:
 		// The wake changed nothing the log shows: a third try would fail the same way.
 		d.Action, d.Reason = NeedsYou, "same failure twice"
 	case d.Wakes >= MaxWakes:
