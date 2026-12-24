@@ -188,6 +188,7 @@ hyp ui                      # watch it work
 | You want to | Run |
 |---|---|
 | See what needs you | `hyp brief --me` |
+| See and answer what finished lanes suggest | `hyp follow-ups`, then `add <id>` or `drop <id>` |
 | See every lane and its pull request | `hyp status` |
 | Watch and steer on one screen | `hyp ui` |
 | Follow one lane as it works | `hyp lane tail --follow <item>` |

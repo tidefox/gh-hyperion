@@ -200,6 +200,10 @@ runs `hyp push` in the worktree:
   whole change after a wake. A body from `--body-file` is never rewritten, and nor is one that
   differs from what Hyperion last wrote (`body_hash` in the journal's `push` entry), since a
   person edited it. A failure to update it is a warning. The title is never rewritten.
+- **Its follow-ups wait for the operator.** The `push` entry keeps the summary (`summary`), so
+  it outlives the worktree. Once the lane is closed, `hyp follow-ups` and `hyp brief --me` list
+  the entries under its Follow-ups heading. `hyp follow-ups add <id>` puts one in Inbox as a
+  draft and `drop <id>` takes it off the list; nothing is added on its own.
 - **Before anything is pushed it runs `commands.pre_pr`**, if the adapter sets one: in the
   worktree, from Hyperion and not the lane, with the command read from the adapter at the
   project's main checkout (ADR 0005) and no GitHub credential in its environment, within

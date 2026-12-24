@@ -206,8 +206,12 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	given := strings.TrimSpace(body) != "" // a --body-file body is the caller's: written once
 	summarized := false
 	if !noPR {
+		pushed.summary = laneSummary(dir, stderr)
+		if given && pushed.summary == "" {
+			pushed.summary = safeSummary(clipText(body, maxSummaryBytes))
+		}
 		if !given {
-			body = laneSummary(dir, stderr)
+			body = pushed.summary
 			summarized = body != ""
 		}
 		if body, err = laneBody(dir, remote, body); err != nil {
@@ -1862,6 +1866,7 @@ type pushRecord struct {
 	contextFiles     []string      // agent-context files touched by the pushed diff
 	contextGateLabel string        // human-gate label added to the pull request
 	contextGateErr   string        // why the human-gate label was not added, when adding it failed
+	summary          string        // what the change is, in the lane's words or those of --body-file
 	bodyHash         string        // hash of the pull request body this push wrote
 	strays           []string      // files the pushed diff changed outside the item's predicted paths
 }
@@ -1895,6 +1900,9 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 		}
 		if p.reviewReplyErr != "" {
 			fields["review_reply_error"] = clipText(p.reviewReplyErr, 500)
+		}
+		if p.summary != "" {
+			fields["summary"] = p.summary
 		}
 		if p.bodyHash != "" {
 			fields["body_hash"] = p.bodyHash

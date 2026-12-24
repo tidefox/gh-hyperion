@@ -236,6 +236,7 @@ runs the filter first, before the text leaves:
 | an issue's title and body | `issue_title`, `issue_body` | `hyp issue create` and `edit` |
 | a draft's title and body | `issue_title`, `issue_body` | `hyp board add` (on the board), `hyp board convert` and the `hyp claim` that turns a draft into an issue (the draft's text as it stands on the board) |
 | the title and whole body of each item a change set adds or rewrites | `issue_title`, `issue_body` | `hyp board edit`, `split`, `block`, `unblock` and `apply`, all before the first write, and in a dry run too |
+| a follow-up that becomes a draft | `issue_title`, `issue_body` | `hyp follow-ups add`, before the first write |
 | a ruling question or answer and the updated item body | `issue_body` | `hyp needs-you --kind ruling` and `hyp ruling`, before any write |
 
 It does not cover what Hyperion writes from fixed words and values it has checked, or what is
@@ -1974,7 +1975,7 @@ never duplicated. It does not request a reviewer, because the adapter names no o
 
 ### Journal entries the foreman adds
 
-`push` (`sha`, `branch`, `pr`, `url`, `body_hash` when the push wrote a body Hyperion composed, and `review_reply` / `review_reply_error` when `.hyperion/review-reply.md` was present; written by `hyp push` in a lane), `push_failed`, `pre_pr_failed`
+`push` (`sha`, `branch`, `pr`, `url`, `summary`, what the change is in the lane's words or those of `--body-file`, `body_hash` when the push wrote a body Hyperion composed, and `review_reply` / `review_reply_error` when `.hyperion/review-reply.md` was present; written by `hyp push` in a lane), `push_failed`, `pre_pr_failed`
 (`sha`, `branch`, `reason`, plus `command`, `exit`, `timed_out`, `output` — the last 8000 bytes — when `commands.pre_pr` failed, or `verdict` when refused because the head's verdict was not `pass`; `hyp push`
 stopped before pushing, and the brief shows it as the last failure), `pre_pr_skipped` (`sha`, `command`, and `relied_on`: the `time`, `kind` and `source` of the pass; written by `hyp push` in a lane), `automerge` (`pr`, `method`,
 and `already` when auto-merge was already on; written by `hyp automerge --item`),
@@ -1985,7 +1986,7 @@ and `already` when auto-merge was already on; written by `hyp automerge --item`)
 `review_wake` (`review_id`, `pr`, `author`, `head`, `round`, `submitted_at`, `body`, `comments`; written by `hyp lane review-wake`),
 `reviewer_passed`, `reviewer_blocked` and `reviewer_skipped` (`sha`, plus findings or `why`; written by `hyp reviewer`, see "The tier M reviewer"),
 `parked` (`pool`, `harness`, `reset_at`, `reason`, `screen_hash`; written by `hyp lane park`),
-`resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` (`failure_kind`, `reason`, `previous_status`, `commented`), `report` (`reason`; written by `hyp lane report`, followed by `needs_you` with kind `blocked`), `ruling` (`question`, `answer`, `from_status`, `to_status`; written by `hyp ruling`) and `review_requested`. Names are in `internal/lanerec`. Decided and not yet built (ADR 0024): `say`, `hold`, `release`, `stop`, `override`, `foreman_halt` and `foreman_resume`.
+`resumed` (`pool`, `reset_at`; written by `hyp lane resume`), `needs_you` (`failure_kind`, `reason`, `previous_status`, `commented`), `report` (`reason`; written by `hyp lane report`, followed by `needs_you` with kind `blocked`), `ruling` (`question`, `answer`, `from_status`, `to_status`; written by `hyp ruling`), `follow_up` (`id`, `act`: `added` or `dropped`, `draft`; written by `hyp follow-ups`) and `review_requested`. Names are in `internal/lanerec`. Decided and not yet built (ADR 0024): `say`, `hold`, `release`, `stop`, `override`, `foreman_halt` and `foreman_resume`.
 
 The claim lock adds three, written by `hyp claim` and `hyp lane done`: `lock_broken` (`ref`, `host`,
 `since`, `age_seconds`: a claim deleted a stale lock), `lock_release_failed` (`ref`, `error`) and
