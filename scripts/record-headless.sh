@@ -17,7 +17,8 @@
 # What it builds, all under one scratch directory that is removed at the end:
 #   root/      a git repository holding the adapter (.hyperion.toml) with commands.verify
 #   wt/        a worktree of root: the lane's cwd
-#   state/     XDG_STATE_HOME: the lane's record and journal, as the hooks read them
+#   home/      HYPERION_HOME, in place of ~/.hyperion: its state/ holds the lane's record and
+#              journal, as the hooks read them, so a run writes nothing to the host's own state
 #   bin/hyp    this checkout, built
 # The settings are the driver's own golden file (internal/driver/testdata/claude/settings.json,
 # held equal to driver.Claude.Settings by TestConformance) with the host's paths swapped for the
@@ -52,7 +53,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM
 # Resolve symlinks (macOS /var, say), so the redaction sees the path claude prints.
 tmp=$(cd "$tmp" && pwd -P)
-mkdir -p "$tmp/bin" "$tmp/state"
+mkdir -p "$tmp/bin" "$tmp/home/state"
 
 (cd "$here" && go build -o "$tmp/bin/hyp" ./cmd/gh-hyperion)
 
@@ -95,7 +96,7 @@ mkdir -p "$wt/.hyperion"
 printf '# scratch brief\n' >"$wt/.hyperion/brief.md"
 
 # The lane's record, where the hooks look for it. root and worktree are what verify needs.
-state=$tmp/state/hyperion/$project
+state=$tmp/home/state/$project
 mkdir -p "$state"
 settings=$state/$item.settings.json
 jq -n --arg project "$project" --arg item "$item" --arg root "$root" --arg wt "$wt" \
@@ -128,7 +129,7 @@ set +e
 (
 	cd "$wt"
 	unset GH_TOKEN GITHUB_TOKEN HYPERION_BOARD_TOKEN HYPERION_APP_ID HYPERION_APP_KEY
-	XDG_STATE_HOME=$tmp/state HYPERION_HARNESS=claude HYPERION_MODEL=$model \
+	HYPERION_HOME=$tmp/home HYPERION_HARNESS=claude HYPERION_MODEL=$model \
 		claude -p --output-format stream-json --verbose --include-hook-events \
 		--settings "$settings" --model "$model" --session-id "$session" \
 		--permission-mode acceptEdits --max-budget-usd 1 \
