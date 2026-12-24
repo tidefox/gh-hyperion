@@ -39,10 +39,13 @@ const (
 	flybyFor    = 2600 * time.Millisecond
 )
 
-// ram is a card on its way from its track into the pile: where it was, and since when.
+// ram is a card on its way from its track into the pile: where it was, and since when. Where the
+// pile is off the screen it hits the screen's edge, at toX, toY, and goes on to its place.
 type ram struct {
-	at   time.Time
-	x, y int
+	at       time.Time
+	x, y     int
+	edge     bool
+	toX, toY int
 }
 
 type ringKind int
@@ -63,37 +66,29 @@ type ring struct {
 
 // happened notes what became of the cards between two layouts of one level, and says whether that
 // is something to see.
-func (mo *mapMotion) happened(was, shown, is mapLayout, now time.Time) bool {
+func (mo *mapMotion) happened(was, is mapLayout, now time.Time) bool {
 	any := false
 	wave := func(k ringKind, at time.Time, x, y int) {
 		mo.rings, any = append(mo.rings, ring{k, at, x, y}), true
 	}
 	for _, c := range is.cards {
-		old, ok := was.find(c.it.ID)
-		if !ok {
+		if c.col == mapMerged || c.col == mapQueue { // a merge is playMerges'
 			continue
 		}
+		old, ok := was.find(c.it.ID)
 		x, w := c.focus()
 		midX, midY := x+w/2, c.y+c.h/2
 		switch {
-		case c.col == mapMerged && old.col != mapMerged:
-			from := old
-			if s, ok := shown.find(c.it.ID); ok {
-				from = s
+		case ok && old.col == mapQueue, !ok && mo.news.claimed[c.it.ID]:
+			if !ok { // it was on no View as Ready
+				old = mapCard{x: c.x, y: c.y, h: c.h}
 			}
-			fx, _ := from.focus()
-			if mo.rams == nil {
-				mo.rams = map[string]ram{}
-			}
-			mo.rams[c.it.ID] = ram{now, fx, from.y}
-			wave(ringMerged, now.Add(ramHits), c.x, midY)
-		case c.col == mapMerged || c.col == mapQueue:
-		case old.col == mapQueue:
 			if mo.lit == nil {
 				mo.lit = map[string]time.Time{}
 			}
 			mo.lit[c.it.ID] = now
 			wave(ringClaimed, now, old.x+old.w, old.y+old.h/2)
+		case !ok:
 		case c.it.Status == view.GroupNeedsYou && old.it.Status != view.GroupNeedsYou:
 			wave(ringNeedsYou, now, midX, midY)
 		case c.broke && !old.broke:
@@ -152,9 +147,10 @@ func (mo mapMotion) ramming(s *mapScene, now time.Time) {
 		c := &s.l.cards[i]
 		r, ok := mo.rams[c.it.ID]
 		d := now.Sub(r.at)
-		if !ok || c.col != mapMerged || d < 0 || d >= ramFor {
+		if !ok || c.col != mapMerged || d >= ramFor {
 			continue
 		}
+		d = max(d, 0) // one that is yet to start stands on its track
 		hit := bounce(float64(d-ramHits) / float64(ramFor-ramHits))
 		// The pile stands where it was until it is hit: without the line this card takes in it.
 		room := 0
@@ -174,6 +170,9 @@ func (mo mapMotion) ramming(s *mapScene, now time.Time) {
 			}
 		}
 		x, y := float64(c.x), float64(c.y)
+		if r.edge {
+			x, y = float64(r.toX), float64(r.toY)
+		}
 		switch {
 		case d < ramBack:
 			back := math.Sin(float64(d) / float64(ramBack) * math.Pi / 2)
@@ -183,7 +182,8 @@ func (mo mapMotion) ramming(s *mapScene, now time.Time) {
 			x = float64(r.x) - ramDraws + q*q*(x+ramOver-float64(r.x)+ramDraws)
 			y = float64(r.y) + q*(y-float64(r.y))
 		default:
-			x += ramOver * (1 - hit)
+			x += (float64(c.x)-x)*hit + ramOver*(1-hit)
+			y += (float64(c.y) - y) * hit
 		}
 		c.x, c.y, c.rams = int(math.Round(x)), int(math.Round(y)), d < ramHits
 		shake = shake || d >= ramHits && d < ramHits+shakeFor

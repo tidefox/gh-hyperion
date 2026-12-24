@@ -219,6 +219,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		read = m.pollStream()
 	}
 	m.markOpened()
+	m.takeNews(msg, shown)
 	m.glide(was, shown, w, h)
 	return m, tea.Batch(cmd, read, m.pollSummary(), m.nextFrame())
 }
@@ -248,6 +249,10 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			restart = m.restartForeman()
 		}
 		return m, tea.Batch(rows, restart)
+	case tea.BlurMsg:
+		m.chart.motion.news.away = true
+	case tea.FocusMsg:
+		m.chart.motion.news.back()
 	case restartMsg:
 		m.tookRestart(msg)
 	case rowsMsg:

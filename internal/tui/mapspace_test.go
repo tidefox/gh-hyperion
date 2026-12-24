@@ -19,7 +19,7 @@ func merging(ids ...string) view.View {
 				continue
 			}
 			it := v.Groups[g].Items[i]
-			it.Status, it.DoneAt = "Done", draftNow
+			it.Status, it.DoneAt, it.Merged = "Done", draftNow, true
 			v.Groups[g].Items = slices.Delete(slices.Clone(v.Groups[g].Items), i, i+1)
 			v.Columns[5].Items = append([]view.Item{it}, v.Columns[5].Items...)
 		}
