@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
@@ -166,6 +167,9 @@ func SnapshotPRFrom(item string, v watch.Verdict, now time.Time) SnapshotPR {
 	}
 	return p
 }
+
+// DidNotRun says whether its checks are red because GitHub never started them: none of them failed.
+func (p SnapshotPR) DidNotRun() bool { return strings.HasPrefix(p.Reason, watch.DidNotRun) }
 
 // open says whether the pull request was open when seen; a merged or closed one is left out
 // of the snapshot.

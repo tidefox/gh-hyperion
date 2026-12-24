@@ -75,9 +75,9 @@ func (m Model) closeRows(it view.Item, col, w int) []mapRow {
 	case mapQueue:
 		say(m.doing(it, true), 2)
 	case mapMerged:
-		say(m.cardNow(it, col), 1)
+		say(m.cardNow(it, col, room-2, 1), 1)
 	default:
-		say(m.cardNow(it, col), 2)
+		say(m.cardNow(it, col, room-2, 2), 2)
 		if steps := m.stepsOf(it); len(steps) > 0 {
 			add()
 			for _, s := range steps[max(0, len(steps)-mapLargeHas):] {
@@ -91,6 +91,9 @@ func (m Model) closeRows(it view.Item, col, w int) []mapRow {
 				out = append(out, r)
 			}
 			add()
+		}
+		if who := m.crewOf(it).segs(t, room-2); who != nil {
+			add(append([]seg{indent}, who...)...)
 		}
 		out = append(out, m.cardFoot(it, room))
 	}
@@ -153,6 +156,9 @@ func (m Model) drawTrack(g *grid, c mapCard, pad int) {
 		stepMark, title, note := t.stepMarkOf(s), t.bold(s.title), t.second(s.note)
 		if last && s.state == stepRuns && now != workNone {
 			stepMark = m.spinner()
+			if now == workCI {
+				stepMark = m.ciOf(c.it).mark(m)
+			}
 		}
 		if s.state == stepBroke {
 			note = t.red(s.note)
@@ -166,8 +172,8 @@ func (m Model) drawTrack(g *grid, c mapCard, pad int) {
 			g.put(x+mapStep-1-took.width(), c.y+2+pad, on, took)
 		}
 		g.put(x+3, c.y+2+pad, on, t.cutSegs([]seg{note}, mapStep-4-took.width()-min(1, took.width()))...)
-		if last && now != workNone && pad > 0 {
-			m.drawScan(g, c.it, x+1, c.y+c.h-1, mapStep-1, on)
+		if share, ok := m.footBar(c.it); ok && last && s.state != stepAsks && pad > 0 {
+			m.drawScan(g, share, x+1, c.y+c.h-1, mapStep-1, on)
 		}
 	}
 }

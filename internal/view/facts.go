@@ -27,6 +27,7 @@ const maxProof = 5
 type Telemetry struct {
 	Claimed time.Time `json:"claimed"`
 	Closed  time.Time `json:"closed,omitzero"` // zero while the lane is open
+	Harness string    `json:"harness,omitempty"`
 	Model   string    `json:"model,omitempty"`
 	Effort  string    `json:"effort,omitempty"`
 	Wakes   int       `json:"wakes"` // failure and review wakes
@@ -141,7 +142,7 @@ func (b builder) telemetry(v *View, item string) *Telemetry {
 	claim := run[0]
 	str := func(k string) string { s, _ := claim.Fields[k].(string); return s }
 	sum := lanerec.SummarizeRun(run)
-	t := &Telemetry{Claimed: claim.Time, Model: sum.Model, Effort: str("effort"), Wakes: sum.Wakes}
+	t := &Telemetry{Claimed: claim.Time, Harness: str("harness"), Model: sum.Model, Effort: str("effort"), Wakes: sum.Wakes}
 	refused := 0
 	for _, e := range run {
 		switch e.Kind {

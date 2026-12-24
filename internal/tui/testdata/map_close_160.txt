@@ -3,7 +3,7 @@
                                                                                                                           ▏
  What each lane did  4                                                                                                    ▏ Pick the rounding rule
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────▏ acme/widgets#42
- ● Cart total with coupons  #41  12m  $0.31  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏
+ ● Cart total with coupons  #41  12m  $0.31  Claude Code  Sonnet 5.6  medium ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏
                                                                                                                           ▏ ◆ Which rounding rule should tax
          ━━▸ ✓ Edited total.go       ━━▸ ✓ go test ./internal/c… ━━▸ ✓ Committed             ━━▸ ● Full verify           ─▏   use?
 he c… 4s       +5 −1                       14 passed        2.1s       fix(cart): keep a to…                        0:38  ▏ Both pass today's tests. They
@@ -17,28 +17,28 @@ he c… 4s       +5 −1                       14 passed        2.1s       fix(c
                                                                                                                           ▏    be a cent off.
  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ ──────────────────────────────────
                                                                                                                           ▏ Latest steps
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ◆ Pick the rounding rule  #42  8m  $0.12 ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ ✓ Read 9 files                9.2s
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ◆ Pick the rounding rule  #42  8m  $0.12  Claude Code  Sonnet 5.6  medium·   ·   ·▏ ✓ Read 9 files                9.2s
                                                                                                 ▌                         ▏ ✓ Compared 200 sample orders    6s
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ✓ Read 9 files          ━━▸ ✓ Compared 200 sample … ━━▸▌◆ Asked you             ─▏ ◆ Asked you
                                            5 searches, tax… 9.2s       3 differ by one c… 6s    ▌  Which rounding rule …  ▏ ──────────────────────────────────
  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                           ·                           ·  ▌                        ·▏ This lane                   lane 3
-                                                                                                                          ▏ Cost                         $0.12
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ Time                        8m 20s
-                                                                                                ◆ Fix empty cart crash    ▏ Tokens out                    5.2k
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                           ·▏ Context                41k of 200k
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◆ Ready for you         ─▏ ──────────────────────────────────
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     approve on GitHub     ·▏ Done when                   0 of 2
-                                                                                                                          ▏ ○ One rounding rule
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ ○ Receipts match the total
-                                                                                                                          ▏ ──────────────────────────────────
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ Files                     none yet
-                                                                                                                          ▏ ──────────────────────────────────
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪·▏ Setup
-                                                                                                 ▪▪▪··········▪▪▪▪▪▪▪▪▪▪▪ ▏ Model                   Sonnet 5.6
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·············▪▪▪▪▪▪▪▪▪▪▪·▏ Effort                      medium
-                                                                                                 ·····················▪▪▪ ▏ Refused commands                 0
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·····················▪▪▪·▏ Wakes                            0
-                                                                                                                          ▏
+                                                                                                                          ▏ Harness                Claude Code
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ Model                   Sonnet 5.6
+                                                                    ◆ Fix empty cart crash  new  #39  20m  $0.18          ▏ Effort                      medium
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                           ·                           ·▏ Cost                         $0.12
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ✓ CI passed             ━━▸ ◆ Ready for you         ─▏ Time                        8m 20s
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     6 of 6                ·     approve on GitHub     ·▏ Tokens out                    5.2k
+                                                                                                                          ▏ Context                41k of 200k
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ ──────────────────────────────────
+                                                                                                                          ▏ Done when                   0 of 2
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ ○ One rounding rule
+                                                                                                                          ▏ ○ Receipts match the total
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪·▏ ──────────────────────────────────
+                                                                                                 ▪▪▪··········▪▪▪▪▪▪▪▪▪▪▪ ▏ Files                     none yet
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·············▪▪▪▪▪▪▪▪▪▪▪·▏ ──────────────────────────────────
+                                                                                                 ·····················▪▪▪ ▏ Setup
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·····················▪▪▪·▏ Refused commands                 0
+                                                                                                                          ▏ Wakes                            0
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────▏
  ■·······  Hyperion  2 lanes at work, 2 wait for you                                                                      ▏
  ←→↑↓ choose   enter open   n next that needs you   - zoom out   ctrl+p all commands   0 fit   M lanes   b board   f foreman   c conductor   ? keys

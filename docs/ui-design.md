@@ -60,7 +60,31 @@ Where a card stands says how far its work has come.
 - **Cards.** State and title; what the lane does now, by the same rules as the list's second line,
   or the step that failed; number, lane, time and cost. `new` as in the list. A title takes a second
   line where the terminal is at least 33 lines high, and stands without its type and scope
-  (`fix(ui):`).
+  (`fix(ui):`). A lane's card also says who works on it: harness, model and effort, without the
+  effort and then without the harness where they do not fit. Where all the lanes still fit on the
+  screen their cards have a line more for it; else it takes a line that is left over, or is left out.
+- **CI on a card.** Once a lane has pushed and is idle, its CI is what its card is about, in place of
+  its last words, until it works on its next commit:
+
+  | State | The card says |
+  | --- | --- |
+  | Checks run | `CI running  3 of 6  4m` in blue: the checks passed of those that count, and the time since the push, as the foreman's deadlines count it |
+  | The push was not read yet | `CI running  4m`, without a count; `CI not read yet` after 5 minutes |
+  | No check has begun | `CI not started yet`, with no light, bar or blue |
+  | Passed | `CI passed  6 of 6` in green |
+  | Failed | `CI failed  lint, test` in red; names that do not fit are counted |
+  | It did not run, did not start or did not end in time | `CI did not run`, `CI never started`, `CI not done in time  5 of 6` in red |
+  | The pull request is in conflict | what the foreman's reading says, in red |
+
+  - An item in Needs you, and a lane that works on beside its CI, keep their words and have CI on a
+    line below them, before the crew. On cards without a spare line it stands at the end of theirs,
+    as its mark where there is no room for words. Needs you says nothing of a push nobody has read.
+  - The bar at the card's foot is the share of the checks that passed, also without motion.
+  - Its mark is a half disc, `%` with the plain marks, which tells it from a lane at work.
+  - The count is the snapshot's: each tick of the foreman reads the pull requests and the next one's
+    snapshot has them, so it is one to two ticks old, by default up to about two minutes. Past 5
+    minutes the card says `seen 12m ago` in place of the running time, and nothing on it moves. A
+    reading of another commit than the one pushed last does not count.
 - **Zoom.** Five levels: one line an item, small cards without empty lines, the cards above, large
   cards with the whole title and the lane's latest three steps, and closer. The wheel over the map
   zooms on what is under the pointer, which stays there; the turns that come within 0.12 seconds are
@@ -71,7 +95,7 @@ Where a card stands says how far its work has come.
 - **One line an item.** Furthest out, so that a full board fits on a screen: each item is its mark,
   its number and its title without type and scope, cut to its column, with no empty line between.
   The five columns share the width, at least 13 cells each, so all of them fit 80 columns. The marks
-  say the state without colour: queued, working, passed, failed, needs you; a merged item's check is
+  say the state without colour: queued, working, in CI, passed, failed, needs you; a merged item's check is
   in the merged column. `new`, what the lane does now, time and cost are left out. Needs you and the
   selected item keep their surfaces. Tracks, waiting lines, dots, arrows and clicks are as at the
   other levels.
@@ -80,12 +104,13 @@ Where a card stands says how far its work has come.
     second up: read, edited, tested, committed, the full verify, a command. Reads in a row are one
     step, and so are edits, passing tests and commands. Words, thoughts and `git add` are none.
   - What failed or was refused is a step of its own, with a red mark and what it said.
-  - The last step is what goes on now: the running call, waiting for CI with its count, the question
-    or the approval that waits for the operator, on the needs-you surface.
+  - The last step is what goes on now: the running call, CI with its count, the question
+    or the approval that waits for the operator, on the needs-you surface. Before these two stands
+    how CI is.
   - At most eight are drawn. The first of them then says how many came before; `enter` shows all.
   - The latest steps of all lanes are in one column, so that what each does now is seen together.
-    The lane's name stands over its track, with number, time and cost where they fit, and stays on
-    screen as the steps scroll.
+    The lane's name stands over its track, with number, time, cost and who works on it where they
+    fit, and stays on screen as the steps scroll.
   - Queued and merged cards have their whole title. Waiting lines, dots, arrows and clicks are as
     further out.
 - **Ground.** Dots, every fourth cell of every second line. They belong to the map, so they move with
@@ -102,15 +127,29 @@ Where a card stands says how far its work has come.
 - **Overview.** Where a part of the map is off a screen of at least 80 by 20 cells, the whole of it is
   drawn small in the lower right corner with the part on screen marked. A press on it, or a drag over
   it, takes the screen there. It moves to the left corner rather than cover the selected card.
-- **Movement.** What moves is at work, and what waits for the operator stands still:
-  - A lane in a turn has a turning mark, a light that runs along its track, and a bar at the foot of
-    its card: how far a full verify is by the last one's time, else a light that goes to and fro. While
-    an item waits for its CI the light runs on the part of the track still ahead.
-  - A card glides to its new place when its lane goes on, and the map glides from one level or place
-    to the next. What was just merged gets a few sparks.
-  - Some of the ground's dots brighten and fade while the foreman runs.
-  - It is drawn 12 times a second while something is at work, 4 times while only the foreman runs, and
-    not at all otherwise, or with another view or a panel in front. `HYP_UI_MOTION=off` stops it.
+- **Movement.** The ground is space, and Hyperion is a ship. What moves is at work, and what waits for
+  the operator stands still:
+  - A lane in a turn has a turning mark, a bar at the foot of its card (how far a full verify is by the
+    last one's time, else a light that goes to and fro), and an engine: a flame behind the card, with
+    puffs that drift back along its track, and a nose ahead. A lane just claimed burns longer for 1.2
+    seconds. While an item's CI runs its half disc turns, the bar has its share of the checks or that
+    light, and a light runs on the part of the track still ahead. From a
+    map of about 145 columns the track before Building is up to 10 cells long, so that this shows.
+  - What was just merged rams the pile of today's: it draws back, flies into its place and a little
+    past it, and only then is the pile pushed down. In flight it has a green outline on the ground's
+    own colour, not the surface of the cards it hits. The map shakes by one cell for 0.2 seconds, sparks
+    fly, and Hyperion flies by. It is over in 3.2 seconds.
+  - News sends one ring through the ground's dots: green from a merge, blue from a claim, red from a
+    step that failed, orange from an item that starts to need the operator.
+  - Other cards glide to their new place when their lane goes on, and the map glides from one level or
+    place to the next while the dots stretch into streaks.
+  - While the foreman runs, some of the dots brighten and fade, and a comet passes every 23 seconds.
+    While no lane works, Hyperion cruises behind the cards for 16 seconds of each minute.
+  - None of it changes where a card is for a click or a key, and only a card that is flying
+    passes over another.
+  - It is drawn 12 times a second while something is at work, 4 times while only the foreman runs,
+    6 times on a cruise, 25 to 60 times for the seconds a ring, a merge or a glide takes, and not at
+    all otherwise, or with another view or a panel in front. `HYP_UI_MOTION=off` stops it.
 - **What Hyperion does.** The line at the map's foot says it: how many lanes are at work, in CI and
   waiting for the operator; or that it is halted, paused or not running, and why; or why it claims
   nothing. At its end is the last thing that happened. A click opens the foreman's panel.
@@ -211,16 +250,16 @@ Where a card stands says how far its work has come.
   lane's commits against its base, read-only, until `d` or `esc`; uncommitted changes are not
   in it, since comparing them could run the worktree's filters.
 - **Telemetry.** For the selected item, in sections; one with nothing known is left out.
-  - This lane: cost, time, tokens out, context. The context has a meter while it can still
-    fill, so not while the lane waits or is closed. An old figure shows its age.
+  - This lane: harness, model, effort, cost, time, tokens out, context. The context has a meter
+    while it can still fill, so not while the lane waits or is closed. An old figure shows its age.
   - Activity: tool calls from the first to now, and what each third of that time was mostly
     spent on.
-  - Done when, Files (`none yet` for a headless lane that changed none), Setup (model, effort,
-    refused commands, wakes).
+  - Done when, Files (`none yet` for a headless lane that changed none), Setup (refused
+    commands, wakes).
   - Below these, when there is something to say: the pull request with its checks and the
-    issue's link, proof, paths, and More (tier, a harness other than claude, parked, a quiet
-    heartbeat, the last journal entry, time in turns, tokens in and cached). The heading This
-    lane links to the issue too.
+    issue's link, proof, paths, and More (tier, parked, a quiet heartbeat, the last
+    journal entry, time in turns, tokens in and cached). The heading This lane links to the
+    issue too.
   - Where neither the list nor the conversation is beside it, the item's title heads it.
 
 ## Conductor: where the plan is discussed

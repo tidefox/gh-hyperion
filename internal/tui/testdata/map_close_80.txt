@@ -3,28 +3,28 @@
 
  What each lane did  4
 ────────────────────────────────────────────────────────────────────────────────
-
    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ● Search by colour  #44  ·
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ● Reading search        ─
    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     internal         0:02 ·
 
- ◆ Pick the rounding rule  #42  8m  $0.12  ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+ ◆ Pick the rounding rule  #42  8m  $0.12  Claude Code  Sonnet 5.6  medium ·   ·
  Read 9 files          ━━▸ ✓ Compared 200 sample … ━━▸▌◆ Asked you             ─
  5 searches, tax… 9.2s ·     3 differ by one c… 6s ·  ▌  Which rounding rule … ·
 
-   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ◆ Fix empty cart crash   ·
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ◆ Ready for you         ─
-   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     approve on GitHub     ·
+   ·   ·   ·   ·   ·   ·  ◆ Fix empty cart crash  new  #39  20m  $0.18 ·   ·   ·
+━━━━━━━━━━━━━━━━━━━━━━━━━━ ✓ CI passed             ━━▸ ◆ Ready for you         ─
+   ·   ·   ·   ·   ·   ·     6 of 6                ·     approve on GitHub     ·
 
    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
 
    ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
-                                                       ▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪
-   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·············▪▪▪▪▪▪▪▪▪▪▪·
+
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪·
                                                        ·············▪▪▪▪▪▪▪▪▪▪▪
-   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·····················▪▪▪·
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·············▪▪▪▪▪▪▪▪▪▪▪·
                                                        ·····················▪▪▪
-   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·
+   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·····················▪▪▪·
+
 ────────────────────────────────────────────────────────────────────────────────
  ■·······  Hyperion  2 lanes at work, 2 wait for you
  ←→↑↓ choose   enter open   n next   t telemetry   - zoom out   ctrl+p commands

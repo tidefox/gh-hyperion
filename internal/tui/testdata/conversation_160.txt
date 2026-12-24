@@ -2,9 +2,9 @@
 
                                         |                                                                                 |
   Needs you                          1  |  feat: widget sizes  #13                                             Normal v   | This lane                   lane 2
-  ! fix: widget cache                   |                                                                                 | ----------------------------------
-                                        |  + Claimed - * Building - o Verify - o Push - o CI - o Approval - o Merged      | Setup
-                                        |  ----------------------------------------------------------------------------   | Model                       sonnet
+  ! fix: widget cache                   |                                                                                 | Harness                Claude Code
+                                        |  + Claimed - * Building - o Verify - o Push - o CI - o Approval - o Merged      | Model                       sonnet
+                                        |  ----------------------------------------------------------------------------   |
   Working                            2  |  Claimed by the foreman, 11:59                                                  |
  >* feat: widget sizes                  |                                                                                 |
  >                                      |  I'll add sizes to the widget list, then run the tests.                         |

@@ -2,9 +2,9 @@
 
                                         |                                                                                 |
   Needs you                          1  |  feat: widget sizes  #13                                             Normal v   | This lane                   lane 2
- >! feat: widget sizes                  |                                                                                 | ----------------------------------
- >                                      |  ----------------------------------------------------------------------------   | Setup
-                                        |   Edited /w/widgets/list.go                                            +2 -1    | Model                       sonnet
+ >! feat: widget sizes                  |                                                                                 | Harness                Claude Code
+ >                                      |  ----------------------------------------------------------------------------   | Model                       sonnet
+                                        |   Edited /w/widgets/list.go                                            +2 -1    |
   Working                            1  |   12   a                                                                        |
   * feat: widget colours                |   13 - b                                                                        |
                                         |   13 + B                                                                        |

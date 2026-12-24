@@ -79,14 +79,15 @@ func TestTheLastStepIsWhatTheLaneWaitsFor(t *testing.T) {
 		t.Errorf("a lane that waits for the approval: %+v", s)
 	}
 	it := m.viewItem("PVTI_44")
-	it.PR = &foreman.SnapshotPR{Checks: foreman.SnapshotChecks{Counted: 6, Passed: 4, Failing: []string{"lint"}}}
+	it.PR = &foreman.SnapshotPR{Checks: foreman.SnapshotChecks{Counted: 6, Passed: 4}}
 	f := m.facts[it.ID]
 	f.step, f.pathKnown = stepCI, true
 	m.facts[it.ID] = f
-	if s := last(it); s.state != stepRuns || s.title != "Waiting for CI" || s.note != "4 of 6 passed" {
+	if s := last(it); s.state != stepRuns || s.title != "CI running" || s.note != "4 of 6" {
 		t.Errorf("a lane in CI: %+v", s)
 	}
 	f.failed = true
+	it.PR.Checks.Failing = []string{"lint"}
 	m.facts[it.ID] = f
 	if s := last(it); s.state != stepBroke || s.title != "CI failed" || s.note != "lint" {
 		t.Errorf("a lane whose CI failed: %+v", s)

@@ -27,6 +27,9 @@ const (
 	Closed   = "closed" // closed without a merge
 )
 
+// DidNotRun starts the reason of a red verdict whose checks GitHub never started.
+const DidNotRun = "CI did not run: "
+
 // The failure kinds a red or ended verdict carries, which the retry budget counts per item.
 const (
 	KindCIFailed       = "ci_failed"       // a check failed or timed out: the lane can fix it
@@ -271,7 +274,7 @@ func Evaluate(s Snapshot, lim Limits, since Since, now time.Time) Verdict {
 		v.Reason = fmt.Sprintf("%d of %d checks failed: %s", len(v.Failing), len(counted), strings.Join(names, ", "))
 		if len(never) > 0 && v.Kind == KindCIInfra {
 			// GitHub's reason comes first: the line a person reads is cut short.
-			v.Reason = fmt.Sprintf("CI did not run: %s (%s)", why, strings.Join(never, ", "))
+			v.Reason = fmt.Sprintf(DidNotRun+"%s (%s)", why, strings.Join(never, ", "))
 		}
 		return v
 	}
