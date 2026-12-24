@@ -1,10 +1,12 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -14,7 +16,95 @@ import (
 // The foreman (docs/ui-design.md, "Foreman"): its state on the top line, and behind `f` a panel
 // with how it was started, why it last claimed nothing and its log. The foreman is a process of
 // its own: the UI starts and stops it by `hyp foreman start` and `stop`, each on a yes (ADR
-// 0027, rule 3), and quitting the UI leaves it running.
+// 0027, rule 3), and quitting the UI leaves it running. With a Restarter, one that ends without
+// a stop while the UI is open is started again with no yes (ADR 0037).
+
+// Restarter starts again a foreman that ended without a stop. Its calls are never concurrent.
+type Restarter interface {
+	// Restart starts it; an error that is ErrNotRestarted says it is not to be.
+	Restart() error
+	// Why is why the last one ended.
+	Why() string
+}
+
+// ErrNotRestarted is a Restarter refusing: what wraps it says why, where there is something to say.
+var ErrNotRestarted = errors.New("not restarted")
+
+// maxRestarts is how many restarts are tried while the UI is open.
+const maxRestarts = 3
+
+type restartState struct {
+	by    Restarter
+	seen  bool      // a first state of the foreman has been read
+	done  time.Time // the start of the ended run that is dealt with
+	tries int
+	busy  bool
+	note  string // for the panel
+}
+
+type restartMsg struct {
+	since time.Time // of the ended run
+	err   error
+	spent bool // no restart was left, and why says why it ended
+	why   string
+}
+
+// restartForeman is the restart the View just read asks for, or nil. A run that had ended at
+// the first read is left as it is.
+func (m *Model) restartForeman() tea.Cmd {
+	r, s := m.v.Foreman.Run, &m.restart
+	if s.by == nil || r.State == "" {
+		return nil
+	}
+	if !s.seen {
+		s.seen = true
+		if r.State == view.ForemanEnded {
+			s.done = r.Since
+		}
+		return nil
+	}
+	if r.State != view.ForemanEnded {
+		s.note = ""
+		return nil
+	}
+	if s.busy || r.Since.Equal(s.done) {
+		return nil
+	}
+	s.busy = true
+	by, since, spent := s.by, r.Since, s.tries >= maxRestarts
+	return func() tea.Msg {
+		if spent {
+			return restartMsg{since: since, spent: true, why: by.Why()}
+		}
+		return restartMsg{since: since, err: by.Restart()}
+	}
+}
+
+// tookRestart takes a restart's answer. One that did not start is tried again at the next read.
+func (m *Model) tookRestart(msg restartMsg) {
+	s := &m.restart
+	s.busy = false
+	switch {
+	case msg.spent:
+		s.done = msg.since
+		s.note = fmt.Sprintf("It ended again after %d restarts, and is not restarted: %s", maxRestarts, msg.why)
+	case errors.Is(msg.err, ErrNotRestarted):
+		s.done = msg.since
+		if msg.err != ErrNotRestarted {
+			s.note = msg.err.Error()
+		}
+	case msg.err != nil:
+		s.tries++
+		s.note = "A restart failed: " + msg.err.Error()
+		if s.tries >= maxRestarts {
+			s.done = msg.since
+			s.note = fmt.Sprintf("It is not restarted after %d restarts. The last failed: %s", maxRestarts, msg.err)
+		}
+	default:
+		s.tries++
+		s.done, s.note, m.startFailed = msg.since, "", ""
+	}
+}
 
 const (
 	foremanStartAct = "foreman start"
@@ -264,6 +354,9 @@ func (m Model) foremanHead() []string {
 	}
 	if m.startFailed != "" && r.State != view.ForemanRunning {
 		wrap(t.red, "The last start failed: "+m.startFailed)
+	}
+	if m.restart.note != "" && r.State != view.ForemanRunning {
+		wrap(t.red, m.restart.note)
 	}
 	add()
 	title := "log"

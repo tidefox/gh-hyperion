@@ -56,6 +56,8 @@ type Options struct {
 	// StartFailed is why a `hyp foreman start` made before the UI opened failed, for the
 	// foreman panel; "" when none did.
 	StartFailed string
+	// Restart starts again a foreman that ends without a stop; nil restarts none (foreman.go).
+	Restart Restarter
 	// Version is this build's, for the bottom line and the ? overlay.
 	Version string
 }
@@ -114,6 +116,7 @@ type Model struct {
 
 	fm          foremanPanel // the foreman panel, when open (foreman.go)
 	startFailed string       // why the last `hyp foreman start`, from here or before, failed
+	restart     restartState // of a foreman that ends by itself (foreman.go)
 
 	conductor conductorState // the full harness, and the bottom line's note (conductor.go)
 	talk      talkState      // the conductor's conversations (talk.go)
@@ -155,7 +158,8 @@ func New(o Options) Model {
 		talk: newTalkState(o.Talk),
 		dir:  o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace, providers: o.Providers,
 		version: o.Version, slots: o.Slots, verify: o.Verify, startFailed: o.StartFailed,
-		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
+		restart: restartState{by: o.Restart},
+		src:     o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
 	}
 	m.loading = m.src != nil // Init's load: a tick that comes before it is back starts no other
@@ -239,7 +243,13 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.loading = cmd != nil
 			return m, tea.Batch(cmd, rows)
 		}
-		return m, rows
+		var restart tea.Cmd
+		if msg.err == nil {
+			restart = m.restartForeman()
+		}
+		return m, tea.Batch(rows, restart)
+	case restartMsg:
+		m.tookRestart(msg)
 	case rowsMsg:
 		m.facts, m.busy = msg, false
 		m.reveal()
