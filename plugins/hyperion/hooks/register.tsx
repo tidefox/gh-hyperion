@@ -19,14 +19,19 @@ const FEED_MAX = 24
 
 /**
  * Runs hyp with the board token read by a shell from its file into hyp's own environment: the
- * token never passes through this module. `~/` in the file's path is the home folder.
+ * token never passes through this module. `~/` in the file's path is the home folder. With no
+ * file named, hyp reads its own `board-token`: in `~/.hyperion`, else the old config directory.
  */
 const HYP_SCRIPT = 'f=$1; h=$2; shift 2; case $f in "~/"*) f="$HOME/${f#\\~/}";; esac; if [ -n "$f" ] && [ -r "$f" ]; then HYPERION_BOARD_TOKEN=$(cat "$f"); export HYPERION_BOARD_TOKEN; fi; exec "$h" "$@"'
 /** A directory's repository root, `~/` expanded. */
 const ROOT_SCRIPT = 'd=$1; case $d in "~"|"~/"*) d="$HOME${d#\\~}";; esac; cd "$d" 2>/dev/null && git rev-parse --show-toplevel'
-/** The newest lines of the ten newest journals, `item<TAB>json` each. */
+/**
+ * The newest lines of the ten newest journals, `item<TAB>json` each. The state directory is found
+ * as hyp finds it: the home's state/ when there is one; else the old XDG directory when there is
+ * one, or when there is no home; else the home's state/.
+ */
 const FEED_SCRIPT =
-  'd="${XDG_STATE_HOME:-$HOME/.local/state}/hyperion/$1"; ls -t "$d"/*.jsonl 2>/dev/null | head -n 10 | while IFS= read -r f; do i=$(basename "$f" .jsonl); tail -n 6 "$f" | awk -v i="$i" \'{print i "\\t" $0}\'; done'
+  'h="${HYPERION_HOME:-$HOME/.hyperion}"; s="$h/state"; o="${XDG_STATE_HOME:-$HOME/.local/state}/hyperion"; if [ ! -e "$s" ] && { [ -e "$o" ] || [ ! -e "$h" ]; }; then s=$o; fi; d="$s/$1"; ls -t "$d"/*.jsonl 2>/dev/null | head -n 10 | while IFS= read -r f; do i=$(basename "$f" .jsonl); tail -n 6 "$f" | awk -v i="$i" \'{print i "\\t" $0}\'; done'
 type Options = { project: string; hyp: string; appId: string; boardTokenFile: string; pollSeconds: number; blockBackground: string }
 
 function optionsOf(raw: Record<string, unknown> | undefined): Options {
@@ -36,7 +41,7 @@ function optionsOf(raw: Record<string, unknown> | undefined): Options {
     project: s('project', ''),
     hyp: s('hyp', 'hyp') || 'hyp',
     appId: s('appId', ''),
-    boardTokenFile: s('boardTokenFile', '~/.config/hyperion/board-token'),
+    boardTokenFile: s('boardTokenFile', ''),
     pollSeconds: Number.isFinite(n) && n >= 10 ? n : 30,
     blockBackground: s('blockBackground', 'auto'),
   }
