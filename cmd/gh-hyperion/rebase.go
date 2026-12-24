@@ -8,7 +8,9 @@ import (
 	"io"
 	"io/fs"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
@@ -29,8 +31,9 @@ const rebaseUsage = `  gh-hyperion rebase [-C dir] [--json] [--for-conflict]
       hooks off, checks the attribution trailers, runs commands.verify, and pushes with
       --force as the App, leased on what hyp last pushed. Run it only while the lane is
       not working: it refuses when the worktree is dirty or when the lane's last heartbeat
-      is recent. Nothing is left half done: on a conflict, a failed verify or a bad
-      trailer the branch is as it was. A conflict is not resolved here; the answer names
+      is recent, or while a push or another rebase of the lane runs. Nothing is left half
+      done: on a conflict, a failed verify or a bad trailer, and when it is interrupted or
+      terminated before the push, the branch is as it was.A conflict is not resolved here; the answer names
       its files and what the retry budget says (wake or needs-you), and the foreman acts
       on it. Exit 0 when the branch is up to date or was rebased and pushed, 3 when it
       could not be, 1 on an error, 2 on bad usage. The foreman passes --for-conflict for a
@@ -73,8 +76,20 @@ func rebaseCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage:\n"+rebaseUsage)
 		return 2
 	}
+	// One push or rebase of a lane at a time: hyp tick plans nothing for the lane while it is
+	// held.
+	release, err := lockLanePush(*dir)
+	if err != nil {
+		fmt.Fprintln(stderr, "rebase:", err)
+		return 1
+	}
+	defer release()
+	// Being stopped (the foreman does so when it ends) ends verify, which runs in a process
+	// group of its own, and puts the branch back.
+	sig, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer stop()
 	// Fetch, verify and push each have their own limits; this is over all three.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Hour)
+	ctx, cancel := context.WithTimeout(sig, 2*time.Hour)
 	defer cancel()
 	res, err := doRebase(ctx, *dir, *forConflict, stdout, stderr)
 	if err != nil {
@@ -199,10 +214,16 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 		return res, nil
 	}
 
-	// fail puts the branch back as it was, then records why and what the budget says.
+	// What puts the branch back must run also when this rebase is being stopped.
+	cleanup := context.WithoutCancel(ctx)
+	// fail puts the branch back as it was, then records why and what the budget says. A rebase
+	// that was stopped says nothing about the lane, so nothing is recorded.
 	fail := func(kind, reason, output string, files []string) (rebaseResult, error) {
-		if err := g.restore(ctx, from); err != nil {
+		if err := g.restore(cleanup, from); err != nil {
 			return res, fmt.Errorf("%s (%s), and the branch could not be put back at %s: %w", kind, reason, short(from), err)
+		}
+		if errors.Is(ctx.Err(), context.Canceled) {
+			return res, fmt.Errorf("the rebase was stopped: the branch is back at %s", short(from))
 		}
 		return failRebase(jr, rec, res, kind, reason, output, files)
 	}
@@ -260,11 +281,11 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 	// GitHub. A push that landed but whose pull request step failed is on GitHub: the branch
 	// stays where it was pushed, or the lane would hold a head older than GitHub's.
 	if err := doPush(ctx, wt, true, "", "", false, io.Discard, stderr); err != nil {
-		if push.Pushed(ctx, wt, branch) == res.Head {
+		if push.Pushed(cleanup, wt, branch) == res.Head {
 			g.journalRebase(jr, rec, branch, res, stderr)
 			return res, fmt.Errorf("the rebased branch was pushed at %s, but the pull request step failed: %w", short(res.Head), err)
 		}
-		if rerr := g.restore(ctx, from); rerr != nil {
+		if rerr := g.restore(cleanup, from); rerr != nil {
 			err = fmt.Errorf("%w (and the branch could not be put back at %s: %v)", err, short(from), rerr)
 		}
 		return res, err

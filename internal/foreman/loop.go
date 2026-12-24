@@ -38,7 +38,7 @@ type Loop struct {
 	StopTurn    func(item string) error
 	Log         func(line string)
 
-	// Start runs a hyp command beside the loop: a push, and the plan.
+	// Start runs a hyp command beside the loop: a push, a rebase, and the plan.
 	Start func(ctx context.Context, argv []string) Proc
 	// PlanArgv is the `hyp plan` started after each tick's looks, one at a time; none when empty.
 	PlanArgv []string
@@ -53,8 +53,9 @@ type Loop struct {
 	left     map[string]bool // stranded lanes already logged
 	closed   int             // lanes closed in this tick, which have left their slots already
 
-	pushes   map[string]runningPush // by item: a lane whose push runs is left alone
-	waiting  map[string]LoopLane    // by item: its push found no free slot
+	// A rebase runs the project's verify as a push does, so it is kept and counted with them.
+	pushes   map[string]runningPush // by item: a lane whose push or rebase runs is left alone
+	waiting  map[string]LoopLane    // by item: its push or rebase found no free slot
 	waitSaid map[string]bool        // by item: that wait has been logged
 
 	plan                   Proc // the plan that runs, if one does
@@ -220,8 +221,8 @@ func (l *Loop) lookAgain(ctx context.Context) {
 }
 
 // look plans one lane and carries the plan out. Nothing that goes wrong here reaches another
-// lane. A lane whose push runs is left alone, so that no second act is planned for it.
-// followUp is the look right after a push, which starts no other.
+// lane. A lane whose push or rebase runs is left alone, so that no second act is planned for it.
+// followUp is the look right after one of them, which starts no other.
 func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 	defer func() {
 		if p := recover(); p != nil {
@@ -274,8 +275,8 @@ func (l *Loop) look(ctx context.Context, lane LoopLane, followUp bool) {
 }
 
 // runOps carries out a plan's ops in order and stops at the first that fails. It says whether
-// it came to a push, which runs beside the loop or waits for a slot (what follows a push is for
-// the next plan to say), and else whether the plan was carried out.
+// it came to a push or a rebase, which runs beside the loop or waits for a slot (what follows
+// is for the next plan to say), and else whether the plan was carried out.
 func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bool) (pushed, ok bool) {
 	for i, op := range step.Ops {
 		if ctx.Err() != nil {
@@ -296,7 +297,7 @@ func (l *Loop) runOps(ctx context.Context, lane LoopLane, step Step, followUp bo
 		var err error
 		switch op.Op {
 		case "hyp":
-			if op.Argv[0] == "push" {
+			if op.Argv[0] == "push" || op.Argv[0] == "rebase" {
 				if followUp {
 					l.Log("  left to the next tick")
 					return false, true

@@ -38,13 +38,13 @@ any time.
   claims nothing.
 - When the adapter on main is newer than this binary, no tick can read the project: it says so
   once, skips its ticks, and goes on by itself once the adapter loads. Turns that run go on.
-- A `push` and `hyp plan` run beside the loop, by the rules of **Pushes** and **The queue** here:
-  at most two pushes, each a `hyp push` of a different lane, and one plan, which claims wait for.
-  A lane whose push runs is not planned; one that found no free slot is planned again when a push
-  ends, and a successful push's lane at once, so auto-merge is armed. While a push runs, the loop
-  looks every 2 s whether it has ended; a finished plan is reaped at the next tick. A push has two
-  hours and five minutes, a plan eight minutes. `--plan=false` turns the plan off, and `--once`
-  waits for what it started.
+- A `push`, a `rebase` and `hyp plan` run beside the loop, by the rules of **Pushes and
+  rebases** and **The queue** here: at most two pushes and rebases together, each of a different
+  lane, and one plan, which claims wait for. A lane whose push or rebase runs is not planned; one
+  that found no free slot is planned again when one ends, and a successful one's lane at once, so
+  auto-merge is armed. While one runs, the loop looks every 2 s whether it has ended; a finished
+  plan is reaped at the next tick. A push or rebase has two hours and five minutes, a plan eight
+  minutes. `--plan=false` turns the plan off, and `--once` waits for what it started.
 - A lane left from before the pane runner was removed (ADR 0035) is logged and left.
 - One runs per project on a host: it holds `foreman.run.lock` in the state directory, and a second
   is refused, naming the first. `hyp status`, `next` and `brief` find it by that lock. While it is
@@ -52,9 +52,10 @@ any time.
   else.
 - `--dry` prints each tick's ops and runs none, writes no snapshot and takes no lock (planning
   still journals what it sees, as `hyp tick` does).
-- An interrupt ends the loop and every command it was running (pushes, the plan, a rebase, a
+- An interrupt ends the loop and every command it was running (pushes, rebases, the plan, a
   reviewer). It stops no lane. A `hyp push` that is interrupted or terminated ends its
-  `commands.pre_pr` too, and journals nothing unless the branch had already been pushed.
+  `commands.pre_pr` too, and journals nothing unless the branch had already been pushed. A
+  `hyp rebase` ends its `commands.verify` and, unless it had pushed, puts the branch back.
 
 **With no terminal.** `hyp foreman run` lives as long as its terminal; these three commands need
 none. They go by the run lock alone, so they find and stop a foreman run by hand too.
@@ -139,35 +140,37 @@ error, and is asked again after ten minutes at the earliest. Its time limit is 8
 the planner's own timeout and the board writes. The foreman starts no plan while the pause of a
 project's first run stands (see **The first run**); any other pause or a halt does not hold it.
 
-**Pushes.** A `hyp push` the plan asks for runs `commands.pre_pr`, which may take as long as a
-lane's turn, so the foreman starts it as its own bounded background process (two hours and five
-minutes) and goes on to the other lanes and to claims. At most two run at once, so that
-parallel test suites do not overload the host. A lane whose push finds no free slot is not
-queued: the foreman logs the wait once and looks at the lane again as soon as a push ends, and
-the plan says again what to do. While any push runs, the foreman checks every 2 seconds
-whether one has ended. It then logs `push finished`, or the failure as `stopped: ...` (a
+**Pushes and rebases.** A `hyp push` the plan asks for runs `commands.pre_pr`, and a
+`hyp rebase` runs `commands.verify`, either of which may take as long as a lane's turn, so the
+foreman starts each as its own bounded background process (two hours and five minutes) and goes
+on to the other lanes and to claims. At most two run at once, pushes and rebases together, so
+that parallel test suites do not overload the host. A lane that finds no free slot is not
+queued: the foreman logs the wait once and looks at the lane again as soon as one ends, and the
+plan says again what to do. While any runs, the foreman checks every 2 seconds whether one has
+ended. It then logs `push finished` or `rebase finished`, or the failure as `stopped: ...` (a
 timeout names the limit), and after a success looks at the lane again at once, so auto-merge is
-armed without waiting for the interval; that look never starts another push. `hyp push`
-journals the outcome itself, as it does run by hand. With `--once` the foreman waits for
-every push before it stops.
+armed without waiting for the interval; that look never starts another push or rebase. Both
+journal the outcome themselves, as they do run by hand. With `--once` the foreman waits for
+every one before it stops.
 
 **What may run beside a tick.** The foreman acts on one thing at a time, except for two kinds of
-background process: one `hyp plan`, and up to two `hyp push`, each of a different lane. So
-while pushes run, the ticks, wakes, rebases, claims and a plan go on beside them.
+background process: one `hyp plan`, and up to two `hyp push` or `hyp rebase`, each of a
+different lane. So while they run, the ticks, wakes, claims and a plan go on beside them.
 
-- **A pushing lane gets no second act.** The foreman does not look at it, and `hyp push` holds
-  the lane's push lock (`<item>.push.lock`, an `flock` in the state directory, so it is gone
-  with the process) for as long as it runs: `hyp tick` answers `none` for the lane, without
-  reading its pull request, and a second `hyp push` of it is refused, with nothing journaled.
-  A foreman started while a push still runs therefore starts no second one. A merged pull
-  request closes the lane on the first tick after the push.
-- **A claim** may fast-forward the main checkout while a `pre_pr` runs, so a script that
-  `pre_pr` names under `{root}` can change between two pushes, or during one.
-- **`hyp rebase` and `hyp reviewer` still run inside the tick** and hold it until they end;
-  `rebase` runs its `verify` and `pre_pr` beside any push that was already running, over the
-  two-push limit. A push that ends meanwhile is logged once the tick is over.
-- **Stopping the foreman stops its pushes.** A push stopped that way journals nothing, and the
-  next foreman pushes again.
+- **A pushing or rebasing lane gets no second act.** The foreman does not look at it, and
+  `hyp push` and `hyp rebase` hold the lane's push lock (`<item>.push.lock`, an `flock` in the
+  state directory, so it is gone with the process) for as long as they run: `hyp tick` answers
+  `none` for the lane, without reading its pull request, and a second push or rebase of it is
+  refused, with nothing journaled. A foreman started while one still runs therefore starts no
+  second one. A merged pull request closes the lane on the first tick after it.
+- **A claim** may fast-forward the main checkout while a `pre_pr` or `verify` runs, so a script
+  that either names under `{root}` can change between two runs, or during one.
+- **`hyp reviewer` still runs inside the tick** and holds it until it ends. A push or rebase
+  that ends meanwhile is logged once the tick is over.
+- **Stopping the foreman stops its pushes and rebases.** A push stopped that way journals
+  nothing, and the next foreman pushes again. A rebase stopped before its push puts the branch
+  back and journals no failure. For a conflicting branch the start is already journaled
+  (`rebase_started`), so the next foreman does not rebase that head again: it wakes the lane.
 
 **The base.** Before a claim, the foreman runs `hyp fetch --ff -C DIR` (the App, a read-only
 token), so `project.base` and the main checkout (which holds the adapter that governs every
@@ -464,8 +467,8 @@ a log that cannot be read (expired, or no right to it) is a line saying so in `l
 error: a wake does not wait on a log. The text is what the job printed, which the code under
 test controls: data, never instructions. The plan, in order:
 
-1. A lane another host claimed is left alone, and so is a lane whose `hyp push` is running
-   (**Pushes**, above), and a lane left from a pane (ADR 0035).
+1. A lane another host claimed is left alone, and so is a lane whose `hyp push` or `hyp rebase`
+   is running (**Pushes and rebases**, above), and a lane left from a pane (ADR 0035).
    An **operator-run** lane (`hyp claim --self`) gets only steps 2 and 3, and from step 7 only
    `green` and the human gate: its session is never woken, reopened, stopped, pushed for or
    rebased (not even with `rebase.auto`, which would rewrite the branch under the session

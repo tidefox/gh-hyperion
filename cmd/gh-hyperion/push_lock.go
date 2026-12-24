@@ -9,9 +9,9 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lane"
 )
 
-// A lane's push lock is held by hyp push for as long as it runs, commands.pre_pr included.
-// It is what tells hyp tick a push is running, also one started by a foreman that has since
-// been restarted, or by a person.
+// A lane's push lock is held by hyp push for as long as it runs, commands.pre_pr included, and
+// by hyp rebase, commands.verify included. It is what tells hyp tick one of them is running,
+// also one started by a foreman that has since been restarted, or by a person.
 const pushLockExt = ".push.lock"
 
 // pushLockWait is how long a push tries for the lock before it takes it that another push
@@ -45,7 +45,7 @@ func lockLanePush(dir string) (func(), error) {
 			return release, nil
 		}
 		if time.Now().After(deadline) {
-			return nil, errors.New("another push of this lane is running (lock " + path + "): nothing was pushed")
+			return nil, errors.New("another push of this lane is running, or a rebase (lock " + path + "): nothing was pushed")
 		}
 	}
 }
