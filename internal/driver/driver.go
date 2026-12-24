@@ -81,6 +81,8 @@ type Driver interface {
 	DetectLimit(lines []string, now time.Time) (LimitHit, bool)
 	// AgentContext lists what a lane loads from outside the repository; home is the user's home.
 	AgentContext(home string) AgentContext
+	// Setup declares what `hyp harness setup` installs for the user of this host.
+	Setup(SetupHost) Setup
 	// Command builds the argument list that starts a turn.
 	Command(Launch) []string
 	// Env is the harness-specific environment of the launch, not the common variables.

@@ -42,11 +42,25 @@ func TestHypSkillRoutesAndIntercepts(t *testing.T) {
 	}
 }
 
-func TestInstallSkillsLinksHyp(t *testing.T) {
-	home := t.TempDir()
+// installSkills is the installer run for an empty home. The script builds hyp with go, so go
+// keeps its own caches: they are under the home by default.
+func installSkills(t *testing.T, home string) *exec.Cmd {
+	t.Helper()
+	goEnv, err := exec.Command("go", "env", "GOPATH", "GOCACHE", "GOMODCACHE").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dirs := strings.Split(strings.TrimSpace(string(goEnv)), "\n")
 	cmd := exec.Command("bash", filepath.Join("scripts", "install-skills.sh"))
 	cmd.Env = append(os.Environ(), "HOME="+home, "AGENT_SKILLS_HOME="+filepath.Join(home, "agents"),
-		"CLAUDE_CONFIG_DIR="+filepath.Join(home, "claude"))
+		"CLAUDE_CONFIG_DIR="+filepath.Join(home, "claude"),
+		"GOPATH="+dirs[0], "GOCACHE="+dirs[1], "GOMODCACHE="+dirs[2])
+	return cmd
+}
+
+func TestInstallSkillsLinksHyp(t *testing.T) {
+	home := t.TempDir()
+	cmd := installSkills(t, home)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Skipf("installer unavailable here: %v\n%s", err, out)
 	}

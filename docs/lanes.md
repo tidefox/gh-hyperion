@@ -307,6 +307,32 @@ the user's login or config directory. A lane that falls to `agy` does not need t
 `harness.order`, and never prints it or runs `claude`; its list of outside context shows the
 lane's private directory for Claude Code and says it holds nothing from the user.
 
+## Setting up a harness
+
+`hyp harness setup <name>` makes the skills of a Hyperion checkout usable in every project on the
+machine, for the user's own sessions. It is not needed for a lane the foreman starts, and it does
+not reach a Claude Code lane, whose config directory is its own.
+
+| Harness | Skills | Hooks | Agent definitions |
+|---|---|---|---|
+| `claude` | a link per skill in `~/.agents/skills`, and one in `~/.claude/skills` (`CLAUDE_CONFIG_DIR`) pointing at it | the plugin's, installed from inside Claude Code; the command says how | none |
+| `codex` | the links in `~/.agents/skills`, which it reads | none | none |
+| `agy` | the same links, and an entry for that folder in `~/.gemini/config/skills.json` | none | none |
+| `opencode` | the links in `~/.agents/skills`, which it reads | none | none |
+
+`AGENT_SKILLS_HOME` moves the shared folder. Each driver declares its row
+(`internal/driver/setup.go`). The links point into the checkout named by `--from`, else the one
+`hyp` runs from, else the one the working directory is in, so a pull updates every harness.
+
+`--dry-run` lists the changes and makes none. A file or link in the way that the setup did not
+make refuses the whole run before anything changes. `--remove` takes out the links that point
+where the setup points them, and the list entry that holds the folder's path and nothing else.
+The shared links stay while another harness has its own links or entry pointing at them. Codex
+and OpenCode leave no such trace, so removing the last other harness takes their skills too.
+
+`scripts/install-skills.sh` runs it for `claude`, `codex` and `agy` from its own checkout;
+`--uninstall` removes them.
+
 ## Finishing a lane
 
 `hyp lane done [--force] <item>` runs `commands.cleanup` in the lane's worktree (with

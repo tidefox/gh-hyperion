@@ -5,7 +5,6 @@ package repo
 
 import (
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,9 +58,7 @@ func TestRetroSkillFilesNoPromote(t *testing.T) {
 
 func TestInstallSkillsLinksRetro(t *testing.T) {
 	home := t.TempDir()
-	cmd := exec.Command("bash", filepath.Join("scripts", "install-skills.sh"))
-	cmd.Env = append(os.Environ(), "HOME="+home, "AGENT_SKILLS_HOME="+filepath.Join(home, "agents"),
-		"CLAUDE_CONFIG_DIR="+filepath.Join(home, "claude"))
+	cmd := installSkills(t, home)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Skipf("installer unavailable here: %v\n%s", err, out)
 	}
