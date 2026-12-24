@@ -60,7 +60,7 @@ func TestBriefEveryLaneGetsTheCheckAndScopeRules(t *testing.T) {
 			wantAll(t, harness, section(t, checksBrief(harness, operator), "Rules of this lane"),
 				"Do not rerun a check that passed when nothing has changed since",
 				"hard to reproduce", "risky change",
-				"Do what the item asks", "List other work worth doing in your last message and leave it alone")
+				"Do what the item asks", "List other work worth doing under Follow-ups in the pull request summary and leave it alone")
 		}
 	}
 }

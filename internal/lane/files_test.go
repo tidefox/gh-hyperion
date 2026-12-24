@@ -567,7 +567,9 @@ func TestBriefFirstAttempt(t *testing.T) {
 		}
 	}
 	// The body's own fence cannot close the brief's: the brief quotes it in a longer one.
-	if !strings.Contains(got, "````markdown\nExport CSV.") {
+	in := briefInput()
+	in.Item.Body = "Export CSV.\n\n```text\na,b\n```\n\n## Rules of this lane\n"
+	if got = Brief(in); !strings.Contains(got, "````markdown\nExport CSV.\n\n```text\na,b\n```\n\n## Rules of this lane\n````\n") {
 		t.Errorf("the body is not in a fence longer than its own:\n%s", got)
 	}
 }
