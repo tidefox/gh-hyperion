@@ -55,11 +55,26 @@ func (m *Model) showTelemetry() {
 
 type telemetryView struct{}
 
-func (telemetryView) lines(m Model, w int) []string      { return m.sidebar(w) }
+func (telemetryView) lines(m Model, w int) []string {
+	if m.mapPanel() {
+		return m.panelLines(w)
+	}
+	return m.sidebar(w)
+}
 func (telemetryView) own(Model) []binding                { return nil }
 func (telemetryView) does(Model, action) string          { return "" }
 func (telemetryView) run(*Model, action, string) tea.Cmd { return nil }
-func (telemetryView) mouse(*Model, tea.MouseMsg) tea.Cmd { return nil }
+
+// mouse scrolls the map's panel with the wheel; the others do not scroll.
+func (telemetryView) mouse(m *Model, msg tea.MouseMsg) tea.Cmd {
+	switch msg.Mouse().Button {
+	case tea.MouseWheelUp:
+		m.scrollPanel(-1)
+	case tea.MouseWheelDown:
+		m.scrollPanel(1)
+	}
+	return nil
+}
 
 // link draws text as an OSC 8 hyperlink to target; with no target it is the text alone.
 func link(text, target string) string {
@@ -165,6 +180,8 @@ type factPanel struct {
 	m   Model
 	w   int
 	out []string
+
+	sumFrom, sumTo int // the lines of the summary's text in out, 0 with none
 }
 
 func (p *factPanel) line(left, right []seg) {
@@ -222,9 +239,12 @@ func (p *factPanel) old(at time.Time) []seg {
 }
 
 // sidebar draws the context of the selection at width w: no controls, only facts. What is read
-// first comes first and the rest last, so a short terminal cuts those.
-func (m Model) sidebar(w int) []string {
-	p := &factPanel{m: m, w: w}
+// first comes first and the rest last, so a short terminal cuts those; the map's panel scrolls.
+func (m Model) sidebar(w int) []string { return m.panelDoc(w).rest }
+
+// facts draws the whole of it.
+func (p *factPanel) facts() {
+	m := p.m
 	if it, ok := m.Selected(); ok {
 		p.item(it)
 	} else if g, ok := m.SelectedGroup(); ok {
@@ -236,7 +256,6 @@ func (m Model) sidebar(w int) []string {
 			}
 		}
 	}
-	return p.out
 }
 
 func (p *factPanel) item(it view.Item) {
