@@ -14,6 +14,7 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/agentctx"
+	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/push"
@@ -115,6 +116,7 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 	doctorTrust(ctx, *dir, line, stderr)
 
 	providerKeys(stdout)
+	specOnlyDrivers(stdout)
 
 	doctorRepo(ctx, *dir, doctorAccess{app, err, remote, oerr, inst, ierr}, line, stdout, stderr)
 
@@ -236,6 +238,16 @@ func providerKeys(stdout io.Writer) {
 		return
 	}
 	fmt.Fprintf(stdout, "info  provider API keys set on the host: %s (a lane's launch removes them)\n", strings.Join(set, ", "))
+}
+
+// specOnlyDrivers prints one info line per registered driver that carries the spec-only mark,
+// whether or not the adapter names it. It never fails.
+func specOnlyDrivers(stdout io.Writer) {
+	for _, name := range driver.Names() {
+		if driver.SpecOnly(name) {
+			fmt.Fprintf(stdout, "info  %s: spec-only driver, never proven on a real run: a claim with it is refused\n", name)
+		}
+	}
 }
 
 // gitConfig reads the value git would use for key on github.com in dir's configuration

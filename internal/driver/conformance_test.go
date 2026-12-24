@@ -79,7 +79,9 @@ func TestConformance(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			fixture(t, d, "settings.json", s)
+			if s != nil || d.Caps().Settings {
+				fixture(t, d, "settings.json", s)
+			}
 			c, err := d.PrivateConfig("/nonexistent/work/tree")
 			if err != nil {
 				t.Fatal(err)
@@ -94,18 +96,24 @@ func TestConformance(t *testing.T) {
 				t.Error("an empty worktree was accepted for settings")
 			}
 			fixture(t, d, "usage_poll.txt", []byte(strings.Join(d.UsagePoll(), "\n")+"\n"))
-			if d.Caps().StopHook == (d.IdleMarker() != "") {
+			// A spec-only driver may know neither: it takes no lane, so nothing reads them.
+			neither := SpecOnly(name) && !d.Caps().StopHook && d.IdleMarker() == ""
+			if !neither && d.Caps().StopHook == (d.IdleMarker() != "") {
 				t.Error("a harness has either a Stop hook or an idle marker")
 			}
 			now := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+			if _, ok := d.DetectLimit(paneLines(t, d, "quiet.txt"), now); ok {
+				t.Error("limit detection fired on ordinary output")
+			}
+			// Only a spec-only driver may have no limit output: a documented message may not exist.
+			if _, err := os.Stat(filepath.Join("testdata", name, "limit.txt")); SpecOnly(name) && os.IsNotExist(err) {
+				return
+			}
 			hit, ok := d.DetectLimit(paneLines(t, d, "limit.txt"), now)
 			if !ok {
 				t.Fatal("limit detection missed the recorded limit output")
 			}
 			fixture(t, d, "limit_hit.txt", []byte(hit.ResetAt.Format(time.RFC3339)+"\n"+hit.Reason+"\n"))
-			if _, ok := d.DetectLimit(paneLines(t, d, "quiet.txt"), now); ok {
-				t.Error("limit detection fired on ordinary output")
-			}
 		})
 	}
 }
