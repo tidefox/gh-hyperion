@@ -234,12 +234,24 @@ func (m Model) lanesAtWork() (lanes, checks int) {
 }
 
 // spinner is the mark of what is at work.
-func (m Model) spinner() seg {
+func (m Model) spinner(it view.Item) seg {
 	frames := []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 	if m.theme.Glyphs.Name == "plain" {
 		frames = []rune(`|/-\`)
 	}
-	return m.theme.blue(string(frames[m.beat(frameWork)%len(frames)]))
+	return m.theme.ran(m.checkedAt(it), string(frames[m.beat(frameWork)%len(frames)]))
+}
+
+// checkedAt is where the check runs that the item is at now, noCheck while its lane does other work.
+func (m Model) checkedAt(it view.Item) checkPlace {
+	f := m.facts[it.ID]
+	switch {
+	case f.latest == verifyingNow:
+		return localCheck
+	case !f.inTurn && m.ciOf(it).state != ciNone:
+		return cloudCheck
+	}
+	return noCheck
 }
 
 // lit is the cell at x of a line from one x to another, along which a light runs.
@@ -268,7 +280,7 @@ func (m Model) drawLine(g *grid, x, y, n int, cell seg, run bool) {
 
 // drawScan draws the bar at the foot of a running card: how far a full verify is by the last
 // one's time or how many checks are done, else, below 0, a light that goes to and fro.
-func (m Model) drawScan(g *grid, share float64, x, y, w int, on Colour) {
+func (m Model) drawScan(g *grid, it view.Item, share float64, x, y, w int, on Colour) {
 	t := m.theme
 	mark, done := "\u2581", "\u2581" // ▁
 	if t.Colours.Blue == "" {
@@ -277,15 +289,15 @@ func (m Model) drawScan(g *grid, share float64, x, y, w int, on Colour) {
 	if t.Glyphs.Name == "plain" {
 		mark, done = "_", "="
 	}
-	n := min(scanCells, w/2)
-	at := m.beat(frameWork/2) % max(1, 2*(w-n))
-	if at > w-n {
-		at = 2*(w-n) - at
+	at, n := m.checkedAt(it), min(scanCells, w/2)
+	from := m.beat(frameWork/2) % max(1, 2*(w-n))
+	if from > w-n {
+		from = 2*(w-n) - from
 	}
 	for i := range w {
 		cell := t.border(mark)
-		if share >= 0 && float64(i) < share*float64(w) || share < 0 && i >= at && i < at+n {
-			cell = t.blue(done)
+		if share >= 0 && float64(i) < share*float64(w) || share < 0 && i >= from && i < from+n {
+			cell = t.ran(at, done)
 		}
 		g.put(x+i, y, on, cell)
 	}

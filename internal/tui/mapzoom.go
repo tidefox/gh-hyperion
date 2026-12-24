@@ -41,7 +41,7 @@ func (m Model) drawMapLine(g *grid, c mapCard, on Colour, edge seg) {
 	t := m.theme
 	mark, _ := m.cardMarks(c.it, c.col)
 	g.put(c.x, c.y, on, edge, t.text(strings.Repeat(" ", c.w-1)))
-	g.put(c.x+1, c.y, on, t.cutSegs([]seg{mark.strong(), t.text(" "), t.dim(cardNumber(c.it)), t.text(" "),
+	g.put(c.x+1, c.y, on, t.cutSegs([]seg{mark.strong(), t.text(" "), t.second(cardNumber(c.it)).strong(), t.text(" "),
 		t.bold(shortTitle(clean(c.it.Title)))}, c.w-2)...)
 }
 
@@ -81,9 +81,9 @@ func (m Model) closeRows(it view.Item, col, w int) []mapRow {
 		if steps := m.stepsOf(it); len(steps) > 0 {
 			add()
 			for _, s := range steps[max(0, len(steps)-mapLargeHas):] {
-				r := mapRow{left: []seg{indent, t.stepMarkOf(s), t.text(" "), t.second(clean(s.title))}}
+				r := mapRow{left: []seg{indent, t.stepMarkOf(s), t.text(" "), t.stepTitle(s, t.second(clean(s.title)))}}
 				if s.note != "" {
-					r.left = append(r.left, t.dim("  "+clean(s.note)))
+					r.left = append(append(r.left, t.text("  ")), t.stepNote(s, t.dim)...)
 				}
 				if took := m.stepTime(s); took != "" {
 					r.right = []seg{t.dim(took)}
@@ -92,8 +92,8 @@ func (m Model) closeRows(it view.Item, col, w int) []mapRow {
 			}
 			add()
 		}
-		if who := m.crewOf(it).segs(t, room-2); who != nil {
-			add(append([]seg{indent}, who...)...)
+		if left, right := m.crewOf(it).ends(t, room-2); left != nil || right != nil {
+			out = append(out, mapRow{append([]seg{indent}, left...), right})
 		}
 		out = append(out, m.cardFoot(it, room))
 	}
@@ -117,7 +117,7 @@ func (m Model) trackSteps(it view.Item) []laneStep {
 // screen as the steps scroll under it.
 func (m Model) drawTrack(g *grid, c mapCard, pad int) {
 	t, marks := m.theme, m.theme.Glyphs.mapLines()
-	sel, asks := c.it.ID == m.chart.sel, c.it.Status == view.GroupNeedsYou
+	sel, asks := c.it.ID == m.chart.sel, m.needOf(c.it) == needBlocked
 	now := workNone
 	if m.moving() {
 		now = m.workOn(c.it)
@@ -153,15 +153,15 @@ func (m Model) drawTrack(g *grid, c mapCard, pad int) {
 				g.put(x-mapStepGap+j, c.y+1+pad, "", cell)
 			}
 		}
-		stepMark, title, note := t.stepMarkOf(s), t.bold(s.title), t.second(s.note)
+		stepMark, title, note := t.stepMarkOf(s), t.stepTitle(s, t.bold(s.title)), t.stepNote(s, t.second)
 		if last && s.state == stepRuns && now != workNone {
-			stepMark = m.spinner()
+			stepMark = m.spinner(c.it)
 			if now == workCI {
 				stepMark = m.ciOf(c.it).mark(m)
 			}
 		}
 		if s.state == stepBroke {
-			note = t.red(s.note)
+			note = []seg{t.red(s.note)}
 		}
 		if i == 0 && len(c.steps) == mapSteps && s.took == 0 && s.note == "enter shows them" {
 			stepMark, title = t.dim(t.Glyphs.Ellipsis), t.second(s.title)
@@ -171,9 +171,9 @@ func (m Model) drawTrack(g *grid, c mapCard, pad int) {
 		if took.s != "" {
 			g.put(x+mapStep-1-took.width(), c.y+2+pad, on, took)
 		}
-		g.put(x+3, c.y+2+pad, on, t.cutSegs([]seg{note}, mapStep-4-took.width()-min(1, took.width()))...)
+		g.put(x+3, c.y+2+pad, on, t.cutSegs(note, mapStep-4-took.width()-min(1, took.width()))...)
 		if share, ok := m.footBar(c.it); ok && last && s.state != stepAsks && pad > 0 {
-			m.drawScan(g, share, x+1, c.y+c.h-1, mapStep-1, on)
+			m.drawScan(g, c.it, share, x+1, c.y+c.h-1, mapStep-1, on)
 		}
 	}
 }

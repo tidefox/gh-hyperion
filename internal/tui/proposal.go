@@ -374,9 +374,6 @@ const labelCells = 12
 func (m Model) cardLines(c *proposal, latest bool, w int) (out []string, must int) {
 	t := m.theme
 	on := t.Colours.Raised
-	if c.state == cardOpen {
-		on = t.Colours.NeedsYouSurface
-	}
 	room := max(1, w-4)
 	row := func(left, right []seg) { out = append(out, t.inset(w, 2, on, left, right)) }
 	gap := func() { row(nil, nil) }
@@ -394,7 +391,7 @@ func (m Model) cardLines(c *proposal, latest bool, w int) (out []string, must in
 	}
 
 	yes, counts := c.sums()
-	title, right := []seg{t.orange(t.Glyphs.NeedsYou + " Change the board").strong()}, []seg{t.second(counts)}
+	title, right := []seg{t.orange(t.needMark(needReview).s + " Review  ").strong(), t.bold("Change the board")}, []seg{t.second(counts)}
 	switch c.state {
 	case cardChecking, cardApplying:
 		title = []seg{t.blue(m.workingMark() + " "), t.bold("Change the board")}

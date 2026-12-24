@@ -90,11 +90,11 @@ func TestThePathLineIsDrawnAndFitsItsColumn(t *testing.T) {
 	}
 	// Beside the list it is whole where it fits, and else names the step the lane is on.
 	m = pathOn(t, 120, 24, recorded()...)
-	for w, want := range map[int]string{76: "+ Claimed - * Building - o Verify - o Push - o CI - o Approval - o Merged", 60: "+ * Building ooooo"} {
+	for w, want := range map[int]string{76: "+ Claimed - * Building - o = Verify - o Push - o % CI - o Review - o Merged", 60: "+ * Building ooooo"} {
 		has(t, ansi.Strip(m.pathLine(w)), []string{want}, nil)
 	}
 	m.theme = NewTheme(NerdGlyphs())
-	for w, want := range map[int]string{76: "✓ Claimed ─ ● Building ─ ○ Verify", 30: "✓ ● Building ○○○○○"} {
+	for w, want := range map[int]string{76: "✓ Claimed ─ ● Building ─ ○ ⌂ Verify", 30: "✓ ● Building ○○○○○"} {
 		has(t, ansi.Strip(m.pathLine(w)), []string{want}, nil)
 	}
 }

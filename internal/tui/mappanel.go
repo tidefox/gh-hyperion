@@ -144,7 +144,7 @@ func (p *factPanel) ask(it view.Item) {
 	}
 	reason = clean(withoutHTML(reason))
 	var choices []choice
-	title, more := orElse(waitTitles[kind], "Needs you: "+strings.ReplaceAll(clean(kind), "_", " ")), reason
+	title, more := waitTitle(kind), reason
 	if kind == foreman.KindRuling {
 		var q string
 		q, choices = parseChoices(reason)
@@ -161,7 +161,9 @@ func (p *factPanel) ask(it view.Item) {
 		}
 	}
 	p.line(nil, nil)
-	say(t.orange(t.Glyphs.NeedsYou+" ").strong(), title, func(s string) seg { return t.orange(s).strong() })
+	need := p.m.needOf(it)
+	p.line([]seg{t.needMark(need), t.orange(" " + need.word()).strong()}, nil)
+	say(t.text(""), title, t.bold)
 	if more != "" {
 		say(t.text(""), more, t.text)
 	}
@@ -191,7 +193,7 @@ func (p *factPanel) steps(it view.Item) {
 	p.section(t.text("Latest steps"), "")
 	for _, s := range all[max(0, len(all)-panelSteps):] {
 		took := t.dim(m.stepTime(s))
-		left := []seg{t.stepMarkOf(s).strong(), t.text(" " + s.title)}
+		left := []seg{t.stepMarkOf(s).strong(), t.text(" "), t.stepTitle(s, t.text(s.title))}
 		p.line(t.cutSegs(left, max(1, p.w-took.width()-1)), []seg{took})
 	}
 }

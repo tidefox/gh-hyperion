@@ -43,7 +43,7 @@ func TestEveryViewSaysWhetherTheForemanRuns(t *testing.T) {
 	} {
 		v := foremanTestView(state)
 		v.Foreman.Halted = &foreman.Pause{Since: testNow}
-		has(t, plain(start(t, 80, 24, v)), []string{want, "foreman halted", "1 needs you"}, nil)
+		has(t, plain(start(t, 80, 24, v)), []string{want, "foreman halted", "1 blocked"}, nil)
 	}
 	never := testView()
 	never.Foreman.Run.State = view.ForemanStopped

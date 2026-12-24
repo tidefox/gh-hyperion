@@ -74,7 +74,7 @@ func TestAClickElsewhereOrUnderAnOverlayDoesNothing(t *testing.T) {
 	cursor := m.cursor
 	before, _, _ := strings.Cut(topOf(m), "Telemetry")
 	after := cells.StringWidth(before + "Telemetry ")
-	count, _, _ := strings.Cut(topOf(m), "need")
+	count, _, _ := strings.Cut(topOf(m), "blocked")
 	for x := after; x < cells.StringWidth(count)-6; x++ {
 		m = send(m, leftClick(x, 0))
 	}
@@ -83,7 +83,7 @@ func TestAClickElsewhereOrUnderAnOverlayDoesNothing(t *testing.T) {
 		t.Errorf("a click off the names changed the state: %s, cursor %d", onScreen(m), m.cursor)
 	}
 	m = press(m, "?")
-	m = clickTop(t, clickTop(t, m, "Board"), "need")
+	m = clickTop(t, clickTop(t, m, "Board"), "blocked")
 	if !m.help.open || m.board || m.cursor != cursor {
 		t.Errorf("a click under the overlay changed the state:\n%s", plain(m))
 	}
@@ -93,7 +93,7 @@ func TestAClickOnTheCountDoesWhatNDoes(t *testing.T) {
 	for _, from := range []string{"Lanes", "Board", "Telemetry"} {
 		m := clickTop(t, start(t, 160, 30, testView()), from)
 		want := press(m, "n")
-		got := clickTop(t, m, "need")
+		got := clickTop(t, m, "blocked")
 		if onScreen(got) != onScreen(want) || selectedID(t, got) != selectedID(t, want) {
 			t.Errorf("from %s: %s %q, n gives %s %q", from, onScreen(got), selectedID(t, got), onScreen(want), selectedID(t, want))
 		}
@@ -106,7 +106,7 @@ func TestAClickOnTheCountOpensTheConductorForItsCard(t *testing.T) {
 	v.Groups = slices.DeleteFunc(slices.Clone(v.Groups), func(g view.Group) bool { return g.Name == view.GroupNeedsYou })
 	m = send(m, viewMsg{v: v, changed: true})
 	m = clickTop(t, m, "Telemetry")
-	if m = clickTop(t, m, "need"); !m.onTalk() || !m.talk.focus {
+	if m = clickTop(t, m, "review"); !m.onTalk() || !m.talk.focus {
 		t.Errorf("the conductor did not open:\n%s", plain(m))
 	}
 }

@@ -67,7 +67,7 @@ func TestSidebarShowsTheSelectedItemsFacts(t *testing.T) {
 	got := plain(m)
 	for name, value := range map[string]string{
 		"This lane": "lane 2", "Tier": "T1", "Issue": "acme/widgets#13", "Pull request": "#21",
-		"Verdict": "wait", "Reason": "checks pending", "Checks": "1 of 4 passed",
+		"Verdict": "wait", "Reason": "checks pending", "CI": "1 of 4 passed",
 		"Failing": "lint", "Pending": "test", "Not started": "attribution", "Advisory": "cover",
 		"Seen": "1m ago", "Last entry": "push 5m ago",
 	} {

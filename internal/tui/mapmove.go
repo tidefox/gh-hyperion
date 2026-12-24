@@ -4,8 +4,6 @@ import (
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
-
-	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
 // Moving the map by hand (docs/ui-design.md, "Map"): with shift and the arrows, by dragging it, or on
@@ -175,12 +173,14 @@ func (m Model) drawOverview(g *grid, l mapLayout, x, y int) {
 				}
 				n, d := 1, t.dim(mark)
 				switch {
-				case c.it.Status == view.GroupNeedsYou:
+				case m.needOf(c.it) == needBlocked:
+					n, d = 5, t.orange(mark).strong()
+				case m.needOf(c.it) == needReview:
 					n, d = 4, t.orange(mark)
 				case c.col == mapMerged:
 					n, d = 2, t.green(mark)
 				case c.col != mapQueue:
-					n, d = 3, t.blue(mark)
+					n, d = 3, t.ran(m.checkedAt(c.it), mark)
 				}
 				if n > rank {
 					rank, s = n, d
@@ -197,11 +197,11 @@ func (m Model) trackName(c mapCard, w int) []seg {
 	t := m.theme
 	mark, news := m.cardMarks(c.it, c.col)
 	name := t.bold(shortTitle(clean(c.it.Title)))
-	if c.it.Status == view.GroupNeedsYou {
+	if n := m.needOf(c.it); n != needNone {
 		name = t.orange(name.s).strong()
 	}
 	out := []seg{mark.strong(), t.text(" "), name}
-	for _, s := range []seg{news, t.dim(cardNumber(c.it)), t.dim(m.mapSpent(c.it))} {
+	for _, s := range []seg{news, t.second(cardNumber(c.it)).strong(), t.dim(m.mapSpent(c.it))} {
 		if s.s != "" && segsWidth(out)+2+s.width() <= w {
 			out = append(out, t.text(strings.Repeat(" ", 2)), s)
 		}

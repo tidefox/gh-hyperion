@@ -352,7 +352,7 @@ func (m Model) drawEntry(e entry, w int, open, sel bool) []string {
 		switch {
 		case b.Status == ToolRunning && m.isVerify(b):
 			if took := m.v.VerifyTook; took > 0 && !b.Started.IsZero() && w > 2 {
-				bar := t.meter(w-2, float64(m.now().Sub(b.Started))/float64(took), t.Colours.Blue, -1)
+				bar := t.meter(w-2, float64(m.now().Sub(b.Started))/float64(took), t.Colours.Local, -1)
 				out = append(out, t.line(w, bg, append([]seg{t.text("  ")}, bar...), nil))
 			}
 		case open && b.created:

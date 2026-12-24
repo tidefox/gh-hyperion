@@ -93,7 +93,7 @@ func (m Model) ciOf(it view.Item) ciNow {
 // alone says whether CI is what the card is about: nobody works on the item or is asked.
 func (c ciNow) alone(m Model, it view.Item) bool {
 	f := m.facts[it.ID]
-	return c.state != ciNone && it.Status != view.GroupNeedsYou && !f.inTurn && !f.parked && f.latest != verifyingNow
+	return c.state != ciNone && m.needOf(it) == needNone && !f.inTurn && !f.parked && f.latest != verifyingNow
 }
 
 // goesOn says whether it runs now, as far as anyone knows.
@@ -134,7 +134,7 @@ func (c ciNow) age(now time.Time) string {
 func (c ciNow) colour(t Theme, s string) seg {
 	switch c.state {
 	case ciRuns:
-		return t.blue(s)
+		return t.cloud(s)
 	case ciPassed:
 		return t.green(s)
 	case ciFailed, ciStuck:
@@ -170,9 +170,12 @@ func (c ciNow) says(m Model, w, n int) seg {
 	if c.state == ciRuns { // short enough for one, and no line for its age alone
 		n = 1
 	}
+	// The mark of the cloud stands before it, but where the words alone fill the room.
 	for _, s := range tries {
-		if len(wrapText(s, max(1, w))) <= n {
-			return c.colour(m.theme, s)
+		for _, s := range []seg{m.theme.placed(cloudCheck, c.colour(m.theme, s)), c.colour(m.theme, s)} {
+			if len(wrapText(s.s, max(1, w))) <= n {
+				return s
+			}
 		}
 	}
 	return c.colour(m.theme, title)
@@ -192,7 +195,7 @@ func (c ciNow) mark(m Model) seg {
 		if m.moving() && c.goesOn() {
 			i = m.beat(4*frameWork) % len(discs)
 		}
-		return t.blue(string(discs[i]))
+		return t.cloud(string(discs[i]))
 	case ciPassed:
 		return t.green(g.cell(g.Pass))
 	case ciFailed, ciStuck:
@@ -203,7 +206,7 @@ func (c ciNow) mark(m Model) seg {
 
 // step is it as a step of the lane's.
 func (c ciNow) step(now time.Time) laneStep {
-	s := laneStep{title: c.title(), note: c.count()}
+	s := laneStep{title: c.title(), note: c.count(), at: cloudCheck}
 	switch c.state {
 	case ciRuns:
 		s.state = stepRuns

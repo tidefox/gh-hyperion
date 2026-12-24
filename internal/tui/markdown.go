@@ -83,6 +83,9 @@ func (d mdDrawer) block(n ast.Node, w int, st seg) [][]seg {
 	switch n := n.(type) {
 	case *ast.Heading:
 		st.bold = true
+		if st.fg == t.Colours.Text {
+			st.fg = t.head("").fg
+		}
 		return wrapSegs(d.inline(n, st), min(w, proseCells))
 	case *ast.List:
 		return d.list(n, w, st)

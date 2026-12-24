@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -67,6 +68,7 @@ type topFit struct {
 	facts       bool
 	project     bool
 	one         bool // of the views only the one on screen is named, and the snapshot's age is short
+	brief       bool // the counts of what needs the operator are marks and numbers
 }
 
 var topFits = []topFit{
@@ -76,6 +78,7 @@ var topFits = []topFit{
 	{project: true},
 	{},
 	{one: true},
+	{one: true, brief: true},
 }
 
 func (m Model) topLine() string {
@@ -84,13 +87,15 @@ func (m Model) topLine() string {
 }
 
 // topFitted is the top line's parts at the first fit that the terminal holds, else at the last.
-func (m Model) topFitted() (left, right []seg) {
+func (m Model) topFitted() (left, right []seg) { return m.topParts(m.topFit()) }
+
+func (m Model) topFit() topFit {
 	for _, f := range topFits {
-		if left, right = m.topParts(f); segsWidth(left)+segsWidth(right) < m.w {
-			break
+		if left, right := m.topParts(f); segsWidth(left)+segsWidth(right) < m.w {
+			return f
 		}
 	}
-	return left, right
+	return topFits[len(topFits)-1]
 }
 
 // topClick takes a click on the top line: a view's name opens that view, and the count of what
@@ -100,10 +105,10 @@ func (m *Model) topClick(at tea.Mouse) tea.Cmd {
 	if at.Button != tea.MouseLeft || m.overlay() != nil || !m.haveV {
 		return nil
 	}
-	left, right := m.topFitted()
-	// The count is flush right, with one empty cell after it.
-	if m.v.Snapshot.Present && m.needCount() > 0 {
-		if end := m.w - 1; at.X < end && at.X >= end-right[len(right)-2].width() {
+	left, _ := m.topFitted()
+	// The counts are flush right, with one empty cell after them.
+	if m.v.Snapshot.Present {
+		if end := m.w - 1; at.X < end && at.X >= end-segsWidth(m.needParts(m.topFit().brief)) {
 			return m.openNeeding()
 		}
 	}
@@ -174,7 +179,7 @@ func (m *Model) showTrends() {
 // openNeeding is n: the next item that needs the operator. With none, what the count holds is
 // the conductor's cards, and it opens a conversation that has one, the one last on screen first.
 func (m *Model) openNeeding() tea.Cmd {
-	if len(m.needsYou()) > 0 {
+	if len(m.needing()) > 0 {
 		m.bd.typing = false
 		m.nextNeedsYou()
 		return nil
@@ -194,10 +199,10 @@ func (m *Model) openNeeding() tea.Cmd {
 // the operator.
 func (m Model) topParts(f topFit) (left, right []seg) {
 	t := m.theme
-	left = []seg{t.bold(" hyperion")}
+	left = []seg{t.head(" hyperion")}
 	if m.haveV {
 		if f.project {
-			left = append(left, t.second("  "+clean(m.v.Project)+"    "))
+			left = append(left, t.bold("  "+clean(m.v.Project)+"    "))
 		} else {
 			left = append(left, t.second("  "))
 		}
@@ -246,25 +251,44 @@ func (m Model) topParts(f topFit) (left, right []seg) {
 		right = append(right, p...)
 	}
 	if m.v.Snapshot.Present {
-		if n := m.needCount(); n == 0 {
-			right = append(right, t.dim("nothing needs you"))
+		if need := m.needParts(f.brief); need != nil {
+			right = append(right, need...)
 		} else {
-			right = append(right, t.chip(t.Glyphs.NeedsYou+" "+plural(n, "needs you", "need you"), true))
+			right = append(right, t.dim("nothing needs you"))
 		}
 		right = append(right, t.text(" "))
 	}
 	return left, right
 }
 
-// needCount is how many things wait on the operator: the items, and the conductor's open cards.
-func (m Model) needCount() int {
-	n := len(m.needsYou())
+// needParts counts what waits on the operator, nil when nothing does: the blocked items on a filled
+// chip, and beside it what is to review, the conductor's open cards among it.
+func (m Model) needParts(brief bool) []seg {
+	t := m.theme
+	blocked, review := m.needs(m.needing())
 	for _, c := range m.talk.byID {
 		if c.open() != nil {
-			n++
+			review++
 		}
 	}
-	return n
+	count := func(n need, of int) string {
+		s := t.needMark(n).s + " " + strconv.Itoa(of)
+		if !brief {
+			s += " " + strings.ToLower(n.word())
+		}
+		return s
+	}
+	var out []seg
+	if blocked > 0 {
+		out = append(out, t.chip(count(needBlocked, blocked), true))
+	}
+	if review > 0 {
+		if out != nil {
+			out = append(out, t.text("  "))
+		}
+		out = append(out, t.orange(count(needReview, review)).strong())
+	}
+	return out
 }
 
 // lanesPart is the lanes in use, of how many when that is known.
@@ -350,8 +374,8 @@ func (m Model) quotaParts(f topFit) [][]seg {
 				}
 			}
 			part := []seg{t.second(name + label + " ")}
-			part = append(part, t.meter(cells, r.Used, t.Colours.Blue, mark)...)
-			part = append(part, t.text(fmt.Sprintf(" %.0f%%", r.Used*100)))
+			part = append(part, t.meter(cells, r.Used, t.level(r.Used), mark)...)
+			part = append(part, t.levelText(r.Used, fmt.Sprintf(" %.0f%%", r.Used*100)))
 			age := r.Age + max(0, now.Sub(m.quota.read))
 			if r.Stale || p.MaxAge > 0 && age > p.MaxAge {
 				part = append(part, t.bold(" "+formatAge(age)+" old"))
@@ -365,7 +389,7 @@ func (m Model) quotaParts(f topFit) [][]seg {
 // ciPart is the base branch's CI as the snapshot last saw it, nil when unknown.
 func (m Model) ciPart() []seg {
 	t, c := m.theme, m.v.BaseCI
-	name := orElse(clean(c.Branch), "base") + " "
+	name := t.Glyphs.Cloud + " " + orElse(clean(c.Branch), "base") + " "
 	var out []seg
 	switch c.Verdict {
 	case foreman.BaseCIPassing:
@@ -373,7 +397,7 @@ func (m Model) ciPart() []seg {
 	case foreman.BaseCIFailing:
 		out = []seg{t.red(name + t.Glyphs.Fail)}
 	case foreman.BaseCIPending:
-		out = []seg{t.dim(name + t.Glyphs.Pending)}
+		out = []seg{t.cloud(name + t.Glyphs.Pending)}
 	default:
 		return nil
 	}

@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry     [! 1 needs you]
+ hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry       [! 1 blocked]
 
 
   feat: widget sizes
@@ -29,11 +29,11 @@
   Setup
   Refused commands                                                           2
   Wakes                                                                      1
-
+  ----------------------------------------------------------------------------
   Pull request                                                             #21
   Verdict                                                                 wait
   Reason                                                        checks pending
-  Checks                                                         1 of 4 passed
+  % CI                                                           1 of 4 passed
   Failing                                                                 lint
   Pending                                                                 test
   Not started                                                      attribution

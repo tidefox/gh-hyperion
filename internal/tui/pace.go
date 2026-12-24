@@ -567,7 +567,7 @@ func (m Model) paceBody() []paceLine {
 	if m.roomy() {
 		d.add()
 	}
-	d.add(t.bold("Pacing"), t.dim("   how fast the lanes may use each quota"))
+	d.add(t.head("Pacing"), t.dim("   how fast the lanes may use each quota"))
 	switch {
 	case m.pools == nil:
 		d.add(t.bold("no pool reader: pacing is not known"))
@@ -608,7 +608,7 @@ func (m Model) paceProviders(d *paceDraft) {
 		if r.Provider != provider {
 			provider = r.Provider
 			d.add()
-			d.add(t.bold(provider))
+			d.add(t.head(provider))
 		}
 		head := "not paced"
 		if r.Pool != "" {
@@ -639,7 +639,7 @@ func (m Model) paceProviders(d *paceDraft) {
 				if w.Age(now) > r.MaxAge {
 					age += " (stale)"
 				}
-				d.add(name, t.text(paceWhole(w.Used)+" used"),
+				d.add(name, t.levelText(w.Used, paceWhole(w.Used)+" used"),
 					t.dim(", resets "+w.ResetsAt.Local().Format("Jan 02 15:04")+age))
 			}
 		}
@@ -655,7 +655,7 @@ func (m Model) pacePool(d *paceDraft, pp PacePool) {
 		cur = t.blue(t.Glyphs.Cursor + " ")
 	}
 	c := "pool:" + pp.Name
-	d.controls(cur.draw(d.on)+m.zone.Mark(paceID(c), t.bold("pool "+clean(pp.Name)).draw(d.on))+t.dim(" ("+clean(pp.Harness)+")").draw(d.on), []string{c})
+	d.controls(cur.draw(d.on)+m.zone.Mark(paceID(c), t.head("pool "+clean(pp.Name)).draw(d.on))+t.dim(" ("+clean(pp.Harness)+")").draw(d.on), []string{c})
 	if pp.Unknown != "" {
 		d.wrap(t.red, "mode unknown, claims are refused: "+pp.Unknown)
 	} else {
@@ -757,8 +757,8 @@ func (m Model) paceReading(pp PacePool, r PaceReading) []seg {
 	if !r.ResetsAt.IsZero() {
 		s += ", resets in " + formatAge(r.ResetsAt.Sub(now))
 	}
-	line := append([]seg{name}, t.meter(12, r.Used, t.Colours.Blue, mark)...)
-	return append(line, t.text("  "+paceWhole(r.Used)+" used"), t.dim(s))
+	line := append([]seg{name}, t.meter(12, r.Used, t.level(r.Used), mark)...)
+	return append(line, t.levelText(r.Used, "  "+paceWhole(r.Used)+" used"), t.dim(s))
 }
 
 // paceCurve draws what `hyp pace simulate` says mode would have done with the pool's claims.
@@ -785,7 +785,7 @@ func (m Model) paceCurve(d *paceDraft, pp PacePool, mode string) {
 			if r.Mode != usage.ModeOff {
 				title += " at " + paceWhole(r.Target)
 			}
-			d.add(t.bold(title))
+			d.add(t.sub(title))
 			d.add(t.dim(fmt.Sprintf("  %s: %d allowed, %d refused; as it would have been (as read)", sp.Window, r.Allowed, r.Refused)))
 			n := len(r.Curve)
 			shown := min(n, paceCurveAt)
@@ -795,7 +795,7 @@ func (m Model) paceCurve(d *paceDraft, pp PacePool, mode string) {
 					at = i * (n - 1) / (shown - 1)
 				}
 				pt := r.Curve[at]
-				line := append([]seg{t.dim("  " + pt.Time.Local().Format("Jan 02 15:04") + " ")}, t.meter(20, pt.Simulated, t.Colours.Blue, -1)...)
+				line := append([]seg{t.dim("  " + pt.Time.Local().Format("Jan 02 15:04") + " ")}, t.meter(20, pt.Simulated, t.level(pt.Simulated), -1)...)
 				d.add(append(line, t.text(" "+paceWhole(pt.Simulated)), t.dim(" ("+paceWhole(pt.Actual)+")"))...)
 			}
 			return

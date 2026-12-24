@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,6 +38,34 @@ func TestSurfacesAreToldApart(t *testing.T) {
 		"light": colours(t, "#eff1f5", "#4c4f69", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299"),
 	} {
 		checkApart(t, name, derive(c))
+	}
+}
+
+// Two colours with a meaning each are not one to the eye, whatever the terminal's own are.
+func TestTheChecksColoursAreApart(t *testing.T) {
+	for name, p := range map[string]Palette{
+		"tidefox-blue": tidefoxBlue(),
+		"dark":         derive(colours(t, "#101216", "#c8ccd4", "#e06c75", "#98c379", "#e5c07b", "#61afef", "#c678dd", "#56b6c2")),
+		"mocha":        derive(colours(t, "#1e1e2e", "#cdd6f4", "#f38ba8", "#a6e3a1", "#f9e2af", "#89b4fa", "#f5c2e7", "#94e2d5")),
+		"light":        derive(colours(t, "#eff1f5", "#4c4f69", "#d20f39", "#40a02b", "#df8e1d", "#1e66f5", "#ea76cb", "#179299")),
+	} {
+		all := map[string]Colour{"local": p.Local, "cloud": p.Cloud, "blue": p.Blue, "orange": p.Orange, "green": p.Green, "red": p.Red}
+		for _, a := range []string{"local", "cloud"} {
+			on := p.drawnOn()[all[a]]
+			if !slices.Contains(on, p.NeedsYouSurface) || !slices.Contains(on, p.Raised) {
+				t.Errorf("%s: %s is not held to its surfaces: %v", name, a, on)
+			}
+			for b, c := range all {
+				if a == b {
+					continue
+				}
+				l1, a1, b1 := oklab(hexRGB(t, all[a]))
+				l2, a2, b2 := oklab(hexRGB(t, c))
+				if d := math.Hypot(math.Hypot(l1-l2, a1-a2), b1-b2); d < 0.05 {
+					t.Errorf("%s: %s and %s are %.3f apart", name, a, b, d)
+				}
+			}
+		}
 	}
 }
 

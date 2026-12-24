@@ -334,7 +334,7 @@ func (m Model) titleLine(w int) string {
 		out = m.zone.Mark(zoneBack, t.second(back).draw(on)) + t.fill(3, on)
 		used = ansi.StringWidth(back) + 3
 	}
-	left := append(t.cutSegs([]seg{t.bold(name)}, max(1, room)), t.text(" "), t.second(number))
+	left := append(t.cutSegs([]seg{t.bold(name)}, max(1, room)), t.text(" "), t.second(number).strong())
 	out += t.line(max(0, w-used-ansi.StringWidth(end)), on, left, nil)
 	if zone != "" && end != "" {
 		return out + m.zone.Mark(zone, t.second(end).draw(on))

@@ -1,44 +1,44 @@
- hyperion  acme-widgets     Map   Lanes   Board   Telemetry                      5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   main ✓   ◆ 2 need you
+ hyperion  acme-widgets     Map   Lanes   Board   Telemetry         5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   ☁ main ✓   ◆ 1 blocked   ◇ 1 review
 
                                                                                                                           ▏
  What each lane did  4                                                                                                    ▏ Pick the rounding rule
 ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────▏ acme/widgets#42
  ● Cart total with coupons  #41  12m  $0.31  Claude Code  Sonnet 5.6  medium ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏
-                                                                                                                          ▏ ◆ Which rounding rule should tax
-         ━━▸ ✓ Edited total.go       ━━▸ ✓ go test ./internal/c… ━━▸ ✓ Committed             ━━▸ ● Full verify           ─▏   use?
-he c… 4s       +5 −1                       14 passed        2.1s       fix(cart): keep a to…                        0:38  ▏ Both pass today's tests. They
-         ·                           ·                           ·                           ·                           ·▏ differ by a cent on some orders.
-                                                                                                                          ▏
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ a) Round each line
-                                                                                                ● Search by colour  #44   ▏    Matches the printed receipt.
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                           ·▏    Recommended.
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ● Reading search        ─▏ b) Round the total once
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     internal         0:02 ·▏    Fewer steps, but a receipt can
-                                                                                                                          ▏    be a cent off.
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ ──────────────────────────────────
-                                                                                                                          ▏ Latest steps
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ◆ Pick the rounding rule  #42  8m  $0.12  Claude Code  Sonnet 5.6  medium·   ·   ·▏ ✓ Read 9 files                9.2s
-                                                                                                ▌                         ▏ ✓ Compared 200 sample orders    6s
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ✓ Read 9 files          ━━▸ ✓ Compared 200 sample … ━━▸▌◆ Asked you             ─▏ ◆ Asked you
-                                           5 searches, tax… 9.2s       3 differ by one c… 6s    ▌  Which rounding rule …  ▏ ──────────────────────────────────
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                           ·                           ·  ▌                        ·▏ This lane                   lane 3
-                                                                                                                          ▏ Harness                Claude Code
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ Model                   Sonnet 5.6
-                                                                    ◆ Fix empty cart crash  new  #39  20m  $0.18          ▏ Effort                      medium
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                           ·                           ·▏ Cost                         $0.12
-━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ✓ CI passed             ━━▸ ◆ Ready for you         ─▏ Time                        8m 20s
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     6 of 6                ·     approve on GitHub     ·▏ Tokens out                    5.2k
-                                                                                                                          ▏ Context                41k of 200k
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ ──────────────────────────────────
-                                                                                                                          ▏ Done when                   0 of 2
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ ○ One rounding rule
-                                                                                                                          ▏ ○ Receipts match the total
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪·▏ ──────────────────────────────────
-                                                                                                 ▪▪▪··········▪▪▪▪▪▪▪▪▪▪▪ ▏ Files                     none yet
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·············▪▪▪▪▪▪▪▪▪▪▪·▏ ──────────────────────────────────
-                                                                                                 ·····················▪▪▪ ▏ Setup
- ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·····················▪▪▪·▏ Refused commands                 0
-                                                                                                                          ▏ Wakes                            0
-──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────▏
- ■·······  Hyperion  2 lanes at work, 2 wait for you                                                                      ▏
+                                                                                                                          ▏ ◆ Blocked
+         ━━▸ ✓ Edited total.go       ━━▸ ✓ go test ./internal/c… ━━▸ ✓ Committed             ━━▸ ● ⌂ Local verify        ─▏ Which rounding rule should tax
+he c… 4s       +5 −1                       14 passed        2.1s       fix(cart): keep a to…                        0:38  ▏ use?
+         ·                           ·                           ·                           ·                           ·▏ Both pass today's tests. They
+                                                                                                                          ▏ differ by a cent on some orders.
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏
+                                                                                                ● Search by colour  #44   ▏ a) Round each line
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                           ·▏    Matches the printed receipt.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ● Reading search        ─▏    Recommended.
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     internal         0:02 ·▏ b) Round the total once
+                                                                                                                          ▏    Fewer steps, but a receipt can
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏    be a cent off.
+                                                                                                                          ▏ ──────────────────────────────────
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·  ◆ Pick the rounding rule  #42  8m  $0.12  Claude Code  Sonnet 5.6  medium·   ·   ·▏ Latest steps
+                                                                                                ▌                         ▏ ✓ Read 9 files                9.2s
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ✓ Read 9 files          ━━▸ ✓ Compared 200 sample … ━━▸▌◆ Blocked: asked you    ─▏ ✓ Compared 200 sample orders    6s
+                                           5 searches, tax… 9.2s       3 differ by one c… 6s    ▌  Which rounding rule …  ▏ ◆ Blocked: asked you
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                           ·                           ·  ▌                        ·▏ ──────────────────────────────────
+                                                                                                                          ▏ This lane                   lane 3
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ Harness                Claude Code
+                                                                    ◇ Fix empty cart crash  new  #39  20m  $0.18          ▏ Model                   Sonnet 5.6
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·                           ·                           ·▏ Effort                      medium
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ ✓ ☁ CI passed           ━━▸ ◇ Review                ─▏ Cost                         $0.12
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·     6 of 6                ·     approve PR #52        ·▏ Time                        8m 20s
+                                                                                                                          ▏ Tokens out                    5.2k
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ Context                41k of 200k
+                                                                                                                          ▏ ──────────────────────────────────
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·▏ Done when                   0 of 2
+                                                                                                                          ▏ ○ One rounding rule
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪▪·▏ ○ Receipts match the total
+                                                                                                 ▪▪▪··········▪▪▪▪▪▪▪▪▪▪▪ ▏ ──────────────────────────────────
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·············▪▪▪▪▪▪▪▪▪▪▪·▏ Files                     none yet
+                                                                                                 ·····················▪▪▪ ▏ ──────────────────────────────────
+ ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·   ·····················▪▪▪·▏ Setup
+                                                                                                                          ▏ Refused commands                 0
+──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────▏ Wakes                            0
+ ■·······  Hyperion  2 lanes at work, 1 blocked, 1 to review                                                              ▏
  ←→↑↓ choose   enter open   n next that needs you   - zoom out   ctrl+p all commands   0 fit   M lanes   b board   f foreman   c conductor   ? keys

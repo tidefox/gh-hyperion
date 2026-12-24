@@ -379,7 +379,7 @@ func (m Model) paletteDraw() ([]string, []paletteHit) {
 	}
 	switch p.step {
 	case paletteList:
-		add(t.Group.Render("acts") + "  " + p.filter + t.Glyphs.Cursor)
+		add(t.Group.Render("Acts") + "  " + p.filter + t.Glyphs.Cursor)
 		if p.note != "" {
 			add(t.Warn.Render(p.note))
 		}

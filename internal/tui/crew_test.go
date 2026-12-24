@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 	"testing"
 
@@ -38,11 +39,11 @@ func TestHarnessesAreNamedAsSaid(t *testing.T) {
 
 func TestALanesCardAndPanelSayWhoWorksOnIt(t *testing.T) {
 	m := mapOn(t, 200, 50, draftView())
-	if n := strings.Count(plain(m), "Claude Code  Sonnet 5.6"); n != 4 {
+	if n := len(regexp.MustCompile(`Claude Code( medium)? +Sonnet 5\.6`).FindAllString(plain(m), -1)); n != 4 {
 		t.Errorf("%d of the four lanes' cards say who works on them:\n%s", n, plain(m))
 	}
 	has(t, plain(m), []string{"#41  lane 1"}, nil)
-	has(t, cardText(t, press(m, "+"), "PVTI_41"), []string{"Claude Code  Sonnet 5.6  medium"}, nil)
+	has(t, cardText(t, press(m, "+"), "PVTI_41"), []string{"Claude Code  medium Sonnet 5.6"}, nil)
 
 	panel := plain(m)
 	h, cost := strings.Index(panel, "Harness"), strings.Index(panel, "Tokens out")

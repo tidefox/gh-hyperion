@@ -279,13 +279,18 @@ func (c choiceCard) offers() (out []offer) {
 
 // waitTitles say why an item waits, for the kinds with more to say than their name.
 var waitTitles = map[string]string{
-	"":                           "This needs you",
+	"":                           "It waits for you",
 	reportedKind:                 "The lane is blocked",
 	foreman.KindGate:             "Ready for your approval",
-	foreman.KindVerifyFailed:     "The full verify fails",
+	foreman.KindVerifyFailed:     "The local verify fails",
 	foreman.KindChoked:           "The lane stopped giving signs",
 	foreman.KindPermissionPrompt: "The lane waits for a permission",
 	foreman.KindPushFailed:       "The push failed",
+}
+
+// waitTitle is the title of a wait: its kind has one, or is said as it is.
+func waitTitle(kind string) string {
+	return orElse(waitTitles[kind], "It waits for you: "+strings.ReplaceAll(clean(kind), "_", " "))
 }
 
 // choiceBody is the end of the conversation at w cells: the card, when the item has one, and what
@@ -318,7 +323,7 @@ func (m Model) choiceBody(w int) []cardLine {
 func (m Model) choiceCard(w int, tight bool) []cardLine {
 	t, g, c := m.theme, m.theme.Glyphs, m.choice
 	on := t.Colours.NeedsYouSurface
-	if c.review || c.answer != "" { // it asks nothing of the operator here
+	if c.review || c.answer != "" || c.kind == foreman.KindGate { // it blocks no lane
 		on = t.Colours.Raised
 	}
 	room := max(1, w-4)
@@ -351,8 +356,12 @@ func (m Model) choiceCard(w int, tight bool) []cardLine {
 		}
 	}
 	title := func(s string) {
-		mark, style := []seg{t.orange(g.NeedsYou + " ").strong()}, func(s string) seg { return t.orange(s).strong() }
-		if on != t.Colours.NeedsYouSurface || c.review || c.answer != "" {
+		n := needBlocked
+		if c.kind == foreman.KindGate {
+			n = needReview
+		}
+		mark, style := []seg{t.needMark(n), t.orange(" " + n.word() + "  ").strong()}, t.bold
+		if c.review || c.answer != "" {
 			mark, style = nil, t.bold
 		}
 		var age []seg
@@ -380,7 +389,7 @@ func (m Model) choiceCard(w int, tight bool) []cardLine {
 	gap()
 	switch {
 	case c.err != nil:
-		title("This needs you")
+		title(waitTitle(""))
 		gap()
 		add("", nil, "Cannot read the journal: "+c.err.Error(), t.text, nil)
 	case c.answer != "":
@@ -408,7 +417,7 @@ func (m Model) choiceCard(w int, tight bool) []cardLine {
 		if c.review {
 			title("In review: approval is on GitHub")
 		} else {
-			title(orElse(waitTitles[c.kind], "Needs you: "+strings.ReplaceAll(c.kind, "_", " ")))
+			title(waitTitle(c.kind))
 		}
 		gap()
 		switch {
@@ -452,17 +461,17 @@ func (m Model) checkLines(p *foreman.SnapshotPR, add func(mark []seg, s string, 
 	}
 	switch {
 	case n.Counted == 0:
-		add(nil, "No checks reported", seen)
+		add([]seg{t.dim(g.Cloud + " ")}, "CI: no checks reported", seen)
 	case n.Passed == n.Counted:
-		add([]seg{t.green(g.Pass + " ").strong()}, fmt.Sprintf("%d of %d checks passed", n.Passed, n.Counted), seen)
+		add([]seg{t.green(g.Pass + " " + g.Cloud + " ").strong()}, fmt.Sprintf("CI: %d of %d checks passed", n.Passed, n.Counted), seen)
 	default:
-		add(nil, fmt.Sprintf("%d of %d checks passed", n.Passed, n.Counted), seen)
+		add([]seg{t.cloud(g.Cloud + " ").strong()}, fmt.Sprintf("CI: %d of %d checks passed", n.Passed, n.Counted), seen)
 	}
 	for _, s := range n.Failing {
 		add([]seg{t.red(g.Fail + " ").strong()}, s+" failed", nil)
 	}
 	for _, s := range n.Pending {
-		add([]seg{t.blue(g.Pending + " ").strong()}, s, nil)
+		add([]seg{t.cloud(g.Pending + " ").strong()}, s, nil)
 	}
 	for _, s := range n.NotStarted {
 		add([]seg{t.dim(g.Open + " ")}, s+" not started", nil)

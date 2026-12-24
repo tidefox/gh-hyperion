@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Lanes   Board   Telemetry             ◆ 2 need you
+ hyperion   Map   Lanes   Board   Telemetry            ◆ 1 blocked   ◇ 1 review
 
 
  ‹ Lanes   Cart total with coupons #41                             $0.31   12m
@@ -33,7 +33,7 @@
  The rule holds for one coupon and for several. Running every check
  before I hand this over.
 
- ● Full verify   go vet, go test, 31 packages                             0:38
+ ● ⌂ Local verify   go vet, go test, 31 packages                          0:38
    ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 

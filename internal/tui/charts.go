@@ -92,6 +92,22 @@ func (t Theme) spark(values []float64, top float64) string {
 	return strings.Join(cells, " ")
 }
 
+// trend is spark in a series' colour. A zero is a baseline, as quiet as a rule: nothing of the
+// series is in it.
+func (t Theme) trend(values []float64, top float64, ink func(string) seg) []seg {
+	var out []seg
+	for i, r := range []rune(t.spark(values, top)) {
+		s := t.text(" ")
+		if i%2 == 0 {
+			if s = ink(string(r)); values[i/2] <= 0 {
+				s = t.border(string(r))
+			}
+		}
+		out = append(out, s)
+	}
+	return joined(out)
+}
+
 // sparkTop is what a trend's full cell stands for: the next round number at or above its
 // largest value, and at least least.
 func sparkTop(values []float64, least float64) float64 {

@@ -125,7 +125,7 @@ func TestALargeCardHasTheLatestSteps(t *testing.T) {
 	if m.chart.zoom != zoomLarge {
 		t.Fatalf("level %d", m.chart.zoom)
 	}
-	has(t, cardText(t, m, "PVTI_41"), []string{"Cart total with coupons", "Running the full verify", "Committed", "Full verify", "#41  lane 1"}, nil)
+	has(t, cardText(t, m, "PVTI_41"), []string{"Cart total with coupons", "Running the local verify", "Committed", "Local verify", "#41  lane 1"}, nil)
 }
 
 // What moves is at work: a lane in a turn, not one that waits for the operator nor a merged one.
@@ -251,7 +251,7 @@ func TestTheFootSaysWhatHyperionDoes(t *testing.T) {
 		change func(v *view.View)
 		want   string
 	}{
-		"at work": {func(*view.View) {}, "2 lanes at work, 2 wait for you"},
+		"at work": {func(*view.View) {}, "2 lanes at work, 1 blocked, 1 to review"},
 		"halted":  {func(v *view.View) { v.Foreman.Halted = &foreman.Pause{Reason: "a leak"} }, "Halted: a leak. 2 lanes at work"},
 		"paused":  {func(v *view.View) { v.Foreman.Paused = &foreman.Pause{} }, "Paused. 2 lanes at work"},
 		"stopped": {func(v *view.View) { *v = quiet(*v); v.Foreman.Run.State = view.ForemanStopped }, "The foreman is not running"},

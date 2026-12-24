@@ -8,19 +8,9 @@ import (
 
 // Each drawn screen, reached by the keys that reach it.
 
-const (
-	// askChange: the list cuts the lane's own question; the drawing has another in its place.
-	askDrawn = "Asks: which rule for tax?         "
-	askShown = "Asks: Which rounding rule should …"
-)
-
-func askChange(row int) draftChange {
-	return draftChange{row: row, was: askDrawn, now: askShown, why: "no data gives a shorter question than the lane's"}
-}
-
 func TestDraftMain(t *testing.T) {
 	m := draftOpen(t, draftModel(t, 160, 44, draftView(), draftOptions(t)), "PVTI_41")
-	matchesDraft(t, "main", m, 160, 44, askChange(9))
+	matchesDraft(t, "main", m, 160, 44)
 }
 
 func TestDraftNarrow(t *testing.T) {
@@ -32,8 +22,7 @@ func TestDraftNarrow(t *testing.T) {
 func TestDraftQuestion(t *testing.T) {
 	m := draftOpen(t, draftModel(t, 160, 44, draftView(), draftOptions(t)), "PVTI_42")
 	m = do(m, "enter")
-	matchesDraft(t, "question", m, 160, 44, askChange(9),
-		draftChange{row: 44, was: "c conductor   ", why: "c is the third answer while the question has the keys"})
+	matchesDraft(t, "question", m, 160, 44)
 }
 
 func TestDraftConductor(t *testing.T) {
@@ -51,7 +40,7 @@ func TestDraftConductor(t *testing.T) {
 			b.Started, b.Ended = draftSecs(draftNow, -14), draftNow
 		}
 	}
-	matchesDraft(t, "conductor", m, 160, 44, askChange(9))
+	matchesDraft(t, "conductor", m, 160, 44)
 }
 
 func TestDraftBoard(t *testing.T) {
@@ -69,6 +58,5 @@ func TestDraftTelemetry(t *testing.T) {
 	v := draftView()
 	draftTrends(&v)
 	m := draftModel(t, 160, 44, v, draftOptions(t))
-	matchesDraft(t, "telemetry", do(m, "T"), 160, 44,
-		draftChange{row: 5, was: "6 points ahead of pace", now: "8 points ahead of pace", why: "what the drawing's own clock and quota come to"})
+	matchesDraft(t, "telemetry", do(m, "T"), 160, 44)
 }

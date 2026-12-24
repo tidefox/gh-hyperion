@@ -14,11 +14,13 @@ import (
 // eventWords says what the event at i of the View's was.
 func (m Model) eventWords(i int) (seg, string) {
 	t, e := m.theme, m.v.Events[i]
-	work, need := t.blue(t.Glyphs.Pending), t.orange(t.Glyphs.NeedsYou)
+	work, blocked, review := t.blue(t.Glyphs.Pending), t.needMark(needBlocked), t.needMark(needReview)
 	good, bad := t.green(t.Glyphs.Pass), t.red(t.Glyphs.Fail)
 	if t.Glyphs.Name == "plain" { // one cell each
-		work.s, need.s, good.s, bad.s = "*", "!", "+", "x"
+		work.s, good.s, bad.s = "*", "+", "x"
 	}
+	verify := work
+	verify.fg = t.Colours.Local
 	because := func(s string) string {
 		if d := clean(e.Detail); d != "" {
 			return s + ": " + d
@@ -29,11 +31,11 @@ func (m Model) eventWords(i int) (seg, string) {
 	case opbrief.Claimed:
 		return work, "claimed by " + m.claimedBy(i)
 	case view.EventVerifyStarted:
-		return work, "started the full verify"
+		return verify, "started the local verify"
 	case view.EventVerifyPassed:
-		return good, "passed the full verify"
+		return good, "passed the local verify"
 	case view.EventVerifyFailed:
-		return bad, "failed the full verify"
+		return bad, "failed the local verify"
 	case view.EventCommitted:
 		return good, "committed"
 	case view.EventPushed:
@@ -46,11 +48,11 @@ func (m Model) eventWords(i int) (seg, string) {
 	case view.EventReviewWoken:
 		return work, "woken for the changes " + orElse(clean(e.Detail), "a reviewer") + " asked for"
 	case view.EventAsked:
-		return need, "asked you a question"
+		return blocked, "blocked: asked you a question"
 	case view.EventReady:
-		return need, "is ready to approve"
+		return review, "is ready to review"
 	case opbrief.NeedsYou:
-		return need, because("needs you")
+		return blocked, because("blocked")
 	case view.EventRuled:
 		return good, because("has your answer")
 	case view.EventOverridden:
@@ -98,7 +100,7 @@ func wakeCause(kind string) string {
 	case "conflict":
 		return "conflicts with its base"
 	case "verify_failed":
-		return "failed the full verify"
+		return "failed the local verify"
 	case "choked":
 		return "went silent"
 	case "":

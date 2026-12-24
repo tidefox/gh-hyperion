@@ -44,7 +44,7 @@ func (m Model) cardOn(it view.Item, sel bool) Colour {
 	switch {
 	case sel:
 		return c.Selected
-	case it.Status == view.GroupNeedsYou:
+	case m.needOf(it) == needBlocked:
 		return c.NeedsYouSurface
 	case it.Status == statusInbox || it.Status == statusDone:
 		return c.Panel
@@ -74,7 +74,7 @@ func (m Model) card(it view.Item, w int, sel bool) []string {
 			rank = append(rank, s)
 		}
 	}
-	add([]seg{t.dim(cardNumber(it))}, []seg{t.dim(strings.Join(rank, "  "))})
+	add([]seg{t.second(cardNumber(it)).strong()}, []seg{t.dim(strings.Join(rank, "  "))})
 	title := t.bold(clean(it.Title))
 	if it.Status == statusDone && !sel {
 		title.fg = t.Colours.Secondary
@@ -83,19 +83,19 @@ func (m Model) card(it view.Item, w int, sel bool) []string {
 	st := m.cardState(it)
 	state := []seg{st.text}
 	if cells := room - st.text.width() - 2; st.share >= 0 && cells >= 4 {
-		state = append(append(state, t.text("  ")), t.meter(cells, st.share, t.Colours.Blue, -1)...)
+		state = append(append(state, t.text("  ")), t.meter(cells, st.share, st.text.fg, -1)...)
 	}
 	add(state, nil)
 	if facts := m.cardFacts(it); len(facts) > 0 {
 		// As many as fit whole: they are in the order they matter.
 		line := facts[0]
 		for _, f := range facts[1:] {
-			if t.dim(line+"   "+f).width() > room {
+			if segsWidth(line)+3+segsWidth(f) > room {
 				break
 			}
-			line += "   " + f
+			line = append(append(line, t.text("   ")), f...)
 		}
-		add([]seg{t.dim(line)}, nil)
+		add(line, nil)
 	}
 	if m.cardFilled() {
 		out = append(out, t.fill(w, on))
@@ -114,36 +114,40 @@ func cardNumber(it view.Item) string {
 // cardFacts are a card's lane or pull request, lines changed, cost and time, those that are
 // known. The time is how long it has waited for the operator, else how long its lane has run.
 // A Done card says them in its state.
-func (m Model) cardFacts(it view.Item) []string {
+func (m Model) cardFacts(it view.Item) [][]seg {
 	t, r := m.theme, it.Telemetry
 	if it.Status == statusDone {
 		return nil
 	}
-	var out []string
+	var out [][]seg
+	add := func(s string) { out = append(out, []seg{t.dim(s)}) }
 	if p := it.PR; p != nil && p.PR > 0 {
-		out = append(out, fmt.Sprintf("PR #%d", p.PR))
+		add(fmt.Sprintf("PR #%d", p.PR))
 		if n := p.Checks.Counted; n > 0 {
-			s := fmt.Sprintf("%d of %d", p.Checks.Passed, n)
-			if p.Checks.Passed >= n {
-				s += " " + t.Glyphs.Pass
+			s := t.cloud(fmt.Sprintf("%d of %d", p.Checks.Passed, n))
+			switch {
+			case len(p.Checks.Failing) > 0:
+				s.fg = t.Colours.Red
+			case p.Checks.Passed >= n:
+				s.fg = t.Colours.Green
 			}
-			out = append(out, s)
+			out = append(out, []seg{t.placed(cloudCheck, s)})
 		}
 	} else if it.Lane != "" {
-		out = append(out, "lane "+clean(it.Lane))
+		add("lane " + clean(it.Lane))
 	}
 	if d := m.facts[it.ID].diff; d != nil && d.added+d.removed > 0 {
-		out = append(out, fmt.Sprintf("+%d %s%d", d.added, t.Glyphs.Minus, d.removed))
+		out = append(out, t.changed(d.added, d.removed))
 	}
 	running := it.Lane != "" && r != nil && r.Closed.IsZero()
 	if (running || it.Status == view.GroupNeedsYou) && r != nil && r.CostUSD > 0 {
-		out = append(out, fmt.Sprintf("$%.2f", r.CostUSD))
+		add(fmt.Sprintf("$%.2f", r.CostUSD))
 	}
 	switch news := m.facts[it.ID].news; {
 	case it.Status == view.GroupNeedsYou && !news.IsZero():
-		out = append(out, formatAge(m.now().Sub(news)))
+		add(formatAge(m.now().Sub(news)))
 	case it.Status != view.GroupNeedsYou && running && !r.Claimed.IsZero():
-		out = append(out, formatAge(m.now().Sub(r.Claimed)))
+		add(formatAge(m.now().Sub(r.Claimed)))
 	}
 	return out
 }
@@ -156,9 +160,12 @@ func (m Model) cardState(it view.Item) workState {
 		g.Pending = "*"
 	}
 	plain := func(s seg) workState { return workState{text: s, share: -1} }
+	if n := m.needOf(it); n != needNone {
+		s := t.needWord(n)
+		s.s = t.needMark(n).s + " " + m.needLine(it)
+		return plain(s)
+	}
 	switch it.Status {
-	case view.GroupNeedsYou:
-		return plain(t.orange(g.NeedsYou + " " + needWords(it.Waits)))
 	case statusInbox:
 		return plain(t.dim(inboxWords(it)))
 	case statusReady:
@@ -200,6 +207,9 @@ func (m Model) cardState(it view.Item) workState {
 		return plain(t.dim("no sign of work yet"))
 	}
 	st := plain(t.blue(g.Pending + " " + what))
+	if what == localVerify {
+		st.text = t.placed(localCheck, t.local(what))
+	}
 	if !since.IsZero() {
 		// A bar needs a whole to measure against; without one the time stands alone.
 		if took := m.v.VerifyTook; took > 0 {
@@ -209,22 +219,6 @@ func (m Model) cardState(it view.Item) workState {
 		}
 	}
 	return st
-}
-
-// needWords says what an item in Needs you waits for, from the kind and reason of its wait.
-func needWords(waits string) string {
-	kind, reason, ok := strings.Cut(clean(waits), ": ")
-	switch {
-	case kind == foreman.KindRuling:
-		return "Needs your answer"
-	case kind == foreman.KindGate:
-		return "Waits for your approval"
-	case ok:
-		return "Needs you: " + reason
-	case kind != "":
-		return "Needs you: " + strings.ReplaceAll(kind, "_", " ")
-	}
-	return "Needs you"
 }
 
 // inboxWords is what an Inbox item lacks for the Ready contract, as far as the snapshot tells:
@@ -243,21 +237,18 @@ func inboxWords(it view.Item) string {
 
 // checksWords is the state of a pull request that no lane is working on now.
 func (m Model) checksWords(p *foreman.SnapshotPR) seg {
-	t, g := m.theme, m.theme.Glyphs
-	if g.Name == "plain" {
-		g.Pending = "*"
-	}
+	t := m.theme
 	switch c := p.Checks; {
 	case len(c.Failing) > 0:
-		return t.red(g.Fail + " Failed " + clean(strings.Join(c.Failing, ", ")))
+		return t.placed(cloudCheck, t.red("CI failed: "+clean(strings.Join(c.Failing, ", "))))
 	case p.Verdict == verdictNoStart:
-		return t.red(g.Fail + " CI never started")
+		return t.placed(cloudCheck, t.red("CI never started"))
 	case c.Counted > 0 && c.Passed >= c.Counted:
-		return t.green(g.Pass + " Checks passed")
+		return t.placed(cloudCheck, t.green("CI passed"))
 	case c.Counted > 0 && len(c.NotStarted) >= c.Counted:
-		return t.dim("Checks not started yet")
+		return t.placed(cloudCheck, t.dim("CI not started yet"))
 	case c.Counted > 0:
-		return t.blue(g.Pending + " Checks running")
+		return t.placed(cloudCheck, t.cloud("CI running"))
 	}
 	return t.dim(orElse(clean(p.Reason), "in review"))
 }
@@ -270,7 +261,7 @@ func (m Model) laneWork(it view.Item) (what string, since time.Time) {
 		for _, e := range m.v.Events { // newest first
 			if e.Item == it.ID {
 				if e.Kind == view.EventVerifyStarted {
-					return "Full verify", e.Time
+					return localVerify, e.Time
 				}
 				break
 			}
@@ -290,7 +281,7 @@ func (m Model) laneWork(it view.Item) (what string, since time.Time) {
 		return "Editing", since
 	}
 	if runsWhole(b.Text, m.verify) {
-		return "Full verify", b.Started
+		return localVerify, b.Started
 	}
 	if r := it.Telemetry; r != nil && len(r.Work) == len(r.Calls) {
 		for i := len(r.Calls) - 1; i >= 0; i-- {

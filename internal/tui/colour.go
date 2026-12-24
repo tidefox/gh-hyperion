@@ -78,10 +78,14 @@ func fromOklab(l, a, b float64) rgb {
 }
 
 // halfOklab is the colour half way from a to b in OKLab.
-func halfOklab(a, b rgb) rgb {
+func halfOklab(a, b rgb) rgb { return mixOklab(a, b, 0.5) }
+
+// mixOklab is the colour the share t (0 to 1) of the way from a to b in OKLab.
+func mixOklab(a, b rgb, t float64) rgb {
 	l1, a1, b1 := oklab(a)
 	l2, a2, b2 := oklab(b)
-	return fromOklab((l1+l2)/2, (a1+a2)/2, (b1+b2)/2)
+	at := func(x, y float64) float64 { return x*(1-t) + y*t }
+	return fromOklab(at(l1, l2), at(a1, a2), at(b1, b2))
 }
 
 // towards moves c in small steps to end until ok holds, and returns end if it never does.
@@ -124,8 +128,9 @@ func derive(t termColours) Palette {
 	surface := func(c rgb, share, apart float64) rgb {
 		return towards(mixed(c, share, apart), other, func(s rgb) bool { return contrast(end, s) >= minContrast })
 	}
-	red, green, yellow, blue := t.ansi[1], t.ansi[2], t.ansi[3], t.ansi[4]
+	red, green, yellow, blue, magenta, cyan := t.ansi[1], t.ansi[2], t.ansi[3], t.ansi[4], t.ansi[5], t.ansi[6]
 	orange := halfOklab(red, yellow)
+	violet := mixOklab(magenta, blue, 0.35) // many a magenta is a pink, too near to red and orange
 
 	panel := surface(t.fg, 0.07, 1.16)
 	raised := surface(t.fg, 0.14, 1.42)
@@ -157,6 +162,8 @@ func derive(t termColours) Palette {
 		Blue:      text(blue),
 		Orange:    text(orange, needsYou),
 		Green:     text(green, needsYou, added),
-		Red:       text(red, removed),
+		Red:       text(red, needsYou, removed),
+		Local:     text(cyan, needsYou),
+		Cloud:     text(violet, needsYou),
 	}
 }

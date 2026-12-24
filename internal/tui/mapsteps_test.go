@@ -21,7 +21,7 @@ func titles(steps []laneStep) []string {
 func TestALanesStreamIsAFewSteps(t *testing.T) {
 	m := mapOn(t, 160, 44, draftView())
 	steps := m.stepsOf(m.viewItem("PVTI_41"))
-	want := []string{"Wrote total_test.go", "go test ./internal/cart", "Read 6 files", "Edited total.go", "go test ./internal/cart", "Committed", "Full verify"}
+	want := []string{"Wrote total_test.go", "go test ./internal/cart", "Read 6 files", "Edited total.go", "go test ./internal/cart", "Committed", "Local verify"}
 	if got := titles(steps); !slices.Equal(got, want) {
 		t.Fatalf("the steps are %q", got)
 	}
@@ -60,7 +60,7 @@ func TestStepsOfOneKindInARowAreOne(t *testing.T) {
 		{"a refused edit stands alone", []LaneBlock{edit("/w/a.go", ToolOK), edit("/w/b.go", ToolDenied)}, []string{"Edited a.go", "Edit b.go"}},
 		{"git add is none", []LaneBlock{bash("git add -A", ToolOK)}, nil},
 		{"a woken turn is one", []LaneBlock{{Kind: BlockTurn, Text: "ci_failed"}}, []string{"Woken"}},
-		{"the verify is named", []LaneBlock{bash("make check", ToolOK)}, []string{"Full verify"}},
+		{"the verify is named", []LaneBlock{bash("make check", ToolOK)}, []string{"Local verify"}},
 		{"a command's name has no escape sequence", []LaneBlock{bash("go test ./a\x1b[31mb", ToolOK)}, []string{"go test ./ab"}},
 	} {
 		if got := titles(r.steps(c.blocks)); !slices.Equal(got, c.want) {
@@ -72,10 +72,10 @@ func TestStepsOfOneKindInARowAreOne(t *testing.T) {
 func TestTheLastStepIsWhatTheLaneWaitsFor(t *testing.T) {
 	m := mapOn(t, 160, 44, draftView())
 	last := func(it view.Item) laneStep { s := m.stepsOf(it); return s[len(s)-1] }
-	if s := last(m.viewItem("PVTI_42")); s.state != stepAsks || s.title != "Asked you" || !strings.HasPrefix(s.note, "Which rounding rule") {
+	if s := last(m.viewItem("PVTI_42")); s.state != stepAsks || s.title != "Blocked: asked you" || !strings.HasPrefix(s.note, "Which rounding rule") {
 		t.Errorf("a lane that asks: %+v", s)
 	}
-	if s := last(m.viewItem("PVTI_39")); s.state != stepAsks || s.title != "Ready for you" {
+	if s := last(m.viewItem("PVTI_39")); s.state != stepAsks || s.title != "Review" {
 		t.Errorf("a lane that waits for the approval: %+v", s)
 	}
 	it := m.viewItem("PVTI_44")
@@ -128,7 +128,7 @@ func TestThePanelListsTheLatestSteps(t *testing.T) {
 	m.chart.sel = "PVTI_41"
 	it := m.viewItem("PVTI_41")
 	got := panel(m)
-	has(t, got, []string{"Latest steps", "Edited total.go", "Full verify"}, []string{"Wrote total_test.go"})
+	has(t, got, []string{"Latest steps", "Edited total.go", "Local verify"}, []string{"Wrote total_test.go"})
 	it.Contract = &foreman.SnapshotContract{Goal: "A total is never below zero"}
 	m.v.Groups[1].Items[0] = it
 	if got = panel(m); !strings.Contains(got, "A total is never below zero") {

@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Map   Lanes   Board  [Telemetry]                                                                            1 lane  [◆ 1 needs you]
+ hyperion  acme-widgets     Map   Lanes   Board  [Telemetry]                                                                              1 lane  [◆ 1 blocked]
 
 
   Weekly quota                                          71% used  read 2h ago     Lanes, last hour                                                    1 merged
@@ -7,7 +7,7 @@
    80%                                                          · · ·             lane 2                                       ▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄▄
                                                   ▁▁    · · · ·                                                                #13
    60%                                      ▁▁▂▄▅▇·█· ·                                     11:00          11:15          11:30          11:45        now
-                                       ▂▂▄▅▇·█·█·███
+                                       ▂▂▄▅▇·█·█·███                                        ▄ working   ▄ needs you   ▄ merged   ▄ failed
    40%                              · ·█·███████████
                               · · ·    █████████████
    20%              ▁▂▄▄· · ·          █████████████

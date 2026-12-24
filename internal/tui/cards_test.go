@@ -51,7 +51,7 @@ func TestRulingOpensAsACardWithItsChoices(t *testing.T) {
 	m, _ := cardOn(t, &fakeHyp{}, "ruling", question)
 	out := plain(press(m, "enter"))
 	for _, want := range []string{
-		"fix: widget cache #12", "! Which cache should widgets use?",
+		"fix: widget cache #12", "! Blocked  Which cache should widgets use?",
 		"[A]  an LRU of 100 entries", "[B]  a TTL of one minute", "[C]  none",
 		"[D]  Something else",
 	} {
@@ -181,8 +181,8 @@ func TestOtherNeedsYouKindsShowReasonAndActs(t *testing.T) {
 		override            bool
 	}{
 		{"blocked", "The lane is blocked", "the toolchain is missing", true},
-		{"verify_failed", "The full verify fails", "go test failed: same failure twice", true},
-		{"no_disk", "Needs you: no disk", "it is full", false},
+		{"verify_failed", "The local verify fails", "go test failed: same failure twice", true},
+		{"no_disk", "It waits for you: no disk", "it is full", false},
 		{"gate", "Ready for your approval", "a human gate: a) is not a choice b) here", false},
 	} {
 		f := &fakeHyp{}

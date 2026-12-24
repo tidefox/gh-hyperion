@@ -651,7 +651,12 @@ func (m Model) column(c int, col boardColumn, cw int, moreL, moreR bool) []strin
 	if moreR {
 		right = []seg{t.dim(">")}
 	}
-	out := empty([]string{t.line(cw, on, []seg{t.dim(lead), t.bold(col.title), t.dim(" " + fmt.Sprint(len(col.items)))}, right)})
+	// What of it waits for the operator stands at the other end of the name.
+	head := []seg{t.dim(lead), t.head(col.title), t.dim(" " + fmt.Sprint(len(col.items)))}
+	if blocked, review := m.needs(col.items); blocked+review > 0 {
+		right = append(t.needCounts(blocked, review, cw-segsWidth(head)-segsWidth(right)-2), append([]seg{t.text(" ")}, right...)...)
+	}
+	out := empty([]string{t.line(cw, on, head, right)})
 	top := m.boardTop(c, col.items)
 	end := top + m.boardFit(c, col.items, top)
 	for i := top; i < end; i++ {

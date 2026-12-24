@@ -94,7 +94,7 @@ type mapLayout struct {
 func (m Model) mapColumn(it view.Item) int {
 	f := m.facts[it.ID]
 	switch {
-	case it.Status == view.GroupNeedsYou, f.pathKnown && f.step >= stepApproval:
+	case it.Status == view.GroupNeedsYou, f.pathKnown && f.step >= stepApproval, m.needOf(it) != needNone:
 		return mapYou
 	case f.pathKnown && f.step >= stepVerify, !f.pathKnown && it.Status == statusInReview:
 		return mapChecks
@@ -261,10 +261,12 @@ func (m Model) cardMarks(it view.Item, col int) (mark, news seg) {
 	if it.Status != view.GroupNeedsYou && f.pathKnown && f.failed {
 		mark = t.red(t.Glyphs.cell(t.Glyphs.Fail))
 	}
-	if c := m.ciOf(it); c.alone(m, it) {
+	if n := m.needOf(it); n != needNone {
+		mark = t.needMark(n)
+	} else if c := m.ciOf(it); c.alone(m, it) {
 		mark = c.mark(m)
 	} else if m.moving() && m.workOn(it) != workNone {
-		mark = m.spinner()
+		mark = m.spinner(it)
 	}
 	if f.news.After(m.seen.at[it.ID]) {
 		news = t.green("new")
@@ -627,15 +629,42 @@ func (mapView) lines(m Model, w int) []string {
 				n++
 			}
 		}
-		head := t.second(name).strong()
-		if i == mapYou && len(m.needsYou()) > 0 {
-			head = t.orange(name).strong()
+		head := []seg{t.head(name), t.dim("  " + strconv.Itoa(n))}
+		switch blocked, review, room := 0, 0, l.queue-segsWidth(head[:1])-2; {
+		case i == mapYou:
+			for _, c := range l.cards {
+				if c.col == mapYou {
+					b, r := m.needs([]view.Item{c.it})
+					blocked, review = blocked+b, review+r
+				}
+			}
+			if counts := t.needCounts(blocked, review, room); segsWidth(counts) > room { // they say it
+				head = counts
+			} else if counts != nil {
+				head = append([]seg{t.orange(name).strong(), t.text("  ")}, counts...)
+			}
+		case i == mapChecks && !steps:
+			local, cloud := 0, 0
+			for _, c := range l.cards {
+				if c.col != mapChecks {
+					continue
+				}
+				switch m.checkedAt(c.it) {
+				case localCheck:
+					local++
+				case cloudCheck:
+					cloud++
+				}
+			}
+			if counts := t.checkCounts(local, cloud, room+2); n > 0 && local+cloud == n && segsWidth(counts) <= room+2 {
+				head = append(head[:1], counts...)
+			}
 		}
 		x := l.cols[i]
 		if steps { // it stays as the steps scroll under it
 			x = max(x, min(s.x+1, l.trunk-mapStep))
 		}
-		g.put(x, 1, "", head, t.dim("  "+strconv.Itoa(n)))
+		g.put(x, 1, "", head...)
 	}
 	g.dx = 0
 	m.drawOverview(g, l, s.x, s.y)
@@ -682,7 +711,7 @@ func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 		on = t.Colours.Background
 	case sel:
 		on = t.Colours.Selected
-	case it.Status == view.GroupNeedsYou:
+	case m.needOf(it) == needBlocked:
 		on = t.Colours.NeedsYouSurface
 	}
 	edge := t.text(" ")
@@ -710,7 +739,7 @@ func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 	}
 
 	if share, ok := m.footBar(it); ok && pad > 0 && !c.between && c.col != mapQueue && c.col != mapMerged {
-		defer m.drawScan(g, share, c.x+1, c.y+c.h-1, c.w-1, on)
+		defer m.drawScan(g, it, share, c.x+1, c.y+c.h-1, c.w-1, on)
 	}
 	if c.between {
 		mark, _ := m.cardMarks(it, c.col)
@@ -772,8 +801,8 @@ func (m Model) drawMapCard(g *grid, c mapCard, pad int) {
 		y++
 	}
 	if foot && y < c.h-pad-1 {
-		if who := m.crewOf(it).segs(t, room-2); who != nil {
-			line(c.h-pad-2, append([]seg{t.text("  ")}, who...), nil)
+		if left, right := m.crewOf(it).ends(t, room-2); left != nil || right != nil {
+			line(c.h-pad-2, append([]seg{t.text("  ")}, left...), right)
 		}
 	}
 	if foot {
@@ -792,12 +821,18 @@ func (m Model) cardNow(it view.Item, col, w, n int) seg {
 		return t.second(formatAge(m.now().Sub(it.DoneAt)) + " ago")
 	}
 	now := m.doing(it, false)
-	if c := m.ciOf(it); c.alone(m, it) {
+	need := m.needOf(it)
+	if f.latest == verifyingNow && need == needNone && len(wrapText(now.s, max(1, w))) > n {
+		return t.placed(localCheck, t.local(localVerify))
+	}
+	if p := it.PR; need == needReview && p != nil && p.PR > 0 && len(wrapText(now.s, max(1, w))) > n {
+		return t.orange(fmt.Sprintf("Review PR #%d", p.PR))
+	}
+	if c := m.ciOf(it); need == needNone && c.alone(m, it) {
 		return c.says(m, w, n)
 	}
 	switch {
-	case it.Status == view.GroupNeedsYou:
-		now = t.orange(now.s)
+	case need != needNone:
 	case f.pathKnown && f.failed:
 		now = t.red(stepNames[f.step] + " failed")
 	case now.s == "" && f.pathKnown:
@@ -813,7 +848,8 @@ func (m Model) cardFoot(it view.Item, room int) mapRow {
 	if lane := id + "  lane " + clean(it.Lane); it.Lane != "" && cells.StringWidth(lane)+spent.width() < room {
 		id = lane
 	}
-	return mapRow{[]seg{t.dim(id)}, []seg{spent}}
+	number := "  " + cardNumber(it)
+	return mapRow{[]seg{t.second(number).strong(), t.dim(strings.TrimPrefix(id, number))}, []seg{spent}}
 }
 
 // titlePrefix is a conventional subject's type and scope, as "fix(ui): ".

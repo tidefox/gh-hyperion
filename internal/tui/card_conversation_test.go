@@ -53,12 +53,12 @@ func ask(t *testing.T, jr *journal.Journal, q string) {
 
 func TestTheCardEndsTheConversationAndLettersNeedItsFocus(t *testing.T) {
 	m, _ := cardAsked(t, 160, 30)
-	has(t, plain(m), []string{" 14 + B2", "! Which cache should widgets use?", "[B]  a TTL of one minute", "Press enter, or click here, to answer."}, nil)
+	has(t, plain(m), []string{" 14 + B2", "! Blocked  Which cache should widgets use?", "[B]  a TTL of one minute", "Press enter, or click here, to answer."}, nil)
 	if got := press(m, "b"); got.palette.step != paletteClosed {
 		t.Fatalf("a letter answered without the focus:\n%s", plain(got))
 	}
 	m = deliver(m, enterKey())
-	has(t, plain(m), []string{"! Which cache should widgets use?", "carries on as soon as you answer", "a b c d answer"}, []string{"Press enter"})
+	has(t, plain(m), []string{"! Blocked  Which cache should widgets use?", "carries on as soon as you answer", "a b c d answer"}, []string{"Press enter"})
 	if got := press(m, "b"); got.palette.step != paletteConfirm {
 		t.Errorf("b with the focus:\n%s", plain(got))
 	}
