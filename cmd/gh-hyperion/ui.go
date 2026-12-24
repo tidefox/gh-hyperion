@@ -24,7 +24,9 @@ import (
 const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       Opens the terminal UI (docs/adr/0027-terminal-ui.md): the items that need you, the working
       ones and the Ready ones, read from the state directory the foreman writes, with a sidebar
-      for the one selected. A lane shows its latest line and the lines its commits change; it
+      for the one selected. A repository is asked about once before it opens: the folder, board
+      and commands of .hyperion.toml are shown, and only y is a yes, kept in trust.json in
+      ~/.hyperion (or HYPERION_HOME). A lane shows its latest line and the lines its commits change; it
       says new until you open it (kept in ui-seen-<project>.json in the config directory).
       Space peeks. Up and down (or k and j) or a click select, Enter or a click on a group folds it, Tab shows
       the sidebar on a narrow terminal, q or Ctrl+C quits. Enter on an item in a lane (or a second
@@ -93,6 +95,9 @@ func openUI(args []string, startFailed string, stdout, stderr io.Writer) int {
 	a, adapterPath, err := loadProject(dir)
 	if err != nil {
 		fmt.Fprintln(stderr, "ui:", err)
+		return 1
+	}
+	if !trusted(a, adapterPath, stdout, stderr) {
 		return 1
 	}
 	vo := uiViewOptions(a, filepath.Dir(adapterPath))
