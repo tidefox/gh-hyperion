@@ -132,6 +132,28 @@ func PaceReader(root, cfgDir string) func(now time.Time) ([]PacePool, error) {
 	}
 }
 
+// ProviderReader is Options.Providers over the same directories as PaceReader.
+func ProviderReader(root, cfgDir string) func() ([]usage.ProviderRow, error) {
+	return func() ([]usage.ProviderRow, error) {
+		dir := root
+		if dir == "" {
+			d, err := journal.DefaultRoot()
+			if err != nil {
+				return nil, err
+			}
+			dir = d
+		}
+		if cfgDir == "" {
+			return nil, errors.New("no config directory")
+		}
+		cfg, err := usage.LoadConfig(cfgDir)
+		if err != nil {
+			return nil, err
+		}
+		return usage.Providers(dir, cfg), nil
+	}
+}
+
 // pacePanel is the model's state for the panel.
 type pacePanel struct {
 	open bool
@@ -141,6 +163,9 @@ type pacePanel struct {
 	err   error
 	seq   int // the latest read asked for: an older answer is dropped
 	busy  bool
+
+	providers []usage.ProviderRow // read with pools
+	provErr   error
 
 	sim     usage.SimReport
 	simmed  bool
@@ -164,6 +189,9 @@ type (
 		at    time.Time
 		pools []PacePool
 		err   error
+
+		providers []usage.ProviderRow
+		provErr   error
 	}
 	paceSimMsg struct {
 		seq int
@@ -184,10 +212,14 @@ func (m *Model) readPace() tea.Cmd {
 	}
 	m.pace.seq++
 	m.pace.busy = true
-	read, seq, at := m.pools, m.pace.seq, m.now()
+	read, list, seq, at := m.pools, m.providers, m.pace.seq, m.now()
 	return func() tea.Msg {
-		pools, err := read(at)
-		return paceMsg{seq: seq, at: at, pools: pools, err: err}
+		msg := paceMsg{seq: seq, at: at}
+		msg.pools, msg.err = read(at)
+		if list != nil {
+			msg.providers, msg.provErr = list()
+		}
+		return msg
 	}
 }
 
@@ -224,6 +256,7 @@ func (m *Model) takePace(msg paceMsg) {
 	}
 	p := &m.pace
 	p.busy, p.err, p.read = false, msg.err, msg.at
+	p.providers, p.provErr = msg.providers, msg.provErr
 	if msg.err != nil {
 		p.pools = nil // old figures are not shown as the present ones
 		return
@@ -557,7 +590,60 @@ func (m Model) paceBody() []paceLine {
 			d.add()
 		}
 	}
+	m.paceProviders(d)
 	return d.out
+}
+
+// paceProviders lists what every provider has left, paced or not, under the pools.
+func (m Model) paceProviders(d *paceDraft) {
+	t, p := m.theme, m.pace
+	d.pool, d.on = "", t.Colours.Background
+	if p.provErr != nil {
+		d.add()
+		d.wrap(t.red, "cannot list the providers: "+p.provErr.Error())
+		return
+	}
+	now, provider := m.now(), ""
+	for _, r := range p.providers {
+		if r.Provider != provider {
+			provider = r.Provider
+			d.add()
+			d.add(t.bold(provider))
+		}
+		head := "not paced"
+		if r.Pool != "" {
+			head = "pool " + r.Pool
+		}
+		if r.Account != "" {
+			head += ", account " + r.Account
+		}
+		if r.Group != "" {
+			head += ", group " + r.Group
+		}
+		d.add(t.second("  " + clean(head)))
+		if len(r.Windows) == 0 {
+			d.wrap(t.bold, "unknown: "+r.Reason)
+			continue
+		}
+		for _, w := range r.Windows {
+			name := t.second("    " + padTo(clean(w.Name), 10, t.Glyphs.Ellipsis) + " ")
+			why := w.Unknown(now)
+			switch {
+			case w.Missing:
+				d.add(name, t.bold("unknown: "+why))
+			case why != "":
+				d.add(name, t.bold("unknown: reset since read"), t.dim(fmt.Sprintf(", reset %s, read %s ago",
+					w.ResetsAt.Local().Format("Jan 02 15:04"), formatAge(w.Age(now)))))
+			default:
+				age := fmt.Sprintf(", read %s ago", formatAge(w.Age(now)))
+				if w.Age(now) > r.MaxAge {
+					age += " (stale)"
+				}
+				d.add(name, t.text(paceWhole(w.Used)+" used"),
+					t.dim(", resets "+w.ResetsAt.Local().Format("Jan 02 15:04")+age))
+			}
+		}
+	}
 }
 
 // pacePool is one pool's panel.

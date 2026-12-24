@@ -222,6 +222,11 @@ func Write(root, pool string, windows map[string]Window) error {
 	if err != nil {
 		return err
 	}
+	return replaceFile(root, p, append(b, '\n'))
+}
+
+// replaceFile writes b to p, a file under root, replacing it whole.
+func replaceFile(root, p string, b []byte) error {
 	if err := os.MkdirAll(root, 0o700); err != nil {
 		return err
 	}
@@ -229,7 +234,7 @@ func Write(root, pool string, windows map[string]Window) error {
 	if err != nil {
 		return err
 	}
-	_, werr := f.Write(append(b, '\n'))
+	_, werr := f.Write(b)
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
 	}
@@ -349,6 +354,8 @@ func PollHarnessSince(ctx context.Context, stateRoot string, cfg Config, harness
 		byGroup, err := gp(ctx, now)
 		keep(err)
 		if err == nil {
+			// For the listing only, so a failure is not the poll's: its age shows there.
+			_ = WriteGroups(stateRoot, harness, byGroup)
 			for _, pool := range grouped {
 				windows, ok := byGroup[GroupKey(pool.Group)]
 				if !ok {

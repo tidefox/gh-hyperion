@@ -35,7 +35,8 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       committed changes against its base, read-only. Ctrl+P lists the operator's acts
       (halt, resume, hold, release, stop, say, override, pace) for the selected item: each shows
       its hyp command, runs it on y and shows the answer. p shows the pacing panel: each pool's
-      readings, mode and target, and a replay from pace simulate; m or a click picks a mode, left
+      readings, mode and target, and a replay from pace simulate, and under them what every
+      provider has left (as bare 'hyp usage'); m or a click picks a mode, left
       and right the target, d how long, Enter shows the hyp pace command to confirm. With [lab]
       conversation = true the list starts with the Conductor, your own Claude Code in the main
       checkout, which reads and proposes only: c opens it, Enter sends and Ctrl+J starts a
@@ -110,7 +111,8 @@ func openUI(args []string, startFailed string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: cfgDir, Pace: tui.PaceReader(vo.Root, cfgDir),
-		Slots: a.Project.MaxLanes, Verify: vo.Verify, StartFailed: startFailed, Version: buildVersion()}
+		Providers: tui.ProviderReader(vo.Root, cfgDir),
+		Slots:     a.Project.MaxLanes, Verify: vo.Verify, StartFailed: startFailed, Version: buildVersion()}
 	if a.Lab.Conversation {
 		talk := openTalker(ctx, dir, filepath.Dir(adapterPath), stderr)
 		// A turn runs in its own process group: quitting must not leave it behind.

@@ -16,7 +16,12 @@ import (
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
-const usageUsage = `  gh-hyperion usage record --harness claude [--pool p]
+const usageUsage = `  gh-hyperion usage
+      Lists what Claude Code, Codex, Antigravity and OpenCode each have left: a row per pool
+      in pools.toml and per model group last read, each window with its use, reset date and
+      the age of the reading. What has no reading is unknown, with why. It only reads the
+      state directory: it polls nothing and paces nothing. Exit 1 when pools.toml is not valid.
+  gh-hyperion usage record --harness claude [--pool p]
       Reads Claude Code's status line JSON on standard input and writes the five-hour and
       seven-day readings in it to the pool's snapshot in the state directory, keeping the
       pool's other windows as last seen. It prints nothing and exits 0 when the input has no
@@ -29,7 +34,7 @@ const usageUsage = `  gh-hyperion usage record --harness claude [--pool p]
   gh-hyperion usage record --harness agy [--model m] [--pool p]
       Runs 'agy usage --json' and writes the snapshot from the model group that holds --model
       (default: $HYPERION_MODEL). A failing or unparseable read writes nothing and exits 1.
-      The pool defaults to agy.
+      The pool defaults to agy. It also keeps every group's reading for 'hyp usage'.
   gh-hyperion usage show [--pool p]
       Prints the mode in force for the pool and its source (the pools.toml mode, or a timed
       override from 'hyp pace'), then the pool's snapshot: each window's use, reset and age.
@@ -40,7 +45,10 @@ const usageUsage = `  gh-hyperion usage record --harness claude [--pool p]
 var usageNow = time.Now
 
 func usageCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) == 0 || (args[0] != "record" && args[0] != "show") {
+	if len(args) == 0 {
+		return usageList(stdout, stderr)
+	}
+	if args[0] != "record" && args[0] != "show" {
 		fmt.Fprintln(stderr, "usage:\n"+usageUsage)
 		return 2
 	}
@@ -69,6 +77,7 @@ func usageCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return usageShow(root, *pool, stdout, stderr)
 	}
 	var windows map[string]quota.Window
+	var groups map[string]map[string]quota.Window
 	switch *harness {
 	case "claude":
 		if *model != "" {
@@ -81,7 +90,7 @@ func usageCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if m == "" {
 			m = strings.TrimSpace(os.Getenv("HYPERION_MODEL"))
 		}
-		windows, err = quota.PollAgy(context.Background(), m, usageNow())
+		windows, groups, err = quota.PollAgyAll(context.Background(), m, usageNow())
 	default:
 		fmt.Fprintln(stderr, "usage record: --harness must be claude or agy")
 		return 2
@@ -89,12 +98,79 @@ func usageCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if *pool == "" {
 		*pool = *harness
 	}
+	// The groups are kept even when none holds the model: they are what `hyp usage` lists.
+	var gerr error
+	if len(groups) > 0 {
+		gerr = quota.WriteGroups(root, *harness, groups)
+	}
 	if err == nil {
 		err = quota.Write(root, *pool, windows)
+	}
+	if err == nil {
+		err = gerr
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "usage record:", err)
 		return 1
+	}
+	return 0
+}
+
+// usageList is bare `hyp usage`: every provider's quotas as last read.
+func usageList(stdout, stderr io.Writer) int {
+	root, err := journal.DefaultRoot()
+	if err != nil {
+		fmt.Fprintln(stderr, "usage:", err)
+		return 1
+	}
+	cfgDir, err := configDir()
+	if err != nil {
+		fmt.Fprintln(stderr, "usage:", err)
+		return 1
+	}
+	cfg, err := quota.LoadConfig(cfgDir)
+	if err != nil {
+		fmt.Fprintln(stderr, "usage:", err)
+		return 1
+	}
+	now := usageNow()
+	provider := ""
+	for _, r := range quota.Providers(root, cfg) {
+		if r.Provider != provider {
+			provider = r.Provider
+			fmt.Fprintln(stdout, provider)
+		}
+		head := "not paced"
+		if r.Pool != "" {
+			head = "pool " + r.Pool
+		}
+		if r.Account != "" {
+			head += ", account " + r.Account
+		}
+		if r.Group != "" {
+			head += ", group " + r.Group
+		}
+		if len(r.Windows) == 0 {
+			fmt.Fprintf(stdout, "  %s: unknown: %s\n", head, r.Reason)
+			continue
+		}
+		fmt.Fprintf(stdout, "  %s\n", head)
+		for _, w := range r.Windows {
+			if w.Missing {
+				fmt.Fprintf(stdout, "    %-10s unknown: %s\n", w.Name, w.Unknown(now))
+				continue
+			}
+			used := fmt.Sprintf("%.1f%% used", w.Used*100)
+			reset := "resets " + w.ResetsAt.Format(time.RFC3339)
+			age := "read " + ago(w.Age(now)) + " ago"
+			if why := w.Unknown(now); why != "" {
+				used = "unknown: " + why
+				reset = "reset " + w.ResetsAt.Format(time.RFC3339)
+			} else if w.Age(now) > r.MaxAge {
+				age += " (stale)"
+			}
+			fmt.Fprintf(stdout, "    %-10s %s, %s, %s\n", w.Name, used, reset, age)
+		}
 	}
 	return 0
 }

@@ -17,6 +17,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	zone "github.com/lrstanley/bubblezone/v2"
 
+	"github.com/tidefox/gh-hyperion/internal/usage"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
 
@@ -41,6 +42,8 @@ type Options struct {
 	Exec  Exec   // runs an act's hyp command; this binary when nil
 	// Pace reads the pools for the top line and the pacing panel (PaceReader).
 	Pace func(now time.Time) ([]PacePool, error)
+	// Providers lists every provider's quotas for the pacing panel (ProviderReader).
+	Providers func() ([]usage.ProviderRow, error)
 	// ConfigDir is the host's config directory, where what the operator has opened is kept
 	// (seen.go); with none it is kept in memory only.
 	ConfigDir string
@@ -107,6 +110,8 @@ type Model struct {
 	pools   func(now time.Time) ([]PacePool, error)
 	pace    pacePanel // the pacing panel, when open (pace.go)
 
+	providers func() ([]usage.ProviderRow, error) // Options.Providers
+
 	fm          foremanPanel // the foreman panel, when open (foreman.go)
 	startFailed string       // why the last `hyp foreman start`, from here or before, failed
 
@@ -148,7 +153,7 @@ func New(o Options) Model {
 	}
 	m := Model{
 		talk: newTalkState(o.Talk),
-		dir:  o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace,
+		dir:  o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace, providers: o.Providers,
 		version: o.Version, slots: o.Slots, verify: o.Verify, startFailed: o.StartFailed,
 		src: o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
