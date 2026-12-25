@@ -62,6 +62,8 @@ It takes a closed list of host keys, and nothing else:
 | `[host] lanes` | integer | This host's lane width, 1 to `project.max_lanes`. It sits below `--max-lanes` and `HYPERION_MAX_LANES` and above the ceiling, so `hyp claim`, `hyp status` and `hyp foreman can-claim` use it as the width |
 | `[host] worktree` | string | This host's worktree path, in the form of `project.worktree` (`{slug}` is required; `{type}` is allowed). It replaces `project.worktree` here |
 | `[host] verify_slots` | integer | How many Stop-hook verifies may run at once on this host, 1 to 16. Unset means no limit. See "Verify slots" below |
+| `[host] sandbox` | string | `"bubblewrap"`, the only value: this host sandboxes its lanes. See "The sandbox" below |
+| `[host] sandbox_read_only` | list of paths | Absolute paths a sandbox shows read only, over the system directories. One that holds a secret is refused |
 | `[harness] order` | list of harnesses | As in `[harness]` |
 | `[models]` | | `route`, `large_min_remaining` and `[models.claude]`, `[models.agy]`, as in `[models]` |
 
@@ -81,6 +83,25 @@ host key with its value and the file it came from (the overlay, `.hyperion.toml`
 `default`); with `--json`, the adapter's `host`, `overlay` and `host_origins`. `hyp doctor`
 prints an `info  host overlay: <file> sets <keys>` line when there is an overlay, and fails
 "the adapter loads", naming the key, when the overlay is not valid.
+
+#### The sandbox
+
+`[host] sandbox = "bubblewrap"` opts a host in to ADR 0038. **No lane runs in the sandbox
+yet**: today the key only makes `hyp doctor` run a trial, `ok` with bwrap's version or `FAIL`
+with the reason and a fix. Without the key doctor prints an `info` line that lanes are not
+sandboxed.
+
+A sandbox reads `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt` and `/nix/store` (those the
+host has), and the file `/etc/resolv.conf` links to under `/run`. A toolchain elsewhere, such
+as one in the home directory, is named in the overlay's `[host]` table:
+`sandbox_read_only = ["/home/dev/sdk"]`.
+
+A path is refused when it, or what it links to, holds or is inside: Hyperion's home and old
+config and state directories, the App key, cached tokens, SSH keys and agent socket, the `gh`
+config, git credentials, the keyring, the Docker login and socket, the user's Claude login,
+`/run`, `/proc` or `/dev`. So are `/`, the home directory and `/tmp` themselves, and anything
+above them. A refused path stops the command, like any other overlay error. A secret kept
+anywhere else is not known to `hyp`: do not name a directory that holds one.
 
 #### Verify slots
 
