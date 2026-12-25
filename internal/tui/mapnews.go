@@ -40,7 +40,7 @@ type cardAt struct {
 type mapNews struct {
 	known   bool      // a View came before
 	read    time.Time // when the last one did
-	lanes  map[string]cardAt
+	lanes   map[string]cardAt
 	claimed map[string]bool   // the lanes the last message brought
 	merges  map[string]cardAt // merged and not shown yet; at is when that was seen
 	missed  map[string]cardAt // shown while the terminal had not the focus
