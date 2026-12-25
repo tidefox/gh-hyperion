@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"slices"
 	"testing"
@@ -15,6 +16,12 @@ import (
 type bareStarts struct {
 	args, env []string
 	root      string
+}
+
+// Format leaves env out under every verb: it is this machine's, tokens included, and the
+// message of a failed test lands in a log.
+func (s bareStarts) Format(f fmt.State, _ rune) {
+	fmt.Fprintf(f, "{args:%q root:%q}", s.args, s.root)
 }
 
 // bareEnv is a project on a terminal, with a foreman start and a UI that only record: no test
