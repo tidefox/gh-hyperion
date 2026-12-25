@@ -9,7 +9,10 @@ import "github.com/tidefox/gh-hyperion/internal/journal"
 
 type turnProc struct{ PID int }
 
-type turnProcs struct{ Runner, Harness turnProc }
+type turnProcs struct {
+	Runner, Harness turnProc
+	Mark            string
+}
 
 func procOf(pid int) turnProc { return turnProc{PID: pid} }
 
@@ -18,7 +21,7 @@ func writeTurnProcs(string, turnProcs) error { return nil }
 // No process is recorded here, so none is ever found left over.
 func readTurnProcs(string) turnProcs { return turnProcs{} }
 
-func endLeftover(turnProc) (bool, error) { return false, nil }
+func endLeftover(turnProcs) ([]int, error) { return nil, nil }
 
 // TurnRunning cannot tell on this system.
 func TurnRunning(*journal.Journal, string, string) (bool, error) { return false, errNoTurnLock }

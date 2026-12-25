@@ -3,6 +3,8 @@ package lane
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -35,8 +37,8 @@ import (
 // under -p, so the entry says which rule the lane is missing, or that a deny rule held.
 const KindPermissionDenied = "permission_denied"
 
-// KindLeftoverEnded is a claude that outlived its runner and was ended, with its process tree,
-// before the next turn began.
+// KindLeftoverEnded is processes of an earlier turn, claude or what it started, that still ran
+// and were ended before the next turn began.
 const KindLeftoverEnded = "leftover_ended"
 
 // KindTurn is the start of a headless turn: the session claude is given, whether it is
@@ -237,9 +239,11 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		return TurnResult{}, fmt.Errorf("a headless turn of %s is already running: %w", rec.Item, err)
 	}
 	defer release()
-	// The lock file names what runs the turn, for StopTurn. A claude that an earlier runner left
-	// stays named until it has ended.
-	procs := turnProcs{Runner: procOf(os.Getpid()), Harness: readTurnProcs(lockPath).Harness}
+	// The lock file names what runs the turn, for StopTurn. What an earlier turn left stays named
+	// until it has ended.
+	left := readTurnProcs(lockPath)
+	procs := left
+	procs.Runner = procOf(os.Getpid())
 	if err := writeTurnProcs(lockPath, procs); err != nil {
 		return TurnResult{}, err
 	}
@@ -253,14 +257,13 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		_, err := t.Journal.Append(rec.Project, rec.Item, KindFailure, fields)
 		return TurnResult{Reason: reason}, err
 	}
-	// A runner that was killed frees the lock and can leave its claude running: two sessions
-	// must not share the worktree.
-	left := procs.Harness
+	// A runner that was killed frees the lock and can leave its claude running, and claude can
+	// leave what it started: two turns' processes must not share the worktree.
 	if found, err := endLeftover(left); err != nil {
 		return fail("the turn did not start: "+err.Error(), "")
-	} else if found {
-		fmt.Fprintf(out, "hyperion: ended claude (pid %d) left by an earlier turn\n", left.PID)
-		if _, err := t.Journal.Append(rec.Project, rec.Item, KindLeftoverEnded, map[string]any{"pid": left.PID}); err != nil {
+	} else if len(found) > 0 {
+		fmt.Fprintf(out, "hyperion: ended %d processes left by an earlier turn (pids %v)\n", len(found), found)
+		if _, err := t.Journal.Append(rec.Project, rec.Item, KindLeftoverEnded, map[string]any{"pid": found[0], "pids": found}); err != nil {
 			return TurnResult{}, err
 		}
 	}
@@ -393,6 +396,13 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	cmd.Stdout, cmd.Stderr = s, io.MultiWriter(errTail, errOut)
 	cmd.WaitDelay = afterExitDelay
 	ownTree(cmd)
+	// The mark is on record before claude runs, so a runner that dies at any moment after leaves
+	// nothing the next turn cannot find.
+	procs.Harness, procs.Mark = turnProc{}, newTurnMark()
+	if err := writeTurnProcs(lockPath, procs); err != nil {
+		return TurnResult{}, err
+	}
+	cmd.Env = append(cmd.Env, turnMarkEnv+"="+procs.Mark)
 
 	start := t.Journal.Now()
 	runErr := cmd.Start()
@@ -412,6 +422,11 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		close(done)
 		ticker.Wait()
 		endGroup(cmd) // nothing claude left behind may go on writing in the worktree
+		// A tool's shell has a group of its own. What cannot be ended stays on record for the
+		// next turn, which does not start beside it.
+		if _, err := endLeftover(procs); err != nil {
+			fmt.Fprintln(out, "hyperion:", err)
+		}
 	}
 	stopServing() // nothing more is written for the lane while its turn is judged
 	errOut.flush()
@@ -563,8 +578,18 @@ func headlessEnv(environ []string, rec Info, token string) []string {
 	}
 	set[ClaudeConfigEnv] = rec.ConfigDir
 	set[ClaudeTokenEnv] = token
-	// A socket is this runner's to name, never one it inherited.
-	return launchEnv(environ, set, append(slices.Clone(rec.Launch.Drop), hook.SocketEnv))
+	// A socket is this runner's to name, never one it inherited, and so is a turn's mark.
+	return launchEnv(environ, set, append(slices.Clone(rec.Launch.Drop), hook.SocketEnv, turnMarkEnv))
+}
+
+// turnMarkEnv names the turn in the environment of claude and all it starts, so that they can
+// be found when the process that started them is gone.
+const turnMarkEnv = "HYPERION_TURN"
+
+func newTurnMark() string {
+	b := make([]byte, 16)
+	rand.Read(b) // never fails
+	return hex.EncodeToString(b)
 }
 
 // launchEnv is environ without LaunchDrop and drop, with set on top.

@@ -5,6 +5,7 @@ package lane
 import (
 	"io"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -64,9 +65,9 @@ func killTree(root int) {
 	}
 }
 
-// descendants lists the processes below root, as ps reports their parents (Linux and macOS
-// take these flags). Without ps, only root's process group is killed.
-func descendants(root int) []int {
+// descendants lists the processes below the roots, as ps reports their parents (Linux and macOS
+// take these flags). Without ps it lists none, and killTree kills only the root's group.
+func descendants(roots ...int) []int {
 	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
 	if err != nil {
 		return nil
@@ -84,7 +85,7 @@ func descendants(root int) []int {
 		}
 	}
 	var all []int
-	for queue := []int{root}; len(queue) > 0; queue = queue[1:] {
+	for queue := slices.Clone(roots); len(queue) > 0; queue = queue[1:] {
 		all = append(all, children[queue[0]]...)
 		queue = append(queue, children[queue[0]]...)
 	}
