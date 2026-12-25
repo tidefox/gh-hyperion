@@ -36,11 +36,11 @@ func awaitPID(t *testing.T, file string) turnProc {
 }
 
 // standIn is a tool's process: in a group of its own, holding no pipe of claude's, and naming
-// itself in file.
+// itself in file. claude waits for that name: a child that has not left claude's group yet is
+// killed with the group when the turn ends.
 func standIn(file string) string {
-	return `setsid sleep 60 >/dev/null 2>&1 &
-echo $! >'` + file + `.tmp'
-mv '` + file + `.tmp' '` + file + `'
+	return `setsid sh -c 'echo $$ >"$1.tmp" && mv "$1.tmp" "$1" && exec sleep 60' sh '` + file + `' >/dev/null 2>&1 &
+while [ ! -f '` + file + `' ]; do sleep 0.01; done
 `
 }
 

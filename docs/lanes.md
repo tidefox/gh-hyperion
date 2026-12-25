@@ -270,8 +270,10 @@ starts die with the turn. The sandbox is an empty filesystem holding:
 | read only, inside the clone | `.git/config`, `.git/hooks`, `.git/commondir`, `.git/objects/info/alternates`; `.git`, `.git/objects` and `.git/objects/info` are mounts of their own, so none can be moved aside |
 
 The environment is built from an allow list (`PATH`, the locale, `TERM`, `TZ`, the user and
-shell names), with what the claim set, the Claude token, the socket and `XDG_CACHE_HOME` (in
-the lane's config directory, so caches that follow it last from turn to turn).
+shell names), with what the claim set, the Claude token, the socket, `XDG_CACHE_HOME` (in
+the lane's config directory, so caches that follow it last from turn to turn) and
+`HYPERION_SANDBOX=bubblewrap`. The host's deny list is never shown: `hyp push` checks it on
+the host (`docs/adapter.md`, "The deny list").
 
 The commands that run the lane's code outside its turn each run in another sandbox of their
 own: `commands.verify` (the runner's and `hyp rebase`'s), `commands.pre_pr` (`hyp push`) and
@@ -282,8 +284,8 @@ reaches the command; a toolchain that fetches dependencies does so at every run.
 checkout is shown, read only, when the command names `{root}`. The turn's sandbox never shows
 it, so a lane cannot run such a command itself.
 
-A command there has the environment of the allow list above, and `cleanup` also its
-`HYPERION_` variables: no other variable of the host's reaches it. It cannot act on anything
+A command there has the environment of the allow list above and `HYPERION_SANDBOX`, and
+`cleanup` also its `HYPERION_` variables: no other variable of the host's reaches it. It cannot act on anything
 outside the clone, so a `cleanup` that stops containers or removes files elsewhere fails or
 does nothing, and it cannot remove the clone's directory itself.
 

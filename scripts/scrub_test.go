@@ -55,6 +55,7 @@ func TestScrubFindsTheDenyList(t *testing.T) {
 		files map[string]string
 		env   []string // HOME/ stands for the user's home
 		want  string   // in the output of a failing run; "" for a pass
+		says  string   // in the output of a passing run
 	}{
 		"old alone":                  {files: map[string]string{inOld: harmless}},
 		"old alone is read":          {files: map[string]string{inOld: denies}, want: "denied word"},
@@ -66,6 +67,9 @@ func TestScrubFindsTheDenyList(t *testing.T) {
 		"HYPERION_HOME":              {files: map[string]string{inMoved: denies, inHome: harmless}, env: []string{"HYPERION_HOME=HOME/moved"}, want: "denied word"},
 		"a relative HYPERION_HOME":   {files: map[string]string{inOld: harmless}, env: []string{"HYPERION_HOME=moved"}, want: "absolute path"},
 		"HYPERION_DENY is all there": {files: map[string]string{inHome: harmless}, env: []string{"HYPERION_DENY=HOME/none.txt"}, want: "no deny list"},
+		// hyp push checks the list on the host; a sandbox never shows it.
+		"in a sandbox":        {env: []string{"HYPERION_SANDBOX=bubblewrap"}, says: "left to hyp push"},
+		"in no other sandbox": {env: []string{"HYPERION_SANDBOX=other"}, want: "no deny list"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			home := t.TempDir()
@@ -86,6 +90,8 @@ func TestScrubFindsTheDenyList(t *testing.T) {
 			}
 			out, err := cmd.CombinedOutput()
 			switch {
+			case !strings.Contains(string(out), c.says):
+				t.Errorf("want output saying %q:\n%s", c.says, out)
 			case c.want == "" && err != nil:
 				t.Errorf("scrub.sh failed: %v\n%s", err, out)
 			case c.want != "" && (err == nil || !strings.Contains(string(out), c.want)):

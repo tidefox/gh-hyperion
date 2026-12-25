@@ -23,6 +23,10 @@ import (
 // Bubblewrap is the value of the host overlay's host.sandbox.
 const Bubblewrap = "bubblewrap"
 
+// Env is set to Bubblewrap inside every sandbox, so that a check which needs something a
+// sandbox never shows (scripts/scrub.sh and the deny list) can tell where it runs.
+const Env = "HYPERION_SANDBOX"
+
 // Spec is what one sandbox shows. Every path is absolute; an empty one is left out. Each is
 // refused when it would show a secret, and one that is not there is an error.
 type Spec struct {
@@ -239,6 +243,8 @@ func environ(h home.Host, s Spec) ([]string, error) {
 	for k, v := range s.Env {
 		env[k] = v
 	}
+	// Last, so that a Spec cannot unsay it.
+	env[Env] = Bubblewrap
 	out := make([]string, 0, len(env))
 	for k, v := range env {
 		out = append(out, k+"="+v)
