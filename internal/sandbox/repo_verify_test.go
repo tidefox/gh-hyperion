@@ -11,10 +11,16 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/gittest"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/sandbox"
 )
+
+func TestMain(m *testing.M) {
+	gittest.ClearEnv() // an inherited GIT_DIR would point the test at a real repository
+	os.Exit(m.Run())
+}
 
 // This repository's own commands.verify must pass in a sandboxed lane's clone, or no lane of
 // it can deliver on a host that sandboxes. It runs the whole of verify on the commit at HEAD.
