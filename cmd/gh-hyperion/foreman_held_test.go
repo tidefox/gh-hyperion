@@ -1,11 +1,55 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
+	quota "github.com/tidefox/gh-hyperion/internal/usage"
 	"github.com/tidefox/gh-hyperion/internal/view"
 )
+
+// While a quota gate is closed the foreman claims nothing, so an item a claim would otherwise
+// take says so. An item with a wait of its own keeps that one.
+func TestStatusSnapshotSaysReadyItemsWaitOnQuota(t *testing.T) {
+	now := time.Date(2026, 12, 17, 10, 0, 0, 0, time.UTC)
+	pools, err := os.ReadFile(filepath.Join("..", "..", "testdata", "usage", "pools", "claude.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := newNextEnv(t)
+	newBaseCIFake(t)
+	setClaimClock(t, now)
+	writePoolsConfig(t, string(pools))
+	seen := now.Add(-2 * time.Minute)
+	if err := quota.Write(e.jr.Root, "claude", map[string]quota.Window{
+		"seven_day": {Used: 0.99, ResetsAt: now.Add(84 * time.Hour), SeenAt: seen, Source: quota.ClaudeSource},
+		"five_hour": {Used: 0.10, ResetsAt: now.Add(2 * time.Hour), SeenAt: seen, Source: quota.ClaudeSource},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ready := func(id, extra string, n int) map[string]any {
+		body := "```hyperion\nclass = \"routine\"\nacceptance = [\"a\"]\ndone_when = \"d\"\npaths = [\"internal/" + id + "\"]\n" + extra + "```\n"
+		it := boardIssue(id, board.Ready, "docs: "+id, body, "P1", "", n)
+		it["content"].(map[string]any)["author"] = map[string]any{"login": "acme", "__typename": "User"}
+		it["size"] = map[string]any{"name": "S"}
+		return it
+	}
+	e.setItems(ready("PVTI_free", "", 1), ready("PVTI_rule", "ruling = \"which way?\"\n", 2))
+	if code, _, errb := hyp("status", "-C", e.root, "--no-checks", "--snapshot"); code != 0 {
+		t.Fatalf("status --snapshot: code %d, stderr %q", code, errb)
+	}
+	s := readSnapshotFile(t, e)
+	if got := snapshotItem(t, s, "PVTI_free").Held; !strings.HasPrefix(got, "waits on quota (claude seven_day 99% used") {
+		t.Errorf("claimable item: held = %q, want the quota gate", got)
+	}
+	if got := snapshotItem(t, s, "PVTI_rule").Held; got != "waits on a ruling" {
+		t.Errorf("item with its own wait: held = %q", got)
+	}
+}
 
 // The snapshot says why a claim would pass each Ready item over, and a view carries it.
 func TestStatusSnapshotSaysWhyReadyItemsWait(t *testing.T) {
