@@ -9,8 +9,8 @@ import (
 	"strings"
 )
 
-// Report says what Setup did. Changes are what it wrote; Notes are what it left alone and a
-// person may want to act on.
+// Report says what Setup did. Changes are what it wrote, or with DryRun would write; Notes are
+// what it left alone and a person may want to act on.
 type Report struct {
 	Changes []string
 	Notes   []string
@@ -89,6 +89,17 @@ type optionInput struct {
 // added at the end. A field that exists with a type Hyperion cannot use is an error, found
 // before anything is written. On a failed write the Report holds what was done before it.
 func Setup(ctx context.Context, cfg Config) (*Report, error) {
+	return SetupWith(ctx, cfg, SetupOptions{})
+}
+
+// SetupOptions changes what SetupWith does from what Setup does.
+type SetupOptions struct {
+	DryRun     bool // read and report, write nothing
+	KeepUnused bool // keep, with a note, the Status options no item holds
+}
+
+// SetupWith is Setup with options.
+func SetupWith(ctx context.Context, cfg Config, o SetupOptions) (*Report, error) {
 	g, err := newGitHub(cfg)
 	if err != nil {
 		return nil, err
@@ -121,17 +132,33 @@ func Setup(ctx context.Context, cfg Config) (*Report, error) {
 			return nil, err
 		}
 	}
-	want, changes, notes := planStatus(status.Options, used)
+	want, changes, notes := planStatus(status.Options, used, o.KeepUnused)
 	rep.Notes = append(rep.Notes, notes...)
+	// Every write goes through create or update, so a dry run sends none.
+	create := func(name, dataType string, opts []optionInput) error {
+		if o.DryRun {
+			return nil
+		}
+		return g.createField(ctx, p.ID, name, dataType, opts)
+	}
+	update := func(name, field string, opts []optionInput) error {
+		if o.DryRun {
+			return nil
+		}
+		if err := g.do(ctx, "UpdateField", updateFieldMutation, map[string]any{"field": field, "options": opts}, &json.RawMessage{}); err != nil {
+			return fmt.Errorf("board %s: update the %s field: %w", g.spec, name, err)
+		}
+		return nil
+	}
 	switch {
 	case !haveStatus:
-		if err := g.createField(ctx, p.ID, "Status", "SINGLE_SELECT", want); err != nil {
+		if err := create("Status", "SINGLE_SELECT", want); err != nil {
 			return rep, err
 		}
 		rep.Changes = append(rep.Changes, "Status: created with "+strings.Join(Statuses, ", "))
 	case len(changes) > 0:
-		if err := g.do(ctx, "UpdateField", updateFieldMutation, map[string]any{"field": status.ID, "options": want}, &json.RawMessage{}); err != nil {
-			return rep, fmt.Errorf("board %s: update the Status field: %w", g.spec, err)
+		if err := update("Status", status.ID, want); err != nil {
+			return rep, err
 		}
 		rep.Changes = append(rep.Changes, changes...)
 	}
@@ -145,8 +172,8 @@ func Setup(ctx context.Context, cfg Config) (*Report, error) {
 			if len(added) == 0 {
 				continue
 			}
-			if err := g.do(ctx, "UpdateField", updateFieldMutation, map[string]any{"field": f.ID, "options": want}, &json.RawMessage{}); err != nil {
-				return rep, fmt.Errorf("board %s: update the Tier field: %w", g.spec, err)
+			if err := update("Tier", f.ID, want); err != nil {
+				return rep, err
 			}
 			rep.Changes = append(rep.Changes, "Tier: added "+pluralWord(len(added), "option")+" "+strings.Join(added, ", "))
 			continue
@@ -155,7 +182,7 @@ func Setup(ctx context.Context, cfg Config) (*Report, error) {
 		for i, o := range sp.options {
 			opts = append(opts, optionInput{Name: o, Color: optionColors[i%len(optionColors)]})
 		}
-		if err := g.createField(ctx, p.ID, sp.name, sp.dataType, opts); err != nil {
+		if err := create(sp.name, sp.dataType, opts); err != nil {
 			return rep, err
 		}
 		what := strings.ToLower(strings.ReplaceAll(sp.dataType, "_", " "))
@@ -208,8 +235,8 @@ func matchStatus(name string) (string, bool) {
 
 // planStatus returns the options the Status field should have after setup, the changes that
 // takes (none if the field already is right) and notes on options it keeps. used counts the
-// items holding each option ID.
-func planStatus(have []fieldOption, used map[string]int) (want []optionInput, changes, notes []string) {
+// items holding each option ID. keepUnused keeps the extra options no item holds too.
+func planStatus(have []fieldOption, used map[string]int, keepUnused bool) (want []optionInput, changes, notes []string) {
 	// An exact name claims its status first, then a name that differs in case; the first
 	// option for a status wins and a second one is an extra.
 	claimed := map[int]string{}
@@ -238,6 +265,11 @@ func planStatus(have []fieldOption, used map[string]int) (want []optionInput, ch
 		}
 		if n := used[o.ID]; n > 0 {
 			notes = append(notes, fmt.Sprintf("Status: kept option %q, which %s hold; move them to a status, then run setup again to remove it", o.Name, plural(n, "item")))
+			want = append(want, optionInput{ID: o.ID, Name: o.Name, Color: color, Description: o.Description})
+			continue
+		}
+		if keepUnused {
+			notes = append(notes, fmt.Sprintf("Status: kept unused option %q", o.Name))
 			want = append(want, optionInput{ID: o.ID, Name: o.Name, Color: color, Description: o.Description})
 			continue
 		}
