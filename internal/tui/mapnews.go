@@ -16,6 +16,7 @@ import (
 
 const (
 	newsKept = 10 * time.Minute       // a lane that left the map, and a merge not shown, are remembered
+	newsGap  = time.Minute            // reads further apart than this did not go on: a sleeping machine
 	ramMost  = 5                      // merges play at once, the newest
 	ramWait  = 400 * time.Millisecond // before a merge that waited, for the eye to get there
 	ramApart = 350 * time.Millisecond // between two of them
@@ -25,7 +26,7 @@ const (
 
 // cardAt is where a lane's card was last drawn, and when a View last had the lane.
 type cardAt struct {
-	at    time.Time
+	at    time.Time // moved on by the time nothing was read, which does not age a lane
 	drawn bool
 	zoom  mapZoom
 	x, y  int
@@ -37,8 +38,9 @@ type cardAt struct {
 // mapNews is what is remembered between two Views. Its maps are never changed in place: a Model is
 // a value, and shares them with the one before it.
 type mapNews struct {
-	known   bool // a View came before
-	lanes   map[string]cardAt
+	known   bool      // a View came before
+	read    time.Time // when the last one did
+	lanes  map[string]cardAt
 	claimed map[string]bool   // the lanes the last message brought
 	merges  map[string]cardAt // merged and not shown yet; at is when that was seen
 	missed  map[string]cardAt // shown while the terminal had not the focus
@@ -66,8 +68,13 @@ func (m *Model) takeNews(msg tea.Msg, shown mapScene) {
 		return
 	}
 	now := m.now()
+	slept := now.Sub(n.read)
+	if slept <= newsGap {
+		slept = 0
+	}
 	lanes := map[string]cardAt{}
 	for id, c := range n.lanes {
+		c.at = c.at.Add(slept)
 		if now.Sub(c.at) > newsKept {
 			continue
 		}
@@ -107,7 +114,7 @@ func (m *Model) takeNews(msg tea.Msg, shown mapScene) {
 	if !m.chart.motion.on {
 		merges = nil
 	}
-	n.known, n.lanes, n.merges = true, lanes, merges
+	n.known, n.read, n.lanes, n.merges = true, now, lanes, merges
 }
 
 // playMerges starts the rams of the merges not shown yet, once the map is there to show them on.
