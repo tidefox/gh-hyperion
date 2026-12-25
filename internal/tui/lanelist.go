@@ -685,6 +685,10 @@ func waitedSince(it view.Item, f laneFacts) time.Time {
 func (m Model) doing(it view.Item, ready bool) seg {
 	t, f := m.theme, m.facts[it.ID]
 	if ready {
+		if it.Held != "" {
+			why := clean(it.Held)
+			return t.second(strings.ToUpper(why[:min(1, len(why))]) + why[min(1, len(why)):])
+		}
 		if len(it.WaitsOn) > 0 {
 			return t.second("Waits on " + clean(strings.Join(it.WaitsOn, ", ")))
 		}

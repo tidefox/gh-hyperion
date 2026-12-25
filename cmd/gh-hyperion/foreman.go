@@ -487,11 +487,13 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 	}
 	if snapshot {
 		base := nextBaseCI(ctx, e, stderr)
+		held := passedOver(ctx, e, items, stderr)
 		// The pull requests are read last, under the lock, so that a poll's reading made since the
 		// board was read is not lost.
 		err := foreman.UpdateSnapshot(e.jr, e.a.Project.Name, func() (foreman.Snapshot, bool) {
 			snap := foreman.BuildSnapshot(e.a.Project.Name, e.now, items, itemTier, foreman.ReadPRSeen(e.jr, e.a.Project.Name, items))
 			snap.BaseCI = base
+			snap.SetHeld(held)
 			return snap, true
 		})
 		if err != nil {

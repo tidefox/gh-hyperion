@@ -183,6 +183,9 @@ type Item struct {
 	// WaitsOn are the items named by the contract's depends_on that are not Done yet, each by
 	// its number on the board (#41), or by its ID when it has none.
 	WaitsOn []string `json:"waits_on,omitempty"`
+	// Held is the snapshot's: why a claim would pass this Ready item over, for a reason other
+	// than WaitsOn.
+	Held string `json:"held,omitempty"`
 	// Checks are what must hold for the item to be done, in the contract's order: the
 	// acceptance list, or done_when when there is none.
 	Checks []Check `json:"checks,omitempty"`
@@ -385,6 +388,9 @@ func (b builder) items(v *View, snap foreman.Snapshot, ok bool) {
 			v.VerifyTook, verified = t.verify.took, t.verify.ended
 		}
 		it.WaitsOn = waitsOn(si.Contract, byID)
+		if si.Status == board.Ready { // not one claimed since the snapshot
+			it.Held = si.Held
+		}
 		it.Checks = b.checks(it)
 		byStatus[si.Status] = append(byStatus[si.Status], it)
 		if si.Lane != "" {
