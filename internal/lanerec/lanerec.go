@@ -190,12 +190,27 @@ func RemoveState(jr *journal.Journal, project, item string) error {
 	return first
 }
 
-// WriteFilePrivate writes b to path with mode 0600 whether or not the file existed.
+// WriteFilePrivate writes b to path with mode 0600 whether or not the file existed. It writes
+// beside path and renames over it, so a reader sees the old file or the new one, never part of
+// one, and a failed write leaves the old one.
 func WriteFilePrivate(path string, b []byte) error {
-	if err := os.WriteFile(path, b, 0o600); err != nil {
+	// The name must not end in an extension that readers of the state directory look for.
+	f, err := os.CreateTemp(filepath.Dir(path), ".write-*.tmp")
+	if err != nil {
 		return err
 	}
-	return os.Chmod(path, 0o600)
+	defer os.Remove(f.Name()) // a no-op once renamed
+	err = f.Chmod(0o600)      // whatever the umask
+	if err == nil {
+		_, err = f.Write(b)
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
 }
 
 func writePrivate(path string, v any) error {
