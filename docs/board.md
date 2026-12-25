@@ -179,12 +179,17 @@ non-empty `Size` field on the board (`docs/plan.md`, "The Ready contract"). `hyp
 refuses a `promote` of an item without them, naming the missing fields, and `hyp claim`
 refuses to claim one before any change on GitHub. `--attended` does not bypass the contract.
 
-**Path overlap.** Two lanes never run at once if their `paths` could touch the same file:
-`internal/x` and `internal/x/y.go` overlap, `internal/x` and `internal/xy` do not, and `.`
-overlaps everything. An item with **no** `paths` is unknown, not empty: it overlaps every
-other lane, so it is claimed only when no lane runs, and while it runs nothing else is
-claimed. That is the price of an item nobody shaped, and the reason the shape step fills
-`paths` in.
+**Path overlap.** A claim passes over an item whose `paths` could touch the same file as a
+running lane: `internal/x` and `internal/x/y.go` overlap, `internal/x` and `internal/xy` do
+not, and `.` overlaps everything. A running lane counts with its item's `paths` plus the files
+its worktree changed since the merge base with its base: committed, staged, unstaged and
+untracked, but not ignored. The reason names the lane and, where there is one, an overlapping
+file or path. Those files are read from this host's worktrees only. For a lane whose changes
+cannot be read (another host's, a missing worktree, a git failure) its `paths` are used alone,
+and `hyp claim`, `hyp next` and `hyp brief --me` warn. An item with **no** `paths` is unknown,
+not empty: it overlaps every other lane, so it is claimed only when no lane runs, and while it
+runs nothing else is claimed. That is the price of an item nobody shaped, and the reason the
+shape step fills `paths` in.
 
 ### Claim order
 

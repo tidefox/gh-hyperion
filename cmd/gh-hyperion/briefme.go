@@ -105,6 +105,7 @@ type operatorBrief struct {
 	FollowUpsTotal int                `json:"follow_ups_total"`
 	Next           []nextAction       `json:"next"`
 	Errors         []string           `json:"errors,omitempty"`
+	Warnings       []string           `json:"warnings,omitempty"`
 	// Saved says whether this brief moved the "since" mark for the next one.
 	Saved bool `json:"saved"`
 }
@@ -241,6 +242,7 @@ func doBriefMe(ctx context.Context, dir string, maxLanes int, maxLanesSet bool, 
 		Ready:       rep.Ready,
 		ReadyTotal:  rep.ReadyTotal,
 		Errors:      rep.Errors,
+		Warnings:    rep.Warnings,
 		Attention:   attention(rep, items, e.a.Gates.Human, quotaSummary, designAtt),
 		Next:        rep.Next,
 	}
@@ -485,6 +487,9 @@ func renderBrief(w io.Writer, b operatorBrief, md bool) {
 	}
 	for _, e := range b.Errors {
 		bullet("unavailable: " + e)
+	}
+	for _, warn := range b.Warnings {
+		bullet("warning: " + warn)
 	}
 
 	h("Quota")
