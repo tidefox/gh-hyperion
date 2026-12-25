@@ -443,33 +443,51 @@ scripts/     scrub.sh (gitleaks, deny list and attribution before push)
 6. **Two lanes, operator nearby**: in working hours, on routine items with the Ready contract,
    within the pacing budget. The operator checks in rather than watches.
 
-Proposed next, in this order:
+From 7 on, in this order, each marked built, partly built or not built (checked against the
+code on 2026-12-25):
 
-7. **Ready contract:** `apply` and `claim` refuse an item without it.
-8. **Front door:** the `/hyp-goal` skill, intake to a promoted batch in one yes.
+7. **Ready contract:** `apply` and `claim` refuse an item without it. Built.
+8. **Front door:** the `/hyp-goal` skill, intake to a promoted batch in one yes. Built.
 9. **Pacing:** host pools with a mode each, the window reserve, the claim's fit check and
-   the `parked` state (ADRs 0013, 0026).
-10. **Proof and architecture gates:** hygiene, the done-when check and the second opinion as
-    stages; proof lines in the pull request; the architecture class and its spec gate (ADR 0014).
+   the `parked` state (ADRs 0013, 0026). Built.
+10. **Proof and architecture gates** (ADR 0014, narrowed by ADR 0023). Partly built. Built:
+    the verify verdict at the head that `hyp push` requires, the tier, the proof line on the
+    pull request, the `architecture` class in an item's block and the tier M reviewer (off
+    unless `review.reviewer` names one; only a Claude reviewer exists). ADR 0023 dropped
+    `hygiene` and the done-when check as stages. Missing:
+    - code does not mark an item `architecture` from its predicted paths;
+    - no spec gate before Ready;
+    - a tier L lane gets no human gate and does not go to Needs you for being tier L;
+    - a diff that strays into an architecture path does not stop: `hyp push` only lists the
+      files outside the predicted paths.
 11. **The factory measures itself:** `hyp stats` (merged changes per week of quota, the
-    operator's share against the factory's, first-push green rate, rework). A retro proposes
-    one rule change and the number it should move.
-12. **Harnesses by role.**
+    operator's share against the factory's, first-push green rate, rework). A retro
+    (`/hyp-retro`) proposes rule changes and the number each should move. Built.
+12. **Harnesses by role.** Partly built. A lane takes its harness from `harness.order` and
+    its model by class from `[models]`; the reviewer's model is `review.reviewer`, and code
+    picks its vendor and pool. Missing: the front door and the planner cannot be given a
+    harness, model and pool as roles (the planner runs only on Claude Code, with a model from
+    `--model` or `HYPERION_PLANNER_MODEL` and no pool), and lanes are not spread across
+    subscriptions (the first installed harness wins).
 
 Next, before what is left of 7 to 12:
 
-13. **Hardening** (from the audit of 2026-12-25):
+13. **Hardening** (from the audit of 2026-12-25). Partly built:
     - **Leftover sessions.** A new turn first ends a `claude` that outlived its runner. Built
       (`docs/lanes.md`).
     - **Overlap on changed files.** A claim also compares an item's predicted paths with the
       files that running lanes on this host have changed. Built (`docs/board.md`, "Path
       overlap").
-    - **The sandbox.** bubblewrap around each turn, opt-in per host. Decided
-      (`docs/adr/0038-lanes-sandboxed-with-bubblewrap.md`), not built.
-    - **A verify limit.** Not built. Today the Stop hook's `verify` is cut off after
-      `deadlines.lane_turn_minutes`, and the foreman's cap of two pushes and rebases at once
-      does not count the `verify` runs of lanes' Stop hooks.
-    - **Three recorded runs**, added to `docs/exit-test.md`.
+    - **The sandbox.** bubblewrap around each turn, opt-in per host
+      (`docs/adr/0038-lanes-sandboxed-with-bubblewrap.md`). Built (`docs/lanes.md`, "A
+      sandboxed turn").
+    - **A verify limit.** Partly built: `host.verify_slots` limits how many Stop-hook
+      `verify` runs go at once on a host (`docs/adapter.md`, "Verify slots"). Missing:
+      `verify` has no time limit of its own (it is cut off after
+      `deadlines.lane_turn_minutes`), and the slots and the foreman's cap of two pushes and
+      rebases at once do not count each other.
+    - **Three recorded runs**, added to `docs/exit-test.md`. Not built: it records no run
+      after the audit.
 
 ### Later
 
