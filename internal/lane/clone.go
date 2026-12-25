@@ -158,6 +158,11 @@ func (r Repo) AddClone(ctx context.Context, branch, path, base string) (err erro
 	if _, err := Git(ctx, r.Dir, "-c", "core.hooksPath=/dev/null", "clone", "--quiet", "--shared", "--no-checkout", "--template=", "--", common, path); err != nil {
 		return err
 	}
+	// A commondir file sends git to another repository. This one names the clone's own, and is
+	// there so that a sandbox can show it read only.
+	if err := os.WriteFile(filepath.Join(path, ".git", "commondir"), []byte(".\n"), 0o644); err != nil {
+		return err
+	}
 	in := func(args ...string) error {
 		_, err := Git(ctx, path, args...)
 		return err
