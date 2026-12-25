@@ -255,10 +255,12 @@ itself.
   still running when the turn ends is killed and leaves no verdict and no try.
 - Everything a lane starts can reach the socket: it inherits `HYPERION_RUNNER_SOCKET`, so a
   test or script that runs `hyp hook` or `hyp lane report` asks the lane's real runner. A
-  project's tests should unset it. A verify lasts only as long as its asker's connection: one
-  still waiting when the asker goes is not started, and one that runs is killed, with no
-  verdict and no try. The Stop hook waits for its reply, so its verify runs and is recorded.
-  A heartbeat or report already sent is carried out whether or not its asker waits.
+  project's tests should unset it. Nothing is started for an asker whose connection has ended:
+  no verify, report or heartbeat, and nothing is journaled for it. A verify lasts only as long
+  as that connection: one that runs when the asker goes is killed, with no verdict and no try.
+  The Stop hook waits for its reply, so its verify runs and is recorded. A report the runner
+  has started is finished, even if its asker goes or the turn ends; the runner waits for it,
+  for at most 2 minutes.
 - A hook that cannot reach the runner never blocks the agent. A `verify` that cannot writes no
   verdict, so the runner journals the turn as a `failure`.
 

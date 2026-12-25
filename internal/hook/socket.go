@@ -78,9 +78,10 @@ type Handlers struct {
 }
 
 // Serve listens on a new socket, private to the user, until stop is called or ctx ends.
-// Verifies run one at a time, and so do reports: both count what the journal holds. A verify
-// lasts no longer than its asker's connection. stop cancels what is still running, waits for
-// it and removes the socket; it may be called twice.
+// Verifies run one at a time, and so do reports: both count what the journal holds. Nothing is
+// started for an asker that has gone. A verify lasts no longer than its asker's connection; a
+// report that has started is finished. stop cancels a running verify, waits for what is still
+// running and removes the socket; it may be called twice.
 func Serve(ctx context.Context, h Handlers) (path string, stop func(), err error) {
 	// A directory of its own, near the root: a socket's path may be about 100 bytes long.
 	dir, err := os.MkdirTemp("", "hyp-run-*")
@@ -150,9 +151,9 @@ func (s *server) serve(ctx context.Context, conn net.Conn) {
 	} else if q.Op == OpVerify {
 		asked, done := whileAsked(ctx, conn)
 		defer done()
-		reply = s.answer(asked, q)
+		reply = s.answer(asked, q, nil) // asked ends when the asker goes
 	} else {
-		reply = s.answer(ctx, q)
+		reply = s.answer(ctx, q, func() bool { return gone(conn) })
 	}
 	conn.SetWriteDeadline(time.Now().Add(socketWait))
 	json.NewEncoder(conn).Encode(reply)
@@ -171,7 +172,21 @@ func whileAsked(ctx context.Context, conn net.Conn) (context.Context, context.Ca
 	return ctx, cancel
 }
 
-func (s *server) answer(ctx context.Context, q Request) Reply {
+// goneWait is how long gone waits to see an asker go. What has already happened is read at
+// once, so the wait is only spent on an asker that is still there.
+const goneWait = 20 * time.Millisecond
+
+// gone says whether the asker's connection has ended, as whileAsked has it, for a request
+// that is about to start and will not be given up after.
+func gone(conn net.Conn) bool {
+	conn.SetReadDeadline(time.Now().Add(goneWait))
+	_, err := io.Copy(io.Discard, conn)
+	return !errors.Is(err, os.ErrDeadlineExceeded)
+}
+
+const askerGone = "the asker has gone"
+
+func (s *server) answer(ctx context.Context, q Request, gone func() bool) Reply {
 	switch q.Op {
 	case OpHeartbeat:
 		// The Stop and verify beats are verify's to write: the runner judges a turn by them.
@@ -179,6 +194,9 @@ func (s *server) answer(ctx context.Context, q Request) Reply {
 			return Reply{Error: fmt.Sprintf("a heartbeat of event %q is refused", q.Event)}
 		}
 		in := Input{Event: q.Event, SessionID: q.Session, ToolName: q.Tool, NotificationType: q.NotificationType, Message: q.Message}
+		if gone() {
+			return Reply{Error: askerGone}
+		}
 		if err := s.h.Heartbeat(in); err != nil {
 			return Reply{Error: err.Error()}
 		}
@@ -203,7 +221,13 @@ func (s *server) answer(ctx context.Context, q Request) Reply {
 		if oneLine(q.Reason) == "" {
 			return Reply{Error: "a report needs a reason"}
 		}
-		done, err := s.h.Report(ctx, q.Reason)
+		// Asked here, after the wait for the report before this one.
+		if gone() {
+			return Reply{Error: askerGone}
+		}
+		// Half a report would be a journaled reason and an item not moved, so from here
+		// neither the turn's end nor the asker's cuts it. The handler sets its own limit.
+		done, err := s.h.Report(context.WithoutCancel(ctx), q.Reason)
 		reply := Reply{Report: &done}
 		if err != nil {
 			reply.Error = err.Error()
