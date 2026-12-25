@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 )
 
 // With -z, git ends each record with NUL, which a commit message cannot hold. Hash, name
@@ -24,7 +26,7 @@ func Unpushed(dir, head, remote string) ([]Commit, error) {
 
 func logRevs(dir string, revs ...string) ([]Commit, error) {
 	args := append([]string{"log", "-z", "--no-merges", "--format=" + logFormat}, revs...)
-	cmd := exec.Command("git", append(args, "--")...)
+	cmd := exec.Command("git", clonedir.Args(dir, append(args, "--")...)...)
 	cmd.Dir = dir
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

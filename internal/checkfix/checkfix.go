@@ -28,6 +28,7 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/cmdenv"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 )
 
 // Status is the verdict for one fix commit.
@@ -588,7 +589,7 @@ func diffTree(ctx context.Context, dir, parent, sha string) ([]fileChange, error
 }
 
 func gitBytes(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", clonedir.Args(dir, args...)...)
 	cmd.Dir = dir
 	cmd.Env = lane.LaneEnv(os.Environ())
 	var out, errb bytes.Buffer

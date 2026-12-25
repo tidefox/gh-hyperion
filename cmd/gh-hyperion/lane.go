@@ -18,6 +18,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
@@ -661,6 +662,10 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 		if rec, err := lane.ReadState(jr, a.Project.Name, item.ID); err == nil && rec.Root != "" {
 			root = rec.Root
 		}
+		// Run from inside a lane clone, -C is not the repository the branch is kept in.
+		if _, ok := clonedir.Top(repo.Dir); ok {
+			repo.Dir = root
+		}
 		if err := finishWorktree(ctx, a.Commands.Cleanup, root, a.Project.Name, item.ID, repo, &res, force, step, stderr); err != nil {
 			return doneResult{}, err
 		}
@@ -904,8 +909,15 @@ func finishWorktree(ctx context.Context, cleanup, root, project, item string, re
 	wt := res.Worktree
 	if _, err := os.Stat(wt); err != nil {
 		step("worktree %s already gone", wt)
-		repo.Git(ctx, "worktree", "prune")
+		forgetDir(ctx, repo, step)
 		return nil
+	}
+	// A lane clone holds the only copy of its branch, and a cleanup may remove the directory.
+	if lane.IsClone(wt) {
+		if err := repo.KeepBranch(ctx, wt, force); err != nil {
+			return fmt.Errorf("%w (--force removes it anyway)", err)
+		}
+		step("branch %s fetched from %s", res.Branch, wt)
 	}
 	if cleanup != "" {
 		expanded, err := adapter.ExpandRoot(cleanup, root)
@@ -930,7 +942,7 @@ func finishWorktree(ctx context.Context, cleanup, root, project, item string, re
 		}
 	}
 	if _, err := os.Stat(wt); err != nil { // a cleanup such as `make clean-worktrees` may remove it itself
-		repo.Git(ctx, "worktree", "prune")
+		forgetDir(ctx, repo, step)
 		step("worktree %s removed by the cleanup", wt)
 		return nil
 	}
@@ -939,6 +951,14 @@ func finishWorktree(ctx context.Context, cleanup, root, project, item string, re
 	}
 	step("worktree %s removed", wt)
 	return nil
+}
+
+// forgetDir drops what the repository records of a lane directory that is already gone.
+func forgetDir(ctx context.Context, repo lane.Repo, step func(string, ...any)) {
+	repo.Git(ctx, "worktree", "prune")
+	if err := repo.ReleaseClones(ctx); err != nil {
+		step("removed clones not released: %v", err)
+	}
 }
 
 // prReadPerms is the narrowest GitHub App permission set that reads a pull request's state
@@ -1112,6 +1132,10 @@ func doLaneSweep(ctx context.Context, dir string, dryRun bool, stderr io.Writer)
 	topDir, err := lane.Git(ctx, dir, "rev-parse", "--show-toplevel")
 	if err != nil {
 		return lane.SweepResult{}, err
+	}
+	// A lane clone's own branches are not the project's: sweep the repository it came from.
+	if source, ok := clonedir.Source(topDir); ok {
+		topDir = source
 	}
 	repo := lane.Repo{Dir: topDir}
 

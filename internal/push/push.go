@@ -25,6 +25,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 )
 
 // Remote is a GitHub repository.
@@ -239,7 +241,7 @@ func Git(ctx context.Context, dir string, env []string, args ...string) (string,
 // carries git's stderr and stdout, which never hold the header (git does not print config
 // values); stdout matters for push --porcelain, which reports why a ref was rejected there.
 func git(ctx context.Context, dir string, env []string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, clonedir.Args(dir, args...)...)...)
 	cmd.Env = env
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr

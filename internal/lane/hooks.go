@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 )
 
 // commitMsgScript is scripts/commit-msg, the hook that stamps the attribution trailer; a
@@ -37,22 +39,45 @@ type HookOpts struct {
 // reads per worktree). That hides the project's other hooks, so each of them is passed
 // through by a one-line script. A project with attribution turned off keeps its hooks as
 // they are.
+//
+// A lane clone has hooks of its own, and a sandbox does not show the main checkout's: the
+// project's hooks are copied into the clone, and the lane's commit-msg hook goes there too,
+// where a sandbox shows it read only.
 func InstallHooks(ctx context.Context, worktree string, o HookOpts) error {
-	if !o.Enabled {
+	source, clone := clonedir.Source(worktree)
+	if !o.Enabled && !clone {
 		return nil
 	}
-	orig, err := Git(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
+	from := worktree
+	if clone {
+		from = source
+	}
+	orig, err := Git(ctx, from, "rev-parse", "--path-format=absolute", "--git-path", "hooks")
 	if err != nil {
 		return err
 	}
 	dir := filepath.Join(worktree, Dir, HooksDir)
+	bots := filepath.Join(worktree, Dir, FileBots)
+	own := filepath.Join(orig, "commit-msg") // the project's commit-msg hook, which the lane's runs last
+	if clone {
+		dir = filepath.Join(worktree, ".git", "hooks")
+		bots = filepath.Join(dir, "hyperion-bots.txt")
+		own = filepath.Join(dir, "commit-msg.project")
+	}
 	if filepath.Clean(orig) == dir {
 		return nil // already installed
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	bots := filepath.Join(worktree, Dir, FileBots)
+	if clone {
+		if err := copyHooks(orig, dir, o.Enabled); err != nil {
+			return err
+		}
+		if !o.Enabled {
+			return nil
+		}
+	}
 	if err := os.WriteFile(bots, []byte("# authors whose commits get the trailer (attribution.bots)\n"+strings.Join(o.Bots, "\n")+"\n"), 0o644); err != nil {
 		return err
 	}
@@ -70,19 +95,16 @@ func InstallHooks(ctx context.Context, worktree string, o HookOpts) error {
 		fmt.Fprintf(&w, "HYPERION_HYP=${HYPERION_HYP:-%s}\nexport HYPERION_HYP\n", shq(o.Hyp))
 	}
 	fmt.Fprintf(&w, "%s \"$@\" || exit\n", shq(filepath.Join(dir, HookStamp)))
-	fmt.Fprintf(&w, "if [ -x %[1]s ]; then exec %[1]s \"$@\"; fi\nexit 0\n", shq(filepath.Join(orig, "commit-msg")))
+	fmt.Fprintf(&w, "if [ -x %[1]s ]; then exec %[1]s \"$@\"; fi\nexit 0\n", shq(own))
 	if err := os.WriteFile(filepath.Join(dir, "commit-msg"), []byte(w.String()), 0o755); err != nil {
 		return err
 	}
+	if clone {
+		return nil
+	}
 	// Pass the project's other hooks through.
-	ents, _ := os.ReadDir(orig)
-	sort.Slice(ents, func(i, j int) bool { return ents[i].Name() < ents[j].Name() })
-	for _, e := range ents {
-		n := e.Name()
-		if n == "commit-msg" || !gitHooks[n] || e.IsDir() {
-			continue
-		}
-		if st, err := os.Stat(filepath.Join(orig, n)); err != nil || st.Mode()&0o111 == 0 {
+	for _, n := range projectHooks(orig) {
+		if n == "commit-msg" {
 			continue
 		}
 		pass := fmt.Sprintf("#!/bin/sh\n# Written by hyp claim: the project's own %s hook.\nexec %s \"$@\"\n", n, shq(filepath.Join(orig, n)))
@@ -95,6 +117,42 @@ func InstallHooks(ctx context.Context, worktree string, o HookOpts) error {
 	}
 	_, err = Git(ctx, worktree, "config", "--worktree", "core.hooksPath", dir)
 	return err
+}
+
+// projectHooks names the executable git hooks in dir, sorted.
+func projectHooks(dir string) []string {
+	ents, _ := os.ReadDir(dir)
+	var names []string
+	for _, e := range ents {
+		n := e.Name()
+		if !gitHooks[n] || e.IsDir() {
+			continue
+		}
+		if st, err := os.Stat(filepath.Join(dir, n)); err != nil || !st.Mode().IsRegular() || st.Mode()&0o111 == 0 {
+			continue
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// copyHooks copies the project's hooks in orig, following links, into a lane clone's hooks
+// directory dir. With chained, commit-msg is put aside for the lane's own hook to run.
+func copyHooks(orig, dir string, chained bool) error {
+	for _, n := range projectHooks(orig) {
+		b, err := os.ReadFile(filepath.Join(orig, n))
+		if err != nil {
+			return err
+		}
+		if n == "commit-msg" && chained {
+			n = "commit-msg.project"
+		}
+		if err := os.WriteFile(filepath.Join(dir, n), b, 0o755); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // shq quotes s for a POSIX shell.
