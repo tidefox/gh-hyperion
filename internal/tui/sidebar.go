@@ -325,6 +325,9 @@ func (p *factPanel) item(it view.Item) {
 		if it.Size != "" {
 			p.field("Size", t.text(clean(it.Size)))
 		}
+		if it.Held != "" {
+			p.field("Held back", t.text(clean(it.Held)))
+		}
 		if len(it.WaitsOn) > 0 {
 			p.field("Waits on", t.text(clean(strings.Join(it.WaitsOn, ", "))))
 		}
