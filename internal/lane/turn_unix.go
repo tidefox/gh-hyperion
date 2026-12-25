@@ -20,7 +20,7 @@ import (
 
 // The turn lock says whether a headless lane runs, with no terminal to ask: the runner holds it
 // for as long as its turn lasts, and the kernel frees it if the runner dies. The lock file also
-// names the turn's processes, for StopTurn.
+// names the turn's processes, for StopTurn and for the next turn.
 
 // stopWait is how long StopTurn waits for a runner it asked to end before it kills it.
 var stopWait = 15 * time.Second
@@ -152,15 +152,28 @@ func StopTurn(jr *journal.Journal, project, item string) (release func(), ended 
 		}
 	}
 	// A runner that was killed leaves claude running, with the lock free.
-	if h := readTurnProcs(path).Harness; h.alive() {
-		ended = true
-		killTree(h.PID)
-		for deadline := time.Now().Add(stopWait); h.alive(); time.Sleep(50 * time.Millisecond) {
-			if time.Now().After(deadline) {
-				release()
-				return nil, false, fmt.Errorf("claude (pid %d) of %s did not end", h.PID, item)
-			}
+	found, err := endLeftover(readTurnProcs(path).Harness)
+	if err != nil {
+		release()
+		return nil, false, fmt.Errorf("%s: %w", item, err)
+	}
+	return release, ended || found, nil
+}
+
+// killLeftover is killTree, unless a test stands in for a process that cannot be ended.
+var killLeftover = killTree
+
+// endLeftover ends a claude that outlived its runner, with its process tree. found says whether
+// the very process h names was still running; a reused id is left alone.
+func endLeftover(h turnProc) (found bool, err error) {
+	if !h.alive() {
+		return false, nil
+	}
+	killLeftover(h.PID)
+	for deadline := time.Now().Add(stopWait); h.alive(); time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			return true, fmt.Errorf("claude (pid %d) left by an earlier turn did not end", h.PID)
 		}
 	}
-	return release, ended, nil
+	return true, nil
 }

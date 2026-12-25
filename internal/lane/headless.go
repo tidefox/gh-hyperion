@@ -35,6 +35,10 @@ import (
 // under -p, so the entry says which rule the lane is missing, or that a deny rule held.
 const KindPermissionDenied = "permission_denied"
 
+// KindLeftoverEnded is a claude that outlived its runner and was ended, with its process tree,
+// before the next turn began.
+const KindLeftoverEnded = "leftover_ended"
+
 // KindTurn is the start of a headless turn: the session claude is given, whether it is
 // resumed, and what asked for the turn.
 const KindTurn = usage.KindHeadlessTurn
@@ -226,8 +230,9 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		return TurnResult{}, fmt.Errorf("a headless turn of %s is already running: %w", rec.Item, err)
 	}
 	defer release()
-	// The lock file names what runs the turn, for StopTurn.
-	procs := turnProcs{Runner: procOf(os.Getpid())}
+	// The lock file names what runs the turn, for StopTurn. A claude that an earlier runner left
+	// stays named until it has ended.
+	procs := turnProcs{Runner: procOf(os.Getpid()), Harness: readTurnProcs(lockPath).Harness}
 	if err := writeTurnProcs(lockPath, procs); err != nil {
 		return TurnResult{}, err
 	}
@@ -240,6 +245,17 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		}
 		_, err := t.Journal.Append(rec.Project, rec.Item, KindFailure, fields)
 		return TurnResult{Reason: reason}, err
+	}
+	// A runner that was killed frees the lock and can leave its claude running: two sessions
+	// must not share the worktree.
+	left := procs.Harness
+	if found, err := endLeftover(left); err != nil {
+		return fail("the turn did not start: "+err.Error(), "")
+	} else if found {
+		fmt.Fprintf(out, "hyperion: ended claude (pid %d) left by an earlier turn\n", left.PID)
+		if _, err := t.Journal.Append(rec.Project, rec.Item, KindLeftoverEnded, map[string]any{"pid": left.PID}); err != nil {
+			return TurnResult{}, err
+		}
 	}
 	// A lane with no private config directory or no token would run on the user's own login, or
 	// none ("Not logged in"): start nothing.
