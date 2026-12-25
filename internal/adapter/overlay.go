@@ -21,6 +21,9 @@ type Host struct {
 	Name     string `toml:"name" json:"name,omitempty"`         // label shown in hyp status; never the machine's name unless the operator chooses it
 	Lanes    int    `toml:"lanes" json:"lanes,omitempty"`       // this host's lane width, 1 to project.max_lanes; 0 means not set
 	Worktree string `toml:"worktree" json:"worktree,omitempty"` // this host's worktree path, in the form of project.worktree
+	// VerifySlots is how many Stop-hook verifies may run at once on this host, 1 to
+	// MaxLanesLimit; 0 means not set, so there is no limit.
+	VerifySlots int `toml:"verify_slots" json:"verify_slots,omitempty"`
 }
 
 // overlayDoc is the closed list of tables the overlay may hold. Anything else in the file is
@@ -50,7 +53,7 @@ func IsPolicyKey(key string) bool {
 // A key under host. has no committed value; the others fall back to the adapter, then to the
 // default.
 var hostKeyList = []string{
-	"host.name", "host.lanes", "host.worktree", "harness.order",
+	"host.name", "host.lanes", "host.worktree", "host.verify_slots", "harness.order",
 	"models.route", "models.large_min_remaining",
 	"models.claude.small", "models.claude.medium", "models.claude.large",
 	"models.agy.small", "models.agy.medium", "models.agy.large",
@@ -150,9 +153,9 @@ func (a *Adapter) applyOverlay(path, adapterPath string, md toml.MetaData) error
 		}
 		top, _, _ := strings.Cut(k, ".")
 		if slices.Contains(policyTables, top) {
-			errs.List = append(errs.List, Error{Key: k, Msg: "is a policy key; the host overlay takes host keys only (host.name, host.lanes, host.worktree, harness.order, models), and policy is read from " + FileName + " on the default branch"})
+			errs.List = append(errs.List, Error{Key: k, Msg: "is a policy key; the host overlay takes host keys only (host.name, host.lanes, host.worktree, host.verify_slots, harness.order, models), and policy is read from " + FileName + " on the default branch"})
 		} else {
-			errs.List = append(errs.List, Error{Key: k, Msg: "unknown key; the host overlay takes host keys only (host.name, host.lanes, host.worktree, harness.order, models)"})
+			errs.List = append(errs.List, Error{Key: k, Msg: "unknown key; the host overlay takes host keys only (host.name, host.lanes, host.worktree, host.verify_slots, harness.order, models)"})
 		}
 	}
 
@@ -204,6 +207,9 @@ func (a *Adapter) validateHost(md toml.MetaData, errs *Errors) {
 	if md.IsDefined("host", "worktree") {
 		checkWorktree("host.worktree", h.Worktree, bad)
 	}
+	if md.IsDefined("host", "verify_slots") && (h.VerifySlots < 1 || h.VerifySlots > MaxLanesLimit) {
+		bad("host.verify_slots", "must be 1 to %d, got %d", MaxLanesLimit, h.VerifySlots)
+	}
 }
 
 // HostKey is one host key as in force: its value as shown and the file it came from, the
@@ -220,6 +226,7 @@ func (a *Adapter) HostKeys() []HostKey {
 		"host.name":                  a.Host.Name,
 		"host.lanes":                 fmt.Sprint(a.Host.Lanes),
 		"host.worktree":              a.Host.Worktree,
+		"host.verify_slots":          fmt.Sprint(a.Host.VerifySlots),
 		"harness.order":              strings.Join(a.Harness.Order, ", "),
 		"models.route":               fmt.Sprint(a.Models.Route),
 		"models.large_min_remaining": fmt.Sprint(a.Models.LargeMinRemaining),

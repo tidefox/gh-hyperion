@@ -195,6 +195,8 @@ func TestOverlayChecksHostKeys(t *testing.T) {
 		"host.lanes zero":            "[host]\nlanes = 0\n",
 		"host.worktree":              "[host]\nworktree = \"../lanes\"\n", // no {slug}
 		"host.name":                  "[host]\nname = \"a b\"\n",
+		"host.verify_slots zero":     "[host]\nverify_slots = 0\n",
+		"host.verify_slots":          "[host]\nverify_slots = 17\n",
 		"harness.order[0]":           "[harness]\norder = [\"emacs\"]\n",
 		"harness.order":              "[harness]\norder = []\n",
 		"models.large_min_remaining": "[models]\nlarge_min_remaining = 101\n",

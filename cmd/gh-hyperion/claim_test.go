@@ -229,7 +229,7 @@ func TestClaimPicksAndSetsUpALane(t *testing.T) {
 		t.Errorf("%s is not private to the user", p)
 	}
 	settings, _ := os.ReadFile(info.Settings)
-	if !strings.Contains(string(settings), "'/opt/hyp/hyp' hook no-wait --project 'acme-widgets' --item 'PVTI_claim0102'") || !strings.Contains(string(settings), `"timeout": 1920`) {
+	if !strings.Contains(string(settings), "'/opt/hyp/hyp' hook no-wait --project 'acme-widgets' --item 'PVTI_claim0102'") || !strings.Contains(string(settings), `"timeout": 3720`) {
 		t.Errorf("settings = %s", settings)
 	}
 	// The settings install the lane's hooks, and `claude --resume` reads them again, so they
