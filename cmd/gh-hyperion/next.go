@@ -90,6 +90,10 @@ type nextReport struct {
 	Ready        []nextReady    `json:"ready"`
 	ReadyTotal   int            `json:"ready_total"`
 	Errors       []string       `json:"errors,omitempty"`
+	// Warnings say what a claim decision here could not check.
+	Warnings []string `json:"warnings,omitempty"`
+	// changed is what each running lane has changed, by item ID (lane.RunningChanges).
+	changed map[string][]string
 }
 
 type nextAction struct {
@@ -445,7 +449,13 @@ func doNextOn(ctx context.Context, e *laneEnv, items []board.Item, stderr io.Wri
 	}
 
 	// Head of Ready, in claim order.
-	rep.Ready, rep.ReadyTotal = buildReady(items, e.a, len(running))
+	// Without the records every lane would be warned about for the wrong reason, so say once.
+	if local, err := openLaneRecords(e.jr, e.a.Project.Name); err != nil {
+		rep.Warnings = append(rep.Warnings, "the files running lanes changed cannot be read, so only predicted paths are compared: "+oneLine(err.Error(), 200))
+	} else {
+		rep.changed, rep.Warnings = lane.RunningChanges(ctx, items, local, e.a.Project.Base)
+	}
+	rep.Ready, rep.ReadyTotal = buildReady(items, e.a, len(running), rep.changed)
 
 	// Decide what should happen next and why.
 	rep.Next = decideNext(rep, items, e.a)
@@ -778,7 +788,7 @@ func strField(e journal.Entry, key string) string {
 	return s
 }
 
-func buildReady(items []board.Item, a *adapter.Adapter, runningCount int) ([]nextReady, int) {
+func buildReady(items []board.Item, a *adapter.Adapter, runningCount int, changed map[string][]string) ([]nextReady, int) {
 	var cands []board.Item
 	for _, it := range items {
 		if it.Status == board.Ready {
@@ -809,6 +819,7 @@ func buildReady(items []board.Item, a *adapter.Adapter, runningCount int) ([]nex
 		} else {
 			_, err := lane.Pick(lane.PickInput{
 				Items:    items,
+				Changed:  changed,
 				MaxLanes: a.Project.MaxLanes,
 				Gates:    a.Gates.Human,
 				Only:     it.ID,
@@ -1013,6 +1024,7 @@ func decideNext(rep nextReport, items []board.Item, a *adapter.Adapter) []nextAc
 		free := a.Project.MaxLanes - len(rep.Lanes)
 		plan, err := lane.Pick(lane.PickInput{
 			Items:    items,
+			Changed:  rep.changed,
 			MaxLanes: a.Project.MaxLanes,
 			Gates:    a.Gates.Human,
 		})
@@ -1182,6 +1194,10 @@ func printNext(w io.Writer, r nextReport) {
 			parts = append(parts, l.Title)
 			fmt.Fprintf(w, "  %s\n", strings.Join(parts, "  "))
 		}
+	}
+
+	for _, warn := range r.Warnings {
+		fmt.Fprintf(w, "Warning: %s\n", warn)
 	}
 
 	if len(r.PullRequests) == 0 {

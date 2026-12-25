@@ -126,7 +126,7 @@ func TestBriefNextSkipsItemsAboveSizeMAndSaysWhy(t *testing.T) {
 	}
 	next := func(items ...board.Item) nextAction {
 		t.Helper()
-		ready, total := buildReady(items, a, 0)
+		ready, total := buildReady(items, a, 0, nil)
 		acts := decideNext(nextReport{Ready: ready, ReadyTotal: total}, items, a)
 		if len(acts) != 1 {
 			t.Fatalf("actions = %+v, want one", acts)
@@ -158,7 +158,7 @@ func TestBriefNextSkipsItemsAboveSizeMAndSaysWhy(t *testing.T) {
 	}
 
 	// The operator brief clips a Ready item's block at 100 bytes; the way out must survive it.
-	ready, _ := buildReady([]board.Item{item("big", "XL")}, a, 0)
+	ready, _ := buildReady([]board.Item{item("big", "XL")}, a, 0, nil)
 	if got := clipText(ready[0].Blocked, 100); !strings.Contains(got, sizeCapAdvice) {
 		t.Errorf("clipped block %q lacks %q", got, sizeCapAdvice)
 	}

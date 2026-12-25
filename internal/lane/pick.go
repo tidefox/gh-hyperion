@@ -81,12 +81,15 @@ func ResolveHostMaxLanes(flagVal int, flagSet bool, envVal string, hostVal, ceil
 
 // PickInput is what the claim decides from.
 type PickInput struct {
-	Items    []board.Item // the whole board, in board order
-	Local    []Info       // open lane records on this host (*.lane.json), which do not lag the board
-	MaxLanes int          // effective lane width in force (1 to project.max_lanes)
-	Gates    []string     // the adapter's gates.human: labels a human decides on
-	Attended bool         // a human is here, so gated items may be claimed
-	Only     string       // a reference to the one item to claim, as board.Find reads it; empty to pick
+	Items []board.Item // the whole board, in board order
+	Local []Info       // open lane records on this host (*.lane.json), which do not lag the board
+	// Changed holds, by item ID, the files a running lane has changed (RunningChanges). They
+	// count with its predicted paths; a lane with no entry is judged by those alone.
+	Changed  map[string][]string
+	MaxLanes int      // effective lane width in force (1 to project.max_lanes)
+	Gates    []string // the adapter's gates.human: labels a human decides on
+	Attended bool     // a human is here, so gated items may be claimed
+	Only     string   // a reference to the one item to claim, as board.Find reads it; empty to pick
 	// AnySize is set for an operator-run claim (`hyp claim --self`). Unset, the pick is the
 	// foreman's and passes over an item above Size M (ADR 0029). --attended does not set it.
 	AnySize bool
@@ -327,17 +330,60 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 		if conflicts(it.ID, spec, r.ID, runSpecs[i]) {
 			return no(fmt.Sprintf("it conflicts with lane %s (%s)", r.Lane, Describe(r)), "waits on lane "+r.Lane+" (conflict)")
 		}
+		// The file comes before the lane's title: `hyp brief --me` clips a long reason.
+		if f := changedOverlap(spec.Paths, in.Changed[r.ID]); f != "" {
+			return no(fmt.Sprintf("its paths overlap lane %s at %s, which that lane changed (%s)", r.Lane, f, Describe(r)),
+				fmt.Sprintf("waits on lane %s (paths overlap)", r.Lane))
+		}
 		if Overlap(spec.Paths, runSpecs[i].Paths) {
 			why, short := "its paths overlap", "paths overlap"
+			at := ""
 			if len(spec.Paths) == 0 {
 				why, short = "it predicts no paths, so it may overlap", "no predicted paths"
 			} else if len(runSpecs[i].Paths) == 0 {
 				why, short = "that lane predicts no paths, so it may overlap", "no predicted paths"
+			} else {
+				at = " at " + predictedOverlap(spec.Paths, runSpecs[i].Paths)
 			}
-			return no(fmt.Sprintf("%s lane %s (%s)", why, r.Lane, Describe(r)), fmt.Sprintf("waits on lane %s (%s)", r.Lane, short))
+			return no(fmt.Sprintf("%s lane %s%s (%s)", why, r.Lane, at, Describe(r)), fmt.Sprintf("waits on lane %s (%s)", r.Lane, short))
 		}
 	}
 	return spec, "", ""
+}
+
+// changedOverlap returns the first of the changed files that the predicted paths cover, or ""
+// if none. A file name is the lane's text, so one with odd characters is quoted. An item that
+// predicts no paths is left to Overlap, which says so.
+func changedOverlap(paths, changed []string) string {
+	if len(paths) == 0 {
+		return ""
+	}
+	for _, f := range changed {
+		if Overlap(paths, []string{f}) {
+			if q := strconv.QuoteToGraphic(f); q != `"`+f+`"` {
+				return q
+			}
+			return f
+		}
+	}
+	return ""
+}
+
+// predictedOverlap names where two overlapping sets of predicted paths meet: the narrower
+// path of the first pair that overlaps.
+func predictedOverlap(a, b []string) string {
+	for _, x := range a {
+		for _, y := range b {
+			if !Overlap([]string{x}, []string{y}) {
+				continue
+			}
+			if x == "." || (y != "." && len(y) > len(x)) {
+				return y
+			}
+			return x
+		}
+	}
+	return ""
 }
 
 // splitParentReason says why an item that was split is not claimed. `hyp brief --me` clips

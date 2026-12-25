@@ -42,7 +42,8 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       width is full (--max-lanes, else $HYPERION_MAX_LANES, else host.lanes of the host
       overlay, else project.max_lanes; 1 up to
       project.max_lanes, which is the project's ceiling), passes over an item whose
-      predicted paths overlap a running lane's, passes over an L or XL item (M is the largest
+      predicted paths overlap a running lane's, or a file that lane's worktree here has
+      changed, passes over an L or XL item (M is the largest
       the foreman claims, ADR 0029; a named one refuses; split it with hyp board split, or
       claim it with --self), and refuses when a host quota pool configured
       for the chosen harness (pools.toml, docs/adapter.md) would cross its weekly
@@ -424,9 +425,14 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 			return "", nil
 		}
 	}
+	changed, warnings := lane.RunningChanges(ctx, items, local, a.Project.Base)
+	for _, w := range warnings {
+		fmt.Fprintln(stderr, "claim: warning:", w)
+	}
 	plan, err := lane.Pick(lane.PickInput{
 		Items:                items,
 		Local:                local,
+		Changed:              changed,
 		MaxLanes:             width.Value,
 		Gates:                a.Gates.Human,
 		Attended:             o.attended,
