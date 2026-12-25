@@ -109,6 +109,11 @@ nothing that opens the board or mints an App token (a test holds that).
 | `no-wait` | PreToolUse | Waiting is refused with the reason above. Text that only mentions a wait command (a commit message, a grep) passes |
 | `verify` | Stop | The turn does not end as done until `commands.verify` passes |
 
+On a host that opts in to the sandbox (ADR 0038), a headless lane's hooks and
+`hyp lane report` do not write the journal or the heartbeat themselves: they ask the lane's
+runner over a socket, and the runner runs `commands.verify` and records the exit status
+(`docs/lanes.md`, "Asking the runner"). The rest of this section and the next hold either way.
+
 A hook that cannot read its input, the journal or its record never blocks the agent: it
 says so on standard error and exits 0. The one exception is `verify`, below.
 

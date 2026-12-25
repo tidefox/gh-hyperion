@@ -197,6 +197,12 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 		blocked := false
 		free, waited, err := waitSlot(ctx, jr.Root, slots, slotLimit(timeout), func() { blocked = true })
 		waitedFields["slot_wait_seconds"] = int(waited.Round(time.Second) / time.Second)
+		if ctx.Err() != nil {
+			if free != nil {
+				free()
+			}
+			return stopped
+		}
 		if err != nil {
 			// The command never ran, so this is no verify try; a lane nobody verified must
 			// not pass.
@@ -218,6 +224,9 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 		ran = true
 	}
 	release()
+	if ctx.Err() != nil {
+		return stopped
+	}
 	// The verdict rides on the entry this run writes: the commit it ran at, and whether it
 	// checked that commit alone (a tree edited or a head moved during the run did not).
 	after, nowDirty := headState(ctx, rec.Worktree)
@@ -258,6 +267,10 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 	WriteBeat(jr, rec, Beat{Event: "Stop", Session: session, Failed: true})
 	return Answer{Notice: "hyperion: " + reason + "; this lane ends as failed"}
 }
+
+// stopped answers a verify whose caller gave up, as a runner does when its turn ends: the
+// command was cut off, so there is no verdict and no try.
+var stopped = Answer{Notice: "hyperion: verify was stopped with its turn"}
 
 // loadAdapter reads the adapter from the lane's project root. A record without one (it was
 // not written by a claim that knows the rule) fails rather than looking in the worktree.

@@ -67,6 +67,10 @@ func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "hook "+args[0]+":", err)
 		return 0
 	}
+	if socket := os.Getenv(hook.SocketEnv); socket != "" {
+		askRunner(args[0], socket, in, stdout, stderr)
+		return 0
+	}
 	jr, err := journal.New("")
 	if err != nil {
 		fmt.Fprintln(stderr, "hook "+args[0]+":", err)
@@ -108,17 +112,61 @@ func hookCmd(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 	case "verify":
 		fmt.Fprintln(stderr, hook.VerifyMark)
-		if msg := adapterSkew(rec); msg != "" {
-			// Not the lane's fault, and not a verify try: nothing is journaled as a failure.
-			hook.WriteBeat(jr, rec, hook.Beat{Event: "Stop", Session: in.SessionID})
-			stdout.Write(hook.Answer{Notice: msg}.JSON())
-			return 0
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 24*time.Hour)
 		defer cancel()
-		stdout.Write(hook.Verify(ctx, jr, rec, in.SessionID, verifyRunner).JSON())
+		stdout.Write(stopAnswer(ctx, jr, rec, in.SessionID, verifyRunner).JSON())
 	}
 	return 0
+}
+
+// stopAnswer is the Stop hook's work, done by the hook itself or by the lane's runner.
+func stopAnswer(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session string, run hook.Runner) hook.Answer {
+	if msg := adapterSkew(rec); msg != "" {
+		// Not the lane's fault, and not a verify try: nothing is journaled as a failure.
+		hook.WriteBeat(jr, rec, hook.Beat{Event: "Stop", Session: session})
+		return hook.Answer{Notice: msg}
+	}
+	return hook.Verify(ctx, jr, rec, session, run)
+}
+
+// askRunner is a lane hook where the runner serves a socket: the state directory is not the
+// hook's to see, so it asks. no-wait needs nothing from it. A verify that cannot be asked
+// for writes no verdict, which the runner takes as a failed turn.
+func askRunner(name, socket string, in hook.Input, stdout, stderr io.Writer) {
+	switch name {
+	case "no-wait":
+		if why := hook.NoWait(in.ToolName, in.ToolInput); why != "" {
+			stdout.Write(hook.DenyJSON(why))
+		}
+	case "heartbeat":
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := hook.Ask(ctx, socket, hook.Request{
+			Op: hook.OpHeartbeat, Event: in.Event, Session: in.SessionID, Tool: in.ToolName,
+			NotificationType: in.NotificationType, Message: in.Message,
+		})
+		if err != nil {
+			fmt.Fprintln(stderr, "hook heartbeat:", err)
+		}
+	case "verify":
+		fmt.Fprintln(stderr, hook.VerifyMark)
+		r, err := hook.Ask(context.Background(), socket, hook.Request{Op: hook.OpVerify, Session: in.SessionID})
+		if err != nil {
+			stdout.Write(hook.Answer{Notice: "hyperion: verify did not run: " + err.Error()}.JSON())
+			return
+		}
+		stdout.Write(hook.Answer{Block: r.Block, Reason: r.Reason, Notice: r.Notice}.JSON())
+	}
+}
+
+// reportToRunner is `hyp lane report` where the runner serves a socket.
+func reportToRunner(ctx context.Context, socket, reason string) (needsYouResult, error) {
+	r, err := hook.Ask(ctx, socket, hook.Request{Op: hook.OpReport, Reason: reason})
+	var res needsYouResult
+	if r.Report != nil {
+		res = needsYouResult{Item: r.Report.Item, Line: r.Report.Line, Moved: r.Report.Moved, Commented: r.Report.Commented}
+	}
+	return res, err
 }
 
 // conductorGuard is the conversation's PreToolUse hook (internal/conductor). Unlike a lane's
