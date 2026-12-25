@@ -62,6 +62,7 @@ type Adapter struct {
 	Brief       Brief       `toml:"brief" json:"brief"`
 	Labels      Labels      `toml:"labels" json:"labels"`
 	Lab         Lab         `toml:"lab" json:"lab"`
+	Push        Push        `toml:"push" json:"push"`
 
 	// Host, Overlay and Origins come from the per-host overlay (overlay.go) and only Load
 	// fills them: Parse, which reads the adapter on the default branch, never sees it.
@@ -225,6 +226,26 @@ type Brief struct {
 // Labels configures repository label synchronisation (hyp labels sync).
 type Labels struct {
 	File string `toml:"file" json:"file"` // path to the reviewed label file, relative to the project root
+}
+
+// Push says what hyp push checks before anything leaves the host.
+type Push struct {
+	// DenyList turns the host's deny list on for this project. hyp push reads it from the
+	// default branch (DenyListOn), so a lane cannot turn it off.
+	DenyList bool `toml:"deny_list" json:"deny_list"` // default: false
+}
+
+// DenyListOn reads push.deny_list alone from adapter text. Nothing else is checked, so a key
+// this binary does not know, or a mistake elsewhere in the file, does not change the answer.
+// Text that cannot be decoded is an error: whether the list applies is then unknown.
+func DenyListOn(data []byte) (bool, error) {
+	var f struct {
+		Push Push `toml:"push"`
+	}
+	if _, err := toml.Decode(string(data), &f); err != nil {
+		return false, decodeError(err, FileName)
+	}
+	return f.Push.DenyList, nil
 }
 
 // Lab holds switches for what is still changing.

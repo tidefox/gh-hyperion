@@ -96,7 +96,8 @@ func TestPushArmFailureIsReportedAndPushStands(t *testing.T) {
 // A default-branch adapter that does not parse is a warning too, not a refusal to push.
 func TestPushArmWarnsOnAnInvalidAdapter(t *testing.T) {
 	dir, _, gql := automergeProject(t, `auto = "squash"`)
-	gql.adapter = "this is [not toml"
+	// TOML that does not decode refuses the push before this (push_deny_test.go).
+	gql.adapter = "[merge]\nauto = \"squash\"\n" // no board and no verify
 	code, out, errb := pushRun("-C", dir)
 	if code != 0 || !strings.Contains(out, "opened #5") || !strings.Contains(errb, "auto-merge was not armed on #5") {
 		t.Fatalf("code %d\nout: %s\nerr: %s", code, out, errb)
@@ -106,14 +107,15 @@ func TestPushArmWarnsOnAnInvalidAdapter(t *testing.T) {
 	}
 }
 
-// --no-automerge opens the pull request and leaves it unarmed, without reading anything.
+// --no-automerge opens the pull request and leaves it unarmed, without reading anything for
+// it: the one read of the adapter is for push.deny_list.
 func TestPushNoAutomergeSkipsArming(t *testing.T) {
 	dir, api, gql := automergeProject(t, `auto = "squash"`)
 	code, out, errb := pushRun("-C", dir, "--no-automerge")
 	if code != 0 || errb != "" || !strings.Contains(out, "opened #5") {
 		t.Fatalf("code %d\nout: %s\nerr: %q", code, out, errb)
 	}
-	if len(gql.armed) != 0 || gql.queries != 0 || len(gql.refs) != 0 || len(api.perms) != 2 {
+	if len(gql.armed) != 0 || gql.queries != 0 || len(gql.refs) != 1 || len(api.perms) != 2 {
 		t.Errorf("armed %v, queries %d, adapter reads %v, tokens %v", gql.armed, gql.queries, gql.refs, api.perms)
 	}
 }

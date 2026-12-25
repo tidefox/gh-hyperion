@@ -259,9 +259,10 @@ func TestDoctorFailsClosedOnRepositorySettings(t *testing.T) {
 				t.Fatalf("code %d, want 1\n%s", code, out)
 			}
 			failing := lines(out, "FAIL")
-			// A repository no token can read also leaves the agent-context trust unknown.
-			if name == "repository not readable" && len(failing) == 2 && strings.Contains(failing[0], "unknown") {
-				failing = failing[1:]
+			// A repository no token can read also leaves unknown the agent-context trust and
+			// whether the deny list applies.
+			if name == "repository not readable" && len(failing) == 3 && strings.Contains(failing[0], "unknown") && strings.Contains(failing[1], "deny list") {
+				failing = failing[2:]
 			}
 			if len(failing) != 1 || !strings.Contains(failing[0], c.fails) {
 				t.Fatalf("want only %q to fail, got %q\n%s", c.fails, failing, out)

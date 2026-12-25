@@ -16,6 +16,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/agentctx"
 	"github.com/tidefox/gh-hyperion/internal/driver"
+	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/push"
@@ -32,6 +33,9 @@ const doctorUsage = `  gh-hyperion doctor [-C dir]
       (ADR 0037).
       It runs the check a claim runs on the agent-context files (ADR 0017): a FAIL names the
       file and commit a claim would refuse, and a check that cannot finish says unknown.
+      It says whether the host's deny list applies to the project (push.deny_list in the
+      adapter on the default branch) and, when it does, whether it can be read: a FAIL when it
+      is missing, empty or unreadable. No word of it is printed.
       It then reads, as the App, the repository settings Hyperion relies on (auto-merge, the merge
       method merge.auto names, the rules on the base branch and on a lane branch), checks the
       board token's project scope and that the board opens, and, when claude is in
@@ -128,12 +132,47 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 	providerKeys(stdout)
 	specOnlyDrivers(stdout)
 
-	doctorRepo(ctx, *dir, doctorAccess{app, err, remote, oerr, inst, ierr}, line, stdout, stderr)
+	acc := doctorAccess{app, err, remote, oerr, inst, ierr}
+	doctorDeny(ctx, acc, line, stdout, stderr)
+	doctorRepo(ctx, *dir, acc, line, stdout, stderr)
 
 	if failed {
 		return 1
 	}
 	return 0
+}
+
+// doctorDeny says whether the deny list applies to the project, asked as hyp push asks it,
+// and when it does whether the host's list can be used. It never prints a word of the list.
+func doctorDeny(ctx context.Context, acc doctorAccess, line doctorLine, stdout, stderr io.Writer) {
+	const unknown = "whether the deny list applies to this project is known"
+	if why := acc.why(); why != "" {
+		line(false, unknown, why)
+		return
+	}
+	gh, err := acc.app.Mint(ctx, acc.inst, acc.remote.Repo, map[string]string{"contents": "read", "metadata": "read"})
+	if err != nil {
+		line(false, unknown, err.Error())
+		return
+	}
+	defer revoke(gh, "doctor", stderr)
+	repo, err := gh.Repo(ctx, acc.remote.Owner, acc.remote.Repo)
+	if err != nil {
+		line(false, unknown, err.Error())
+		return
+	}
+	on, err := denyListApplies(ctx, gh, acc.remote, repo.DefaultBranch)
+	if err != nil {
+		line(false, unknown, err.Error())
+		return
+	}
+	if !on {
+		fmt.Fprintf(stdout, "info  the deny list does not apply to this project (push.deny_list is not true on %s): hyp push does not read it\n", repo.DefaultBranch)
+		return
+	}
+	_, err = push.LoadDenyList(home.This())
+	line(err == nil, "the deny list applies to this project and can be read",
+		fmt.Sprint(err)+"\nevery push of this project is refused until then")
 }
 
 // doctorFolder says whether the folder has had a yes, without which no foreman, claim or lane
