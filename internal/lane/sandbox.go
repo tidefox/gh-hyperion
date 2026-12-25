@@ -1,0 +1,223 @@
+package lane
+
+// What a sandbox shows of a lane (docs/adr/0038-lanes-sandboxed-with-bubblewrap.md): the turn
+// runs in one, and each verify in another of its own.
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/home"
+	"github.com/tidefox/gh-hyperion/internal/hook"
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/sandbox"
+)
+
+// ErrNotClone is a lane that has no sandbox: its directory is a linked worktree, or a clone
+// made before clones could be shown to a sandbox.
+var ErrNotClone = errors.New("the lane was claimed before this host could sandbox it: stop it (hyp lane stop) and claim again")
+
+// Box is what a host that sandboxes its lanes gives their turns and verifies.
+type Box struct {
+	ReadOnly []string // the host overlay's host.sandbox_read_only
+	Verify   string   // the adapter's commands.verify, as written
+}
+
+// rootFor is the main checkout where the verify command names it, else "".
+func (b Box) rootFor(root string) string {
+	if strings.Contains(b.Verify, "{root}") {
+		return root
+	}
+	return ""
+}
+
+func objectsOf(ctx context.Context, root string) (string, error) {
+	common, err := Repo{Dir: root}.commonDir(ctx)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(common, "objects"), nil
+}
+
+// hypFor is hyp at path as a sandbox is to show it: under the name `hyp` when that is on PATH
+// and is the same binary, so that the lane finds it by name and by path.
+func hypFor(path string) string {
+	named, err := exec.LookPath("hyp")
+	if err != nil || !filepath.IsAbs(named) {
+		return path
+	}
+	a, aerr := os.Stat(named)
+	b, berr := os.Stat(path)
+	if aerr != nil || berr != nil || !os.SameFile(a, b) {
+		return path
+	}
+	return named
+}
+
+// lane is what both of rec's sandboxes show: its own repository, with what could point git or
+// run a command elsewhere read only, and the objects it borrows.
+func (b Box) lane(ctx context.Context, rec Info) (sandbox.Spec, error) {
+	var none sandbox.Spec
+	git := filepath.Join(rec.Worktree, ".git")
+	if _, err := os.Lstat(filepath.Join(git, "commondir")); !IsClone(rec.Worktree) || err != nil {
+		return none, ErrNotClone
+	}
+	objects, err := objectsOf(ctx, rec.Root)
+	if err != nil {
+		return none, err
+	}
+	s := sandbox.Spec{
+		LaneDir: rec.Worktree,
+		// Each directory above a locked file, or the lane could move it aside whole.
+		Pins:    []string{git, filepath.Join(git, "objects"), filepath.Join(git, "objects", "info")},
+		Locked:  []string{filepath.Join(git, "config"), filepath.Join(git, "hooks"), filepath.Join(git, "commondir"), filepath.Join(git, "objects", "info", "alternates")},
+		Objects: objects,
+		Extra:   b.ReadOnly,
+	}
+	if len(rec.Launch.Argv) > 0 {
+		s.Hyp = hypFor(rec.Launch.Argv[0])
+	}
+	return s, nil
+}
+
+// turnSpec is the sandbox of a turn of rec, which runs the binary claude.
+func (b Box) turnSpec(ctx context.Context, rec Info, claude string) (sandbox.Spec, error) {
+	s, err := b.lane(ctx, rec)
+	if err != nil {
+		return s, err
+	}
+	s.ConfigDir, s.Claude = rec.ConfigDir, claude
+	return s, nil
+}
+
+func (b Box) verifySpec(ctx context.Context, rec Info) (sandbox.Spec, error) {
+	s, err := b.lane(ctx, rec)
+	s.Root = b.rootFor(rec.Root)
+	return s, err
+}
+
+// command is claude's turn of rec inside its sandbox. socket is the runner's, "" for none.
+// cleanup removes what was written for the turn.
+//
+// The lane's settings are in the state directory, which no sandbox shows, so the turn gets a
+// copy of its own beside the lane's config directory, where the lane cannot write.
+func (b Box) command(ctx context.Context, rec Info, settings []byte, binary, socket, token, prompt string, resume bool) (*exec.Cmd, func(), error) {
+	claude, err := exec.LookPath(binary)
+	if err != nil {
+		return nil, nil, err
+	}
+	spec, err := b.turnSpec(ctx, rec, claude)
+	if err != nil {
+		return nil, nil, err
+	}
+	rec.Settings = rec.ConfigDir + ".settings.json"
+	if err := lanerec.WriteFilePrivate(rec.Settings, settings); err != nil {
+		return nil, nil, err
+	}
+	cleanup := func() { os.Remove(rec.Settings) }
+	spec.Settings = rec.Settings
+	spec.Env = map[string]string{}
+	maps.Copy(spec.Env, rec.Launch.Env)
+	spec.Env[ClaudeTokenEnv] = token
+	// The private home is thrown away with the turn; this stays for the lane's next one.
+	spec.Env["XDG_CACHE_HOME"] = filepath.Join(rec.ConfigDir, "cache")
+	for _, name := range LaunchDrop() {
+		delete(spec.Env, name)
+	}
+	if socket != "" {
+		spec.Socket = filepath.Dir(socket)
+		spec.Env[hook.SocketEnv] = socket
+	}
+	cmd, err := sandbox.Command(ctx, spec, append([]string{claude}, headlessArgs(rec, prompt, resume)...)...)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	return cmd, cleanup, nil
+}
+
+// Trial is why a turn of rec, or its verify, cannot run in a sandbox, or nil.
+func (b Box) Trial(ctx context.Context, rec Info, claude string) error {
+	turn, err := b.turnSpec(ctx, rec, claude)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(rec.ConfigDir, 0o700); err != nil {
+		return err
+	}
+	verify, err := b.verifySpec(ctx, rec)
+	if err != nil {
+		return err
+	}
+	for _, s := range []sandbox.Spec{turn, verify} {
+		if _, err := sandbox.Trial(ctx, s); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// TrialHost is why no lane of the project at root could run in a sandbox, or nil: what a claim
+// asks before there is a lane. hyp and claude are the binaries, "" when not known.
+func (b Box) TrialHost(ctx context.Context, root, hyp, claude string) error {
+	// A lane's own files are kept from a sandbox anywhere else in Hyperion's state.
+	lanes, err := home.LanesDir()
+	if err != nil {
+		return err
+	}
+	if lanes == "" {
+		return errors.New("sandbox: a sandboxed lane needs Hyperion's home, which this host does not use yet: run hyp home move")
+	}
+	objects, err := objectsOf(ctx, root)
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp("", "hyp-claim-sandbox-*")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	_, err = sandbox.Trial(ctx, sandbox.Spec{
+		LaneDir: tmp, Objects: objects, Extra: b.ReadOnly, Root: b.rootFor(root), Hyp: hyp, Claude: claude,
+	})
+	return err
+}
+
+// Runner runs rec's verify command in a sandbox of its own, whose caches and home are thrown
+// away with it: nothing the lane wrote outside its directory reaches the verdict.
+func (b Box) Runner(rec Info) hook.Runner {
+	return func(ctx context.Context, _, command string, timeout time.Duration) (string, int, bool) {
+		ctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		spec, err := b.verifySpec(ctx, rec)
+		if err != nil {
+			return err.Error(), -1, false
+		}
+		cmd, err := sandbox.Command(ctx, spec, "sh", "-c", command)
+		if err != nil {
+			return err.Error(), -1, false
+		}
+		out := &lastWrites{max: 1 << 20}
+		cmd.Stdout, cmd.Stderr = out, out
+		cmd.WaitDelay = afterExitDelay
+		ownTree(cmd)
+		err = cmd.Run()
+		var exit *exec.ExitError
+		switch {
+		case err == nil:
+			return string(out.buf), 0, false
+		case ctx.Err() != nil:
+			return string(out.buf), -1, errors.Is(ctx.Err(), context.DeadlineExceeded)
+		case errors.As(err, &exit):
+			return string(out.buf), exit.ExitCode(), false
+		}
+		return fmt.Sprintf("%s\n%v", out.buf, err), -1, false
+	}
+}

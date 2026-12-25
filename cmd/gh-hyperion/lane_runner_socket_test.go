@@ -33,7 +33,9 @@ func TestHooksAskTheRunner(t *testing.T) {
 	// The runner's verify runs its own command: here one that the environment decides.
 	rec.Root = t.TempDir()
 	writeFile(t, filepath.Join(rec.Root, ".hyperion.toml"), strings.Replace(goodAdapter, `"make verify"`, `"exit $CODE"`, 1))
-	serveRunner(t, runnerHandlers(jr, rec, []string{"CODE=3"}, io.Discard))
+	serveRunner(t, runnerHandlers(jr, rec, func(ctx context.Context, dir, command string, timeout time.Duration) (string, int, bool) {
+		return hook.ShellEnv(ctx, dir, command, []string{"CODE=3"}, timeout)
+	}, io.Discard))
 	// The hook's own view has no record at all.
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 

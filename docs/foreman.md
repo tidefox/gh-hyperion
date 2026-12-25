@@ -39,6 +39,9 @@ any time.
 - A claim is `hyp claim` followed by the start of the lane's runner, as `hyp lane start` does.
   It claims only for a harness with a headless mode (Claude Code); elsewhere it says so once and
   claims nothing.
+- On a host that sandboxes its lanes (ADR 0038), a claim whose sandbox trial fails changes
+  nothing, and a start or reopen that cannot run in the sandbox hands the item to Needs you
+  (`docs/lanes.md`, "A sandboxed turn").
 - When the adapter on main is newer than this binary, no tick can read the project: it says so
   once, skips its ticks, and goes on by itself once the adapter loads. Turns that run go on.
 - A `push`, a `rebase` and `hyp plan` run beside the loop, by the rules of **Pushes and

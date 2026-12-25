@@ -4,7 +4,6 @@ import (
 	"context"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -12,16 +11,7 @@ import (
 )
 
 func TestClaimAndDoneOnASandboxHost(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	adapterToml := strings.Replace(claimAdapter, `cleanup = "make clean"`, `cleanup = "true"`, 1)
-	e := newClaimEnv(t, adapterToml, "claim-items.json", writeOps)
-	overlay := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "hyperion", "acme-widgets.toml")
-	if err := os.MkdirAll(filepath.Dir(overlay), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(overlay, []byte("[host]\nsandbox = \"bubblewrap\"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	e := sandboxEnv(t, workingBwrap)
 	info := claimed(t, e)
 	if !lane.IsClone(info.Worktree) {
 		t.Fatalf("%s is not a clone", info.Worktree)

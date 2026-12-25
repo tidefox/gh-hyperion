@@ -5,7 +5,6 @@ package lane
 import (
 	"context"
 	"os"
-	"slices"
 	"strings"
 	"testing"
 
@@ -38,18 +37,5 @@ func TestHeadlessTurnServesASocketOnlyWhenAsked(t *testing.T) {
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
 		t.Errorf("the socket outlived the turn: %v", err)
-	}
-}
-
-func TestVerifyEnvHoldsNoCredential(t *testing.T) {
-	r := newHeadlessRig(t)
-	env := VerifyEnv(r.turn.Environ, r.rec)
-	for _, name := range []string{"GH_TOKEN", ClaudeTokenEnv, ClaudeConfigEnv, "HYPERION_MODEL"} {
-		if v, ok := envOf(env, name); ok {
-			t.Errorf("%s = %q", name, v)
-		}
-	}
-	if !slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "PATH=") }) {
-		t.Errorf("env = %v", env)
 	}
 }

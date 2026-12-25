@@ -30,8 +30,14 @@ type Spec struct {
 	LaneDir   string   // the working directory inside
 	ConfigDir string   // the lane's CLAUDE_CONFIG_DIR
 	Caches    []string // the lane's own build caches
+	// Pins are directories inside LaneDir that are mounts of their own, so that the lane
+	// cannot rename one away and put another in its place.
+	Pins []string
 
 	// Read only.
+	Locked []string // files and directories inside LaneDir
+	Socket string   // the directory of the runner's socket; a socket there can be connected to
+
 	Claude, Hyp string   // the binaries
 	Settings    string   // the lane's settings file
 	Objects     string   // the main checkout's .git/objects
@@ -86,7 +92,7 @@ func Args(h home.Host, s Spec) ([]string, error) {
 		return nil, errors.New("sandbox: no lane directory")
 	}
 	var writable []string
-	for _, p := range append([]string{s.LaneDir, s.ConfigDir}, s.Caches...) {
+	for _, p := range slices.Concat([]string{s.LaneDir, s.ConfigDir}, s.Caches, s.Pins) {
 		if p != "" {
 			writable = append(writable, filepath.Clean(p))
 		}
@@ -150,7 +156,7 @@ func Args(h home.Host, s Spec) ([]string, error) {
 			return nil, err
 		}
 	}
-	for _, p := range []string{s.Claude, s.Hyp, s.Settings, s.Objects} {
+	for _, p := range append([]string{s.Claude, s.Hyp, s.Settings, s.Objects, s.Socket}, s.Locked...) {
 		if err := add("--ro-bind", p, true); err != nil {
 			return nil, err
 		}

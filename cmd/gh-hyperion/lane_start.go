@@ -7,11 +7,16 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
+	"time"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/sandbox"
 )
 
 // started is what hyp lane start prints.
@@ -130,7 +135,8 @@ func doLaneReopen(dir, ref, prompt string, fresh bool) (started, error) {
 	return startedLane(rec, r), nil
 }
 
-// startRunner starts the runner of rec, refusing a lane that has none.
+// startRunner starts the runner of rec, refusing a lane that has none, and on a host that
+// sandboxes its lanes one that cannot run in the sandbox.
 func startRunner(jr *journal.Journal, rec lane.Info, prompt string, prepare func() error) (lane.Runner, error) {
 	switch {
 	case rec.Operator():
@@ -138,7 +144,59 @@ func startRunner(jr *journal.Journal, rec lane.Info, prompt string, prepare func
 	case rec.Runner != lanerec.RunnerHeadless:
 		return lane.Runner{}, fmt.Errorf("%s is %s", rec.Item, paneLaneLeft)
 	}
-	return lane.StartRunner(jr, rec, prompt, os.Environ(), prepare)
+	return lane.StartRunner(jr, rec, prompt, os.Environ(), func() error {
+		// First, so that a refusal changes nothing of the lane. A project that cannot be
+		// loaded is the runner's to report.
+		if a, _, err := loadProject(rec.Root); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), sandboxWait)
+			defer cancel()
+			if err := checkSandbox(ctx, a, rec); err != nil {
+				return err
+			}
+		}
+		if prepare != nil {
+			return prepare()
+		}
+		return nil
+	})
+}
+
+// sandboxWait bounds the trial runs and the move to Needs you when they fail.
+const sandboxWait = 2 * time.Minute
+
+// sandboxOf is the sandbox the host overlay asks for around a's lanes, or nil (ADR 0038).
+func sandboxOf(a *adapter.Adapter) *lane.Box {
+	if a.Host.Sandbox != sandbox.Bubblewrap {
+		return nil
+	}
+	return &lane.Box{ReadOnly: a.Host.SandboxReadOnly, Verify: a.Commands.Verify}
+}
+
+// checkSandbox refuses a turn of rec on a host that sandboxes its lanes when it cannot run in
+// the sandbox, and hands the item to Needs you: nothing runs unsandboxed instead.
+func checkSandbox(ctx context.Context, a *adapter.Adapter, rec lane.Info) error {
+	box := sandboxOf(a)
+	if box == nil {
+		return nil
+	}
+	claude := ""
+	if d, err := driver.Get(rec.Harness); err == nil {
+		claude, _ = exec.LookPath(d.Binary())
+	}
+	err := box.Trial(ctx, rec, claude)
+	if err == nil {
+		return nil
+	}
+	err = fmt.Errorf("%s cannot run in the sandbox this host asks for: %w", rec.Item, err)
+	// The line is on the issue, so it holds none of the host's paths.
+	reason := "this host sandboxes its lanes and this one cannot run in the sandbox; hyp doctor and the foreman's log say why"
+	if errors.Is(err, lane.ErrNotClone) {
+		reason = lane.ErrNotClone.Error()
+	}
+	if _, nerr := doNeedsYou(ctx, rec.Root, rec.Item, "blocked", reason, "", io.Discard); nerr != nil {
+		return fmt.Errorf("%w (and it could not be handed to Needs you: %v)", err, nerr)
+	}
+	return fmt.Errorf("%w (the item is in Needs you)", err)
 }
 
 func startedLane(i lane.Info, r lane.Runner) started {
