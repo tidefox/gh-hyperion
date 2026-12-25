@@ -401,6 +401,11 @@ id whose start time differs is another process's by now and is never signalled. 
 cannot be ended, nothing on the board or in the journal changes. `hyp lane done` does not stop
 a running turn.
 
+A runner that is killed outright (`SIGKILL`) frees the lock and can leave its `claude`
+running. A new turn that finds the `claude` named in the lock file still alive ends it and its
+process tree before it starts, and journals `leftover_ended` (`pid`). If it cannot be ended,
+no turn starts: a `failure` entry says why, and the lock file goes on naming that process.
+
 - **The stream** goes to `<state>/<project>/<item>.stream.jsonl` (mode 0600), one JSON object
   per line as `claude` printed it, each turn appended after the last. The runner begins each
   turn with a marker line of its own:

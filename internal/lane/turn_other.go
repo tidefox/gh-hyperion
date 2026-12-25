@@ -15,6 +15,11 @@ func procOf(pid int) turnProc { return turnProc{PID: pid} }
 
 func writeTurnProcs(string, turnProcs) error { return nil }
 
+// No process is recorded here, so none is ever found left over.
+func readTurnProcs(string) turnProcs { return turnProcs{} }
+
+func endLeftover(turnProc) (bool, error) { return false, nil }
+
 // TurnRunning cannot tell on this system.
 func TurnRunning(*journal.Journal, string, string) (bool, error) { return false, errNoTurnLock }
 
