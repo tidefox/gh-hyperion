@@ -26,7 +26,6 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/planner"
 	"github.com/tidefox/gh-hyperion/internal/push"
-	"github.com/tidefox/gh-hyperion/internal/sandbox"
 	"github.com/tidefox/gh-hyperion/internal/trust"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
@@ -281,6 +280,21 @@ type claimLostError struct {
 
 func (e *claimLostError) Error() string { return lane.Describe(e.Item) + ": " + e.Reason }
 
+// trialClaimSandbox runs a trial of the sandbox a lane of the project at root would get.
+func trialClaimSandbox(ctx context.Context, box *lane.Box, a *adapter.Adapter, root string) error {
+	hyp, err := hypBinary()
+	if err != nil {
+		return err
+	}
+	claude := ""
+	if h, err := lane.PickHarness(a.Harness.Order, lookPath); err == nil {
+		if d, err := driver.Get(h); err == nil {
+			claude, _ = exec.LookPath(d.Binary())
+		}
+	}
+	return box.TrialHost(ctx, root, hyp, claude)
+}
+
 // doClaim runs a claim. A bare claim that loses the race for an item's claim lock to another
 // host runs again without it, and so takes the next Ready item; a claim that named the item
 // refuses, naming the host that holds it.
@@ -325,6 +339,13 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		return lane.Info{}, &claimBusyError{err}
 	}
 	defer release()
+	// Before anything is changed: a host that sandboxes its lanes claims none it cannot
+	// run in the sandbox (ADR 0038). An operator-run lane is the operator's own session.
+	if box := sandboxOf(a); box != nil && !o.self {
+		if err := trialClaimSandbox(ctx, box, a, root); err != nil {
+			return lane.Info{}, fmt.Errorf("this host sandboxes its lanes and cannot (hyp doctor says more): %w", err)
+		}
+	}
 
 	t, err := openTracker(ctx, a)
 	if err != nil {
@@ -628,7 +649,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 	// A host that sandboxes its lanes gives each a repository of its own (ADR 0038). An
 	// operator-run lane is the operator's session, which is not sandboxed.
 	addDir := repo.AddWorktree
-	if a.Host.Sandbox == sandbox.Bubblewrap && !o.self {
+	if sandboxOf(a) != nil && !o.self {
 		addDir = repo.AddClone
 	}
 	if err := addDir(ctx, branch, wt, a.Project.Base); err != nil {

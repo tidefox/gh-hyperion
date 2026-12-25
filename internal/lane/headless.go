@@ -19,7 +19,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/tidefox/gh-hyperion/internal/cmdenv"
 	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -200,6 +199,9 @@ type Turn struct {
 	// whose hooks cannot write the state directory (ADR 0038). Nil leaves the hooks to work
 	// by themselves.
 	Serve *hook.Handlers
+	// Sandbox, when not nil, is what claude and all it starts run in (ADR 0038). Nil runs it
+	// as the user, with the environment the runner has.
+	Sandbox *Box
 }
 
 // TurnResult is how a turn ended, as the journal has it.
@@ -349,6 +351,7 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	}
 	env := headlessEnv(t.Environ, rec, token)
 	stopServing := func() {}
+	socket := ""
 	if t.Serve != nil {
 		h := *t.Serve
 		verify := h.Verify
@@ -369,10 +372,21 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		stopServing = stop
 		defer stop()
 		env = append(env, hook.SocketEnv+"="+path)
+		socket = path
 	}
-	cmd := exec.CommandContext(turnCtx, binary, headlessArgs(rec, t.Prompt, resume)...)
-	cmd.Dir = rec.Worktree
-	cmd.Env = env
+	var cmd *exec.Cmd
+	if t.Sandbox == nil {
+		cmd = exec.CommandContext(turnCtx, binary, headlessArgs(rec, t.Prompt, resume)...)
+		cmd.Dir = rec.Worktree
+		cmd.Env = env
+	} else {
+		var cleanup func()
+		cmd, cleanup, err = t.Sandbox.command(turnCtx, rec, settings, binary, socket, token, t.Prompt, resume)
+		if err != nil {
+			return fail("the turn did not start: "+err.Error(), "")
+		}
+		defer cleanup()
+	}
 	errTail := &lastWrites{max: stderrTail}
 	// The output may be a file (hyp lane start), which must never hold the token.
 	errOut := &redactor{w: out, token: []byte(token)}
@@ -551,13 +565,6 @@ func headlessEnv(environ []string, rec Info, token string) []string {
 	set[ClaudeTokenEnv] = token
 	// A socket is this runner's to name, never one it inherited.
 	return launchEnv(environ, set, append(slices.Clone(rec.Launch.Drop), hook.SocketEnv))
-}
-
-// VerifyEnv is the environment of a verify the runner runs for its lane: the turn's, without
-// the token, the config directory and HYPERION_ variables.
-func VerifyEnv(environ []string, rec Info) []string {
-	drop := append(slices.Clone(rec.Launch.Drop), ClaudeTokenEnv, ClaudeConfigEnv)
-	return cmdenv.Adapter(launchEnv(environ, rec.Launch.Env, drop))
 }
 
 // launchEnv is environ without LaunchDrop and drop, with set on top.
