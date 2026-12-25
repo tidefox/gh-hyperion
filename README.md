@@ -11,14 +11,15 @@
 [![Status: early](https://img.shields.io/badge/status-early-f4a261)](#status)
 
 [Quick start](#quick-start) ·
+[Supported agents](#supported-agents) ·
 [How it works](#how-it-works) ·
 [Everyday use](#everyday-use) ·
 [Commands](#commands) ·
 [Documentation](#documentation)
 
-<img src="docs/ui-design/main.png" width="900" alt="The hyp ui terminal screen: lanes on the left, one lane's conversation and diff in the middle, its cost, checks and files on the right">
+<a href="docs/ui.png"><img src="docs/ui.png" width="100%" alt="The map in hyp ui: cards move from the queue through building and checks to main; one lane is blocked on a question, two wait for review, and the panel on the right shows the chosen lane's steps, cost, activity and files"></a>
 
-<sub>The terminal UI, <code>hyp ui</code>, as drawn in its design, with made-up data.</sub>
+<sub>The map in <code>hyp ui</code>, in a terminal of 240 by 60 cells, with made-up data. Click it for full size.</sub>
 
 </div>
 
@@ -44,6 +45,32 @@ file, `.hyperion.toml`, that names the project's own commands.
 | **You stay in charge** | The rules on your default branch decide what merges. Items with a gate label wait for you. |
 | **No GitHub login for agents** | Every act on GitHub is a GitHub App's, with a token made for that act and then revoked. |
 | **Nothing hidden** | State is the board, issues, pull requests and git, plus a local journal you can read. |
+
+## Supported agents
+
+An agent runs through a driver for its command-line tool, its harness. A driver counts as working
+only once real runs of it are on record.
+
+| Harness | Status | Checked with |
+|---|---|---|
+| **Claude Code** (`claude`) | ✅ **Working.** The foreman runs its lanes with nobody watching. | Lanes on 2.1.355 to 2.1.358. Cost tracking needs 2.1.277 or later. |
+| **Antigravity CLI** (`agy`) | 🟡 **Partly.** You work an item in your own session (`hyp claim --self`). The foreman starts no lanes with it. | No version on record |
+| **Codex CLI** (`codex`) | 🧪 **Planned.** The driver is written from documentation and has never run. A claim with it is refused. | Not yet |
+| **OpenCode** (`opencode`) | 🧪 **Planned.** The same as Codex. | Not yet |
+
+What each one has today:
+
+| | Claude Code | Antigravity | Codex | OpenCode |
+|---|:---:|:---:|:---:|:---:|
+| Lanes the foreman runs | ✅ | – | planned | planned |
+| An item in your own session | ✅ | ✅ | – | – |
+| Your own settings kept out of a lane | ✅ | – | – | – |
+| Effort level per lane | ✅ | – | – | – |
+| Quota read for pacing | ✅ | ✅ | – | – |
+| Second opinion before a push | ✅ | – | – | – |
+| Hyperion's skills (`hyp harness setup`) | ✅ | ✅ | ✅ | ✅ |
+
+`hyp doctor` says which drivers this machine may not claim with.
 
 ## How it works
 
