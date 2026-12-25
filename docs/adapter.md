@@ -87,9 +87,9 @@ prints an `info  host overlay: <file> sets <keys>` line when there is an overlay
 #### The sandbox
 
 `[host] sandbox = "bubblewrap"` opts a host in to ADR 0038. `hyp claim` then gives a launched
-lane a clone in place of a worktree (`docs/lanes.md`, "A sandboxed lane's directory"), and each
-turn and its verify run inside bubblewrap ("A sandboxed turn" there, which also says what does
-not yet). `hyp doctor` runs a trial, `ok` with bwrap's version or `FAIL` with the reason and a
+lane a clone in place of a worktree (`docs/lanes.md`, "A sandboxed lane's directory"). Each
+turn, and each run of the lane's `commands.verify`, `commands.pre_pr` and `commands.cleanup`,
+runs inside bubblewrap ("A sandboxed turn" there, which says what each sees). `hyp doctor` runs a trial, `ok` with bwrap's version or `FAIL` with the reason and a
 fix. Without the key doctor prints an `info` line that lanes are not sandboxed.
 
 A sandbox reads `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt` and `/nix/store` (those the
@@ -298,6 +298,10 @@ else in the environment (`PATH`, `HOME`, `CI`, the project's own variables) is l
 `commands.cleanup` is not an adapter check: `hyp lane done` gives it `HYPERION_PROJECT`,
 `HYPERION_ITEM`, `HYPERION_BRANCH` and `HYPERION_WORKTREE` (see "Finishing a lane").
 
+On a host that sandboxes its lanes ("The sandbox", above), `verify`, `pre_pr` and `cleanup` get
+an allow list in place of all this: `CI` and the project's own variables are not passed on, and
+`HOME` is empty. `commands.scan` runs outside the sandbox and is as described above.
+
 **What `commands.scan` covers.** Each place Hyperion sends text it did not generate itself
 runs the filter first, before the text leaves:
 
@@ -452,7 +456,8 @@ the lane ([`foreman.md`](foreman.md)).
 
 `hyp rebase` runs `commands.verify` (the lane's code) as the user that holds the App key, with
 credentials removed from its environment but the key file readable (the same holds for
-`commands.cleanup`). Until lanes run sandboxed ([`adr/0003-agent-credentials.md`](adr/0003-agent-credentials.md)),
+`commands.cleanup`). A host that sandboxes its lanes runs both in a sandbox ("The sandbox",
+above). Because other hosts do not ([`adr/0003-agent-credentials.md`](adr/0003-agent-credentials.md)),
 the owner opts in here from the project's main checkout; the worktree's copy is never read.
 A conflicting branch is the exception: if git rebases it cleanly although GitHub reported a
 conflict, `commands.verify` runs with `auto` off too.

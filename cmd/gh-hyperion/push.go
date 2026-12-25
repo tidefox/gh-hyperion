@@ -1383,7 +1383,8 @@ func (f *prePRFailure) message() string {
 // is Hyperion's check and not the lane's: the adapter is read from the project's main
 // checkout named by the record in the state directory, never from the worktree the agent
 // controls, and the command runs with no GitHub credential and no HYPERION_ variable in its
-// environment (cmdenv.Adapter), so it behaves as it does in CI. A failed
+// environment (cmdenv.Adapter), so it behaves as it does in CI. On a host that sandboxes its
+// lanes it runs in a sandbox of its own (commandRunner). A failed
 // check returns a *prePRFailure; an error is a check that could not be set up, which stops
 // the push too.
 func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure, error) {
@@ -1423,9 +1424,15 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 		return nil, err
 	}
 	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * minuteUnit
+	run, err := commandRunner(ctx, a, rec, a.Commands.PrePR, nil, func(ctx context.Context, dir, command string, timeout time.Duration) (string, int, bool) {
+		return hook.ShellEnv(ctx, dir, command, env, timeout)
+	})
+	if err != nil {
+		return nil, needsSandbox(ctx, rec, err)
+	}
 	fmt.Fprintf(stdout, "push: running commands.pre_pr: %s\n", oneLine(command, 200))
 	dirtyBefore := worktreeDirty(ctx, rec.Worktree)
-	out, code, timedOut := hook.ShellEnv(ctx, rec.Worktree, command, env, timeout)
+	out, code, timedOut := run(ctx, rec.Worktree, command, timeout)
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("commands.pre_pr was stopped: %w", err)
 	}

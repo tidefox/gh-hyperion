@@ -680,7 +680,21 @@ func doLaneDone(ctx context.Context, dir, ref string, force bool, stderr io.Writ
 		if _, ok := clonedir.Top(repo.Dir); ok {
 			repo.Dir = root
 		}
-		if err := finishWorktree(ctx, a.Commands.Cleanup, root, a.Project.Name, item.ID, repo, &res, force, step, stderr); err != nil {
+		// The cleanup and the sandbox are the main checkout's to say: -C may name a lane's
+		// directory, whose adapter the lane can edit.
+		ra, _, err := loadProject(root)
+		if err != nil {
+			return doneResult{}, err
+		}
+		rec, err := lane.ReadState(jr, a.Project.Name, item.ID)
+		if err != nil {
+			rec = lane.Info{Project: a.Project.Name, Item: item.ID}
+		}
+		rec.Root, rec.Worktree = root, res.Worktree
+		if mode, _ := claim.Fields["mode"].(string); mode == lanerec.ModeOperator {
+			rec.Mode = mode
+		}
+		if err := finishWorktree(ctx, ra, rec, repo, &res, force, step, stderr); err != nil {
 			return doneResult{}, err
 		}
 	}
@@ -917,10 +931,29 @@ func finishSplitParents(ctx context.Context, t board.Tracker, part string, field
 	}
 }
 
+// commandRunner is how to run one of the project's commands, as the adapter writes it, on rec's
+// lane. The command runs the lane's code, so on a host that sandboxes its lanes it runs in a
+// sandbox of its own with env set inside (ADR 0038), and it is an error when it cannot: nothing
+// runs unsandboxed instead. Elsewhere, and for an operator-run lane, which is the operator's
+// session, it is plain.
+func commandRunner(ctx context.Context, a *adapter.Adapter, rec lane.Info, written string, env map[string]string, plain hook.Runner) (hook.Runner, error) {
+	box := sandboxOf(a)
+	if box == nil || rec.Operator() {
+		return plain, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, sandboxWait)
+	defer cancel()
+	if err := box.TryCommand(ctx, rec, written, env); err != nil {
+		return nil, err
+	}
+	return box.CommandRunner(rec, written, env), nil
+}
+
 // finishWorktree runs the project's cleanup in a lane's worktree and removes it. A worktree
-// that is already gone is skipped, so the command can be run again.
-func finishWorktree(ctx context.Context, cleanup, root, project, item string, repo lane.Repo, res *doneResult, force bool, step func(string, ...any), stderr io.Writer) error {
-	wt := res.Worktree
+// that is already gone is skipped, so the command can be run again. a is the main checkout's
+// adapter.
+func finishWorktree(ctx context.Context, a *adapter.Adapter, rec lane.Info, repo lane.Repo, res *doneResult, force bool, step func(string, ...any), stderr io.Writer) error {
+	wt, cleanup := res.Worktree, a.Commands.Cleanup
 	if _, err := os.Stat(wt); err != nil {
 		step("worktree %s already gone", wt)
 		forgetDir(ctx, repo, step)
@@ -933,14 +966,32 @@ func finishWorktree(ctx context.Context, cleanup, root, project, item string, re
 		}
 		step("branch %s fetched from %s", res.Branch, wt)
 	}
+	var run hook.Runner
+	var expanded string
 	if cleanup != "" {
-		expanded, err := adapter.ExpandRoot(cleanup, root)
-		if err != nil {
+		var err error
+		if expanded, err = adapter.ExpandRoot(cleanup, rec.Root); err != nil {
 			return fmt.Errorf("commands.cleanup: %w", err)
 		}
-		out, code, timedOut := hook.Shell(ctx, wt, expanded, []string{
-			"HYPERION_PROJECT=" + project, "HYPERION_ITEM=" + item, "HYPERION_BRANCH=" + res.Branch, "HYPERION_WORKTREE=" + wt,
-		}, cleanupWait)
+		env := map[string]string{"HYPERION_PROJECT": rec.Project, "HYPERION_ITEM": rec.Item, "HYPERION_BRANCH": res.Branch, "HYPERION_WORKTREE": wt}
+		run, err = commandRunner(ctx, a, rec, cleanup, env, func(ctx context.Context, dir, command string, timeout time.Duration) (string, int, bool) {
+			var vars []string
+			for k, v := range env {
+				vars = append(vars, k+"="+v)
+			}
+			return hook.Shell(ctx, dir, command, vars, timeout)
+		})
+		switch {
+		case err == nil:
+		case !force:
+			return fmt.Errorf("cleanup `%s` did not run: %w; --force removes the lane without it", expanded, needsSandbox(ctx, rec, err))
+		default:
+			fmt.Fprintf(stderr, "lane done: cleanup `%s` did not run (%v); going on, --force\n", expanded, err)
+			step("cleanup not run: no sandbox, forced past")
+		}
+	}
+	if run != nil {
+		out, code, timedOut := run(ctx, wt, expanded, cleanupWait)
 		if code != 0 || timedOut {
 			why := fmt.Sprintf("exit code %d", code)
 			if timedOut {

@@ -1,7 +1,7 @@
 package lane
 
 // What a sandbox shows of a lane (docs/adr/0038-lanes-sandboxed-with-bubblewrap.md): the turn
-// runs in one, and each verify in another of its own.
+// runs in one, and each run of verify, pre_pr or cleanup in another of its own.
 
 import (
 	"context"
@@ -24,15 +24,15 @@ import (
 // made before clones could be shown to a sandbox.
 var ErrNotClone = errors.New("the lane was claimed before this host could sandbox it: stop it (hyp lane stop) and claim again")
 
-// Box is what a host that sandboxes its lanes gives their turns and verifies.
+// Box is what a host that sandboxes its lanes gives their turns and commands.
 type Box struct {
 	ReadOnly []string // the host overlay's host.sandbox_read_only
 	Verify   string   // the adapter's commands.verify, as written
 }
 
-// rootFor is the main checkout where the verify command names it, else "".
-func (b Box) rootFor(root string) string {
-	if strings.Contains(b.Verify, "{root}") {
+// rootFor is the main checkout where the command, as the adapter writes it, names it, else "".
+func rootFor(written, root string) string {
+	if strings.Contains(written, "{root}") {
 		return root
 	}
 	return ""
@@ -61,7 +61,7 @@ func hypFor(path string) string {
 	return named
 }
 
-// lane is what both of rec's sandboxes show: its own repository, with what could point git or
+// lane is what all of rec's sandboxes show: its own repository, with what could point git or
 // run a command elsewhere read only, and the objects it borrows.
 func (b Box) lane(ctx context.Context, rec Info) (sandbox.Spec, error) {
 	var none sandbox.Spec
@@ -97,10 +97,24 @@ func (b Box) turnSpec(ctx context.Context, rec Info, claude string) (sandbox.Spe
 	return s, nil
 }
 
-func (b Box) verifySpec(ctx context.Context, rec Info) (sandbox.Spec, error) {
+// commandSpec is the sandbox of one of the project's commands, as the adapter writes it, with
+// env set inside. It has no config directory, so nothing a turn wrote outside the lane's own
+// directory is in it: its home and caches are new at every run.
+func (b Box) commandSpec(ctx context.Context, rec Info, written string, env map[string]string) (sandbox.Spec, error) {
 	s, err := b.lane(ctx, rec)
-	s.Root = b.rootFor(rec.Root)
+	s.Root, s.Env = rootFor(written, rec.Root), env
 	return s, err
+}
+
+// TryCommand is why the command cannot run in a sandbox on rec's lane, or nil. It runs nothing
+// of the lane, so that a sandbox that cannot be built is not taken for a failing command.
+func (b Box) TryCommand(ctx context.Context, rec Info, written string, env map[string]string) error {
+	s, err := b.commandSpec(ctx, rec, written, env)
+	if err != nil {
+		return err
+	}
+	_, err = sandbox.Trial(ctx, s)
+	return err
 }
 
 // command is claude's turn of rec inside its sandbox. socket is the runner's, "" for none.
@@ -152,7 +166,7 @@ func (b Box) Trial(ctx context.Context, rec Info, claude string) error {
 	if err := os.MkdirAll(rec.ConfigDir, 0o700); err != nil {
 		return err
 	}
-	verify, err := b.verifySpec(ctx, rec)
+	verify, err := b.commandSpec(ctx, rec, b.Verify, nil)
 	if err != nil {
 		return err
 	}
@@ -185,18 +199,23 @@ func (b Box) TrialHost(ctx context.Context, root, hyp, claude string) error {
 	}
 	defer os.RemoveAll(tmp)
 	_, err = sandbox.Trial(ctx, sandbox.Spec{
-		LaneDir: tmp, Objects: objects, Extra: b.ReadOnly, Root: b.rootFor(root), Hyp: hyp, Claude: claude,
+		LaneDir: tmp, Objects: objects, Extra: b.ReadOnly, Root: rootFor(b.Verify, root), Hyp: hyp, Claude: claude,
 	})
 	return err
 }
 
-// Runner runs rec's verify command in a sandbox of its own, whose caches and home are thrown
-// away with it: nothing the lane wrote outside its directory reaches the verdict.
-func (b Box) Runner(rec Info) hook.Runner {
+// Runner runs rec's verify command: CommandRunner for commands.verify.
+func (b Box) Runner(rec Info) hook.Runner { return b.CommandRunner(rec, b.Verify, nil) }
+
+// CommandRunner runs a command of the project on rec's lane in a sandbox of its own, whose
+// caches and home are thrown away with it: nothing the lane wrote outside its directory reaches
+// the command. written is the command as the adapter has it; the one the runner is given has
+// {root} expanded. It runs in the lane's directory, whatever directory the runner is given.
+func (b Box) CommandRunner(rec Info, written string, env map[string]string) hook.Runner {
 	return func(ctx context.Context, _, command string, timeout time.Duration) (string, int, bool) {
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		spec, err := b.verifySpec(ctx, rec)
+		spec, err := b.commandSpec(ctx, rec, written, env)
 		if err != nil {
 			return err.Error(), -1, false
 		}
