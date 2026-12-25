@@ -74,7 +74,7 @@ flowchart LR
 
 ## Quick start
 
-You need git, [Go](https://go.dev/dl/), a GitHub Project, and
+You need git, [Go](https://go.dev/dl/), a GitHub Project to use as the board, and
 [Claude Code](https://code.claude.com/docs) for lanes that run unattended.
 
 ### 1. Install
@@ -84,15 +84,13 @@ go install github.com/tidefox/gh-hyperion/cmd/gh-hyperion@main
 ln -s "$(go env GOPATH)/bin/gh-hyperion" ~/.local/bin/hyp
 ```
 
-`hyp` is the short name used everywhere below; the directory must be on your `PATH`.
+`hyp` is the short name used everywhere below; `~/.local/bin` must be on your `PATH`.
 
 > [!TIP]
 > Use `@main` for now. The latest tag is older than several commands on this page, such as
 > `hyp foreman start`.
 
-### 2. Give it an identity
-
-Hyperion acts on GitHub as a GitHub App that you own.
+Hyperion acts on GitHub as a GitHub App that you own, so set that up once per machine:
 
 1. Create the App and install it on your repositories.
    [`CONTRIBUTING.md`](CONTRIBUTING.md#bot-credentials-maintainers) has a link with the permissions
@@ -108,51 +106,84 @@ Hyperion acts on GitHub as a GitHub App that you own.
 
 3. Set up git and `gh` on the machine: [`docs/host-identity.md`](docs/host-identity.md).
 
+`HYPERION_HOME` moves `~/.hyperion` elsewhere. Files still in the older `~/.config/hyperion` are
+read too; `hyp home move` brings them across.
+
 > [!CAUTION]
 > Keep these files outside every repository. Anyone who has the private key can act as your App.
 
-### 3. Add the adapter
+### 2. Run `hyp` in your repository
 
-Put a `.hyperion.toml` in your project, on the default branch:
+```sh
+cd acme-widgets
+hyp
+```
+
+With no `.hyperion.toml` there, `hyp` offers to write a starter one. Only `y` writes it, and
+nothing is started. `hyp init` writes the same file without asking.
+
+### 3. Fill in the starter file
+
+Set the board and the command that must pass. The starter's `verify` fails until you do.
 
 ```toml
 [project]
-name  = "acme-widgets"
+name = "acme-widgets"
 board = "acme/3"            # the GitHub Project: owner/number
+base = "origin/main"        # the branch a lane starts from
 
 [commands]
 verify = "make verify"      # must pass before an agent's turn ends
-pre_pr = "make pre-pr"      # must pass before a pull request opens
 
 [gates]
 human = ["needs:human"]     # items with this label wait for you
-
-[harness]
-order = ["claude"]
-
-[merge]
-auto = "squash"             # optional: let GitHub merge once your rules are met
 ```
 
-Every key is in [`docs/adapter.md`](docs/adapter.md).
-
-> [!IMPORTANT]
-> Protect the default branch before you set `[merge] auto`: require your CI checks and at least
-> one approving review. Those rules are what hold a merge back.
-
-### 4. Check the setup
+Then check the file, prepare the board and check the machine:
 
 ```sh
-hyp board setup             # give the board its columns and fields
 hyp adapter check           # is .hyperion.toml valid?
+hyp board setup             # give the board its columns and fields
 hyp doctor                  # what is this machine missing?
 ```
+
+`hyp doctor` reports a `FAIL` for Claude Code's folder trust until you accept it in step 4.
 
 > [!WARNING]
 > `hyp board setup` removes Status options that Hyperion does not use, unless an item still
 > holds one. Point it at a new board, not one your team already works from.
 
-### 5. Give it work
+Commit `.hyperion.toml` and get it onto your default branch. Every other key, such as `pre_pr` or
+`[merge] auto`, is in [`docs/adapter.md`](docs/adapter.md).
+
+> [!IMPORTANT]
+> Protect the default branch before you set `[merge] auto`: require your CI checks and at least
+> one approving review. Those rules are what hold a merge back.
+
+### 4. Trust the repository
+
+Name the model your lanes run; the foreman claims nothing without one:
+
+```sh
+hyp settings set foreman.model claude-sonnet-5-6
+```
+
+Open `claude` once in the repository and accept its folder-trust prompt. Then run `hyp` there
+again, in a terminal:
+
+```sh
+hyp
+```
+
+It shows the folder, the board and the commands in `.hyperion.toml`, and asks whether to trust
+the repository. Read them: Hyperion and its lanes run those commands. On `y` it starts the
+foreman and opens the terminal UI. No foreman or lane starts in a repository you have not
+trusted.
+
+### 5. Give it work and resume
+
+A project's first foreman started this way is **paused**, so trusting a folder spends no quota
+by itself.
 
 An item says what done looks like. Write that in a `hyperion` block in its body, for example in
 `notes.md`:
@@ -169,18 +200,17 @@ done_when  = "make verify passes"
 ```
 ````
 
-Then add it, promote it and start the foreman:
+In a second terminal, add it, promote it and resume the foreman:
 
 ```sh
 hyp board add --title "Fix the empty cart crash" --size S --body-file notes.md
 hyp board move <item> Ready
-hyp foreman start --model claude-sonnet-5-6 --for 8h
-hyp ui                      # watch it work
+hyp foreman resume          # or press r in the UI's foreman panel
 ```
 
-From then on, `hyp` on its own in the project does both: it starts the foreman if none runs,
-with the model, effort and lane width of `hyp settings`, else of the last run (not its end
-time), and opens the UI.
+From then on, `hyp` on its own in the project starts the foreman if none runs, with the model,
+effort and lane width of `hyp settings`, else of the last run (not its end time), and opens the
+UI.
 
 > [!TIP]
 > Nothing claimed? The foreman passes over an item with no size, one larger than `M`, or one
@@ -295,7 +325,10 @@ Claude Code can show a live sidebar of the foreman, lanes and board too
 
 | Command | Does |
 |---|---|
+| `hyp init` | Write a starter `.hyperion.toml` |
 | `hyp doctor` | Say what the machine lacks, and how to fix it |
+| `hyp settings` | List this machine's foreman settings; `hyp settings set` changes one |
+| `hyp home move --dry-run` | List what would move to `~/.hyperion`; without the flag it moves |
 | `hyp adapter check` | Check `.hyperion.toml` |
 | `hyp app check` | Check where the App is installed and what it may do |
 | `hyp board setup` | Give the board its columns and fields |
