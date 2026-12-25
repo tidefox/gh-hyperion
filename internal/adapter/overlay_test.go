@@ -99,7 +99,7 @@ large = "claude-large-x"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(b.Harness.Order, []string{"claude", "agy"}) || b.Models.Route || b.Host != (Host{}) ||
+	if !reflect.DeepEqual(b.Harness.Order, []string{"claude", "agy"}) || b.Models.Route || !reflect.DeepEqual(b.Host, Host{}) ||
 		b.Overlay != "" || b.Project.Worktree != "../acme-widgets-{slug}" {
 		t.Fatalf("Parse saw the overlay: %+v", *b)
 	}
@@ -117,7 +117,7 @@ func TestOverlayMissingFileChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	if withOverlay.Overlay != "" || !reflect.DeepEqual(withOverlay.Harness, plain.Harness) ||
-		!reflect.DeepEqual(withOverlay.Models, plain.Models) || withOverlay.Host != plain.Host {
+		!reflect.DeepEqual(withOverlay.Models, plain.Models) || !reflect.DeepEqual(withOverlay.Host, plain.Host) {
 		t.Fatalf("a missing overlay changed %+v", *withOverlay)
 	}
 }

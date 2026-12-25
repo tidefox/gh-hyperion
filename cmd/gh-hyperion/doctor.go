@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/push"
+	"github.com/tidefox/gh-hyperion/internal/sandbox"
 )
 
 const doctorUsage = `  gh-hyperion doctor [-C dir]
@@ -36,6 +38,9 @@ const doctorUsage = `  gh-hyperion doctor [-C dir]
       harness.order, that the Claude Code token file is usable (ADR 0021): there, the owner's,
       readable by nobody else and not empty; it is never printed. A setting it cannot read is
       a FAIL.
+      With host.sandbox = "bubblewrap" in the host overlay it runs a trial sandbox (ADR 0038):
+      "ok" with bwrap's version, or FAIL; without it an "info" line says lanes are not
+      sandboxed.
       An "info" line says when an old XDG directory is still in use (hyp home move).
       Last, one "info" line per path a lane's harness loads from outside the repository (user
       instruction files, skills and their links, plugins, settings, MCP configuration), with
@@ -117,6 +122,8 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 
 	doctorTrust(ctx, *dir, line, stderr)
 
+	doctorSandbox(ctx, *dir, line, stdout)
+
 	doctorHome(stdout)
 	providerKeys(stdout)
 	specOnlyDrivers(stdout)
@@ -143,6 +150,42 @@ func doctorFolder(dir string, line doctorLine) {
 		fix = err.Error() + "\n" + trustWay
 	}
 	line(yes, "the folder is trusted", fix)
+}
+
+// doctorSandbox runs a trial sandbox on a host whose overlay asks for one, and elsewhere says
+// what an unsandboxed lane can read (ADR 0038). An adapter that does not load is left to
+// doctorRepo's line for it.
+func doctorSandbox(ctx context.Context, dir string, line doctorLine, stdout io.Writer) {
+	a, _, err := loadProject(dir)
+	if err != nil {
+		return
+	}
+	if a.Host.Sandbox != sandbox.Bubblewrap {
+		fmt.Fprintln(stdout, `info  lanes are not sandboxed and can read the App key and board token ([host] sandbox = "bubblewrap" in this host's <project>.toml changes that)`)
+		return
+	}
+	const rule = "the sandbox runs a trial"
+	fix := "install bubblewrap (Linux only) and allow unprivileged user namespaces, which some distributions restrict" +
+		"\ncheck the paths of host.sandbox_read_only, or remove host.sandbox to run lanes unsandboxed"
+	tmp, err := os.MkdirTemp("", "hyp-doctor-sandbox-*")
+	if err != nil {
+		line(false, rule, err.Error())
+		return
+	}
+	defer os.RemoveAll(tmp)
+	spec := sandbox.Spec{LaneDir: tmp, Extra: a.Host.SandboxReadOnly}
+	// A lane runs these, so the trial shows them when the host has them; their absence has
+	// lines of its own.
+	spec.Hyp, _ = exec.LookPath("hyp")
+	if slices.Contains(a.Harness.Order, "claude") {
+		spec.Claude, _ = exec.LookPath("claude")
+	}
+	version, err := sandbox.Trial(ctx, spec)
+	if err != nil {
+		line(false, rule, err.Error()+"\n"+fix)
+		return
+	}
+	line(true, rule+" ("+version+")", "")
 }
 
 // doctorTrust says whether a claim would accept the agent-context files (ADR 0017). It runs
