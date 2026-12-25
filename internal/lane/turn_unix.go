@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -21,6 +22,11 @@ import (
 // The turn lock says whether a headless lane runs, with no terminal to ask: the runner holds it
 // for as long as its turn lasts, and the kernel frees it if the runner dies. The lock file also
 // names the turn's processes, for StopTurn and for the next turn.
+//
+// A process id is not enough to find them: claude can be gone while what it started runs on, and
+// a runner can die before it records the id. So each turn has a mark, a random value that is in
+// the lock file before claude starts and in claude's environment (turnMarkEnv), which all it
+// starts inherits.
 
 // stopWait is how long StopTurn waits for a runner it asked to end before it kills it.
 var stopWait = 15 * time.Second
@@ -35,6 +41,7 @@ type turnProc struct {
 type turnProcs struct {
 	Runner  turnProc `json:"runner"`
 	Harness turnProc `json:"harness"` // zero until claude has started
+	Mark    string   `json:"mark,omitempty"`
 }
 
 func procOf(pid int) turnProc { return turnProc{PID: pid, Start: processStart(pid)} }
@@ -71,13 +78,30 @@ func processStart(pid int) string {
 }
 
 // writeTurnProcs records the turn's processes in the lock file. It writes into the file and
-// does not replace it: the lock belongs to that file.
+// does not replace it: the lock belongs to that file. Nor does it empty the file first, since a
+// runner killed between the two would take the mark with it: one write covers all of the old
+// content, with spaces where the new is shorter.
 func writeTurnProcs(path string, p turnProcs) error {
 	b, err := json.Marshal(p)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o600)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	if pad := int(fi.Size()) - len(b) - 1; pad > 0 {
+		b = append(b, strings.Repeat(" ", pad)...)
+	}
+	if _, err := f.WriteAt(append(b, '\n'), 0); err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // readTurnProcs is what the lock file says, zero when it says nothing that can be read.
@@ -151,29 +175,115 @@ func StopTurn(jr *journal.Journal, project, item string) (release func(), ended 
 			}
 		}
 	}
-	// A runner that was killed leaves claude running, with the lock free.
-	found, err := endLeftover(readTurnProcs(path).Harness)
+	// A runner that was killed leaves claude running, with the lock free, and a claude that has
+	// ended can leave what it started.
+	found, err := endLeftover(readTurnProcs(path))
 	if err != nil {
 		release()
 		return nil, false, fmt.Errorf("%s: %w", item, err)
 	}
-	return release, ended || found, nil
+	return release, ended || len(found) > 0, nil
 }
 
-// killLeftover is killTree, unless a test stands in for a process that cannot be ended.
-var killLeftover = killTree
+// killLeftover kills one process, unless a test stands in for one that cannot be ended.
+var killLeftover = func(pid int) { syscall.Kill(pid, syscall.SIGKILL) }
 
-// endLeftover ends a claude that outlived its runner, with its process tree. found says whether
-// the very process h names was still running; a reused id is left alone.
-func endLeftover(h turnProc) (found bool, err error) {
-	if !h.alive() {
-		return false, nil
-	}
-	killLeftover(h.PID)
-	for deadline := time.Now().Add(stopWait); h.alive(); time.Sleep(50 * time.Millisecond) {
+// endLeftover ends what still runs of the turn p names: claude, the processes that have the
+// turn's mark, and all below either. found is their ids, claude's first when it was among them.
+// Each is signalled by its own id, never by its group, which others may share.
+func endLeftover(p turnProcs) (found []int, err error) {
+	seen := map[turnProc]bool{}
+	for deadline := time.Now().Add(stopWait); ; {
+		left := turnLeftovers(p)
+		if len(left) == 0 {
+			return found, nil
+		}
 		if time.Now().After(deadline) {
-			return true, fmt.Errorf("claude (pid %d) left by an earlier turn did not end", h.PID)
+			return found, fmt.Errorf("a process (pid %d) of an earlier turn did not end", left[0].PID)
+		}
+		grew := false
+		for _, q := range left {
+			if !seen[q] && q.alive() {
+				seen[q], grew = true, true
+				found = append(found, q.PID)
+				syscall.Kill(q.PID, syscall.SIGSTOP)
+			}
+		}
+		// All are stopped before any is killed, so that none loses its parent, which is what
+		// leads to one that dropped the mark, before it is found.
+		if grew {
+			continue
+		}
+		for _, q := range left {
+			if q.alive() {
+				killLeftover(q.PID)
+			}
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// turnLeftovers is the processes of the turn p names that run now, claude first. This process
+// is never one of them.
+func turnLeftovers(p turnProcs) []turnProc {
+	var roots []int
+	if p.Harness.alive() {
+		roots = append(roots, p.Harness.PID)
+	}
+	if p.Mark != "" {
+		roots = append(roots, marked(turnMarkEnv+"="+p.Mark)...)
+	}
+	if len(roots) == 0 {
+		return nil
+	}
+	var left []turnProc
+	listed := map[int]bool{os.Getpid(): true}
+	for _, pid := range append(roots, descendants(roots...)...) {
+		if listed[pid] {
+			continue
+		}
+		listed[pid] = true
+		if q := procOf(pid); q.Start != "" {
+			left = append(left, q)
 		}
 	}
-	return true, nil
+	return left
+}
+
+// marked lists the processes whose environment holds the entry kv. Linux says it in /proc, for
+// the user's own processes; elsewhere ps appends the environment to the command, where the
+// system lets it be read.
+func marked(kv string) []int {
+	var pids []int
+	if _, err := os.Stat("/proc/self/environ"); err == nil {
+		dir, err := os.ReadDir("/proc")
+		if err != nil {
+			return nil
+		}
+		for _, d := range dir {
+			pid, err := strconv.Atoi(d.Name())
+			if err != nil || pid <= 1 {
+				continue
+			}
+			b, err := os.ReadFile("/proc/" + d.Name() + "/environ")
+			if err == nil && slices.Contains(strings.Split(string(b), "\x00"), kv) {
+				pids = append(pids, pid)
+			}
+		}
+		return pids
+	}
+	out, err := exec.Command("ps", "-A", "-E", "-ww", "-o", "pid=,command=").Output()
+	if err != nil {
+		return nil
+	}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) < 2 || !slices.Contains(f[1:], kv) {
+			continue
+		}
+		if pid, err := strconv.Atoi(f[0]); err == nil && pid > 1 {
+			pids = append(pids, pid)
+		}
+	}
+	return pids
 }

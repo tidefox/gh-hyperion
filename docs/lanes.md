@@ -500,9 +500,25 @@ cannot be ended, nothing on the board or in the journal changes. `hyp lane done`
 a running turn.
 
 A runner that is killed outright (`SIGKILL`) frees the lock and can leave its `claude`
-running. A new turn that finds the `claude` named in the lock file still alive ends it and its
-process tree before it starts, and journals `leftover_ended` (`pid`). If it cannot be ended,
-no turn starts: a `failure` entry says why, and the lock file goes on naming that process.
+running, and a `claude` that has exited can leave what it started. So each turn has a random
+mark: the runner writes it to the lock file before `claude` starts and puts it in `claude`'s
+environment as `HYPERION_TURN`, which everything `claude` starts inherits. A turn's processes
+are the recorded `claude`, every process with the mark, and all below either. They are ended
+when the turn ends, by `hyp lane stop`, and before a new turn starts, which journals
+`leftover_ended` (`pid`, the first of them, and `pids`). Each is signalled by its own id, so no
+other process is, also when an id is used again. A process meant to outlive its turn (a build
+daemon, a dev server) is ended too. If one cannot be ended, no turn starts: a `failure` entry
+says why, and the lock file goes on holding the mark.
+
+What this cannot find:
+
+- A process that dropped `HYPERION_TURN` from its environment (`env -i`) and whose parent is
+  gone.
+- A process whose environment the runner may not read: another user's, or one that has made
+  itself unreadable (`ssh-agent` does).
+- On macOS, the mark is read through `ps -E`, and the system hides the environment of some
+  programs, those it ships among them (`/bin/sh`). Such a process is found only while the
+  recorded `claude` or a marked parent still runs. This has not been tried on macOS.
 
 - **The stream** goes to `<state>/<project>/<item>.stream.jsonl` (mode 0600), one JSON object
   per line as `claude` printed it, each turn appended after the last. The runner begins each
