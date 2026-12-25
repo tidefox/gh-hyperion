@@ -17,7 +17,7 @@ import (
 const (
 	newsKept = 10 * time.Minute       // a lane that left the map, and a merge not shown, are remembered
 	ramMost  = 5                      // merges play at once, the newest
-	ramWait = 400 * time.Millisecond // before a merge that waited, for the eye to get there
+	ramWait  = 400 * time.Millisecond // before a merge that waited, for the eye to get there
 	ramApart = 350 * time.Millisecond // between two of them
 	ramRun   = 30                     // the least way to the screen's edge, in cells
 	ramSeen  = 12                     // of the pile's cards on screen, else it is off it
