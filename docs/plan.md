@@ -456,6 +456,35 @@ Proposed next, in this order:
     one rule change and the number it should move.
 12. **Harnesses by role.**
 
+Next, before what is left of 7 to 12:
+
+13. **Hardening** (from the audit of 2026-12-25):
+    - **Leftover sessions.** A new turn first ends a `claude` that outlived its runner. Built
+      (`docs/lanes.md`).
+    - **Overlap on changed files.** A claim also compares an item's predicted paths with the
+      files that running lanes on this host have changed. Built (`docs/board.md`, "Path
+      overlap").
+    - **The sandbox.** bubblewrap around each turn, opt-in per host. Decided
+      (`docs/adr/0038-lanes-sandboxed-with-bubblewrap.md`), not built.
+    - **A verify limit.** Not built. Today the Stop hook's `verify` is cut off after
+      `deadlines.lane_turn_minutes`, and the foreman's cap of two pushes and rebases at once
+      does not count the `verify` runs of lanes' Stop hooks.
+    - **Three recorded runs**, added to `docs/exit-test.md`.
+
+### Later
+
+- An unattended second harness.
+- A reviewer from another vendor.
+- A guided GitHub App setup.
+- `hyp commits check-fix` for languages other than Go.
+
+### Not planned
+
+- A service manager unit (`docs/adr/0036-bare-hyp.md`).
+- Trackers other than GitHub.
+- A merge queue while the repository belongs to a user (`docs/adr/0015-merge-behind-main.md`).
+- Container images per lane (`docs/adr/0038-lanes-sandboxed-with-bubblewrap.md`).
+
 ## Open questions
 
 - The board's credential on a personal account: ADR 0004 proposes a user's token. Whether a
