@@ -253,6 +253,12 @@ itself.
   adapter in the worktree and journals the exit status it saw. The command runs in a sandbox of
   its own ("A sandboxed turn"). Verifies run one at a time. Once the turn has ended as failed, no further verify runs in it. A verify
   still running when the turn ends is killed and leaves no verdict and no try.
+- Everything a lane starts can reach the socket: it inherits `HYPERION_RUNNER_SOCKET`, so a
+  test or script that runs `hyp hook` or `hyp lane report` asks the lane's real runner. A
+  project's tests should unset it. A verify lasts only as long as its asker's connection: one
+  still waiting when the asker goes is not started, and one that runs is killed, with no
+  verdict and no try. The Stop hook waits for its reply, so its verify runs and is recorded.
+  A heartbeat or report already sent is carried out whether or not its asker waits.
 - A hook that cannot reach the runner never blocks the agent. A `verify` that cannot writes no
   verdict, so the runner journals the turn as a `failure`.
 

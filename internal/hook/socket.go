@@ -34,8 +34,10 @@ const (
 const (
 	maxRequest = 64 << 10
 	maxReply   = 1 << 20
-	socketWait = 10 * time.Second // to send a request, or to take a reply
 )
+
+// socketWait is how long there is to send a request, or to take a reply. Tests replace it.
+var socketWait = 10 * time.Second
 
 // Request is what a lane asks of its runner. A field the runner does not know refuses the
 // whole request.
@@ -76,8 +78,9 @@ type Handlers struct {
 }
 
 // Serve listens on a new socket, private to the user, until stop is called or ctx ends.
-// Verifies run one at a time, and so do reports: both count what the journal holds. stop
-// cancels what is still running, waits for it and removes the socket; it may be called twice.
+// Verifies run one at a time, and so do reports: both count what the journal holds. A verify
+// lasts no longer than its asker's connection. stop cancels what is still running, waits for
+// it and removes the socket; it may be called twice.
 func Serve(ctx context.Context, h Handlers) (path string, stop func(), err error) {
 	// A directory of its own, near the root: a socket's path may be about 100 bytes long.
 	dir, err := os.MkdirTemp("", "hyp-run-*")
@@ -97,7 +100,7 @@ func Serve(ctx context.Context, h Handlers) (path string, stop func(), err error
 		return "", nil, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &server{h: h}
+	s := &server{h: h, verify: make(chan struct{}, 1)}
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
@@ -127,8 +130,9 @@ func Serve(ctx context.Context, h Handlers) (path string, stop func(), err error
 }
 
 type server struct {
-	h              Handlers
-	verify, report sync.Mutex
+	h      Handlers
+	verify chan struct{} // holds one: the verify that runs; a wait for it can be given up
+	report sync.Mutex
 }
 
 func (s *server) serve(ctx context.Context, conn net.Conn) {
@@ -143,11 +147,28 @@ func (s *server) serve(ctx context.Context, conn net.Conn) {
 	var reply Reply
 	if err := dec.Decode(&q); err != nil {
 		reply.Error = "the request is refused: " + err.Error()
+	} else if q.Op == OpVerify {
+		asked, done := whileAsked(ctx, conn)
+		defer done()
+		reply = s.answer(asked, q)
 	} else {
 		reply = s.answer(ctx, q)
 	}
 	conn.SetWriteDeadline(time.Now().Add(socketWait))
 	json.NewEncoder(conn).Encode(reply)
+}
+
+// whileAsked is ctx, ended too when the asker goes: its connection closes or breaks. An
+// asker sends one request and then only reads, so the end of what it sends is its going.
+// The read ends at the latest when the caller closes conn.
+func whileAsked(ctx context.Context, conn net.Conn) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	conn.SetReadDeadline(time.Time{}) // the wait is as long as the command takes
+	go func() {
+		io.Copy(io.Discard, conn)
+		cancel()
+	}()
+	return ctx, cancel
 }
 
 func (s *server) answer(ctx context.Context, q Request) Reply {
@@ -163,10 +184,13 @@ func (s *server) answer(ctx context.Context, q Request) Reply {
 		}
 		return Reply{}
 	case OpVerify:
-		s.verify.Lock()
-		defer s.verify.Unlock()
+		select {
+		case s.verify <- struct{}{}:
+			defer func() { <-s.verify }()
+		case <-ctx.Done():
+		}
 		if ctx.Err() != nil {
-			return Reply{Error: "the turn has ended"}
+			return Reply{Error: "the turn has ended, or the asker has gone"}
 		}
 		a := s.h.Verify(ctx, q.Session)
 		return Reply{Block: a.Block, Reason: a.Reason, Notice: a.Notice}

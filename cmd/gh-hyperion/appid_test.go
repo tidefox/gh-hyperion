@@ -13,10 +13,12 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/board/boardtest"
 	"github.com/tidefox/gh-hyperion/internal/gittest"
 	"github.com/tidefox/gh-hyperion/internal/home"
+	"github.com/tidefox/gh-hyperion/internal/hook"
 )
 
 // TestMain clears inherited GIT_* variables (so tests running git never touch the caller's
-// repository) and points XDG_CONFIG_HOME at an empty directory (so no test reads the App ID
+// repository), unsets the runner's socket (so no test asks the runner of the lane it runs in)
+// and points XDG_CONFIG_HOME at an empty directory (so no test reads the App ID
 // or key of the host it runs on). A test that wants a config file sets its own.
 func TestMain(m *testing.M) {
 	// A run of the whole package is split over processes; each comes back here with -test.run.
@@ -24,6 +26,7 @@ func TestMain(m *testing.M) {
 		os.Exit(code)
 	}
 	gittest.ClearEnv()
+	os.Unsetenv(hook.SocketEnv)
 	dir, err := os.MkdirTemp("", "hyp-config-")
 	if err != nil {
 		panic(err)
