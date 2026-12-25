@@ -178,7 +178,8 @@ hyp doctor                  # what is this machine missing?
 
 > [!WARNING]
 > `hyp board setup` removes Status options that Hyperion does not use, unless an item still
-> holds one. Point it at a new board, not one your team already works from.
+> holds one. `--dry-run` shows what it would change without writing, and `--keep-unused` keeps
+> those options. Point it at a new board, not one your team already works from.
 
 Commit `.hyperion.toml` and get it onto your default branch. Every other key, such as `pre_pr` or
 `[merge] auto`, is in [`docs/adapter.md`](docs/adapter.md).

@@ -42,7 +42,8 @@ the lane still closes.
 ### Setting a board up
 
 A new GitHub Project has a Status field with Todo, In Progress and Done, which `hyp board`
-refuses. `hyp board setup [-C dir]` fits the project named by `project.board`; its token is
+refuses. `hyp board setup [-C dir] [--dry-run] [--keep-unused]` fits the project named by
+`project.board`; its token is
 the board's (`$HYPERION_BOARD_TOKEN`, else the `board-token` file in `~/.hyperion` or
 `HYPERION_HOME`, else in the old `$XDG_CONFIG_HOME/hyperion/`, mode 600 or it is refused, else
 `gh auth token`). **Scopes (ADR 0022):** a classic token with `project` for the board itself; a
@@ -56,8 +57,9 @@ option.
   spelling above (`In Progress` becomes `In progress`), keeping its ID, so its items stay. Any
   other option is removed if no item holds it. If an item holds it, **it is kept** and named in
   the output: move those items (`hyp board move`) and run setup again. Archived items count as
-  holding an option. Options keep the order they have; missing ones are added at the end. A
-  Status field that is missing is created with the six.
+  holding an option. With `--keep-unused`, an option no item holds is kept and named too.
+  Options keep the order they have; missing ones are added at the end. A Status field that is
+  missing is created with the six.
 - **Lane, Priority, Size, Tier.** Each is created when the project has no field of that name:
   Lane as text, Priority as a single select (`P0` to `P3`), Size as a single select (`XS` to
   `XL`), Tier as a single select (`S`, `M`, `L`). An existing Tier field gains whichever of
@@ -68,6 +70,8 @@ option.
 - It prints one line per change, or `nothing to change`, then a line per option it kept. A
   second run on a set-up board makes no write. Exit 0, 1 on a refusal or API error, 2 on bad
   usage. If a write fails, the lines printed so far are what was done.
+- `--dry-run` reads the board, prints the lines a real run would print, removals included, and
+  writes nothing; standard error says it was a dry run.
 
 ### Shaping the board: `hyp board edit`, `split`, `block`, `unblock`, `apply`
 

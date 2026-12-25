@@ -28,7 +28,7 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
   gh-hyperion board apply [-C dir] [--yes] [--json] <changes.json|->
   gh-hyperion board apply [-C dir] [--yes] [--json] --resume <resume-file>
   gh-hyperion board archive [-C dir] [--keep N] [--dry-run] [--json]
-  gh-hyperion board setup [-C dir]
+  gh-hyperion board setup [-C dir] [--dry-run] [--keep-unused]
   gh-hyperion board migrate [-C dir] --to owner/N [--dry-run] [--remove] [--json]
       The project's board (adapter project.board, a GitHub Project of a user or an
       organization). Statuses: Inbox, Ready, In progress, In review, Needs you, Done;
@@ -45,6 +45,8 @@ const boardUsage = `  gh-hyperion board list [-C dir] [--status s] [--json]
       options (an option that differs only in case is renamed; any other is removed unless an
       item holds it, and then it is kept and named) and creates the Lane, Priority, Size
       and Tier fields when missing. It says what it changed and changes nothing on a second run.
+      --dry-run prints the lines a real run would print and writes nothing; --keep-unused
+      keeps, and names, the Status options no item holds.
       add and convert (and claim, which converts a draft) send a draft's title and body
       through the adapter's commands.scan first; a text it stops is not sent.
       edit, split, block, unblock and apply shape the board (docs/plan.md, "The LLM as
@@ -128,6 +130,8 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 		fs.StringVar(&o.repo, "repo", "", "the repository the issue is created in, owner/name")
 	case "setup":
 		name = "setup"
+		fs.BoolVar(&o.dry, "dry-run", false, "show what would change and write nothing")
+		fs.BoolVar(&o.keepUnused, "keep-unused", false, "keep the Status options no item holds")
 	case "archive":
 		name, pos, run = "archive", 0, boardArchive
 		fs.IntVar(&o.keep, "keep", archiveKeep, "how many of the newest Done items to keep")
@@ -183,7 +187,7 @@ func boardCmd(args []string, stdout, stderr io.Writer) int {
 		return boardChange(ctx, name, o, arg, stdout, stderr)
 	}
 	if name == "setup" {
-		return boardSetup(ctx, o.dir, stdout, stderr)
+		return boardSetup(ctx, o, stdout, stderr)
 	}
 	if name == "migrate" {
 		return boardMigrate(ctx, o, stdout, stderr)
@@ -230,6 +234,7 @@ type boardOpts struct {
 	resume                             string // a resume file, for apply
 	body                               string // the text of bodyFile, read by readBody
 	json, yes, dry, closeOrig, remove  bool
+	keepUnused                         bool
 	given                              map[string]bool // the flags the command line named
 	keep                               int             // Done items archive keeps
 }
@@ -380,10 +385,11 @@ func archiveDone(ctx context.Context, t board.Tracker, keep, limit int, dry bool
 	return found, nil
 }
 
-// boardSetup makes the adapter's board fit Hyperion and says what it changed. It cannot go
-// through openTracker: a board that needs setup is one Open refuses.
-func boardSetup(ctx context.Context, dir string, stdout, stderr io.Writer) int {
-	a, _, err := loadProject(dir)
+// boardSetup makes the adapter's board fit Hyperion and says what it changed, or with o.dry
+// what it would change. It cannot go through openTracker: a board that needs setup is one Open
+// refuses.
+func boardSetup(ctx context.Context, o *boardOpts, stdout, stderr io.Writer) int {
+	a, _, err := loadProject(o.dir)
 	var spec board.Spec
 	if err == nil {
 		spec, err = board.ParseSpec(a.Project.Board)
@@ -394,9 +400,14 @@ func boardSetup(ctx context.Context, dir string, stdout, stderr io.Writer) int {
 	}
 	var rep *board.Report
 	if err == nil {
-		rep, err = board.Setup(ctx, board.Config{Board: spec, Token: tok, API: boardAPI})
+		rep, err = board.SetupWith(ctx, board.Config{Board: spec, Token: tok, API: boardAPI},
+			board.SetupOptions{DryRun: o.dry, KeepUnused: o.keepUnused})
 	}
 	if rep != nil {
+		if o.dry {
+			// On standard error: standard output holds the lines a real run would print.
+			fmt.Fprintln(stderr, "board setup: dry run, nothing was written")
+		}
 		for _, c := range rep.Changes {
 			fmt.Fprintln(stdout, c)
 		}
