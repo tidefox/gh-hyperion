@@ -114,7 +114,7 @@ func doLaneHeadless(ctx context.Context, dir, item, prompt string, out io.Writer
 	}
 	return lane.RunTurn(ctx, lane.Turn{
 		Serve: serve,
-		Rec: rec, Prompt: prompt, Limit: time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute,
+		Rec:   rec, Prompt: prompt, Limit: time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute,
 		Token: readClaudeToken, Allow: lane.AllowPrefixes(lane.HeadlessAllow(commands...), a.Commands.LaneAllow),
 		Journal: jr, Out: out, Environ: os.Environ(), Pool: pool,
 	})
