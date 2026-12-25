@@ -410,9 +410,10 @@ a loop inside the UI.
   shows `hyp foreman start` or `hyp foreman stop` and runs it on `y`, like every act. A start that
   fails shows what the command said, and the panel keeps it until a foreman runs.
 - **Restart.** In the UI that bare `hyp` opened, a foreman that ends without a stop is started
-  again with no yes, with the last run's model, effort and width, at most 3 times
-  ([ADR 0037](adr/0037-open-as-an-app.md)). One that was stopped, whose end time has passed or
-  that had ended before the UI opened is left. After the third, the panel says why it ended.
+  again with no yes, at most 3 times ([ADR 0037](adr/0037-open-as-an-app.md)). For the model,
+  effort and width the environment comes first, then `hyp settings`, then the last run, then the
+  defaults ([foreman](foreman.md), "Settings"). One that was stopped, whose end time has passed
+  or that had ended before the UI opened is left. After the third, the panel says why it ended.
   `hyp ui` restarts none.
 - **Resume.** While a pause or a halt stands, `r` in the panel shows `hyp foreman resume` and runs
   it on `y`; it ends both.
