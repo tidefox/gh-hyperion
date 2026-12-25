@@ -250,15 +250,47 @@ itself.
   included, is refused, so a request names no project or item (they are the runner's) and
   carries no verdict.
 - For `verify` the runner does what the Stop hook does: it runs `commands.verify` from `root`'s
-  adapter in the worktree and journals the exit status it saw. The command gets the turn's
-  environment without the token, `CLAUDE_CONFIG_DIR` and `HYPERION_` variables. Verifies run
-  one at a time. Once the turn has ended as failed, no further verify runs in it. A verify
+  adapter in the worktree and journals the exit status it saw. The command runs in a sandbox of
+  its own ("A sandboxed turn"). Verifies run one at a time. Once the turn has ended as failed, no further verify runs in it. A verify
   still running when the turn ends is killed and leaves no verdict and no try.
 - A hook that cannot reach the runner never blocks the agent. A `verify` that cannot writes no
   verdict, so the runner journals the turn as a `failure`.
 
-Without the opt-in there is no socket and the hooks work as above. The runner does not yet run
-the turn or its verify inside a sandbox.
+Without the opt-in there is no socket and the hooks work as above.
+
+### A sandboxed turn
+
+On a host that opted in, the runner starts `claude` inside bubblewrap, so `claude` and all it
+starts die with the turn. The sandbox is an empty filesystem holding:
+
+| Shown | What |
+|---|---|
+| read and write | the lane's clone and its `CLAUDE_CONFIG_DIR`; a private home and `/tmp`, thrown away with the turn |
+| read only | the system directories and `host.sandbox_read_only`; `claude` and `hyp`; a copy of the lane's settings; the main checkout's `.git/objects`; the runner's socket |
+| read only, inside the clone | `.git/config`, `.git/hooks`, `.git/commondir`, `.git/objects/info/alternates`; `.git`, `.git/objects` and `.git/objects/info` are mounts of their own, so none can be moved aside |
+
+The environment is built from an allow list (`PATH`, the locale, `TERM`, `TZ`, the user and
+shell names), with what the claim set, the Claude token, the socket and `XDG_CACHE_HOME` (in
+the lane's config directory, so caches that follow it last from turn to turn).
+
+Each verify runs in another sandbox: the clone and the same read-only paths, without the
+config directory, token, settings or socket. Its home and caches start empty, so nothing the
+lane wrote outside its clone reaches the verdict; a toolchain that fetches dependencies does so
+at every verify. The main checkout is shown, read only, when `commands.verify` names `{root}`.
+The turn's sandbox never shows it, so a lane cannot run such a command itself.
+
+Nothing runs unsandboxed instead:
+
+- `hyp claim` runs a trial before it changes anything, and refuses when it fails. A sandboxed
+  lane also needs Hyperion's home (`hyp home move` on a host that still uses the old
+  directories).
+- Before a turn starts (claim, start, reopen, and in the runner), a trial of the lane's own two
+  sandboxes runs. When it fails, or the lane's directory is not a clone made for a sandbox (it
+  was claimed before the host opted in), no turn starts and the item goes to Needs you with
+  kind `blocked`.
+
+`commands.pre_pr`, `commands.cleanup` and a rebase's verify do not yet run in a sandbox, and
+neither does a `--self` lane, which is the operator's session.
 
 `hyp claim` writes this to `<state>/hyperion/<project>/<item>.settings.json`, outside every
 worktree, and the lane's runner starts `claude --settings` with it, at every turn, so an

@@ -86,11 +86,11 @@ prints an `info  host overlay: <file> sets <keys>` line when there is an overlay
 
 #### The sandbox
 
-`[host] sandbox = "bubblewrap"` opts a host in to ADR 0038. **No lane runs in the sandbox
-yet**: today the key makes `hyp claim` give a launched lane a clone in place of a worktree
-(`docs/lanes.md`, "A sandboxed lane's directory"), and `hyp doctor` run a trial, `ok` with
-bwrap's version or `FAIL` with the reason and a fix. Without the key doctor prints an `info`
-line that lanes are not sandboxed.
+`[host] sandbox = "bubblewrap"` opts a host in to ADR 0038. `hyp claim` then gives a launched
+lane a clone in place of a worktree (`docs/lanes.md`, "A sandboxed lane's directory"), and each
+turn and its verify run inside bubblewrap ("A sandboxed turn" there, which also says what does
+not yet). `hyp doctor` runs a trial, `ok` with bwrap's version or `FAIL` with the reason and a
+fix. Without the key doctor prints an `info` line that lanes are not sandboxed.
 
 A sandbox reads `/usr`, `/bin`, `/sbin`, `/lib*`, `/etc`, `/opt` and `/nix/store` (those the
 host has), and the file `/etc/resolv.conf` links to under `/run`. A toolchain elsewhere, such
