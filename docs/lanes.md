@@ -206,7 +206,7 @@ or the App.
 |---|---|---|
 | `hyp hook heartbeat` | PostToolUse, Notification | Writes `<state>/hyperion/<project>/<item>.heartbeat` (the latest only): time, event, session, tool, and for a Notification its type, so a `permission_prompt` is visible. An `idle_prompt` notification (the harness waiting after a turn) is not recorded: it is no work, and it would replace the Stop. The Stop heartbeat (`Stop`, or `StopBlocked`, with `failed` when the budget ran out) is written by `verify`, after it has run, so the foreman never sees a turn end that is about to be sent back |
 | `hyp hook no-wait` | PreToolUse | Denies waiting: a `sleep` of 30 seconds or more or one in a `while`/`until`/`for` loop, `watch`, `gh run watch`, any `gh ... --watch`, and the ScheduleWakeup, Monitor and Cron* tools. The agent is told "end your turn; the foreman will wake you". Commands are read as shell words, so text that only mentions these (a commit message, a grep) passes, and `sh -c '...'` is looked into |
-| `hyp hook verify` | Stop | Runs `commands.verify` in the worktree, within `deadlines.lane_turn_minutes`. A pass lets the turn end. The first failure blocks the stop and gives the agent the output; the second ends the turn as failed (`failure` in the journal, `failed` in the heartbeat). Tries are counted from the journal and start again at a claim or a `wake`. In a lane it signs its answer with `hyperion: hook verify` on standard error, so that a viewer of the stream can tell it from another Stop hook |
+| `hyp hook verify` | Stop | Runs `commands.verify` in the worktree, within `deadlines.lane_turn_minutes`. With `host.verify_slots` set it first waits for a slot; the wait is journaled, is not part of verify's own limit, and does count toward a headless turn's limit (`docs/adapter.md`, "Verify slots"). A pass lets the turn end. The first failure blocks the stop and gives the agent the output; the second ends the turn as failed (`failure` in the journal, `failed` in the heartbeat). Tries are counted from the journal and start again at a claim or a `wake`. In a lane it signs its answer with `hyperion: hook verify` on standard error, so that a viewer of the stream can tell it from another Stop hook |
 
 `hyp claim` writes this to `<state>/hyperion/<project>/<item>.settings.json`, outside every
 worktree, and the lane's runner starts `claude --settings` with it, at every turn, so an
@@ -222,15 +222,16 @@ it is not protected from the agent):
     "PreToolUse":   [{ "matcher": "*", "hooks": [{ "type": "command", "command": "hyp hook no-wait" }] }],
     "PostToolUse":  [{ "matcher": "*", "hooks": [{ "type": "command", "command": "hyp hook heartbeat" }] }],
     "Notification": [{ "hooks": [{ "type": "command", "command": "hyp hook heartbeat" }] }],
-    "Stop":         [{ "hooks": [{ "type": "command", "command": "hyp hook verify", "timeout": 1920 }] }]
+    "Stop":         [{ "hooks": [{ "type": "command", "command": "hyp hook verify", "timeout": 3720 }] }]
   }
 }
 ```
 
 `attribution` turns the harness's own commit trailer, pull request text and session link off,
 so the trailer the commit-msg hook adds is not doubled. The Stop hook's `timeout` is
-`deadlines.lane_turn_minutes` in seconds plus 120: verify's own limit is the shorter one, so
-`hyp` ends a slow verify and records it before the harness would kill it. A hook that cannot read its input, its
+twice `deadlines.lane_turn_minutes` in seconds plus 120: a wait for a verify slot and then
+verify itself may each take up to that limit, so `hyp` ends a slow verify and records it
+before the harness would kill it. A lane keeps the `timeout` written at its claim. A hook that cannot read its input, its
 journal or its record never blocks the agent: it says so on standard error and exits 0. The
 exception is a verify whose record is gone: that cannot pass. Claude Code stores folder trust
 in `.claude.json` in its config directory, outside `--settings`; a lane's own directory has that
@@ -464,6 +465,7 @@ no turn starts: a `failure` entry says why, and the lock file goes on naming tha
   A turn that ends with neither (no login, a crash, the time limit) is journaled as a
   `failure` that says why; the foreman finds no turn running and wakes the lane within the
   choke budget.
-- **The time limit** is `deadlines.lane_turn_minutes`, for the whole turn, verify included.
+- **The time limit** is `deadlines.lane_turn_minutes`, for the whole turn, verify and any wait
+  for a verify slot included.
   Past it `claude` is killed with every process it started. Telling the runner to stop does the
   same, and journals no failure.

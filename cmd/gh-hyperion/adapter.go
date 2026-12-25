@@ -20,8 +20,8 @@ const adapterUsage = `  gh-hyperion adapter check [-C dir] [--json]
       (docs/adapter.md). Prints every bad key, one per line, and exits 1; --json
       prints the file with its defaults filled in instead of the summary line. The host
       overlay (<project>.toml in ~/.hyperion, else ~/.config/hyperion) is read after the adapter and may set
-      host keys only (host.name, host.lanes, host.worktree, harness.order, models); a policy or
-      unknown key in it is an error naming the key. With an overlay, the summary is followed
+      host keys only (host.name, host.lanes, host.worktree, host.verify_slots, harness.order,
+      models); a policy or unknown key in it is an error naming the key. With an overlay, the summary is followed
       by the keys it set and each host key's value and source file. A "reviewer:" line follows
       the summary: the tier M reviewer's setting (review.reviewer: "none", the default, or
       "<harness>:<model>") and where it came from, the adapter file or the default. When a board

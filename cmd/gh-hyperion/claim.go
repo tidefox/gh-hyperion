@@ -103,7 +103,9 @@ var (
 
 // stopMargin is how many seconds longer than the verify command's limit the harness lets the
 // Stop hook run. Verify ends a slow command itself and records it; the harness killing hyp
-// first would leave no record and the command's process group running.
+// first would leave no record and the command's process group running. The wait for a verify
+// slot (host.verify_slots), at most as long as the command's limit, comes on top of both. It is
+// allowed for whether or not the host sets slots, which it can do after the claim.
 const stopMargin = 120
 
 // claimWait bounds a whole claim, and git's work in it.
@@ -965,7 +967,7 @@ func writeLaneFiles(ctx context.Context, a *adapter.Adapter, jr *journal.Journal
 			}
 		}
 		b, err = d.Settings(driver.SettingsSpec{
-			Hyp: hyp, StopSeconds: a.Deadlines.LaneTurnMinutes*60 + stopMargin, Project: info.Project, Item: info.Item,
+			Hyp: hyp, StopSeconds: 2*a.Deadlines.LaneTurnMinutes*60 + stopMargin, Project: info.Project, Item: info.Item,
 			Worktree: info.Worktree, BriefPath: lane.Dir + "/" + lane.FileBrief, DenyMore: deny,
 			Private: home.This().PrivateFromLane(info.ConfigDir),
 		})

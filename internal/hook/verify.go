@@ -177,11 +177,10 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 	tries := failedTries(entries) + 1
 	WriteBeat(jr, rec, Beat{Event: "verify_start", Session: session})
 
-	command, timeout := "", 30*time.Minute
+	command, timeout, slots := "", 30*time.Minute, 0
 	var output string
 	var code int
 	var timedOut, ran bool
-	head, wasDirty := headState(ctx, rec.Worktree)
 	if a, err := loadAdapter(rec); err != nil {
 		output, code = "the adapter cannot be loaded, so verify cannot run:\n"+err.Error(), -1
 	} else if expanded, err := adapter.ExpandRoot(a.Commands.Verify, rec.Root); err != nil {
@@ -189,13 +188,39 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 	} else {
 		command = expanded
 		timeout = time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
+		slots = a.Host.VerifySlots
+	}
+	// A wait for a slot is over before the command's own limit starts.
+	release, waitedFields := func() {}, map[string]any{}
+	if slots > 0 {
+		blocked := false
+		free, waited, err := waitSlot(ctx, jr.Root, slots, slotLimit(timeout), func() { blocked = true })
+		waitedFields["slot_wait_seconds"] = int(waited.Round(time.Second) / time.Second)
+		if err != nil {
+			// The command never ran, so this is no verify try; a lane nobody verified must
+			// not pass.
+			reason := "verify did not run: " + err.Error()
+			appendEntry(jr, rec, lanerec.KindFailure, withFields(waitedFields, map[string]any{"reason": reason}))
+			WriteBeat(jr, rec, Beat{Event: "Stop", Session: session, Failed: true})
+			return Answer{Notice: "hyperion: " + reason + "; this lane ends as failed"}
+		}
+		release = free
+		if blocked {
+			// The foreman times a verify from this beat.
+			WriteBeat(jr, rec, Beat{Event: "verify_start", Session: session})
+		}
+	}
+	defer release()
+	head, wasDirty := headState(ctx, rec.Worktree)
+	if command != "" {
 		output, code, timedOut = run(ctx, rec.Worktree, command, timeout)
 		ran = true
 	}
+	release()
 	// The verdict rides on the entry this run writes: the commit it ran at, and whether it
 	// checked that commit alone (a tree edited or a head moved during the run did not).
 	after, nowDirty := headState(ctx, rec.Worktree)
-	verdict := map[string]any{"sha": head, "dirty": wasDirty || nowDirty || after != head}
+	verdict := withFields(waitedFields, map[string]any{"sha": head, "dirty": wasDirty || nowDirty || after != head})
 	switch {
 	case code == 0 && !timedOut && command != "":
 		verdict["state"] = lanerec.VerdictPass
