@@ -70,7 +70,8 @@ that comes before the board's is the claim lock (step 5).
    repository: on a user-owned board with a private repository that is a classic token with
    `project` and `repo` (ADR 0022); with `project` alone the conversion fails with `Could not
    resolve to a Repository`.
-7. `git worktree add --no-track -b {type}/{slug} <path> <base>`.
+7. `git worktree add --no-track -b {type}/{slug} <path> <base>`. On a host that sandboxes its
+   lanes, a clone instead ("A sandboxed lane's directory", below).
 8. Write the lane's record and harness settings to the state directory, and the brief, a
    copy of the record and the attribution hook into the worktree's `.hyperion/` (below).
 9. Set Lane to the slot and Status to In progress, and append a `claim` line to the journal
@@ -85,6 +86,34 @@ branch, worktree, root (the project's main checkout, where the adapter is read f
 session, settings, harness, model, `model_class` (`small`, `medium`, `large`, or `pinned`),
 `mode` (set to `operator` for a `--self` lane, else absent), and `launch` (the argument vector,
 the environment to set, and the variables to remove).
+
+### A sandboxed lane's directory
+
+With `[host] sandbox = "bubblewrap"` in the host overlay (ADR 0038), a launched lane's directory
+is not a linked worktree but a repository of its own, made with `git clone --shared` at the same
+path. It borrows the main checkout's objects, so what the lane commits or rebases is written in
+the clone alone. A `--self` lane is the operator's session and keeps a worktree. Elsewhere in
+these documents, "worktree" means either.
+
+- `hyp claim` writes the clone's config: the main checkout's remotes at their real URLs, its
+  remote-tracking refs, the `user.name` and `user.email` in force there, and the lane's branch.
+  No other local config is carried over.
+- The clone's hooks are its own. The project's hooks are copied into `.git/hooks` at the claim
+  (also with attribution off), and the lane's `commit-msg`, which runs the project's after it,
+  goes there with its list of authors. A later change to a project hook does not reach the clone,
+  and git's checkout hooks do not run at the claim.
+- Git that `hyp` runs in the clone has hooks, `core.fsmonitor` and submodule recursion off.
+- While any clone borrows from it, the main checkout has `extensions.preciousObjects` set:
+  `git gc` removes and repacks no objects there, and `git prune` and `git repack -d` refuse.
+  `hyperion.borrower` in its config lists the clones. The last one to go turns pruning on again,
+  unless it was already off before `hyp`. Delete a clone by hand and `hyp lane sweep` releases it.
+- `hyp lane done` and `hyp lane sweep` fetch the lane's branch into the main checkout before they
+  remove the directory, and never move a branch there backwards. Without `--force`, `lane done`
+  refuses a clone with uncommitted work, submodules checked out, a branch that cannot be fetched,
+  or commits elsewhere that the main checkout does not hold. With `--force`, a branch that cannot
+  be fetched as it is goes to `refs/hyperion/saved/<branch>`.
+- `hyp lane stop` keeps the clone, and the branch is only in it until the clone is removed.
+- `hyp claim` refuses to run from inside a clone.
 
 ### Operator-run lanes: `hyp claim --self`
 
@@ -339,7 +368,8 @@ and OpenCode leave no such trace, so removing the last other harness takes their
 
 `hyp lane done [--force] <item>` runs `commands.cleanup` in the lane's worktree (with
 `HYPERION_PROJECT`, `HYPERION_ITEM`, `HYPERION_BRANCH` and `HYPERION_WORKTREE` set), removes
-the worktree, deletes the local branch when the lane's pull request merged at its tip or the
+the worktree (a sandboxed lane's clone only after its branch is fetched, "A sandboxed lane's
+directory" above), deletes the local branch when the lane's pull request merged at its tip or the
 branch has no commits beyond the base, appends a `close` line to the journal (recording
 `harness`, `model`, `model_class`, `ci_attempts`, `wakes` and `turns`, plus usage and cost when
 snapshots are present), removes the

@@ -118,7 +118,7 @@ func loadRoot(ctx context.Context, dir string) (*adapter.Adapter, string, error)
 	if err != nil {
 		return nil, "", fmt.Errorf("conductor: %w", err)
 	}
-	if own, common, _ := strings.Cut(dirs, "\n"); own != common {
+	if own, common, _ := strings.Cut(dirs, "\n"); own != common || lane.IsClone(root) {
 		return nil, "", fmt.Errorf("conductor: %s is a linked worktree; the conversation runs in the project's main checkout", root)
 	}
 	if !a.Lab.Conversation {

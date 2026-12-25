@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/tidefox/gh-hyperion/internal/board"
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
@@ -63,7 +64,7 @@ func changedFiles(ctx context.Context, worktree, base string) ([]string, error) 
 	env := append(push.Env(LaneEnv(os.Environ()), [2]string{"core.hooksPath", "/dev/null"}, [2]string{"core.fsmonitor", "false"}),
 		"GIT_OPTIONAL_LOCKS=0")
 	git := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", worktree}, args...)...)
+		cmd := exec.CommandContext(ctx, "git", append([]string{"-C", worktree}, clonedir.Args(worktree, args...)...)...)
 		cmd.Env = env
 		out, err := cmd.Output()
 		var exit *exec.ExitError

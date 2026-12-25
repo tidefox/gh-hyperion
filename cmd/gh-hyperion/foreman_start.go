@@ -19,6 +19,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/foreman"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/settings"
 )
 
@@ -39,9 +40,17 @@ var (
 
 // mainCheckoutDir is dir, or, when dir is in a linked worktree, the same place in the
 // repository's main checkout: a lane's worktree is removed when the lane is done. A bare
-// repository has no main checkout, and outside git there is none to find: dir stays.
+// repository has no main checkout, and outside git there is none to find: dir stays. A lane
+// clone counts as a lane's worktree does.
 func mainCheckoutDir(dir string) string {
 	ctx := context.Background()
+	if source, ok := clonedir.Source(dir); ok {
+		prefix, err := lane.Git(ctx, dir, "rev-parse", "--show-prefix")
+		if err != nil {
+			return dir
+		}
+		return filepath.Join(source, prefix)
+	}
 	out, err := lane.Git(ctx, dir, "rev-parse", "--show-prefix", "--path-format=absolute", "--git-dir", "--git-common-dir")
 	if err != nil {
 		return dir

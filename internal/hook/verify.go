@@ -16,6 +16,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/cmdenv"
 	"github.com/tidefox/gh-hyperion/internal/journal"
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
@@ -297,7 +298,7 @@ func gitHeadState(ctx context.Context, dir string) (sha string, dirty bool) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	git := func(args ...string) (string, bool) {
-		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd := exec.CommandContext(ctx, "git", clonedir.Args(dir, args...)...)
 		cmd.Dir = dir
 		cmd.Env = cleanGitEnv(os.Environ())
 		out, err := cmd.Output()

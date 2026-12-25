@@ -9,8 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 )
 
 // SweepPR is a pull request for a head branch, as GitHub reports it.
@@ -242,6 +245,9 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 	}
 	sort.Slice(prunable, func(i, j int) bool { return prunable[i].Path < prunable[j].Path })
 	if !opts.DryRun {
+		if err := r.ReleaseClones(ctx); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("releasing removed clones failed: %v", err))
+		}
 		if _, err := Git(ctx, r.Dir, "worktree", "prune"); err != nil {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("worktree prune failed: %v", err))
 		} else {
@@ -352,6 +358,15 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 	if err != nil {
 		return res, err
 	}
+	// A lane clone's branch lives in the clone, and its tip there is the one that counts.
+	for name, wt := range wtByBranch {
+		if !wt.Clone {
+			continue
+		}
+		branches = slices.DeleteFunc(branches, func(b localBranch) bool { return b.name == name })
+		branches = append(branches, localBranch{name: name, tip: wt.Head})
+	}
+	sort.Slice(branches, func(i, j int) bool { return branches[i].name < branches[j].name })
 	for _, br := range branches {
 		if skipLocal[br.name] {
 			continue
@@ -428,7 +443,11 @@ func (r Repo) Sweep(ctx context.Context, opts SweepOptions) (SweepResult, error)
 
 		if hasWT {
 			// Verify the branch has not moved before touching the worktree.
-			curTip, err := r.BranchTip(ctx, br.name)
+			tipRepo := r
+			if wt.Clone {
+				tipRepo = Repo{Dir: wt.Path}
+			}
+			curTip, err := tipRepo.BranchTip(ctx, br.name)
 			if err != nil {
 				res.Items = append(res.Items, SweepItem{
 					Action:   SweepKept,
@@ -587,6 +606,7 @@ type worktreeInfo struct {
 	PruneReason  string
 	IsMain       bool
 	IsCurrent    bool
+	Clone        bool // a lane clone, not a linked worktree
 }
 
 func (r Repo) listWorktreeInfos(ctx context.Context, workDir string) ([]worktreeInfo, error) {
@@ -647,6 +667,29 @@ func (r Repo) listWorktreeInfos(ctx context.Context, workDir string) ([]worktree
 		}
 	}
 	flush()
+
+	clones, err := r.Clones(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range clones {
+		wt := worktreeInfo{Path: p, Canonical: canonicalPath(p), Clone: true}
+		wt.IsCurrent = currentTop != "" && wt.Canonical == currentTop
+		switch _, err := os.Lstat(p); {
+		case errors.Is(err, os.ErrNotExist):
+			wt.Prunable = true
+		case !IsClone(p):
+			continue // whatever is there now is not a lane's: it is left alone
+		default:
+			if b, err := Git(ctx, p, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+				wt.Branch = b
+				wt.Head, _ = Git(ctx, p, "rev-parse", "--verify", "HEAD")
+			} else {
+				wt.Detached = true
+			}
+		}
+		wts = append(wts, wt)
+	}
 	return wts, nil
 }
 
@@ -781,7 +824,7 @@ func ParseLSRemoteHeads(out string) map[string]string {
 }
 
 func gitNoPrompt(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", clonedir.Args(dir, args...)...)
 	cmd.Dir = dir
 	cmd.Env = append(cleanEnv(os.Environ()), "GIT_TERMINAL_PROMPT=0")
 	var out, errb bytes.Buffer

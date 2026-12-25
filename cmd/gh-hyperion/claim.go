@@ -22,9 +22,11 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/planner"
 	"github.com/tidefox/gh-hyperion/internal/push"
+	"github.com/tidefox/gh-hyperion/internal/sandbox"
 	"github.com/tidefox/gh-hyperion/internal/trust"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
@@ -50,7 +52,8 @@ const claimUsage = `  gh-hyperion claim [-C dir] [--attended] [--self] [--model 
       pace or window reserve or lacks a fresh reading (ADR 0013).
       With <item> (an ID, or owner/name#12) it claims that Ready item instead of picking one.
       Then: draft to issue (in --repo, else the remote of project.base), git worktree add -b
-      {type}/{slug} at the adapter's worktree, the lane's record and harness settings in the
+      {type}/{slug} at the adapter's worktree (on a host whose overlay sets host.sandbox, a git
+      clone --shared there instead, except with --self; ADR 0038), the lane's record and harness settings in the
       state directory (never the worktree), for a Claude Code lane its private config
       directory there too (<item>.claude, with CLAUDE_CONFIG_DIR in the launch; the runner
       reads the owner's token from the claude-oauth-token file at each turn; no token file,
@@ -309,6 +312,9 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		return lane.Info{}, err
 	}
 	root := filepath.Dir(adapterPath)
+	if source, ok := clonedir.Source(root); ok {
+		return lane.Info{}, fmt.Errorf("%s is a lane's directory: claim from the project's main checkout, %s", root, source)
+	}
 	repo := lane.Repo{Dir: root}
 	jr, err := journal.New("")
 	if err != nil {
@@ -619,7 +625,13 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		}
 	}
 	info.Ref, info.URL = item.Ref(), item.URL
-	if err := repo.AddWorktree(ctx, branch, wt, a.Project.Base); err != nil {
+	// A host that sandboxes its lanes gives each a repository of its own (ADR 0038). An
+	// operator-run lane is the operator's session, which is not sandboxed.
+	addDir := repo.AddWorktree
+	if a.Host.Sandbox == sandbox.Bubblewrap && !o.self {
+		addDir = repo.AddClone
+	}
+	if err := addDir(ctx, branch, wt, a.Project.Base); err != nil {
 		return lane.Info{}, fmt.Errorf("%s is %s on the board, and still Ready: %w", lane.Describe(item), orRef(item), err)
 	}
 	// Past this point, any failure removes the worktree and the branch it made.

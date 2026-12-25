@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"strings"
 
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/push"
 )
 
@@ -15,7 +16,7 @@ import (
 // failure carries git's own message. Variables that point git at another repository are
 // dropped, so a hyp run from inside a hook still acts on dir.
 func Git(ctx context.Context, dir string, args ...string) (string, error) {
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", clonedir.Args(dir, args...)...)
 	cmd.Dir = dir
 	cmd.Env = cleanEnv(os.Environ())
 	var out, errb bytes.Buffer
@@ -102,8 +103,12 @@ func (r Repo) AddWorktree(ctx context.Context, branch, path, base string) error 
 	return err
 }
 
-// RemoveWorktree removes a worktree. Without force git refuses one with changes in it.
+// RemoveWorktree removes a lane's directory, a worktree or a lane clone. Without force one with
+// changes in it is refused. A clone's branch is fetched here first.
 func (r Repo) RemoveWorktree(ctx context.Context, path string, force bool) error {
+	if IsClone(path) {
+		return r.removeClone(ctx, path, force)
+	}
 	args := []string{"worktree", "remove"}
 	if force {
 		args = append(args, "--force")
