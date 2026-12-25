@@ -30,6 +30,9 @@ trailer        = "Assisted-by"
 bots           = ["367915257+tidefox-hyperion[bot]@users.noreply.github.com"]
 human_coauthor = "Tides <156657646+tidefox@users.noreply.github.com>"
 
+[push]
+deny_list = true                          # this repository is public: a host with no list cannot push it
+
 [merge]
 auto = "squash"                          # main allows squash only; GitHub waits for the owner's approval
 

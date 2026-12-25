@@ -19,13 +19,13 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/home"
 )
 
-// DenyList holds the words. A nil list is a host without one, and holds nothing.
+// DenyList holds the words. A nil list is a project that does not ask for the check, and
+// holds nothing.
 type DenyList struct{ words [][]byte }
 
 // LoadDenyList reads the list of h, found as scripts/scrub.sh finds it: HYPERION_DENY, else
-// deny.txt in Hyperion's home, else in the old config directory. It is nil with no error when
-// HYPERION_DENY is unset and neither file is there. A list that is set or there and cannot be
-// read, or that holds no word, is an error.
+// deny.txt in Hyperion's home, else in the old config directory. It is for a project that
+// asks for the check, so a list that is missing, cannot be read or holds no word is an error.
 func LoadDenyList(h home.Host) (*DenyList, error) {
 	path := h.Getenv("HYPERION_DENY")
 	if path == "" {
@@ -34,7 +34,7 @@ func LoadDenyList(h home.Host) (*DenyList, error) {
 			return nil, fmt.Errorf("the deny list cannot be found: %w", err)
 		}
 		if _, err := os.Lstat(p); errors.Is(err, fs.ErrNotExist) {
-			return nil, nil
+			return nil, fmt.Errorf("there is no deny list at %s (one word per line, # for comments)", p)
 		}
 		path = p
 	}

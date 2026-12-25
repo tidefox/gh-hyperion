@@ -327,6 +327,18 @@
         }
       }
     },
+    "push": {
+      "description": "What hyp push checks before anything leaves the host.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "deny_list": {
+          "description": "Check the host's deny list on every push of this project, and refuse the push when the host's list is missing, empty or unreadable. Read from the default branch.",
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
     "lab": {
       "description": "Switches for what is still changing.",
       "type": "object",

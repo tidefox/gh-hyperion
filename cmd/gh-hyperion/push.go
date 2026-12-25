@@ -93,11 +93,12 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       is armed and nothing is said. --no-automerge skips it. Before any token, every commit the push
       adds (on HEAD, on no ref of origin) must pass the attribution check with the policy
       of that same adapter (attribution.bots, trailer, human_coauthor), or nothing is pushed.
-      A host with a deny list (HYPERION_DENY, else the deny.txt file, found as the key is) has
-      it checked by every push, on the host: the branch name, each commit over the default
-      branch (message, author, committer, paths and lines it adds) and the pull request's
-      title, body and review reply. A hit refuses the push without printing the word, and so
-      does a list that cannot be read or holds no word.`
+      With push.deny_list = true in the adapter on the default branch, push checks the host's
+      deny list (HYPERION_DENY, else the deny.txt file, found as the key is), on the host:
+      the branch name, each commit over the default branch (message, author, committer, paths
+      and lines it adds) and the pull request's title, body and review reply. A hit refuses
+      the push without printing the word, and so does a list that is missing, cannot be read
+      or holds no word. Without the key the list is not read.`
 
 // pushURL is where a push goes, and apiBase the REST API; tests point them at fakes. Neither
 // comes from the environment: the API base receives the App's JWT, which can mint any token
@@ -191,15 +192,6 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	if err != nil {
 		return err
 	}
-	// The host's deny list, read here and outside any sandbox. One that cannot be read stops
-	// the push before anything else runs.
-	deny, err := push.LoadDenyList(home.This())
-	if err != nil {
-		return fmt.Errorf("refusing to push: %w", err)
-	}
-	if deny.Holds(branch) {
-		return &push.DeniedError{Where: []string{"the branch name"}}
-	}
 	if !noPR {
 		if title == "" {
 			if title, err = defaultPRTitle(ctx, dir, branch); err != nil {
@@ -246,18 +238,6 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 	pushed.strays = strayFiles(ctx, dir, stderr)
 	if !noPR {
 		body = withStrays(body, pushed.strays)
-		// What GitHub will show of the pull request is published as the commits are.
-		var where []string
-		for _, t := range [][2]string{{"the pull request title", title}, {"the pull request body", body}, {"the review reply", replyText}} {
-			if deny.Holds(t[1]) {
-				where = append(where, t[0])
-			}
-		}
-		if len(where) > 0 {
-			// The summary would go into the journal with the failure.
-			pushed.summary = ""
-			return &push.DeniedError{Where: where}
-		}
 	}
 
 	// The project's own check, before anything leaves this machine and before any token
@@ -331,8 +311,19 @@ func doPushOptions(ctx context.Context, opts pushOptions, stdout, stderr io.Writ
 		return fmt.Errorf("%w\n%s", err, app.Explain(ctx))
 	}
 
-	base, head, ctxFiles, gateLabel, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, deny, force, noPR, reopenPR, stderr)
+	// What GitHub will show of the pull request is published as the commits are.
+	var shown []publishedText
+	if !noPR {
+		shown = []publishedText{{"the pull request title", title}, {"the pull request body", body}, {"the review reply", replyText}}
+	}
+	base, head, ctxFiles, gateLabel, err := pushBranch(ctx, app, inst.ID, remote, dir, branch, stage, shown, force, noPR, reopenPR, stderr)
 	if err != nil {
+		var denied *push.DeniedError
+		var unchecked *denyUnchecked
+		if errors.As(err, &denied) || errors.As(err, &unchecked) {
+			// The summary would go into the journal with the failure.
+			pushed.summary = ""
+		}
 		return err
 	}
 	pushed.sha, pushed.branch = head, branch
@@ -1685,6 +1676,71 @@ func addsToBase(ctx context.Context, dir, url, authHeader, base, head string) (b
 	return true, nil
 }
 
+// publishedText is a text the push publishes beside the commits, and what an error calls it.
+type publishedText struct{ what, text string }
+
+// denyUnchecked is a push refused because the deny list could not be applied: whether the
+// project asks for it is unknown, or it does and the host's list cannot be used.
+type denyUnchecked struct{ err error }
+
+func (e *denyUnchecked) Error() string {
+	return "refusing to push, so nothing was pushed: " + e.err.Error()
+}
+
+func (e *denyUnchecked) Unwrap() error { return e.err }
+
+// denyListApplies reads push.deny_list from the adapter on branch defBranch through GitHub,
+// never from the lane or a local checkout, so a lane cannot turn the list off. No adapter
+// there means the list does not apply.
+func denyListApplies(ctx context.Context, gh *ghapp.Client, remote push.Remote, defBranch string) (bool, error) {
+	data, err := gh.FileAt(ctx, remote.Owner, remote.Repo, adapter.FileName, defBranch)
+	if errors.Is(err, ghapp.ErrNotFound) {
+		return false, nil
+	}
+	var on bool
+	if err == nil {
+		on, err = adapter.DenyListOn(data)
+	}
+	if err != nil {
+		return false, fmt.Errorf("whether the deny list applies cannot be read from %s on %s: %w", adapter.FileName, defBranch, err)
+	}
+	return on, nil
+}
+
+// projectDenyList is the host's deny list when the project asks for it, and nil when it does
+// not, in which case the list is not read. It is read on the host, outside any sandbox.
+func projectDenyList(ctx context.Context, gh *ghapp.Client, remote push.Remote, defBranch string) (*push.DenyList, error) {
+	on, err := denyListApplies(ctx, gh, remote, defBranch)
+	if err != nil {
+		return nil, &denyUnchecked{err}
+	}
+	if !on {
+		return nil, nil
+	}
+	deny, err := push.LoadDenyList(home.This())
+	if err != nil {
+		return nil, &denyUnchecked{err}
+	}
+	return deny, nil
+}
+
+// checkDeniedTexts refuses a branch name or a published text that holds a word of deny.
+func checkDeniedTexts(deny *push.DenyList, branch string, shown []publishedText) error {
+	var where []string
+	if deny.Holds(branch) {
+		where = append(where, "the branch name")
+	}
+	for _, t := range shown {
+		if deny.Holds(t.text) {
+			where = append(where, t.what)
+		}
+	}
+	if len(where) > 0 {
+		return &push.DeniedError{Where: where}
+	}
+	return nil
+}
+
 // pushBranch pushes the staged branch with a token that can write contents and read pull
 // requests, revoked as soon as the push is done, and returns the repository's default branch
 // and the commit pushed. Before pushing it checks every pull request on the branch (merged,
@@ -1692,7 +1748,7 @@ func addsToBase(ctx context.Context, dir, url, authHeader, base, head string) (b
 // adds commits to the default branch. With force, the lease is the commit hyp last pushed
 // from this branch, so a commit someone else added to the pull request since is never
 // dropped.
-func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, deny *push.DenyList, force, noPR, reopenPR bool, stderr io.Writer) (defaultBranch, head string, ctxFiles []string, gateLabel string, err error) {
+func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Remote, dir, branch string, stage *push.Stage, shown []publishedText, force, noPR, reopenPR bool, stderr io.Writer) (defaultBranch, head string, ctxFiles []string, gateLabel string, err error) {
 	gh, err := app.Mint(ctx, inst, remote.Repo, map[string]string{"contents": "write", "pull_requests": "read", "metadata": "read"})
 	if err != nil {
 		return "", "", nil, "", err
@@ -1717,6 +1773,13 @@ func pushBranch(ctx context.Context, app *ghapp.App, inst int64, remote push.Rem
 		return "", "", nil, "", err
 	}
 	url := pushURL(remote)
+	deny, err := projectDenyList(ctx, gh, remote, repo.DefaultBranch)
+	if err != nil {
+		return "", "", nil, "", err
+	}
+	if err := checkDeniedTexts(deny, branch, shown); err != nil {
+		return "", "", nil, "", err
+	}
 	// Read in the stage, against GitHub's default branch: nothing of the lane runs or says
 	// what is new.
 	if err := stage.CheckDenied(ctx, deny, url, gh.GitAuthHeader(), repo.DefaultBranch); err != nil {

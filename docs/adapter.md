@@ -112,16 +112,23 @@ needs something a sandbox never shows can leave it to the host.
 
 A host may keep words that must never be pushed, one per line (`#` for comments), matched as
 plain text whatever the case. It is `HYPERION_DENY` (an absolute path), else `deny.txt` in
-Hyperion's home, else in the old config directory. It is the host's, not the project's: every
-push from the host is checked, whichever project it is for.
+Hyperion's home, else in the old config directory. The list is the host's, and a project asks
+for it with `[push] deny_list = true`. The list may name other projects, so one that does not
+ask is pushed without it being read.
 
-`hyp push` (and the push of `hyp rebase`) checks it on the host, outside any sandbox, before
+The key is read from the adapter on GitHub's default branch, never from the lane or a local
+checkout, so a lane cannot turn it off; it takes effect once it is merged. No adapter there
+means off. An adapter there that is not valid TOML, or gives the key something other than
+`true` or `false`, refuses the push.
+
+For a project that asks, `hyp push` (and the push of `hyp rebase`) checks it on the host, outside any sandbox, before
 anything is pushed: the branch name; each commit the branch holds over GitHub's default branch,
 read from GitHub and not from the lane's refs (its message, author, committer and other
 headers, the names of the files it adds and the lines it adds, binary files too); and the pull
 request's title, body and review reply. No file, hook or config of the lane is run or believed.
-A hit refuses the push and says where it is, never which word. A list that is set or there and
-cannot be read, or holds no word, refuses the push too. A host with no list checks nothing.
+A hit refuses the push and says where it is, never which word. A list that is missing, cannot
+be read or holds no word refuses the push too. `hyp doctor` says whether the list applies to
+the project and, when it does, whether it can be read.
 
 A project's own check of the same list cannot see it in a sandbox. It can read
 `HYPERION_SANDBOX` and leave that step to `hyp push`, as this repository's `scripts/scrub.sh`
@@ -202,6 +209,9 @@ large  = "gemini-4-neon-high"
 ci_minutes        = 45
 ci_start_minutes  = 10
 lane_turn_minutes = 30
+
+[push]
+deny_list = false                        # check the host's deny list on every push, read from the default branch
 
 [merge]
 auto = "squash"                          # let hyp automerge arm GitHub's auto-merge; absent: off

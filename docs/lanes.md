@@ -272,8 +272,8 @@ starts die with the turn. The sandbox is an empty filesystem holding:
 The environment is built from an allow list (`PATH`, the locale, `TERM`, `TZ`, the user and
 shell names), with what the claim set, the Claude token, the socket, `XDG_CACHE_HOME` (in
 the lane's config directory, so caches that follow it last from turn to turn) and
-`HYPERION_SANDBOX=bubblewrap`. The host's deny list is never shown: `hyp push` checks it on
-the host (`docs/adapter.md`, "The deny list").
+`HYPERION_SANDBOX=bubblewrap`. The host's deny list is never shown: for a project that asks
+for it, `hyp push` checks it on the host (`docs/adapter.md`, "The deny list").
 
 The commands that run the lane's code outside its turn each run in another sandbox of their
 own: `commands.verify` (the runner's and `hyp rebase`'s), `commands.pre_pr` (`hyp push`) and

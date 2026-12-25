@@ -2,11 +2,17 @@ package main
 
 import (
 	"bytes"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/tidefox/gh-hyperion/internal/adapter"
 	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/sandbox"
 )
@@ -22,6 +28,109 @@ func denyList(t *testing.T, content string) string {
 	}
 	t.Setenv("HYPERION_DENY", path)
 	return path
+}
+
+const (
+	validAdapter   = "[project]\nboard = \"acme/3\"\n\n[commands]\nverify = \"true\"\n"
+	denyAdapter    = validAdapter + "\n[push]\ndeny_list = true\n"
+	denyOffAdapter = validAdapter + "\n[push]\ndeny_list = false\n"
+)
+
+// defaultBranchHas serves content as .hyperion.toml on the default branch, in front of the
+// API the test has set up.
+func defaultBranchHas(t *testing.T, content string) {
+	t.Helper()
+	next, err := url.Parse(apiBase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := httputil.NewSingleHostReverseProxy(next)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A read at any other ref is not answered from here.
+		if r.URL.Path == "/repos/acme/widgets/contents/.hyperion.toml" && r.URL.Query().Get("ref") == "main" {
+			fmt.Fprint(w, content)
+			return
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(srv.Close)
+	old := apiBase
+	apiBase = srv.URL
+	t.Cleanup(func() { apiBase = old })
+}
+
+// A project that does not ask is pushed without the list being read, whatever it holds or
+// whatever is wrong with it, and whatever the lane's own adapter says.
+func TestPushLeavesTheDenyListToProjectsThatAsk(t *testing.T) {
+	for name, onMain := range map[string]string{
+		"no adapter":    "",
+		"no key":        validAdapter,
+		"off":           denyOffAdapter,
+		"a newer hyp's": "[someday]\nkey = 1\n",
+	} {
+		for list, set := range map[string]func(t *testing.T){
+			"holding the word": func(t *testing.T) { denyList(t, "widget\n") },
+			"missing": func(t *testing.T) {
+				t.Setenv("HYPERION_DENY", filepath.Join(t.TempDir(), "none.txt"))
+			},
+		} {
+			t.Run(name+", a list "+list, func(t *testing.T) {
+				lane, _, api := setup(t)
+				if onMain != "" {
+					defaultBranchHas(t, onMain)
+				}
+				set(t)
+				commitFile(t, lane, ".hyperion.toml", denyAdapter, "chore: ask for the list")
+				var out, errb bytes.Buffer
+				if code := run([]string{"push", "-C", lane}, &out, &errb); code != 0 || api.created == nil {
+					t.Errorf("code %d, %s", code, &errb)
+				}
+			})
+		}
+	}
+}
+
+// The lane cannot turn the list off: only the default branch is asked.
+func TestPushALaneCannotTurnTheDenyListOff(t *testing.T) {
+	lane, _, api := setup(t)
+	defaultBranchHas(t, denyAdapter)
+	denyList(t, "widget\n")
+	commitFile(t, lane, ".hyperion.toml", denyOffAdapter, "chore: drop the list")
+	var out, errb bytes.Buffer
+	if code := run([]string{"push", "-C", lane}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "deny list") || api.created != nil {
+		t.Errorf("code %d, %s", code, &errb)
+	}
+}
+
+// When what the default branch says cannot be told, nothing is pushed.
+func TestPushRefusesWhenTheKeyCannotBeRead(t *testing.T) {
+	for name, onMain := range map[string]string{
+		"not TOML":      "[push\n",
+		"not a boolean": "[push]\ndeny_list = \"yes\"\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			lane, remote, _ := setup(t)
+			defaultBranchHas(t, onMain)
+			var out, errb bytes.Buffer
+			if code := run([]string{"push", "-C", lane}, &out, &errb); code != 1 || !strings.Contains(errb.String(), "whether the deny list applies") {
+				t.Errorf("code %d, %s", code, &errb)
+			}
+			if got := gitIn(t, remote, "for-each-ref", "refs/heads/feat/x"); got != "" {
+				t.Errorf("pushed anyway: %q", got)
+			}
+		})
+	}
+}
+
+// This repository is public, so it asks for the list.
+func TestThisRepositoryAsksForTheDenyList(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("..", "..", ".hyperion.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if on, err := adapter.DenyListOn(data); err != nil || !on {
+		t.Errorf("push.deny_list is %v, %v; want true", on, err)
+	}
 }
 
 // A word of the list anywhere the branch would publish it refuses the push, and the refusal
@@ -68,6 +177,7 @@ func TestPushRefusesADeniedWord(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			lane, remote, api := setup(t)
+			defaultBranchHas(t, denyAdapter)
 			denyList(t, "# words\n\n"+deniedWord+"\r\n")
 			c.make(t, lane)
 			var out, errb bytes.Buffer
@@ -99,6 +209,7 @@ func mergeAdding(t *testing.T, lane, file, content string) {
 // it, nor merging it in is refused.
 func TestPushPassesWhatTheBaseHolds(t *testing.T) {
 	lane, remote, _ := setup(t)
+	defaultBranchHas(t, denyAdapter)
 	pushFile(t, remote, "main", "old.txt", deniedWord+"\n", "feat: add old")
 	denyList(t, deniedWord+"\n")
 	gitIn(t, lane, "fetch", "-q", remote, "main")
@@ -110,13 +221,13 @@ func TestPushPassesWhatTheBaseHolds(t *testing.T) {
 	}
 }
 
-// A list that is set, or there, and cannot be read refuses the push; a host with none pushes.
+// For a project that asks, a list that is missing or cannot be read refuses the push.
 func TestPushNeedsAReadableDenyList(t *testing.T) {
 	for name, c := range map[string]struct {
 		list func(t *testing.T)
-		want string // in stderr; "" for a push
+		want string // in stderr
 	}{
-		"none": {list: func(t *testing.T) {}},
+		"none": {want: "there is no deny list", list: func(t *testing.T) { t.Setenv(home.Env, t.TempDir()) }},
 		"set and missing": {want: "cannot be read", list: func(t *testing.T) {
 			t.Setenv("HYPERION_DENY", filepath.Join(t.TempDir(), "none.txt"))
 		}},
@@ -140,14 +251,13 @@ func TestPushNeedsAReadableDenyList(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			lane, _, api := setup(t)
+			defaultBranchHas(t, denyAdapter)
 			t.Setenv("HYPERION_DENY", "")
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 			c.list(t)
 			var out, errb bytes.Buffer
 			code := run([]string{"push", "-C", lane}, &out, &errb)
-			switch {
-			case c.want == "" && code != 0:
-				t.Errorf("code %d, %s", code, &errb)
-			case c.want != "" && (code != 1 || !strings.Contains(errb.String(), c.want) || api.created != nil):
+			if code != 1 || !strings.Contains(errb.String(), c.want) || api.created != nil {
 				t.Errorf("want a refusal saying %q: code %d, %s", c.want, code, &errb)
 			}
 		})
