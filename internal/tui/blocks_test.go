@@ -3,14 +3,17 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
@@ -244,11 +247,13 @@ func TestScrollingUpStopsFollowingUntilTheBottom(t *testing.T) {
 	has(t, plain(m), nil, []string{"scrolled up"})
 }
 
-func TestALongStreamOpensFast(t *testing.T) {
+// longStream is a lane whose stream has that many lines.
+func longStream(t *testing.T, n int) *journal.Journal {
+	t.Helper()
 	var b strings.Builder
 	b.WriteString(lineTurn + "\n")
 	output := strings.Repeat("ok  acme/widgets  0.4s\n", 5)
-	for i := 0; i < 50_000; i += 5 {
+	for i := 0; i < n; i += 5 {
 		id := fmt.Sprintf("t%d", i)
 		b.WriteString(sayLine(9, "## Step\n\n- read **the** parser and run `go test`") + "\n")
 		b.WriteString(callLine(8, id, "Read", map[string]any{"file_path": "/w/widgets/list.go"}) + "\n")
@@ -258,20 +263,33 @@ func TestALongStreamOpensFast(t *testing.T) {
 	}
 	jr, _ := streamState(t, lanerec.RunnerHeadless)
 	appendStream(t, jr, b.String())
+	return jr
+}
 
-	// The better of two, so that a busy machine does not fail it.
-	best := time.Hour
-	for range 2 {
+// No wall-clock limit holds on a busy machine, so the test compares: one stream against
+// several opens of one that many times shorter. At a cost in line with the stream both take as
+// long, so load slows them alike; at one that grows with its square the long one takes up to
+// that many times longer.
+func TestALongStreamOpensFast(t *testing.T) {
+	const lines, times = 50_000, 8
+	short, long := longStream(t, lines/times), longStream(t, lines)
+	open := func(jr *journal.Journal, n int) time.Duration {
+		runtime.GC() // so that neither pays for the garbage made before it
 		began := time.Now()
-		m := openStream(t, 160, jr)
-		screen := plain(m)
-		best = min(best, time.Since(began))
-		has(t, screen, []string{"go test ./..."}, nil)
+		for range n {
+			has(t, plain(openStream(t, 160, jr)), []string{"go test ./..."}, nil)
+		}
+		return time.Since(began)
 	}
-	// Under a second is the goal, met on an ordinary machine. The limit leaves room for a slow
-	// CI machine and still catches a cost that grows with the square of the stream.
-	if best > 3*time.Second {
-		t.Errorf("50,000 lines took %s to open", best)
+	// In turns, so that a change in the machine's load reaches both, and the best of each.
+	shorts, one := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+	for range 3 {
+		shorts, one = min(shorts, open(short, times)), min(one, open(long, 1))
+	}
+	t.Logf("%d opens of %d lines: %s; one of %d: %s", times, lines/times, shorts, lines, one)
+	if one > 3*shorts/2 {
+		t.Errorf("%d lines took %s to open, %d times %d lines %s: the cost grows faster than the stream",
+			lines, one, times, lines/times, shorts)
 	}
 }
 
