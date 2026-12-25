@@ -167,6 +167,14 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 	if err := checkLaneIdle(jr, rec, a, clock()); err != nil {
 		return rebaseResult{}, err
 	}
+	// Before anything changes: on a host that sandboxes its lanes, a verify that cannot run in
+	// a sandbox does not run, so there is nothing to rebase for.
+	verify, err := commandRunner(ctx, a, rec, a.Commands.Verify, nil, func(ctx context.Context, dir, command string, timeout time.Duration) (string, int, bool) {
+		return hook.ShellEnv(ctx, dir, command, cmdenv.Adapter(lane.LaneEnv(os.Environ())), timeout)
+	})
+	if err != nil {
+		return rebaseResult{}, needsSandbox(ctx, rec, err)
+	}
 	g := rebaseGit{wt: wt}
 	if forConflict {
 		from, err := g.run(ctx, "rev-parse", "HEAD")
@@ -260,7 +268,7 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 
 	dirtyBefore := worktreeDirty(ctx, wt)
 	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
-	out, code, timedOut := hook.ShellEnv(ctx, wt, verifyCmd, cmdenv.Adapter(lane.LaneEnv(os.Environ())), timeout)
+	out, code, timedOut := verify(ctx, wt, verifyCmd, timeout)
 	if code != 0 || timedOut {
 		why := fmt.Sprintf("exit code %d", code)
 		if timedOut {

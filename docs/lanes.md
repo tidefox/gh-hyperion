@@ -273,11 +273,19 @@ The environment is built from an allow list (`PATH`, the locale, `TERM`, `TZ`, t
 shell names), with what the claim set, the Claude token, the socket and `XDG_CACHE_HOME` (in
 the lane's config directory, so caches that follow it last from turn to turn).
 
-Each verify runs in another sandbox: the clone and the same read-only paths, without the
-config directory, token, settings or socket. Its home and caches start empty, so nothing the
-lane wrote outside its clone reaches the verdict; a toolchain that fetches dependencies does so
-at every verify. The main checkout is shown, read only, when `commands.verify` names `{root}`.
-The turn's sandbox never shows it, so a lane cannot run such a command itself.
+The commands that run the lane's code outside its turn each run in another sandbox of their
+own: `commands.verify` (the runner's and `hyp rebase`'s), `commands.pre_pr` (`hyp push`) and
+`commands.cleanup` (`hyp lane done`). It holds the clone and the same read-only paths, without
+the config directory, token, settings or socket. Its home and caches start empty and are thrown
+away with it, so the lane's turn cannot write them and nothing it wrote outside its clone
+reaches the command; a toolchain that fetches dependencies does so at every run. The main
+checkout is shown, read only, when the command names `{root}`. The turn's sandbox never shows
+it, so a lane cannot run such a command itself.
+
+A command there has the environment of the allow list above, and `cleanup` also its
+`HYPERION_` variables: no other variable of the host's reaches it. It cannot act on anything
+outside the clone, so a `cleanup` that stops containers or removes files elsewhere fails or
+does nothing, and it cannot remove the clone's directory itself.
 
 Nothing runs unsandboxed instead:
 
@@ -289,8 +297,12 @@ Nothing runs unsandboxed instead:
   was claimed before the host opted in), no turn starts and the item goes to Needs you with
   kind `blocked`.
 
-`commands.pre_pr`, `commands.cleanup` and a rebase's verify do not yet run in a sandbox, and
-neither does a `--self` lane, which is the operator's session.
+- `hyp push`, `hyp rebase` and `hyp lane done` run a trial of the command's sandbox before the
+  command. When it fails, or the lane's directory is not a clone, the command does not run, the
+  item goes to Needs you with kind `blocked`, and nothing is pushed, rebased or removed.
+  `hyp lane done --force` removes the lane without running its cleanup.
+
+A `--self` lane is the operator's session: neither it nor its commands are sandboxed.
 
 `hyp claim` writes this to `<state>/hyperion/<project>/<item>.settings.json`, outside every
 worktree, and the lane's runner starts `claude --settings` with it, at every turn, so an

@@ -183,10 +183,15 @@ func checkSandbox(ctx context.Context, a *adapter.Adapter, rec lane.Info) error 
 	if d, err := driver.Get(rec.Harness); err == nil {
 		claude, _ = exec.LookPath(d.Binary())
 	}
-	err := box.Trial(ctx, rec, claude)
-	if err == nil {
-		return nil
+	if err := box.Trial(ctx, rec, claude); err != nil {
+		return needsSandbox(ctx, rec, err)
 	}
+	return nil
+}
+
+// needsSandbox hands the item of a lane that cannot run in the sandbox to Needs you, and
+// returns why it cannot.
+func needsSandbox(ctx context.Context, rec lane.Info, err error) error {
 	err = fmt.Errorf("%s cannot run in the sandbox this host asks for: %w", rec.Item, err)
 	// The line is on the issue, so it holds none of the host's paths.
 	reason := "this host sandboxes its lanes and this one cannot run in the sandbox; hyp doctor and the foreman's log say why"
