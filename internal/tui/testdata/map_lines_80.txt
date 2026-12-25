@@ -1,4 +1,4 @@
- hyperion   Map   Lanes   Board   Telemetry            ◆ 1 blocked   ◇ 1 review
+ hyperion   Map                                        ◆ 1 blocked   ◇ 1 review
 
 
  Queue  2         Building  1    Checks  ⌂ 1    ◆ 1  ◇ 1        main today  9

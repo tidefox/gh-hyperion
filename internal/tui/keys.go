@@ -43,17 +43,18 @@ const (
 	actPromote // the board's acts on a card, and its filter
 	actEdit
 	actFilter
-	actDays    // the days the Telemetry view's trends cover
-	actNote    // a note to the lane whose conversation is read
-	actStop    // the conductor's running turn
-	actForeman // the foreman panel
-	actPower   // start or stop the foreman
-	actResume  // end the foreman's pause or halt
-	actMap     // the map of the lanes, and back to their list
-	actZoomIn  // the map a level nearer
-	actZoomOut // and a level further out
-	actPan     // move the map under the screen
-	actFit     // the whole map on the screen
+	actDays     // the days the Telemetry view's trends cover
+	actNote     // a note to the lane whose conversation is read
+	actStop     // the conductor's running turn
+	actForeman  // the foreman panel
+	actPower    // start or stop the foreman
+	actResume   // end the foreman's pause or halt
+	actMap      // the map of the lanes, and back to their list
+	actZoomIn   // the map a level nearer
+	actZoomOut  // and a level further out
+	actPan      // move the map under the screen
+	actFit      // the whole map on the screen
+	actSettings // the Settings view
 )
 
 // binding is one row of a key table. label is how the bottom line names the key; a row with
@@ -87,6 +88,7 @@ func keyTable(g Glyphs) []binding {
 		{actBoard, []string{"b"}, "b"},
 		{actTelemetry, []string{"t", "tab", "s"}, "t"},
 		{actOverview, []string{"T"}, "T"},
+		{actSettings, []string{","}, ","},
 		{actCommands, []string{"ctrl+p"}, "ctrl+p"},
 		{actPace, []string{"p"}, "p"},
 		{actConductor, []string{"c"}, "c"},
@@ -129,6 +131,8 @@ func (m Model) overlay() pane {
 		return foremanView{}
 	case m.whole.open:
 		return diffView{}
+	case m.set.edit.key != "":
+		return settingEditView{}
 	}
 	return nil
 }
@@ -141,6 +145,8 @@ func (m Model) focused() pane {
 	switch {
 	case m.trends.open:
 		return trendsView{}
+	case m.set.open:
+		return settingsView{}
 	case m.swapped() && (m.talk.focus || m.entered()):
 		return coveredView{}
 	case m.talk.focus:
@@ -194,6 +200,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.palette.step != paletteClosed {
 		return m.paletteKey(msg)
 	}
+	if m.set.edit.key != "" && m.overlay() == pane(settingEditView{}) {
+		return m.settingEditKey(msg)
+	}
 	if m.typing() {
 		return m.talkKey(msg)
 	}
@@ -202,6 +211,9 @@ func (m Model) key(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.filtering() {
 		return m.filterKey(msg)
+	}
+	if m.searching() {
+		return m.searchKey(msg)
 	}
 	key := msg.String()
 	for _, b := range m.bindings() {
@@ -257,7 +269,7 @@ func (window) does(m Model, a action) string {
 		}
 	case actTelemetry:
 		// The sidebar is of a selection: the Telemetry view has none.
-		if !over && !m.trends.open {
+		if !over && !m.trends.open && !m.set.open {
 			return "telemetry"
 		}
 	case actOverview:
@@ -267,6 +279,14 @@ func (window) does(m Model, a action) string {
 			return m.homeName()
 		default:
 			return "overview"
+		}
+	case actSettings:
+		switch {
+		case over:
+		case m.set.open:
+			return m.homeName()
+		default:
+			return "settings"
 		}
 	case actMap:
 		switch {
@@ -316,7 +336,7 @@ func (window) run(m *Model, a action, _ string) tea.Cmd {
 			m.toggleBoard()
 		}
 	case actBoard:
-		m.pane, m.detail, m.trends.open = streamPane{}, false, false
+		m.pane, m.detail, m.trends.open, m.set.open = streamPane{}, false, false, false
 		m.leaveTalk()
 		m.toggleBoard()
 	case actTelemetry:
@@ -326,6 +346,12 @@ func (window) run(m *Model, a action, _ string) tea.Cmd {
 			m.closeTrends()
 		} else {
 			m.openTrends()
+		}
+	case actSettings:
+		if m.set.open {
+			m.closeSettings()
+		} else {
+			return m.openSettings()
 		}
 	case actMap:
 		if m.onMap() && !m.entered() {

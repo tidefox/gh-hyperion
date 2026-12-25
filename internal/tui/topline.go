@@ -125,6 +125,8 @@ func (m *Model) topClick(at tea.Mouse) tea.Cmd {
 				m.showBoard()
 			case "Telemetry":
 				m.showTrends()
+			case "Settings":
+				return m.showSettings()
 			}
 			return nil
 		}
@@ -133,7 +135,7 @@ func (m *Model) topClick(at tea.Mouse) tea.Cmd {
 	return nil
 }
 
-// showMap, showLanes, showBoard and showTrends open a view by its name. Unlike b and T they never
+// showMap, showLanes, showBoard, showTrends and showSettings open a view by its name. Unlike b and T they never
 // toggle: the view already on screen stays. A text box gives up the keys and keeps its text;
 // syncNote does that for the note box.
 func (m *Model) showLanes() {
@@ -143,6 +145,8 @@ func (m *Model) showLanes() {
 		m.closeMap()
 	case m.trends.open:
 		m.closeTrends()
+	case m.set.open:
+		m.closeSettings()
 	case m.board:
 		window{}.run(m, actBoard, "")
 	}
@@ -174,6 +178,15 @@ func (m *Model) showTrends() {
 		m.bd.typing = false
 		m.openTrends()
 	}
+}
+
+func (m *Model) showSettings() tea.Cmd {
+	m.detail = false
+	if m.set.open {
+		return nil
+	}
+	m.bd.typing = false
+	return m.openSettings()
 }
 
 // openNeeding is n: the next item that needs the operator. With none, what the count holds is
@@ -315,7 +328,8 @@ func (m Model) viewNames(one bool) []seg {
 		name string
 		on   bool
 	}{
-		{"Map", m.onMap()}, {"Lanes", !m.board && !m.trends.open && !m.onMap()}, {"Board", m.board}, {"Telemetry", m.trends.open},
+		{"Map", m.onMap()}, {"Lanes", !m.board && !m.trends.open && !m.set.open && !m.onMap()}, {"Board", m.board}, {"Telemetry", m.trends.open},
+		{"Settings", m.set.open},
 	} {
 		if one && !v.on {
 			continue

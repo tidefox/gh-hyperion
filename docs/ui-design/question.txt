@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Map   Lanes   Board   Telemetry         5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   ☁ main ✓   ◆ 1 blocked   ◇ 1 review
+ hyperion  acme-widgets     Map   Lanes   Board   Telemetry   Settings       5h ━━━━━ 18%   week ━━━┃━━━━ 42%   4/4 lanes   ☁ main ✓   ◆ 1 blocked   ◇ 1 review
 
                                         ▏                                                                                 ▏
   ◈ Conductor                        c  ▏  Pick the rounding rule  #42                                         Normal ▾   ▏ This lane                   lane 3

@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -34,6 +35,23 @@ const (
 	Lanes        = "foreman.lanes"
 	HarnessOrder = "harness.order"
 )
+
+// shadowValues are what a pool's shadow may be set to.
+var shadowValues = []string{"true", "false"}
+
+// Choices are the values Set takes for a key whose values are a fixed set, else nil.
+func Choices(key string) []string {
+	if key == Effort {
+		return slices.Clone(lane.Efforts)
+	}
+	switch _, field, ok := poolKey(key); {
+	case ok && field == "mode":
+		return quota.Modes()
+	case ok && field == "shadow":
+		return slices.Clone(shadowValues)
+	}
+	return nil
+}
 
 // Foreman is what the settings say for one project's foreman; "" is not set.
 type Foreman struct {
@@ -206,7 +224,7 @@ func setPool(pool, field, value string) (string, error) {
 			}
 			v = n
 		case "shadow":
-			if value != "true" && value != "false" {
+			if !slices.Contains(shadowValues, value) {
 				return "", fmt.Errorf("shadow must be true or false, got %q", value)
 			}
 			v = value == "true"

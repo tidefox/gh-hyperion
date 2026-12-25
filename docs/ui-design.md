@@ -9,7 +9,7 @@ is always in sight.
 
 ## The window
 
-- **Top line, always:** project, the views (Map, Lanes, Board, Telemetry), whether the foreman runs
+- **Top line, always:** project, the views (Map, Lanes, Board, Telemetry, Settings), whether the foreman runs
   ([Foreman](#foreman)), 5-hour and weekly quota with a mark at even pace, lanes in use, main's CI,
   and how many items are blocked and how many are to review ([Colour](#colour)).
 - **Bottom line, always:** the keys that work here, most useful first, and at its end, from 120
@@ -18,8 +18,8 @@ is always in sight.
 - **Lines between things.** A ruled line stands between two panes side by side, between the sections
   of the side panel, and between the board's columns.
 
-The UI opens on the map. The board and the Telemetry view go back to it, or to the lanes when the
-operator went there last (`M`). A lane opened on the map has the screen, with its telemetry beside
+The UI opens on the map. The board, the Telemetry view and the Settings view go back to it, or to
+the lanes when the operator went there last (`M`). A lane opened on the map has the screen, with its telemetry beside
 it where there is room, and `esc` goes back to the map.
 
 The widths of the Lanes view:
@@ -32,8 +32,8 @@ The widths of the Lanes view:
 
 A key means the same at every width. At 160 and up, where the telemetry is already on screen, `t`
 hides and shows it. Swapped in over a conversation, `t`, `esc` and `enter` go back to that
-conversation, and the arrows choose nothing under it. The board and the Telemetry view take the
-whole width; on the board `t` puts the selected card's telemetry beside it at 160 and up.
+conversation, and the arrows choose nothing under it. The board, the Telemetry view and the
+Settings view take the whole width; on the board `t` puts the selected card's telemetry beside it at 160 and up.
 
 The top line names only the views that are built. What is not known is left out; an old quota or
 CI reading, or an old snapshot, shows its age. As the terminal narrows the quota bars shorten,
@@ -360,6 +360,32 @@ left out of all that is drawn, typed and pasted.
   or a click opens its lane, or its card on the board. `p` opens the pacing panel, a panel for
   each pool with the controls on the selected one's.
 
+## Settings
+
+What this host chooses, and what the project has decided, on one screen (`,`, and back; also
+"settings" among the commands of `ctrl+p`). It reads what `hyp settings` lists, beside the drawing,
+and again every 5 seconds and after each command.
+
+- **Sections**, with a ruled line between each two: Foreman, Harness, Pools, then Project policy.
+  A row is the name, the value, what it does in a few words and where the value came from: a file's
+  name, `last run`, `default`, `env HYPERION_MODEL`, `pace override`. Under 150 columns the
+  description has a line of its own. The chosen row adds the file's whole path, and whatever the
+  row had to cut.
+- **What stands in the way** is a `note:` under the row: a variable set in the UI's environment, a
+  pace override, or a running foreman, which took its model and effort when it started and keeps a
+  `--max-lanes` it was given. A lane width without such a flag, the harness order and the pools are
+  read as the foreman goes.
+- **Search.** `/` or a click gives the box the keys, and the rows whose name or description holds
+  what is typed are left; a section with none is gone. In the box every letter is text. `enter` and
+  the arrows go back to the rows. `esc` clears the search, then leaves the box, then goes back.
+- **A change.** `enter`, or a second click, on a setting of the host's opens its box: a list where
+  the values are a fixed set, else a line of text that starts with the value. An emptied line, or
+  `remove the setting`, removes it. Then the confirm step shows the whole `hyp settings set`
+  command, which runs on `y` like every act. The command checks the value; its refusal is shown.
+- **Project policy** is what `.hyperion.toml` in this checkout says, dim, with no edit hint.
+  `enter` says that it is set there through a pull request.
+- No secret and no token is read or shown.
+
 ## Foreman
 
 The foreman is headless: the UI is where it is seen and managed. It is a process of its own, never
@@ -473,8 +499,8 @@ do nothing.
 | `d` | Diff | `o` | Open in the full harness (conductor) |
 | `?` | All keys here | `q` | Quit |
 | `p` | Pacing; on the board, promote | `T` | The Telemetry view, and back |
-| `e` | Edit a card (board) | `/` | Filter the cards (board) |
-| `1` to `7` | Days (Telemetry view) | | |
+| `e` | Edit a card (board) | `/` | Filter the cards (board), search (Settings) |
+| `1` to `7` | Days (Telemetry view) | `,` | The Settings view, and back |
 | `m` | Write the lane a note (conversation) | `f` | Foreman |
 | `pgup` `pgdown` | Page; on the map, scroll the panel | | |
 | `s` | Start or stop the foreman (its panel) | `M` | The map, and to the lanes |

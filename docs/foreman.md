@@ -136,7 +136,8 @@ counts only for a bare `hyp` and the UI's restart; `hyp foreman start` and `run`
 defaults. A running foreman takes a new model or effort when it is next started. It reads the
 overlay and `pools.toml` again as it goes, but a lane width given to it by a flag stays, which
 includes the last run's width that a bare `hyp` passed. An override set by `hyp pace` is listed
-in place of the pool's value while it lasts.
+in place of the pool's value while it lasts. The Settings view of `hyp ui` (`,`) lists the same
+rows and runs the same command (`docs/ui-design.md`, "Settings").
 
 **The first run.** Bare `hyp` in a project with no earlier foreman run on record pauses it, as
 `hyp foreman pause` does, before it starts the foreman, so that trusting a folder spends no quota

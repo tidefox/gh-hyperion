@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Map  [Lanes]  Board   Telemetry       [! 1 blocked]
+ hyperion   Map  [Lanes]  Board   Telemetry   Settings            [! 1 blocked]
 
 
  < Lanes   feat: widget sizes #13

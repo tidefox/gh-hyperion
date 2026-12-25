@@ -42,7 +42,7 @@ type trendsState struct {
 }
 
 func (m *Model) openTrends() {
-	m.pane, m.detail, m.board = streamPane{}, false, false
+	m.pane, m.detail, m.board, m.set.open = streamPane{}, false, false, false
 	m.leaveTalk()
 	m.trends = trendsState{open: true}
 }

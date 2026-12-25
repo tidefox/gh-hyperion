@@ -37,9 +37,10 @@ type palette struct {
 	act        act
 	text       string // the answer to the act's question
 	args       []string
-	file       string // the change set of an act with one, removed when the act is over
-	diff       string // what that set would change, once read
-	note       string // why the last key did nothing
+	file       string   // the change set of an act with one, removed when the act is over
+	diff       string   // what that set would change, once read
+	about      []string // what the command does, shown above it at the yes
+	note       string   // why the last key did nothing
 	out        string
 	err        error
 }
@@ -204,6 +205,11 @@ func (m Model) paletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			}
 			p.act = list[p.cursor]
 			switch {
+			case p.act.view != nil:
+				open := p.act.view
+				m.palette = palette{}
+				cmd := open(&m)
+				return m, cmd
 			case p.act.item && p.item == "":
 				p.note = p.act.name + " acts on an item: close this and select one first"
 			case p.act.ask != "":
@@ -417,6 +423,9 @@ func (m Model) paletteDraw() ([]string, []paletteHit) {
 		}
 		if p.note != "" {
 			add(t.Alarm.Render(p.note))
+		}
+		for _, l := range p.about {
+			add(t.Muted.Render(l))
 		}
 		add(commandLine(p.args))
 		if p.step == paletteRunning {
