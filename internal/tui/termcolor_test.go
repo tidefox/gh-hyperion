@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/charmbracelet/colorprofile"
@@ -99,23 +100,29 @@ func TestLateAndPartialRepliesAreNotKeys(t *testing.T) {
 		"never finished":        {"\x1b]11;rgb:10"},
 		"cut short by the next": {"\x1b]11;rgb:10\x1b[?62c"},
 	} {
-		in, send := fakeTerm(t)
-		typed := make(chan struct{})
-		go func() {
-			defer close(typed)
-			for _, c := range chunks {
-				send(c)
-				time.Sleep(10 * time.Millisecond)
-			}
-			if name == "never finished" {
-				time.Sleep(replyGrace + 200*time.Millisecond)
-			}
-			send("q")
-		}()
-		if got := keys(t, in, 1); got != "q" {
-			t.Errorf("%s: the UI read %q, want q", name, got)
-		}
-		<-typed
+		// In a bubble the clock moves only when every goroutine waits, so the chunks arrive
+		// within their grace however late the machine runs one.
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				in, send := fakeTerm(t)
+				typed := make(chan struct{})
+				go func() {
+					defer close(typed)
+					for _, c := range chunks {
+						send(c)
+						time.Sleep(10 * time.Millisecond)
+					}
+					if name == "never finished" {
+						time.Sleep(replyGrace + 200*time.Millisecond)
+					}
+					send("q")
+				}()
+				if got := keys(t, in, 1); got != "q" {
+					t.Errorf("the UI read %q, want q", got)
+				}
+				<-typed
+			})
+		})
 	}
 }
 
