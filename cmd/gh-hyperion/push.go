@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -1354,7 +1355,43 @@ type prePRFailure struct {
 	sha, command, why, output string
 	exit                      int
 	timedOut                  bool
-	verdict                   string // non-empty when refused by verdictGate rather than commands.pre_pr
+	verdict                   string         // non-empty when refused by verdictGate rather than commands.pre_pr
+	slot                      map[string]any // the wait for a verify slot, for the journal
+}
+
+// slotError is a check that did not run because no verify slot came free (host.verify_slots).
+// It is not a failed check.
+type slotError struct {
+	what   string // the adapter's key of the check
+	err    error
+	fields map[string]any // the wait, for the journal
+}
+
+func (e *slotError) Error() string {
+	return fmt.Sprintf("%s did not run: %v; nothing was pushed", e.what, e.err)
+}
+
+func (e *slotError) Unwrap() error { return e.err }
+
+// journalFields is the journal's push_failed entry for a check that did not run.
+func (e *slotError) journalFields() map[string]any {
+	fields := map[string]any{"reason": e.Error(), "output": e.Error()}
+	maps.Copy(fields, e.fields)
+	return fields
+}
+
+// takeVerifySlot takes one of the host's verify slots for the check what, whose own time limit
+// is limit and starts once this returns (hook.TakeSlot). who is the command that says it
+// waits. A wait that runs out is a *slotError.
+func takeVerifySlot(ctx context.Context, jr *journal.Journal, n int, who, what string, limit time.Duration, stdout io.Writer) (release func(), fields map[string]any, waited bool, err error) {
+	release, fields, err = hook.TakeSlot(ctx, jr.Root, n, limit, func() {
+		waited = true
+		fmt.Fprintf(stdout, "%s: waiting for a verify slot to run %s (host.verify_slots = %d)\n", who, what, n)
+	})
+	if err != nil && ctx.Err() == nil {
+		err = &slotError{what: what, err: err, fields: fields}
+	}
+	return release, fields, waited, err
 }
 
 // Output limits, as the Stop hook's verify has them: what the journal keeps, what the error
@@ -1430,9 +1467,21 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 	if err != nil {
 		return nil, needsSandbox(ctx, rec, err)
 	}
+	release, slot, waited, err := takeVerifySlot(ctx, jr, a.Host.VerifySlots, "push", "commands.pre_pr", timeout, stdout)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	if waited {
+		// The head may have moved during the wait: the verdict is for what the command sees.
+		if sha, err = push.Git(ctx, rec.Worktree, push.Env(os.Environ()), "rev-parse", "HEAD"); err != nil {
+			return nil, err
+		}
+	}
 	fmt.Fprintf(stdout, "push: running commands.pre_pr: %s\n", oneLine(command, 200))
 	dirtyBefore := worktreeDirty(ctx, rec.Worktree)
 	out, code, timedOut := run(ctx, rec.Worktree, command, timeout)
+	release()
 	if err := ctx.Err(); err != nil {
 		return nil, fmt.Errorf("commands.pre_pr was stopped: %w", err)
 	}
@@ -1442,9 +1491,9 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 		// tree had uncommitted/untracked changes or HEAD moved during the run.
 		after, aerr := push.Git(ctx, rec.Worktree, push.Env(os.Environ()), "rev-parse", "HEAD")
 		dirty := dirtyBefore || worktreeDirty(ctx, rec.Worktree) || aerr != nil || after != sha
-		if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindVerifyPassed, map[string]any{
-			"state": lanerec.VerdictPass, "sha": sha, "dirty": dirty, "command": command, "source": "pre_pr",
-		}); err != nil {
+		fields := map[string]any{"state": lanerec.VerdictPass, "sha": sha, "dirty": dirty, "command": command, "source": "pre_pr"}
+		maps.Copy(fields, slot)
+		if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindVerifyPassed, fields); err != nil {
 			return nil, fmt.Errorf("the journal cannot be written, so the verdict at %s is lost: %w", sha, err)
 		}
 		return nil, nil
@@ -1453,7 +1502,7 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 	if timedOut {
 		why = "it did not finish within " + timeout.String()
 	}
-	return &prePRFailure{sha: sha, command: command, why: why, output: strings.TrimRight(out, "\n"), exit: code, timedOut: timedOut}, nil
+	return &prePRFailure{sha: sha, command: command, why: why, output: strings.TrimRight(out, "\n"), exit: code, timedOut: timedOut, slot: slot}, nil
 }
 
 // skipPrePR reports whether command need not run: the worktree is clean and the journal holds
@@ -1941,9 +1990,15 @@ func journalPush(dir string, p *pushRecord, pushErr error, stderr io.Writer) {
 			fields["timed_out"] = f.timedOut
 			fields["output"] = tailText(f.output, prePRJournalOutput)
 		}
+		maps.Copy(fields, f.slot)
 		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPrePRFailed, fields)
 	case err == nil && pushErr != nil:
-		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPushFailed, map[string]any{"reason": "push failed", "output": clipText(pushErr.Error(), 1500)})
+		fields := map[string]any{"reason": "push failed", "output": clipText(pushErr.Error(), 1500)}
+		var se *slotError
+		if errors.As(pushErr, &se) {
+			fields = se.journalFields()
+		}
+		_, err = jr.Append(rec.Project, rec.Item, lanerec.KindPushFailed, fields)
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "push: warning: the journal was not written:", err)

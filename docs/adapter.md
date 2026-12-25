@@ -61,7 +61,7 @@ It takes a closed list of host keys, and nothing else:
 | `[host] name` | string | A label for this host: letters, digits, `.`, `_`, `-`, at most 40 |
 | `[host] lanes` | integer | This host's lane width, 1 to `project.max_lanes`. It sits below `--max-lanes` and `HYPERION_MAX_LANES` and above the ceiling, so `hyp claim`, `hyp status` and `hyp foreman can-claim` use it as the width |
 | `[host] worktree` | string | This host's worktree path, in the form of `project.worktree` (`{slug}` is required; `{type}` is allowed). It replaces `project.worktree` here |
-| `[host] verify_slots` | integer | How many Stop-hook verifies may run at once on this host, 1 to 16. Unset means no limit. See "Verify slots" below |
+| `[host] verify_slots` | integer | How many full checks (verify, `pre_pr`) may run at once on this host, 1 to 16. Unset means no limit. See "Verify slots" below |
 | `[host] sandbox` | string | `"bubblewrap"`, the only value: this host sandboxes its lanes. See "The sandbox" below |
 | `[host] sandbox_read_only` | list of paths | Absolute paths a sandbox shows read only, over the system directories. One that holds a secret is refused |
 | `[harness] order` | list of harnesses | As in `[harness]` |
@@ -106,14 +106,26 @@ anywhere else is not known to `hyp`: do not name a directory that holds one.
 
 #### Verify slots
 
-With `[host] verify_slots = n`, `hyp hook verify` takes one of `n` slots before it runs
-`commands.verify`, and waits when all are taken. The slots are locks in the state directory,
+With `[host] verify_slots = n`, each full check takes one of `n` slots before it runs, and
+waits when all are taken: `commands.verify` in `hyp hook verify` and in `hyp rebase`, and
+`commands.pre_pr` in `hyp push`. The slots are locks in the state directory,
 so every project on the host shares them; a project takes one of the first `n`, so set the
 same number in each project's overlay. A project that leaves the key out neither waits nor
 takes a slot. The lock is the kernel's: a slot is free again when its holder ends or is killed.
-It holds the Stop hook's verify only, not `hyp push` or `hyp rebase`, and only on Unix.
+It holds on Unix only.
 
 - The command's own time limit (`deadlines.lane_turn_minutes`) starts once it has a slot.
+- Each wait lasts at most `lane_turn_minutes`. Past that the command has not run, which is not
+  a failed check.
+- A `pre_pr` that `hyp push` skips takes no slot. `hyp rebase` takes its slot before it
+  changes the branch, gives it back once verify ends, and its push's `pre_pr` takes its own.
+- `hyp push` and `hyp rebase` journal the wait as `slot_wait_seconds` on `verify_passed`,
+  `pre_pr_failed` or `rebase_failed`. A wait that runs out is a `push_failed` entry whose
+  reason says the command did not run; the foreman counts it as a failed push, so the second
+  one since the last push goes to the operator. One stopped while it waits journals nothing.
+
+For the Stop hook's verify:
+
 - **Waiting does count toward `deadlines.lane_turn_minutes` for the turn as a whole**
   (`docs/lanes.md`, "The time limit"): a headless turn that spends long waiting has that much
   less left, and is stopped at the limit even while it waits.

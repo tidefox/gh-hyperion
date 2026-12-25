@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/signal"
 	"strings"
@@ -88,10 +89,7 @@ func rebaseCmd(args []string, stdout, stderr io.Writer) int {
 	// group of its own, and puts the branch back.
 	sig, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	// Fetch, verify and push each have their own limits; this is over all three.
-	ctx, cancel := context.WithTimeout(sig, 2*time.Hour)
-	defer cancel()
-	res, err := doRebase(ctx, *dir, *forConflict, stdout, stderr)
+	res, err := doRebase(sig, *dir, *forConflict, stdout, stderr)
 	if err != nil {
 		fmt.Fprintln(stderr, "rebase:", err)
 		return 1
@@ -162,6 +160,15 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 		return rebaseResult{}, fmt.Errorf("commands.verify: %w", err)
 	}
 	wt := rec.Worktree
+	verifyLimit := time.Duration(a.Deadlines.LaneTurnMinutes) * minuteUnit
+	// Fetch, verify and push each have their own limits; this is over all of them, and over the
+	// waits for a verify slot (one for verify, one for the push's pre_pr) on a host with slots.
+	limit := 2 * time.Hour
+	if a.Host.VerifySlots > 0 {
+		limit += 2 * time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
 	// A lane still working is a refusal to try again later, so it is checked before the start
 	// is journaled. Whatever ends the attempt after that, the foreman does not repeat it.
 	if err := checkLaneIdle(jr, rec, a, clock()); err != nil {
@@ -193,33 +200,62 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 	if rec.Branch != "" && branch != rec.Branch {
 		return res, fmt.Errorf("the worktree is on %s, but the lane's branch is %s", branch, rec.Branch)
 	}
-	if err := g.ready(ctx); err != nil {
-		return res, err
+	var from, def, onto, behind string
+	look := func() error {
+		if err := g.ready(ctx); err != nil {
+			return err
+		}
+		if push.Pushed(ctx, wt, branch) == "" {
+			return fmt.Errorf("%s has not been pushed by hyp: nothing is out of date yet, and the first push opens its pull request", branch)
+		}
+		var err error
+		if from, err = g.run(ctx, "rev-parse", "HEAD"); err != nil {
+			return err
+		}
+		res.From = from
+		if def, err = doFetch(ctx, wt, io.Discard, stderr); err != nil {
+			return err
+		}
+		onto = "refs/remotes/origin/" + def
+		if res.Onto, err = g.run(ctx, "rev-parse", "--verify", onto+"^{commit}"); err != nil {
+			return err
+		}
+		behind, err = g.run(ctx, "rev-list", "--count", "HEAD.."+onto)
+		return err
 	}
-	if push.Pushed(ctx, wt, branch) == "" {
-		return res, fmt.Errorf("%s has not been pushed by hyp: nothing is out of date yet, and the first push opens its pull request", branch)
-	}
-	from, err := g.run(ctx, "rev-parse", "HEAD")
-	if err != nil {
-		return res, err
-	}
-	res.From = from
-
-	def, err := doFetch(ctx, wt, io.Discard, stderr)
-	if err != nil {
-		return res, err
-	}
-	onto := "refs/remotes/origin/" + def
-	if res.Onto, err = g.run(ctx, "rev-parse", "--verify", onto+"^{commit}"); err != nil {
-		return res, err
-	}
-	behind, err := g.run(ctx, "rev-list", "--count", "HEAD.."+onto)
-	if err != nil {
+	if err := look(); err != nil {
 		return res, err
 	}
 	if behind == "0" {
 		res.Outcome, res.Head = rebaseUpToDate, from
 		return res, nil
+	}
+
+	// The verify slot is taken while the branch is still untouched, so a wait that runs out, or
+	// a rebase stopped while it waits, has nothing to put back.
+	release, slot, waited, err := takeVerifySlot(ctx, jr, a.Host.VerifySlots, "rebase", "commands.verify", verifyLimit, stderr)
+	var se *slotError
+	if errors.As(err, &se) {
+		if _, jerr := jr.Append(rec.Project, rec.Item, lanerec.KindPushFailed, se.journalFields()); jerr != nil {
+			fmt.Fprintln(stderr, "rebase: warning: the journal was not written:", jerr)
+		}
+	}
+	if err != nil {
+		return res, err
+	}
+	defer release()
+	if waited {
+		// The lane, the branch and the default branch may all have moved during the wait.
+		if err := checkLaneIdle(jr, rec, a, clock()); err != nil {
+			return res, err
+		}
+		if err := look(); err != nil {
+			return res, err
+		}
+		if behind == "0" {
+			res.Outcome, res.Head = rebaseUpToDate, from
+			return res, nil
+		}
 	}
 
 	// What puts the branch back must run also when this rebase is being stopped.
@@ -233,7 +269,7 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 		if errors.Is(ctx.Err(), context.Canceled) {
 			return res, fmt.Errorf("the rebase was stopped: the branch is back at %s", short(from))
 		}
-		return failRebase(jr, rec, res, kind, reason, output, files)
+		return failRebase(jr, rec, res, kind, reason, output, files, slot)
 	}
 
 	if _, err := g.run(ctx, "rebase", onto); err != nil {
@@ -267,20 +303,20 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 	}
 
 	dirtyBefore := worktreeDirty(ctx, wt)
-	timeout := time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
-	out, code, timedOut := verify(ctx, wt, verifyCmd, timeout)
+	out, code, timedOut := verify(ctx, wt, verifyCmd, verifyLimit)
+	release() // before the push, whose pre_pr takes a slot of its own
 	if code != 0 || timedOut {
 		why := fmt.Sprintf("exit code %d", code)
 		if timedOut {
-			why = "it did not finish within " + timeout.String()
+			why = "it did not finish within " + verifyLimit.String()
 		}
 		return fail(foreman.KindVerifyFailed, fmt.Sprintf("`%s` fails after rebasing onto origin/%s (%s): run `git rebase origin/%s` to reproduce it, fix it, and end the turn", verifyCmd, def, why, def), out, nil)
 	}
 	after, aerr := g.run(ctx, "rev-parse", "HEAD")
 	dirty := dirtyBefore || worktreeDirty(ctx, wt) || aerr != nil || after != res.Head
-	if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindVerifyPassed, map[string]any{
-		"state": lanerec.VerdictPass, "sha": res.Head, "dirty": dirty, "command": verifyCmd, "source": "rebase",
-	}); err != nil {
+	passed := map[string]any{"state": lanerec.VerdictPass, "sha": res.Head, "dirty": dirty, "command": verifyCmd, "source": "rebase"}
+	maps.Copy(passed, slot)
+	if _, err := jr.Append(rec.Project, rec.Item, lanerec.KindVerifyPassed, passed); err != nil {
 		return res, fmt.Errorf("the journal cannot be written, so the verdict at %s is lost: %w", short(res.Head), err)
 	}
 
@@ -346,10 +382,11 @@ func (g rebaseGit) journalRebase(jr *journal.Journal, rec lanerec.Info, branch s
 
 // failRebase journals a rebase that did not finish, and says what the budget would answer.
 // The entry's reason and output are what `hyp brief` shows a woken lane.
-func failRebase(jr *journal.Journal, rec lanerec.Info, res rebaseResult, kind, reason, output string, files []string) (rebaseResult, error) {
+func failRebase(jr *journal.Journal, rec lanerec.Info, res rebaseResult, kind, reason, output string, files []string, slot map[string]any) (rebaseResult, error) {
 	res.Outcome, res.Kind, res.Reason, res.Files = "failed", kind, oneLine(reason, 400), files
 	res.Head = ""
 	fields := map[string]any{"failure_kind": kind, "reason": res.Reason, "output": clipText(output, 6000), "onto": res.Onto, "from": res.From}
+	maps.Copy(fields, slot)
 	if len(files) > 0 {
 		fields["files"] = strings.Join(files, ",")
 	}
