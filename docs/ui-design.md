@@ -190,7 +190,7 @@ Where a card stands says how far its work has come.
   - The second line, by the first that holds: `Blocked: ` with the question or the reason;
     `Review: approve PR #52`; `⌂ Running the local verify`; its CI; `Reading …`, `Editing …` or
     `Running …` for the call still running; the last thing said. A Ready item says
-    `Waits on #41` or `Ready for a free lane`.
+    why a claim would pass it over (below), `Waits on #41` or `Ready for a free lane`.
   - The age counts from the question or wait, else from the claim. A lane that finished or
     asked since you last looked says `new` in its place.
   - `v` and `d` work from the list on the conversation beside it.
@@ -329,11 +329,17 @@ left out of all that is drawn, typed and pasted.
   | Column | State |
   |---|---|
   | Inbox | `idea` without a contract, else what the contract lacks, or `ready to promote` |
-  | Ready | `waits on #41`, `next free lane`, or `waits for the foreman` while that is held |
+  | Ready | Why a claim would pass it over, else `waits on #41`, `next free lane`, or `waits for the foreman` while that is held |
   | Working | Reading, Editing, Testing and so on, from the lane's running call; a full verify has a bar of its time against the last one's |
   | In review | `☁ CI running` or `☁ CI failed`, and once it passed `◇ Review: approve PR #52` |
   | Any | `◆ Blocked: ` with the question or the reason |
   | Done | Cost and time |
+
+  Why a claim would pass a Ready item over is said in the claim's short words, such as
+  `waits on a ruling`, `waits on a split (Size L)` or `waits on lane 2 (paths overlap)`. The
+  foreman judges it at each tick with the claim's own code and puts it in the board snapshot, so it
+  is as old as the snapshot. A quota floor or another host's claim lock, which only a claim under
+  way finds, is not said.
 
   A long column ends in "5 more". Inbox and Done show two and four cards until the cursor or the
   wheel goes there. The board opens on the lane list's selection. A card changes only by an act:

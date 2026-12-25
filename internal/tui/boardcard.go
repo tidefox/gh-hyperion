@@ -169,6 +169,9 @@ func (m Model) cardState(it view.Item) workState {
 	case statusInbox:
 		return plain(t.dim(inboxWords(it)))
 	case statusReady:
+		if it.Held != "" {
+			return plain(t.dim(clean(it.Held)))
+		}
 		if len(it.WaitsOn) > 0 {
 			return plain(t.dim("waits on " + clean(strings.Join(it.WaitsOn, ", "))))
 		}

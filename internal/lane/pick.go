@@ -114,6 +114,8 @@ type Skip struct {
 	// Waits is what the item waits on, in a few words that follow its name ("waits on ...");
 	// "" when only Reason says it.
 	Waits string
+	// OnDependency is set when the item was passed over for an unfinished depends_on.
+	OnDependency bool
 }
 
 // Plan is the outcome of a pick.
@@ -212,15 +214,7 @@ func Pick(in PickInput) (Plan, error) {
 		return Plan{}, fmt.Errorf("%d of %d lanes are running (%s); finish one with `lane done`", len(running), in.MaxLanes, strings.Join(names, "; "))
 	}
 	slot := freeSlot(running, in.MaxLanes)
-	runSpecs := make([]Spec, len(running))
-	for i, r := range running {
-		// A running lane whose body cannot be read has unknown paths, and so overlaps all.
-		s, _, err := ParseSpec(r.Body)
-		if err != nil {
-			s = Spec{}
-		}
-		runSpecs[i] = s
-	}
+	runSpecs := runningSpecs(running)
 
 	var cands []board.Item
 	if in.Only != "" {
@@ -248,9 +242,9 @@ func Pick(in PickInput) (Plan, error) {
 
 	var skipped []Skip
 	for _, it := range cands {
-		spec, reason, waits := judge(it, in, running, runSpecs)
-		if reason != "" {
-			skipped = append(skipped, Skip{Item: it, Reason: reason, Waits: waits, AboveSize: reason == sizeCapReason(it.Size)})
+		spec, skip := judge(it, in, running, runSpecs)
+		if skip.Reason != "" {
+			skipped = append(skipped, skip)
 			continue
 		}
 		if in.AllowItem != nil {
@@ -271,10 +265,25 @@ func Pick(in PickInput) (Plan, error) {
 	return Plan{Skipped: skipped}, &NoneError{Skipped: skipped}
 }
 
-// judge says why an item cannot be claimed (the reason, and what it waits on as Skip.Waits
-// has it), or returns its spec and an empty reason.
-func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (Spec, string, string) {
-	no := func(reason, waits string) (Spec, string, string) { return Spec{}, reason, waits }
+// runningSpecs reads what each running lane's body says. A lane whose body cannot be read has
+// unknown paths, and so overlaps all.
+func runningSpecs(running []board.Item) []Spec {
+	specs := make([]Spec, len(running))
+	for i, r := range running {
+		s, _, err := ParseSpec(r.Body)
+		if err != nil {
+			s = Spec{}
+		}
+		specs[i] = s
+	}
+	return specs
+}
+
+// judge returns why an item cannot be claimed, or its spec and a Skip with an empty Reason.
+func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (Spec, Skip) {
+	no := func(reason, waits string) (Spec, Skip) {
+		return Spec{}, Skip{Item: it, Reason: reason, Waits: waits, AboveSize: reason == sizeCapReason(it.Size)}
+	}
 	switch it.Kind {
 	case board.KindDraft, board.KindIssue:
 	default:
@@ -322,7 +331,9 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 				if id == "" {
 					id = d.ID
 				}
-				return no(fmt.Sprintf("it depends on %s, which is %s", Describe(d), orDash(d.Status)), "waits on "+id)
+				spec, skip := no(fmt.Sprintf("it depends on %s, which is %s", Describe(d), orDash(d.Status)), "waits on "+id)
+				skip.OnDependency = true
+				return spec, skip
 			}
 		}
 	}
@@ -348,7 +359,7 @@ func judge(it board.Item, in PickInput, running []board.Item, runSpecs []Spec) (
 			return no(fmt.Sprintf("%s lane %s%s (%s)", why, r.Lane, at, Describe(r)), fmt.Sprintf("waits on lane %s (%s)", r.Lane, short))
 		}
 	}
-	return spec, "", ""
+	return spec, Skip{}
 }
 
 // changedOverlap returns the first of the changed files that the predicted paths cover, or ""

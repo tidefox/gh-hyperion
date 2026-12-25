@@ -105,6 +105,22 @@ type SnapshotItem struct {
 	AgeSeconds *int   `json:"age_seconds,omitempty"` // since the item joined the board, as of Taken
 	// Contract is what the item's hyperion block asks for; nil if it has none that reads.
 	Contract *SnapshotContract `json:"contract,omitempty"`
+	// Held is why a claim would pass this Ready item over, in the claim's short words; empty
+	// if it would not, and for a wait on depends_on, which Contract.DependsOn already says.
+	Held string `json:"held,omitempty"`
+}
+
+// SetHeld records on each item why a claim would pass it over (lane.PassedOver).
+func (s *Snapshot) SetHeld(passed map[string]lane.Skip) {
+	for i := range s.Items {
+		skip, ok := passed[s.Items[i].ID]
+		if !ok || skip.OnDependency {
+			continue
+		}
+		if s.Items[i].Held = skip.Waits; s.Items[i].Held == "" {
+			s.Items[i].Held = skip.Reason
+		}
+	}
 }
 
 // SnapshotContract is an item's contract. The text is the item body's, so a viewer treats it
