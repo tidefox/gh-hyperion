@@ -19,6 +19,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
+	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/push"
 	"github.com/tidefox/gh-hyperion/internal/sandbox"
 )
@@ -195,7 +196,7 @@ func doctorFolder(dir string, line doctorLine) {
 // what an unsandboxed lane can read (ADR 0038). An adapter that does not load is left to
 // doctorRepo's line for it.
 func doctorSandbox(ctx context.Context, dir string, line doctorLine, stdout io.Writer) {
-	a, _, err := loadProject(dir)
+	a, adapterPath, err := loadProject(dir)
 	if err != nil {
 		return
 	}
@@ -206,6 +207,18 @@ func doctorSandbox(ctx context.Context, dir string, line doctorLine, stdout io.W
 	const rule = "the sandbox runs a trial"
 	fix := "install bubblewrap (Linux only) and allow unprivileged user namespaces, which some distributions restrict" +
 		"\ncheck the paths of host.sandbox_read_only, or remove host.sandbox to run lanes unsandboxed"
+	// What a claim refuses of the extra paths, against the main checkout even when doctor runs
+	// in a lane's directory or a linked worktree.
+	root := filepath.Dir(adapterPath)
+	if source, ok := clonedir.Source(root); ok {
+		root = source
+	} else if trees, err := (lane.Repo{Dir: root}).Worktrees(ctx); err == nil && len(trees) > 0 {
+		root = trees[0]
+	}
+	if err := sandboxOf(a).CheckExtra(root, ""); err != nil {
+		line(false, rule, err.Error()+"\ntake that path out of host.sandbox_read_only, or name a narrower one")
+		return
+	}
 	tmp, err := os.MkdirTemp("", "hyp-doctor-sandbox-*")
 	if err != nil {
 		line(false, rule, err.Error())

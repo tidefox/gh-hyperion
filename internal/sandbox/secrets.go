@@ -155,6 +155,33 @@ func CheckPath(h home.Host, path string) error {
 	return check(all, path, false)
 }
 
+// Work is a directory of work that an extra path may not show.
+type Work struct {
+	Path, What string
+	// HoldOnly refuses a path that is or holds Path, and takes one inside it.
+	HoldOnly bool
+}
+
+// CheckApart refuses an extra path that is, holds or is inside a directory of work, or links
+// to such a place; a work directory reached through a symlink counts where it leads too.
+func CheckApart(extra []string, work []Work) error {
+	var all []secret
+	for _, w := range work {
+		p := filepath.Clean(w.Path)
+		s := secret{path: p, what: fmt.Sprintf("%s (%s)", w.What, p), containOnly: w.HoldOnly}
+		all = append(all, s)
+		if s.path = resolved(p); s.path != p {
+			all = append(all, s)
+		}
+	}
+	for _, p := range extra {
+		if err := check(all, p, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // within is whether path is dir or under it.
 func within(dir, path string) bool {
 	rel, err := filepath.Rel(dir, path)
