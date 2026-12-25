@@ -142,10 +142,13 @@ Where a card stands says how far its work has come.
     own colour, not the surface of the cards it hits. The map shakes by one cell for 0.2 seconds, sparks
     fly, and Hyperion flies by. It is over in 3.2 seconds. Several at once go one after the other.
     Zoomed in, with the pile off the screen, it hits the screen's edge and goes on to its place.
-  - A merge is shown once, also where the item was on no View between its track and the pile. With
-    another view in front it waits for the map, for 10 minutes at most, and one that played while the
-    terminal had not the focus plays again when that comes back. What was merged before the UI was
-    opened, and a lane closed without a merge, ram nothing.
+  - A merge is shown, also where the item was on no View between its track and the pile. With
+    another view in front it waits for the map, for 10 minutes at most. One that came or played
+    while the terminal had not the focus is shown when that comes back, or when the map next shows
+    after that, however long it was, if its card is still in today's pile. A terminal reports only
+    the focus, not whether its window can be seen, so a merge watched in an unfocused window plays
+    twice. At most the five newest play; the others are in the pile at once. What was merged before
+    the UI was opened, and a lane closed without a merge, ram nothing.
   - News sends one ring through the ground's dots: green from a merge, blue from a claim, red from a
     step that failed, orange from an item that starts to need the operator.
   - Other cards glide to their new place when their lane goes on, and the map glides from one level or

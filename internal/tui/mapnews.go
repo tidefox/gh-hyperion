@@ -16,6 +16,7 @@ import (
 
 const (
 	newsKept = 10 * time.Minute       // a lane that left the map, and a merge not shown, are remembered
+	ramMost  = 5                      // merges play at once, the newest
 	ramWait  = 400 * time.Millisecond // before a merge that waited, for the eye to get there
 	ramApart = 350 * time.Millisecond // between two of them
 	ramRun   = 30                     // the least way to the screen's edge, in cells
@@ -28,6 +29,9 @@ type cardAt struct {
 	drawn bool
 	zoom  mapZoom
 	x, y  int
+	// unseen is a merge that came or was shown while the terminal had not the focus: it waits to
+	// be shown however long that takes.
+	unseen bool
 }
 
 // mapNews is what is remembered between two Views. Its maps are never changed in place: a Model is
@@ -97,7 +101,7 @@ func (m *Model) takeNews(msg tea.Msg, shown mapScene) {
 		if merges == nil {
 			merges = map[string]cardAt{}
 		}
-		c.at = now
+		c.at, c.unseen = now, n.away
 		merges[it.ID] = c
 	}
 	if !m.chart.motion.on {
@@ -123,7 +127,14 @@ func (m *Model) playMerges() {
 		at = at.Add(ramWait)
 	}
 	s, w, rows := m.sceneAtRest(), m.mainWidth(), m.mapRows()
-	ids := slices.SortedFunc(maps.Keys(n.merges), func(a, b string) int {
+	var ids []string
+	for _, c := range s.l.cards { // the pile's are the latest first
+		from, ok := n.merges[c.it.ID]
+		if ok && c.col == mapMerged && len(ids) < ramMost && (from.unseen || now.Sub(from.at) <= newsKept) {
+			ids = append(ids, c.it.ID)
+		}
+	}
+	slices.SortFunc(ids, func(a, b string) int {
 		if c := n.merges[a].at.Compare(n.merges[b].at); c != 0 {
 			return c
 		}
@@ -141,10 +152,7 @@ func (m *Model) playMerges() {
 	}
 	for _, id := range ids {
 		from := n.merges[id]
-		c, ok := s.l.find(id)
-		if !ok || c.col != mapMerged || now.Sub(from.at) > newsKept {
-			continue
-		}
+		c, _ := s.l.find(id)
 		r := ram{at: at, x: s.l.cols[mapYou], y: c.y}
 		if from.drawn && from.zoom == s.zoom {
 			r.x, r.y = from.x, from.y
@@ -157,6 +165,7 @@ func (m *Model) playMerges() {
 		}
 		mo.rings = append(slices.Clone(mo.rings), ring{ringMerged, at.Add(ramHits), x, y + c.h/2})
 		if n.away {
+			from.unseen = true
 			missed[id] = from
 		}
 		at = at.Add(ramApart)
