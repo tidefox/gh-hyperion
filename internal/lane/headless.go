@@ -19,6 +19,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/tidefox/gh-hyperion/internal/cmdenv"
 	"github.com/tidefox/gh-hyperion/internal/driver"
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -195,6 +196,10 @@ type Turn struct {
 	Binary  string    // claude, unless a test says otherwise
 	Environ []string  // the runner's own environment
 	Pool    string    // the quota pool of the stream's readings and a limit's park; the harness's name when empty
+	// Serve, when not nil, is what the runner does for the lane over a socket, for a turn
+	// whose hooks cannot write the state directory (ADR 0038). Nil leaves the hooks to work
+	// by themselves.
+	Serve *hook.Handlers
 }
 
 // TurnResult is how a turn ended, as the journal has it.
@@ -342,9 +347,32 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 	if _, err := f.Write(append(marker, '\n')); err != nil {
 		return TurnResult{}, fmt.Errorf("the stream file %s: %w", streamPath, err)
 	}
+	env := headlessEnv(t.Environ, rec, token)
+	stopServing := func() {}
+	if t.Serve != nil {
+		h := *t.Serve
+		verify := h.Verify
+		// A turn that has ended as failed stays so: the lane cannot ask for more tries.
+		h.Verify = func(ctx context.Context, session string) hook.Answer {
+			entries, err := t.Journal.Read(rec.Project, rec.Item)
+			if err == nil {
+				if res, judged := verdict(entries[min(len(before), len(entries)):]); judged && !res.Passed {
+					return hook.Answer{Notice: "hyperion: this turn has ended as failed: " + res.Reason}
+				}
+			}
+			return verify(ctx, session)
+		}
+		path, stop, err := hook.Serve(turnCtx, h)
+		if err != nil {
+			return fail("the turn did not start: the runner's socket cannot be served: "+err.Error(), "")
+		}
+		stopServing = stop
+		defer stop()
+		env = append(env, hook.SocketEnv+"="+path)
+	}
 	cmd := exec.CommandContext(turnCtx, binary, headlessArgs(rec, t.Prompt, resume)...)
 	cmd.Dir = rec.Worktree
-	cmd.Env = headlessEnv(t.Environ, rec, token)
+	cmd.Env = env
 	errTail := &lastWrites{max: stderrTail}
 	// The output may be a file (hyp lane start), which must never hold the token.
 	errOut := &redactor{w: out, token: []byte(token)}
@@ -371,6 +399,7 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		ticker.Wait()
 		endGroup(cmd) // nothing claude left behind may go on writing in the worktree
 	}
+	stopServing() // nothing more is written for the lane while its turn is judged
 	errOut.flush()
 	if err := s.flush(); err != nil {
 		return TurnResult{}, fmt.Errorf("the stream file %s: %w", streamPath, err)
@@ -520,7 +549,15 @@ func headlessEnv(environ []string, rec Info, token string) []string {
 	}
 	set[ClaudeConfigEnv] = rec.ConfigDir
 	set[ClaudeTokenEnv] = token
-	return launchEnv(environ, set, rec.Launch.Drop)
+	// A socket is this runner's to name, never one it inherited.
+	return launchEnv(environ, set, append(slices.Clone(rec.Launch.Drop), hook.SocketEnv))
+}
+
+// VerifyEnv is the environment of a verify the runner runs for its lane: the turn's, without
+// the token, the config directory and HYPERION_ variables.
+func VerifyEnv(environ []string, rec Info) []string {
+	drop := append(slices.Clone(rec.Launch.Drop), ClaudeTokenEnv, ClaudeConfigEnv)
+	return cmdenv.Adapter(launchEnv(environ, rec.Launch.Env, drop))
 }
 
 // launchEnv is environ without LaunchDrop and drop, with set on top.

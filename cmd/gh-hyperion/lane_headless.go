@@ -11,9 +11,11 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/adapter"
+	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/sandbox"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 )
 
@@ -42,6 +44,27 @@ func laneHeadlessCmd(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// runnerHandlers is what the runner does for its lane over the socket. The project and item
+// are rec's, which the runner read from the state directory. env is what a verify sees.
+func runnerHandlers(jr *journal.Journal, rec lanerec.Info, env []string, out io.Writer) *hook.Handlers {
+	run := func(ctx context.Context, dir, command string, timeout time.Duration) (string, int, bool) {
+		return hook.ShellEnv(ctx, dir, command, env, timeout)
+	}
+	return &hook.Handlers{
+		Heartbeat: func(in hook.Input) error { return hook.Heartbeat(jr, rec, in) },
+		Verify: func(ctx context.Context, session string) hook.Answer {
+			return stopAnswer(ctx, jr, rec, session, run)
+		},
+		Report: func(ctx context.Context, reason string) (hook.Reported, error) {
+			ctx, cancel := context.WithTimeout(ctx, reportWait)
+			defer cancel()
+			// The adapter is the main checkout's: the lane can edit its worktree's.
+			res, err := fileReport(ctx, jr, rec, rec.Root, oneLine(reason, reportReasonMax), out)
+			return hook.Reported{Item: res.Item, Line: res.Line, Moved: res.Moved, Commented: res.Commented}, err
+		},
+	}
 }
 
 // doLaneHeadless runs a turn from the lane's record in the state directory and the adapter of
@@ -84,7 +107,13 @@ func doLaneHeadless(ctx context.Context, dir, item, prompt string, out io.Writer
 			}
 		}
 	}
+	// Only a host that opted in to the sandbox has the runner write for its lanes (ADR 0038).
+	var serve *hook.Handlers
+	if a.Host.Sandbox == sandbox.Bubblewrap {
+		serve = runnerHandlers(jr, rec, lane.VerifyEnv(os.Environ(), rec), out)
+	}
 	return lane.RunTurn(ctx, lane.Turn{
+		Serve: serve,
 		Rec: rec, Prompt: prompt, Limit: time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute,
 		Token: readClaudeToken, Allow: lane.AllowPrefixes(lane.HeadlessAllow(commands...), a.Commands.LaneAllow),
 		Journal: jr, Out: out, Environ: os.Environ(), Pool: pool,

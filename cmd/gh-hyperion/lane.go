@@ -529,6 +529,9 @@ const reportKind = "blocked"
 // reportReasonMax bounds the reason a lane reports: one line, as long as other reasons.
 const reportReasonMax = 300
 
+// reportWait bounds a report: the journal, the board and the line on the issue.
+const reportWait = 2 * time.Minute
+
 // laneReportCmd lets a lane that is blocked hand itself back: it journals the reason and moves
 // the item to Needs you, so a person looks and the foreman wakes nothing.
 func laneReportCmd(args []string, stdout, stderr io.Writer) int {
@@ -544,9 +547,14 @@ func laneReportCmd(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage:\n"+laneUsage)
 		return 2
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), reportWait)
 	defer cancel()
-	res, err := doLaneReport(ctx, dir, reason, stderr)
+	var res needsYouResult
+	if socket := os.Getenv(hook.SocketEnv); socket != "" {
+		res, err = reportToRunner(ctx, socket, reason)
+	} else {
+		res, err = doLaneReport(ctx, dir, reason, stderr)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "lane report:", err)
 		if res.Item != "" && asJSON {
@@ -566,8 +574,7 @@ func laneReportCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 // doLaneReport finds the lane dir is the worktree of, from the state directory's record and
-// never from the worktree, journals the report and hands the item to a person. A report
-// repeated for the same reason, as after a board or comment failure, journals once.
+// never from the worktree, and files its report.
 func doLaneReport(ctx context.Context, dir, reason string, stderr io.Writer) (needsYouResult, error) {
 	jr, err := journal.New("")
 	if err != nil {
@@ -580,6 +587,13 @@ func doLaneReport(ctx context.Context, dir, reason string, stderr io.Writer) (ne
 	if err != nil {
 		return needsYouResult{}, err
 	}
+	return fileReport(ctx, jr, rec, dir, reason, stderr)
+}
+
+// fileReport journals a lane's report and hands the item to a person, with the adapter of the
+// project at dir. A report repeated for the same reason, as after a board or comment failure,
+// journals once.
+func fileReport(ctx context.Context, jr *journal.Journal, rec lanerec.Info, dir, reason string, stderr io.Writer) (needsYouResult, error) {
 	a, _, err := loadProject(dir)
 	if err != nil {
 		return needsYouResult{}, err

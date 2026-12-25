@@ -237,6 +237,29 @@ or the App.
 | `hyp hook no-wait` | PreToolUse | Denies waiting: a `sleep` of 30 seconds or more or one in a `while`/`until`/`for` loop, `watch`, `gh run watch`, any `gh ... --watch`, and the ScheduleWakeup, Monitor and Cron* tools. The agent is told "end your turn; the foreman will wake you". Commands are read as shell words, so text that only mentions these (a commit message, a grep) passes, and `sh -c '...'` is looked into |
 | `hyp hook verify` | Stop | Runs `commands.verify` in the worktree, within `deadlines.lane_turn_minutes`. With `host.verify_slots` set it first waits for a slot; the wait is journaled, is not part of verify's own limit, and does count toward a headless turn's limit (`docs/adapter.md`, "Verify slots"). A pass lets the turn end. The first failure blocks the stop and gives the agent the output; the second ends the turn as failed (`failure` in the journal, `failed` in the heartbeat). Tries are counted from the journal and start again at a claim or a `wake`. In a lane it signs its answer with `hyperion: hook verify` on standard error, so that a viewer of the stream can tell it from another Stop hook |
 
+**Asking the runner.** With `[host] sandbox = "bubblewrap"` in the host overlay (ADR 0038), a
+headless turn's runner alone writes for the lane. It serves a unix socket for as long as
+`claude` runs, in a new temporary directory of its own (mode 0700, the socket 0600), and names
+it in `HYPERION_RUNNER_SOCKET`. With that set, `heartbeat`, `verify` and `hyp lane report` read
+no record and write nothing: they ask over the socket. `no-wait` needs nothing and answers by
+itself.
+
+- One connection carries one JSON request and one reply. The requests are `heartbeat`
+  (`event` of `PostToolUse` or `Notification`, `session`, `tool`, `notification_type`,
+  `message`), `report` (`reason`) and `verify` (`session`). Anything else, any other field
+  included, is refused, so a request names no project or item (they are the runner's) and
+  carries no verdict.
+- For `verify` the runner does what the Stop hook does: it runs `commands.verify` from `root`'s
+  adapter in the worktree and journals the exit status it saw. The command gets the turn's
+  environment without the token, `CLAUDE_CONFIG_DIR` and `HYPERION_` variables. Verifies run
+  one at a time. Once the turn has ended as failed, no further verify runs in it. A verify
+  still running when the turn ends is killed and leaves no verdict and no try.
+- A hook that cannot reach the runner never blocks the agent. A `verify` that cannot writes no
+  verdict, so the runner journals the turn as a `failure`.
+
+Without the opt-in there is no socket and the hooks work as above. The runner does not yet run
+the turn or its verify inside a sandbox.
+
 `hyp claim` writes this to `<state>/hyperion/<project>/<item>.settings.json`, outside every
 worktree, and the lane's runner starts `claude --settings` with it, at every turn, so an
 agent cannot take its hooks out. Each command carries `--project P --item I`. A project that
