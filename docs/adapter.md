@@ -100,9 +100,32 @@ as one in the home directory, is named in the overlay's `[host]` table:
 A path is refused when it, or what it links to, holds or is inside: Hyperion's home and old
 config and state directories, the App key, cached tokens, SSH keys and agent socket, the `gh`
 config, git credentials, the keyring, the Docker login and socket, the user's Claude login,
+the deny list (`HYPERION_DENY`, "The deny list" below),
 `/run`, `/proc` or `/dev`. So are `/`, the home directory and `/tmp` themselves, and anything
 above them. A refused path stops the command, like any other overlay error. A secret kept
 anywhere else is not known to `hyp`: do not name a directory that holds one.
+
+Every sandbox has `HYPERION_SANDBOX=bubblewrap` in its environment, so that a command which
+needs something a sandbox never shows can leave it to the host.
+
+#### The deny list
+
+A host may keep words that must never be pushed, one per line (`#` for comments), matched as
+plain text whatever the case. It is `HYPERION_DENY` (an absolute path), else `deny.txt` in
+Hyperion's home, else in the old config directory. It is the host's, not the project's: every
+push from the host is checked, whichever project it is for.
+
+`hyp push` (and the push of `hyp rebase`) checks it on the host, outside any sandbox, before
+anything is pushed: the branch name; each commit the branch holds over GitHub's default branch,
+read from GitHub and not from the lane's refs (its message, author, committer and other
+headers, the names of the files it adds and the lines it adds, binary files too); and the pull
+request's title, body and review reply. No file, hook or config of the lane is run or believed.
+A hit refuses the push and says where it is, never which word. A list that is set or there and
+cannot be read, or holds no word, refuses the push too. A host with no list checks nothing.
+
+A project's own check of the same list cannot see it in a sandbox. It can read
+`HYPERION_SANDBOX` and leave that step to `hyp push`, as this repository's `scripts/scrub.sh`
+does.
 
 #### Verify slots
 
@@ -332,8 +355,8 @@ not text a person reads: the block `hyp plan` writes into an item's body (its ty
 exist at the base, and item IDs; the rest of the body is the item's own text, sent back
 unchanged), the board's status, lane, size, tier and order, the fields and options `hyp board setup`
 creates, labels and milestones in `hyp issue`, the name of a pushed branch, and the commit
-messages and files a push carries (git objects; `commands.pre_pr` and the project's CI are the
-check there).
+messages and files a push carries (git objects; `commands.pre_pr`, the project's CI and the
+host's deny list, "The deny list" above, are the check there).
 
 ### `[gates]`
 

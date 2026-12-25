@@ -107,6 +107,8 @@ func secrets(h home.Host) ([]secret, error) {
 		hide("Hyperion's config and state (App key, tokens, journal)", old)
 	}
 	hide("the App key", h.Getenv("HYPERION_APP_KEY"))
+	// In the home or the old config directory it is hidden with them; elsewhere, by name.
+	hide("the deny list", h.Getenv("HYPERION_DENY"))
 	hide("cached GitHub tokens", filepath.Join(cache, "hyperion", "tokens"))
 
 	hide("SSH keys", filepath.Join(user, ".ssh"))
