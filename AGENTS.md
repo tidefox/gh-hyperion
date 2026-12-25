@@ -49,8 +49,9 @@ adapter file (`.hyperion.toml`). The design and build order are in `docs/plan.md
 - `go vet ./... && go test ./...` before every push; add a failing test first for a bug fix.
   Put a new feature's tests in a file of their own (`foreman_status_test.go`), not at the end
   of a shared one: parallel lanes appending to one file is where they conflict.
-- Keep the adapter contract (`docs/adapter.md`, once written) and the code in step: change
-  both in one PR.
+- Keep the adapter contract and the code in step: change both in one PR. The contract is
+  `docs/adapter.md` (the file and its keys) with `docs/board.md`, `docs/foreman.md`,
+  `docs/github.md` and `docs/lanes.md`.
 - Commits by the bot account need an `Assisted-by: <harness>:<model>` trailer and no
   `Signed-off-by`. CI's `attribution` check enforces this, and a PR goes red without it
   (`docs/adr/0001-ai-attribution.md`). The trailer comes from a script, not the agent:
