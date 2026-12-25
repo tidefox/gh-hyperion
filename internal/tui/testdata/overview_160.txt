@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Map   Lanes   Board  [Telemetry]                                                                              1 lane  [◆ 1 blocked]
+ hyperion  acme-widgets     Map   Lanes   Board  [Telemetry]  Settings                                                                    1 lane  [◆ 1 blocked]
 
 
   Weekly quota                                          71% used  read 2h ago     Lanes, last hour                                                    1 merged

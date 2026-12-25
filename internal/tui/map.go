@@ -56,7 +56,7 @@ type mapState struct {
 // onMap says whether the map is the view in front, or under a conversation entered on it. The
 // conductor's conversation has the lane list beside it, not the map.
 func (m Model) onMap() bool {
-	return m.chart.on && !m.board && !m.trends.open && !m.talk.focus
+	return m.chart.on && !m.board && !m.trends.open && !m.set.open && !m.talk.focus
 }
 
 // homeName names the view that the board and the Telemetry view go back to.
@@ -352,7 +352,7 @@ func (m *Model) revealMap() {
 // openMap puts the map in front, on the item that was selected.
 func (m *Model) openMap() {
 	it, ok := m.Selected()
-	m.pane, m.detail, m.trends.open, m.board = streamPane{}, false, false, false
+	m.pane, m.detail, m.trends.open, m.board, m.set.open = streamPane{}, false, false, false, false
 	m.leaveTalk()
 	m.chart.on = true
 	if ok {
@@ -365,7 +365,7 @@ func (m *Model) openMap() {
 // closeMap puts the lane list in front, on the item that was selected if it is listed there.
 func (m *Model) closeMap() {
 	it, ok := m.Selected()
-	m.pane, m.detail, m.trends.open, m.board = streamPane{}, false, false, false
+	m.pane, m.detail, m.trends.open, m.board, m.set.open = streamPane{}, false, false, false, false
 	m.leaveTalk()
 	m.chart.on = false
 	if i := slices.IndexFunc(m.rows, func(r row) bool { return m.keyOf(r) == "i:"+it.ID }); ok && i >= 0 {

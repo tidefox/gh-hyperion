@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Map   Lanes  [Board]  Telemetry                                                                               1 lane  [! 1 blocked]
+ hyperion  acme-widgets     Map   Lanes  [Board]  Telemetry   Settings                                                                    1 lane  [! 1 blocked]
 
   Inbox 9                      |  Ready 1                      |  Working 2       ! 1 blocked  |  In review 1      ? 1 review  |  Done today 1
    #30                         |   #15                 P1  L   | > #12                 P0  S   |   #11                 P2  S   |   #9                 P2  XS

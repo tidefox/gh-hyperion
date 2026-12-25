@@ -1,4 +1,4 @@
- hyperion  acme-widgets     Map   Lanes   Board   Telemetry         5h ━━━━━━━━ 18%    week ━━━━┃━━━━━━━ 42%    4/4 lanes   ☁ main ✓   ◆ 1 blocked   ◇ 2 review
+ hyperion  acme-widgets     Map   Lanes   Board   Telemetry   Settings       5h ━━━━━ 18%   week ━━━┃━━━━ 42%   4/4 lanes   ☁ main ✓   ◆ 1 blocked   ◇ 2 review
 
                                         ▏                                                                                 ▏
   ◈ Conductor                        c  ▏  Conductor  your own Claude Code session                             Opus 5.6   ▏ What it can see

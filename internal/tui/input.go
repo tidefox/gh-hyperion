@@ -110,6 +110,10 @@ func (m *Model) paste(s string) {
 	case s == "":
 	case m.palette.step != paletteClosed:
 		m.pastePalette(s)
+	case m.overlay() == pane(settingEditView{}):
+		m.pasteSetting(s)
+	case m.searching():
+		m.setQuery(m.set.query + printable(s))
 	case m.filtering():
 		m.setFilter(m.bd.filter + printable(s))
 	case m.focused() == pane(talkView{}):

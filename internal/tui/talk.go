@@ -292,7 +292,7 @@ func (m Model) onTalk() bool { return m.talkChosen() && !m.swapped() }
 // talkChosen says whether the conductor's is the conversation chosen, on screen or under the
 // telemetry. It is not once a lane's was entered, whatever row the cursor is left on.
 func (m Model) talkChosen() bool {
-	if m.talk.api == nil || m.board || m.trends.open || m.entered() {
+	if m.talk.api == nil || m.board || m.trends.open || m.set.open || m.entered() {
 		return false
 	}
 	r, ok := m.cursorRow()
@@ -306,7 +306,7 @@ func (m Model) typing() bool {
 
 // enterTalk gives the conversation the keys, at its text box.
 func (m *Model) enterTalk(t *talk) {
-	m.board, m.detail, m.peek, m.trends.open = false, false, "", false
+	m.board, m.detail, m.peek, m.trends.open, m.set.open = false, false, "", false, false
 	m.pane, m.choice = streamPane{}, choiceCard{}
 	m.talk.cur, m.talk.focus, m.talk.typing, m.talk.card, m.talk.arm = t, true, true, nil, armed{}
 	key := "t:"

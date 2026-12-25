@@ -217,6 +217,9 @@ func PoolInForce(root string, p Pool, now time.Time) (Pool, string, *Override, e
 	return applyOverride(p, o), SourceOverride, &o, nil
 }
 
+// Modes are the pacing modes a pool may name.
+func Modes() []string { return slices.Clone(knownModes) }
+
 // WithDefaults returns p with its omitted mode, window and target filled in as the gate sees
 // them, for showing the mode in force.
 func WithDefaults(p Pool) Pool { return p.withDefaults() }

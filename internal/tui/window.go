@@ -47,9 +47,9 @@ func (m Model) margins() (left, right int) {
 // in where there is no room for one.
 func (m Model) teleBeside() bool {
 	if m.board && !m.entered() { // the board has the whole width until asked
-		return m.w >= threeFrom && m.bd.side && !m.trends.open
+		return m.w >= threeFrom && m.bd.side && !m.trends.open && !m.set.open
 	}
-	return m.w >= threeFrom && !m.sideOff && !m.trends.open
+	return m.w >= threeFrom && !m.sideOff && !m.trends.open && !m.set.open
 }
 func (m Model) swapped() bool { return m.w < threeFrom && m.detail }
 
@@ -62,7 +62,7 @@ func (m Model) reading() bool { return m.entered() && !m.swapped() }
 
 // sideBySide says whether the lane list and the conversation are both on screen.
 func (m Model) sideBySide() bool {
-	return !m.board && !m.trends.open && !m.onMap() && m.w >= twoFrom
+	return !m.board && !m.trends.open && !m.set.open && !m.onMap() && m.w >= twoFrom
 }
 
 // mainWidth is the width the conversation is drawn at, or the board or the map where that is on
@@ -91,6 +91,8 @@ func (m Model) columns() []column {
 	switch {
 	case m.trends.open:
 		main = column{p: trendsView{}, on: c.Background}
+	case m.set.open:
+		main = column{p: settingsView{}, on: c.Background}
 	case m.swapped():
 		main = column{p: telemetryView{}, left: 2, right: 2, on: c.Panel}
 		if m.talkChosen() {
@@ -274,6 +276,10 @@ func (m Model) hints() []hint {
 		return own(m.talkHints())
 	case m.noting():
 		return own(m.noteHints())
+	case m.overlay() == pane(settingEditView{}):
+		return own(m.settingEditHints())
+	case m.searching():
+		return own(m.searchHints())
 	}
 	all := m.bindings()
 	add := func(b bound, n named) {
@@ -447,7 +453,7 @@ func (m *Model) nextNeedsYou() {
 	id := items[(at+1)%len(items)].ID
 	m.help, m.choice, m.pace.open, m.whole = helpState{}, choiceCard{}, false, wholeDiff{}
 	m.fm = foremanPanel{}
-	m.pane, m.detail, m.trends.open = streamPane{}, false, false
+	m.pane, m.detail, m.trends.open, m.set.open = streamPane{}, false, false, false
 	m.leaveTalk()
 	if !m.board || !m.boardSelect(id) {
 		m.board = false

@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strings"
 	"time"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // The operator's acts. Each is one `hyp` command, run as a subprocess (ADR 0027, rule 3): the
@@ -32,6 +34,8 @@ type act struct {
 	// change, in place of args, makes the act a `hyp board apply` of that change set: its diff
 	// is read first (which writes nothing) and shown, and a yes applies it.
 	change func(item, text string) any
+	// view, in place of args, makes the act open a view of the UI: nothing is run.
+	view func(*Model) tea.Cmd
 }
 
 // laneArgs is a `hyp lane` command on an item alone.
@@ -82,6 +86,7 @@ var acts = []act{
 	{name: "pace", ask: "POOL MODE [--to PCT] [--window W] [--for D], or POOL --clear", needed: true, args: func(_, _, text string) []string {
 		return append([]string{"pace"}, strings.Fields(text)...)
 	}},
+	{name: "settings", view: (*Model).showSettings},
 }
 
 // execHyp runs this same binary, so the acts are those of the hyp the operator started.

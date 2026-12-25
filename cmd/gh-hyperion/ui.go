@@ -49,6 +49,9 @@ const uiUsage = `  gh-hyperion ui [-C dir] [--plain] [--theme name]
       follows; any other key makes the letter text. With the card focused (Enter on an empty
       box, or a click) the letter alone does. o opens the conversation in Claude Code itself, in place of the
       UI until you close it.
+      The Settings view (,) lists the host's settings and the project's policy, with a search
+      box (/). Enter on a setting of the host's shows its hyp settings set command and y runs it;
+      policy is read only.
       A lane's conversation then has a text box: m or a click writes a note, Enter shows its
       hyp lane say command and y runs it.
       The UI makes no GitHub call and changes nothing in the project itself. The marks are Nerd
@@ -228,6 +231,7 @@ func openUI(args []string, startFailed string, restart bool, stdout, stderr io.W
 	}
 	o := tui.Options{Dir: dir, Source: view.NewLoader(vo), Lanes: tui.LaneLogs(vo.Root, vo.Project), Theme: th, ConfigDir: seenDir, Pace: tui.PaceReader(vo.Root, cfgDir),
 		Providers: tui.ProviderReader(vo.Root, cfgDir),
+		Settings:  uiSettings(dir),
 		Slots:     a.Project.MaxLanes, Verify: vo.Verify, StartFailed: startFailed, Version: buildVersion()}
 	if restart {
 		o.Restart = &foremanRestarter{dir: dir}

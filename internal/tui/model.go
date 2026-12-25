@@ -42,6 +42,9 @@ type Options struct {
 	Exec  Exec   // runs an act's hyp command; this binary when nil
 	// Pace reads the pools for the top line and the pacing panel (PaceReader).
 	Pace func(now time.Time) ([]PacePool, error)
+	// Settings reads the host settings and the project's policy for the Settings view; with
+	// none that view says they cannot be read.
+	Settings func() (SettingsData, error)
 	// Providers lists every provider's quotas for the pacing panel (ProviderReader).
 	Providers func() ([]usage.ProviderRow, error)
 	// ConfigDir is the host's config directory, where what the operator has opened is kept
@@ -92,7 +95,8 @@ type Model struct {
 	summary summaryState // the selected item's, for the panel beside the map (mappanel.go)
 	scroll  panelScroll  // how far that panel is scrolled
 
-	trends trendsState // the Telemetry view in place of both (telemetry.go)
+	trends trendsState   // the Telemetry view in place of both (telemetry.go)
+	set    settingsState // the Settings view in place of them (settings.go)
 
 	version string // Options.Version
 
@@ -159,6 +163,7 @@ func New(o Options) Model {
 		dir:  o.Dir, cfgDir: o.ConfigDir, exec: o.Exec, pools: o.Pace, providers: o.Providers,
 		version: o.Version, slots: o.Slots, verify: o.Verify, startFailed: o.StartFailed,
 		restart: restartState{by: o.Restart},
+		set:     settingsState{read: o.Settings},
 		src:     o.Source, lanes: o.Lanes, theme: o.Theme, interval: o.Interval, now: o.Now,
 		zone: zone.New(), w: 80, h: 24, listState: listState{collapsed: map[string]bool{}},
 	}
@@ -262,7 +267,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case actMsg:
 		m.pace.touched = m.pace.touched && msg.err != nil // a refused act keeps what was set
 		act := m.takeAct(msg)
-		return m, tea.Batch(act, m.readPace(), m.readQuota())
+		return m, tea.Batch(act, m.readPace(), m.readQuota(), m.readSettings())
 	case noteMsg:
 		cmd := m.takeNote(msg)
 		return m, cmd
@@ -275,6 +280,8 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.takeSim(msg)
 	case quotaMsg:
 		m.takeQuota(msg)
+	case settingsMsg:
+		m.takeSettings(msg)
 	case laneMsg:
 		m.takeStream(msg)
 	case wholeMsg:
@@ -283,7 +290,7 @@ func (m Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.takeSummary(msg)
 	case tickMsg:
 		m.summary.stale = true
-		lane := tea.Batch(m.pollStream(), m.pollPace(), m.pollQuota(), m.pollRows())
+		lane := tea.Batch(m.pollStream(), m.pollPace(), m.pollQuota(), m.pollRows(), m.pollSettings())
 		if m.loading {
 			return m, tea.Batch(lane, m.tick())
 		}
@@ -330,6 +337,10 @@ func (m *Model) setView(v view.View) {
 
 // reveal scrolls the view in front so its cursor is on screen.
 func (m *Model) reveal() {
+	if m.set.open {
+		m.revealSettings()
+		return
+	}
 	if m.board {
 		m.revealBoard()
 		return
@@ -350,7 +361,7 @@ func (m Model) Collapsed(group string) bool { return m.collapsed[group] }
 // Selected is the item the keys act on: the one whose conversation was entered, else the one
 // under the cursor. It is false when the cursor is on a group header (or there is nothing).
 func (m Model) Selected() (view.Item, bool) {
-	if m.trends.open {
+	if m.trends.open || m.set.open {
 		return view.Item{}, false
 	}
 	if m.entered() {
@@ -371,7 +382,7 @@ func (m Model) Selected() (view.Item, bool) {
 
 // SelectedGroup is the group the cursor is in.
 func (m Model) SelectedGroup() (view.Group, bool) {
-	if m.trends.open {
+	if m.trends.open || m.set.open {
 		return view.Group{}, false
 	}
 	if m.board {
