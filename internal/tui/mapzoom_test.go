@@ -2,12 +2,16 @@ package tui
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -195,6 +199,24 @@ func TestEveryLineOfTheMapFitsCloseUp(t *testing.T) {
 	}
 }
 
+// yardstick is work of the kind drawing does, building and measuring short strings, that no
+// change to the UI can touch.
+func yardstick() {
+	n := 0
+	for i := range 12_000 {
+		var b strings.Builder
+		for _, word := range []string{"queued", "piece", "of", "work"} {
+			b.WriteString(word)
+			b.WriteByte(' ')
+		}
+		b.WriteString(strconv.Itoa(i))
+		n += utf8.RuneCountInString(strings.ToUpper(b.String()))
+	}
+	runtime.KeepAlive(n)
+}
+
+// No wall-clock limit holds on a busy machine, so the test compares: a key press against the
+// yardstick, which takes about as long, so that load slows them alike.
 func TestAKeyOnABusyMapDrawsWithinAFrame(t *testing.T) {
 	v := draftView()
 	// Four lanes, and twenty other items: the draft's two ready and nine merged, and nine more.
@@ -211,15 +233,21 @@ func TestAKeyOnABusyMapDrawsWithinAFrame(t *testing.T) {
 		if n := len(m.mapLaid(m.mainWidth()).cards); n != 24 {
 			t.Fatalf("%d cards", n)
 		}
-		// The best of several, so that a busy machine does not fail it.
-		best := time.Hour
-		for range 10 {
+		timed := func(f func()) time.Duration {
 			began := time.Now()
-			_ = press(m, "down").View()
-			best = min(best, time.Since(began))
+			f()
+			return time.Since(began)
 		}
-		if best > 16*time.Millisecond {
-			t.Errorf("zoom %q: a key press took %s to draw", zoom, best)
+		// In turns, so that a change in the machine's load reaches both, and the best of each.
+		runtime.GC()
+		best, yard := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+		for range 200 {
+			best = min(best, timed(func() { _ = press(m, "down").View() }))
+			yard = min(yard, timed(yardstick))
+		}
+		t.Logf("zoom %q: a key press %s, the yardstick %s", zoom, best, yard)
+		if best > 3*yard {
+			t.Errorf("zoom %q: a key press took %s to draw, over 3 times the yardstick's %s", zoom, best, yard)
 		}
 	}
 }
