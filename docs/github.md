@@ -39,10 +39,10 @@ token's `X-OAuth-Scopes`; a fine-grained token lists none and passes on the boar
 that the board opens. GitHub may leave the merge settings out of an answer for the App's token
 (they need push access): doctor then asks with the board token, a user's, and a setting no
 token can read is a `FAIL`, never an `ok`. When `claude` is in `harness.order`, it also checks
-that Claude Code has accepted the folder-trust prompt for the repository (`hasTrustDialogAccepted`
-in `$CLAUDE_CONFIG_DIR/.claude.json`, else `~/.claude.json`), failing with the fix to run
-`claude` once in the repository by hand and never marking a folder trusted on its own (`agy`
-carries per-session `trustedWorkspaces` and needs no pre-trust). It last prints an `info`
+that the Claude Code token file is usable (`claude-oauth-token`: present, the owner's, readable
+by nobody else and not empty; never printed, and `claude` is never run). Claude Code's own
+folder trust is not checked: `hyp claim` seeds it for each lane's worktree
+([`lanes.md`](lanes.md), "What a lane inherits"). It last prints an `info`
 section for each harness in `harness.order`: for any harness whose user config cannot be
 isolated (such as `agy`, which inherits the user's `~/.gemini`), one `info` line stating that
 known limit plainly, followed by one `info` line for each path the harness loads from outside
