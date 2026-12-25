@@ -32,9 +32,10 @@ const doctorUsage = `  gh-hyperion doctor [-C dir]
       file and commit a claim would refuse, and a check that cannot finish says unknown.
       It then reads, as the App, the repository settings Hyperion relies on (auto-merge, the merge
       method merge.auto names, the rules on the base branch and on a lane branch), checks the
-      board token's project scope and that the board opens, and checks that any harness in
-      harness.order needing folder trust ahead of time (Claude Code) has already trusted this
-      repository. A setting it cannot read is a FAIL.
+      board token's project scope and that the board opens, and, when claude is in
+      harness.order, that the Claude Code token file is usable (ADR 0021): there, the owner's,
+      readable by nobody else and not empty; it is never printed. A setting it cannot read is
+      a FAIL.
       An "info" line says when an old XDG directory is still in use (hyp home move).
       Last, one "info" line per path a lane's harness loads from outside the repository (user
       instruction files, skills and their links, plugins, settings, MCP configuration), with

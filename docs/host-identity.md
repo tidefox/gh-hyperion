@@ -27,12 +27,14 @@ are `docs/adr/0012-host-app-identity.md`; this page is the setup.
    ```
 
 4. Put the binary on `PATH` as `hyp` (the helper and the wrapper call it by that name).
-5. On a new repository that runs Claude Code (`claude` in `harness.order`), open `claude` once
-   in the repository by hand and accept its folder-trust prompt. Hyperion never marks folders
-   trusted on its own; `agy` uses per-session `trustedWorkspaces` and needs no pre-trust.
+5. On a host that runs Claude Code (`claude` in `harness.order`), run `claude setup-token` and
+   save what it prints to `~/.hyperion/claude-oauth-token`, mode 600. A lane signs in with it
+   (`docs/lanes.md`, "What a lane inherits"). Nobody has to open `claude` in the repository
+   first: `hyp claim` seeds the folder trust of each lane's own worktree.
 6. Run `hyp doctor` in a clone. It prints one `ok` or `FAIL` line per rule (including whether
-   Claude Code trusts the repository), with the fix under each failure, and exits 1 when any
-   fails.
+   you have trusted the folder and whether that token file is usable), with the fix under each
+   failure, and exits 1 when any fails. To trust the folder, run `hyp` there once, on a
+   terminal, and answer its question (ADR 0037).
 
 ## Move an existing machine to `~/.hyperion`
 
@@ -106,17 +108,14 @@ operator's own directory and never from a checkout or a worktree.
 To bring a host up on Claude Code:
 
 1. Write the overlay as above.
-2. Open `claude` once in the repository's main checkout and accept the folder-trust prompt
-   (step 5 above). `hyp doctor` looks for the trust of the repository's main checkout, which
-   is what it resolves a linked worktree to.
+2. Save this host's Claude Code token (step 5 above).
 3. Run `hyp adapter check`. After its summary line it prints `overlay: <file> sets <keys>` and
    each host key with the file it came from, so `harness.order = claude (<overlay file>)`
    shows the overlay won over `.hyperion.toml`.
 4. Run `hyp doctor` in the clone. It reads the adapter with the overlay, so the harness
-   it checks for folder trust is the one the overlay names: with `claude` it prints
-   `ok  claude trusts <repo>` and, when the folder is not trusted yet, a `FAIL` line with the
-   fix. It also prints `info  host overlay: <file> sets <keys>`, and fails "the adapter loads",
-   naming the key, when the overlay is not valid.
+   order it checks is the one the overlay names: with `claude` it prints a line for the Claude
+   Code token file, `ok` or `FAIL`. It also prints `info  host overlay: <file> sets <keys>`,
+   and fails "the adapter loads", naming the key, when the overlay is not valid.
 5. Claim a lane. `hyp claim` uses the overlay's harness order; the committed adapter is not
    touched, and another host still runs its own.
 

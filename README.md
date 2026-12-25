@@ -174,7 +174,7 @@ hyp board setup             # give the board its columns and fields
 hyp doctor                  # what is this machine missing?
 ```
 
-`hyp doctor` reports a `FAIL` for Claude Code's folder trust until you accept it in step 4.
+`hyp doctor` reports a `FAIL` for the folder's trust until you answer `hyp`'s question in step 4.
 
 > [!WARNING]
 > `hyp board setup` removes Status options that Hyperion does not use, unless an item still
@@ -195,8 +195,7 @@ Name the model your lanes run; the foreman claims nothing without one:
 hyp settings set foreman.model claude-sonnet-5-6
 ```
 
-Open `claude` once in the repository and accept its folder-trust prompt. Then run `hyp` there
-again, in a terminal:
+Then run `hyp` there again, in a terminal:
 
 ```sh
 hyp

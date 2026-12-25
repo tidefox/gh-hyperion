@@ -306,7 +306,8 @@ func (m Model) hints() []hint {
 		return out
 	}
 	for _, n := range p.hinted(m) {
-		if i := slices.IndexFunc(all, func(b bound) bool { return b.act == n.act }); i >= 0 {
+		// A row with no label is a second key of its action: the row that names one is hinted.
+		if i := slices.IndexFunc(all, func(b bound) bool { return b.act == n.act && (n.key != "" || b.label != "") }); i >= 0 {
 			add(all[i], n)
 		}
 	}
