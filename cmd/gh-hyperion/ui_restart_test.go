@@ -45,12 +45,13 @@ func TestARestartTakesTheLastRunsSettings(t *testing.T) {
 	e, starts, _ := bareEnv(t)
 	since := time.Now().Add(-time.Hour)
 	crashedForeman(t, e, foreman.RunInfo{PID: 1, Since: since, Model: "acme-model", Effort: "high", MaxLanes: 1})
-	stateFile(t, e, "foreman.log", since.UTC().Format(time.RFC3339)+" foreman: started: 0 lanes, until "+
-		time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+" UTC (acme)\n")
+	// A lock of an older hyp has no end time: the log's start line names it.
+	end := time.Now().Add(time.Hour).UTC().Format(time.RFC3339)
+	stateFile(t, e, "foreman.log", since.UTC().Format(time.RFC3339)+" foreman: started: 0 lanes, until "+end+" UTC (acme)\n")
 	if err := (&foremanRestarter{dir: "."}).Restart(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"--model", "acme-model", "--effort", "high", "--max-lanes", "1"}
+	want := []string{"--model", "acme-model", "--effort", "high", "--max-lanes", "1", "--until", end}
 	if len(*starts) != 1 || !slices.Equal((*starts)[0].args, want) {
 		t.Fatalf("starts %+v", *starts)
 	}

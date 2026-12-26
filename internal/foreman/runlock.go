@@ -28,6 +28,12 @@ type RunInfo struct {
 	Effort   string    `json:"effort,omitempty"`    // as Model
 	MaxLanes int       `json:"max_lanes,omitempty"` // the lane width when it started
 	Stopped  time.Time `json:"stopped,omitzero"`    // when it was stopped
+
+	// The run's limits, which a restart keeps.
+	Until     time.Time `json:"until,omitzero"`       // when it stops claiming
+	MaxClaims int       `json:"max_claims,omitempty"` // the claim limit; 0 is none
+	Claims    int       `json:"claims,omitempty"`     // made against MaxClaims
+	ClaimOff  bool      `json:"claim_off,omitempty"`  // it claims nothing
 }
 
 func readRunInfo(f *os.File) (info RunInfo) {
@@ -40,21 +46,30 @@ func readRunInfo(f *os.File) (info RunInfo) {
 	return info
 }
 
-// writeRunInfo replaces what f says. Only the lock's holder calls it.
+// writeRunInfo replaces what f says. Only the lock's holder calls it. It writes before it cuts
+// the rest off, so that a reader beside an update that only grows never finds the file empty.
 func writeRunInfo(f *os.File, info RunInfo) error {
 	b, err := json.Marshal(info)
-	if err == nil {
-		err = f.Truncate(0)
+	if err != nil {
+		return err
 	}
-	if err == nil {
-		_, err = f.WriteAt(append(b, '\n'), 0)
+	b = append(b, '\n')
+	if _, err := f.WriteAt(b, 0); err != nil {
+		return err
 	}
-	return err
+	return f.Truncate(int64(len(b)))
 }
 
 // MarkStopped records that the running foreman, info, was stopped. Its holder calls it before
 // it releases the lock.
 func MarkStopped(jr *journal.Journal, project string, info RunInfo, at time.Time) error {
+	info.Stopped = at
+	return UpdateRun(jr, project, info)
+}
+
+// UpdateRun replaces what the lock says of the running foreman with info. Only the lock's
+// holder calls it.
+func UpdateRun(jr *journal.Journal, project string, info RunInfo) error {
 	path, err := runLockPath(jr, project)
 	if err != nil {
 		return err
@@ -63,7 +78,6 @@ func MarkStopped(jr *journal.Journal, project string, info RunInfo, at time.Time
 	if err != nil {
 		return err
 	}
-	info.Stopped = at
 	err = writeRunInfo(f, info)
 	if cerr := f.Close(); err == nil {
 		err = cerr

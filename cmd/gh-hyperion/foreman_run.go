@@ -297,7 +297,8 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	// Listened for before the lock is taken: whoever sees it held may stop this foreman.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
-	info := foreman.RunInfo{PID: os.Getpid(), Since: clock().UTC(), Dir: root, Model: o.model, Effort: o.effort, MaxLanes: width.Value}
+	info := foreman.RunInfo{PID: os.Getpid(), Since: clock().UTC(), Dir: root, Model: o.model, Effort: o.effort, MaxLanes: width.Value,
+		Until: until, MaxClaims: maxClaims, ClaimOff: !claim}
 	// A dry run acts on nothing, so it may look beside a running foreman and holds nobody off.
 	if !dry {
 		release, err := foreman.HoldRun(jr, name, info)
@@ -320,6 +321,19 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	claiming := &foreman.Claiming{
 		Off: !claim, Dry: dry, MaxClaims: maxClaims, Until: until, Now: clock, Log: log.line,
 		Slots: run.slots, Prepare: run.prepare, Claim: run.claim,
+	}
+	if maxClaims > 0 {
+		// The lock counts the claims, so that a restart knows how many are left.
+		claiming.Claim = func(ctx context.Context) foreman.ClaimResult {
+			r := run.claim(ctx)
+			if r.Outcome == foreman.ClaimMade {
+				info.Claims++
+				if err := foreman.UpdateRun(jr, name, info); err != nil {
+					log.line("cannot record the claim in the run lock: " + err.Error())
+				}
+			}
+			return r
+		}
 	}
 	claiming.Gate = func(ctx context.Context, claims int) (foreman.ClaimGate, error) {
 		return run.gate(ctx, claiming.Budget(), true)
