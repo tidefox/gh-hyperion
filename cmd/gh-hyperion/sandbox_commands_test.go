@@ -16,6 +16,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/sandbox/sandboxtest"
 )
 
 // loggingBwrap records that it was asked to run a command, and runs it with no sandbox.
@@ -45,7 +46,7 @@ func newSandboxedLane(t *testing.T, script func(key string) string, trial func(*
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	dir, err := os.MkdirTemp("/var/tmp", "hyp-commands-*")
 	if err != nil {
-		t.Skipf("no /var/tmp: %v", err)
+		sandboxtest.Skipf(t, "no /var/tmp: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
@@ -152,7 +153,7 @@ if echo x >"$2/planted"; then echo "$1 wrote the main checkout"; exit 1; fi
 	}
 	e := newSandboxedLane(t, hostile, func(box *lane.Box, rec lanerec.Info) {
 		if err := box.TryCommand(context.Background(), rec, "{root}", nil); err != nil {
-			t.Skipf("skipped, no working bwrap on this host, so the commands are NOT tested in a sandbox here: %v", err)
+			sandboxtest.Skipf(t, "skipped, no working bwrap on this host, so the commands are NOT tested in a sandbox here: %v", err)
 		}
 	})
 	// The control: with no sandbox the script does read the key.

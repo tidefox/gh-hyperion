@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/hook"
+	"github.com/tidefox/gh-hyperion/internal/sandbox/sandboxtest"
 )
 
 // fakeClaudeEnv makes the test binary act as claude inside a real sandbox.
@@ -71,7 +72,7 @@ func sandboxRig(t *testing.T) *headlessRig {
 	r := newHeadlessRig(t)
 	dir, err := os.MkdirTemp("/var/tmp", "hyp-turn-*")
 	if err != nil {
-		t.Skipf("no /var/tmp: %v", err)
+		sandboxtest.Skipf(t, "no /var/tmp: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
@@ -116,7 +117,7 @@ func TestSandboxedTurnEditsCommitsReportsAndVerifies(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := box.Trial(ctx, r.rec, self); err != nil {
-		t.Skipf("skipped, no working bwrap on this host, so the turn is NOT tested in a sandbox here: %v", err)
+		sandboxtest.Skipf(t, "skipped, no working bwrap on this host, so the turn is NOT tested in a sandbox here: %v", err)
 	}
 	secret := filepath.Join(filepath.Dir(r.rec.Worktree), "secret")
 	r.write(secret, "secret")

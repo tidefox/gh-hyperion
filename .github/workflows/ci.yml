@@ -32,7 +32,17 @@ jobs:
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
       - run: go vet ./...
+      # The tests of a lane's sandbox start a real bubblewrap. Ubuntu's AppArmor keeps an
+      # unprivileged user from making the user namespace that needs; the last line shows it works.
+      - name: bubblewrap for the sandbox tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
+          bwrap --unshare-user --unshare-pid --ro-bind / / true
       - run: go test ./...
+        env:
+          HYP_TEST_NEED_BWRAP: "1" # with no working bubblewrap those tests fail, not skip
 
   gitleaks:
     runs-on: ubuntu-latest
