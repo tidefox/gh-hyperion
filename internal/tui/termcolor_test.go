@@ -78,14 +78,20 @@ func TestAskGivesUp(t *testing.T) {
 		"partial":  "\x1b]10;rgb:cccc/cccc/cccc\x07\x1b]11;rgb:10",
 		"DA1 only": "\x1b[?62c",
 	} {
-		in, send := fakeTerm(t)
-		start := time.Now()
-		if _, ok := in.ask(answering{send, answer}, colourTimeout); ok {
-			t.Errorf("%s: an answer", name)
-		}
-		if d := time.Since(start); d > colourTimeout+150*time.Millisecond {
-			t.Errorf("%s: waited %v", name, d)
-		}
+		// In a bubble the clock moves only when every goroutine waits, so what passes on it
+		// is what ask waited, however late the machine runs one.
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				in, send := fakeTerm(t)
+				start := time.Now()
+				if _, ok := in.ask(answering{send, answer}, colourTimeout); ok {
+					t.Error("an answer")
+				}
+				if d := time.Since(start); d > colourTimeout {
+					t.Errorf("waited %v", d)
+				}
+			})
+		})
 	}
 }
 
