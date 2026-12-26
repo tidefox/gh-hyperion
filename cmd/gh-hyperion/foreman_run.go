@@ -30,7 +30,7 @@ const (
 	turnPoll    = 2 * time.Second
 	minInterval = 5 // seconds
 	opTimeout   = 10 * time.Minute
-	longTimeout = 125 * time.Minute // a push, rebase or review runs the project's own commands
+	longTimeout = 125 * time.Minute // a review; the least a push or rebase gets (longLimit)
 	planTimeout = 8 * time.Minute   // over the planner's own 3 minutes plus the board writes
 	stopRun     = "foreman_run"     // can-claim's stopped_by while `hyp foreman run` holds the project
 )
@@ -71,6 +71,37 @@ func hypLimit(command string) time.Duration {
 	return opTimeout
 }
 
+// longLimit is how long a push or rebase of a's project may run: longer than every wait and
+// check either may do within its own limits, so only one that hangs is ended.
+func longLimit(a *adapter.Adapter) time.Duration {
+	turn := time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
+	// A rebase does the most: commands.verify, then its push's commands.pre_pr. own is the
+	// limit hyp rebase sets itself, which it must reach first to put the branch back.
+	checks, own := 2*turn, 2*time.Hour
+	if a.Host.VerifySlots > 0 { // each may first wait as long for a slot
+		checks, own = checks+2*turn, own+2*turn
+	}
+	// The margins are for the fetch, the scans, the push and the pull request.
+	return max(longTimeout, checks+15*time.Minute, own+5*time.Minute)
+}
+
+// longLimitKey is the context key under which the foreman hands execHyp the longLimit.
+type longLimitKey struct{}
+
+// withLongLimit is ctx with the longLimit of the project at root, if argv is a push or a
+// rebase. It is read for each, as the command reads the adapter; one that does not load
+// leaves longTimeout, and the command fails on it at once.
+func withLongLimit(ctx context.Context, root string, argv []string) context.Context {
+	if argv[0] != "push" && argv[0] != "rebase" {
+		return ctx
+	}
+	a, _, err := loadProject(root)
+	if err != nil {
+		return ctx
+	}
+	return context.WithValue(ctx, longLimitKey{}, longLimit(a))
+}
+
 // execHyp runs this binary as a process group of its own, so that an interrupt or a time limit
 // ends it with all it started: push and plan end their own commands when asked to. A headless
 // runner leaves that group (it is a session of its own), so no lane is touched. A command that
@@ -81,6 +112,9 @@ func execHyp(ctx context.Context, argv []string) (string, error) {
 		return "", err
 	}
 	limit := hypLimit(argv[0])
+	if d, ok := ctx.Value(longLimitKey{}).(time.Duration); ok {
+		limit = d
+	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, exe, argv...)
@@ -345,8 +379,11 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 			defer cancel()
 			return doTick(ctx, root, item, "", claiming.Budget(), stderr)
 		},
-		Hyp: func(ctx context.Context, argv []string) (string, error) { return foremanHyp(ctx, argv) },
+		Hyp: func(ctx context.Context, argv []string) (string, error) {
+			return foremanHyp(withLongLimit(ctx, root, argv), argv)
+		},
 		Start: func(ctx context.Context, argv []string) foreman.Proc {
+			ctx = withLongLimit(ctx, root, argv)
 			return foreman.Background(func() (string, error) { return foremanHyp(ctx, argv) })
 		},
 		Reopen: func(_ context.Context, item, prompt string, fresh bool) error {

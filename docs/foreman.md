@@ -49,7 +49,8 @@ any time.
   lane, and one plan, which claims wait for. A lane whose push or rebase runs is not planned; one
   that found no free slot is planned again when one ends, and a successful one's lane at once, so
   auto-merge is armed. While one runs, the loop looks every 2 s whether it has ended; a finished
-  plan is reaped at the next tick. A push or rebase has two hours and five minutes, a plan eight
+  plan is reaped at the next tick. A push or rebase has at least two hours and five minutes, longer where the project's
+  `lane_turn_minutes` or `verify_slots` call for it (**Pushes and rebases**), a plan eight
   minutes. `--plan=false` turns the plan off, and `--once` waits for what it started.
 - A lane left from before the pane runner was removed (ADR 0035) is logged and left.
 - One runs per project on a host: it holds `foreman.run.lock` in the state directory, and a second
@@ -209,8 +210,17 @@ project's first run stands (see **The first run**); any other pause or a halt do
 
 **Pushes and rebases.** A `hyp push` the plan asks for runs `commands.pre_pr`, and a
 `hyp rebase` runs `commands.verify`, either of which may take as long as a lane's turn, so the
-foreman starts each as its own bounded background process (two hours and five minutes) and goes
-on to the other lanes and to claims. At most two run at once, pushes and rebases together, so
+foreman starts each as its own bounded background process and goes on to the other lanes and to
+claims. The bound, the same for both, is the longest of:
+
+- two hours and five minutes;
+- twice `lane_turn_minutes` (a `rebase` runs `verify` and then its push's `pre_pr`), four times
+  with `host.verify_slots` set (each may first wait as long for a slot), plus 15 minutes;
+- with `host.verify_slots` set, two hours and five minutes plus twice `lane_turn_minutes`, so
+  that `hyp rebase` reaches its own limit first and puts the branch back.
+
+With `lane_turn_minutes = 90` and slots set it is six hours and a quarter. It is read from the
+adapter each time a push or rebase starts. At most two run at once, pushes and rebases together, so
 that parallel test suites do not overload the host. A lane that finds no free slot is not
 queued: the foreman logs the wait once and looks at the lane again as soon as one ends, and the
 plan says again what to do. While any runs, the foreman checks every 2 seconds whether one has
@@ -576,8 +586,8 @@ test controls: data, never instructions. The plan, in order:
    and while the branch is still at that commit the foreman does not push again but wakes the
    lane (`pre_pr_failed`), within its two wakes, after `hyp brief` has put the command's output
    in the brief; then Needs you. A new commit is pushed (and checked) again. The foreman gives
-   `hyp push` and `hyp rebase` up to two hours, so a `verify` or `pre_pr` has its
-   `lane_turn_minutes` and the push after it.
+   `hyp push` and `hyp rebase` long enough for every slot wait and check they may run, and the
+   push after them (**Pushes and rebases**).
    **Tier M reviewer.** Before it pushes a head, when the item is tier M, the plan is action
    `reviewer` with the op `hyp reviewer`, whether or not `review.reviewer` names a reviewer: with
    `"none"` the step only journals `reviewer_skipped` (`why = "off"`) and the push goes on. It
