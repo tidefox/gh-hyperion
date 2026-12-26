@@ -37,9 +37,9 @@ func TestLongLimit(t *testing.T) {
 	}{
 		{"defaults", 30, 0, 125 * m},
 		{"defaults with slots", 30, 1, 185 * m},
-		{"long turns", 90, 0, 195 * m},
+		{"long turns", 90, 0, 200 * m},
 		// A rebase may wait and check twice each, 6 hours, and then has its push to do.
-		{"long turns with slots", 90, 1, 375 * m},
+		{"long turns with slots", 90, 1, 380 * m},
 	} {
 		a := &adapter.Adapter{}
 		a.Deadlines.LaneTurnMinutes, a.Host.VerifySlots = c.turn, c.slots
@@ -81,7 +81,7 @@ func TestForemanGivesAPushTheProjectsLimit(t *testing.T) {
 	if len(limits) != 1 {
 		t.Fatalf("no push:\n%s", out)
 	}
-	if got := <-limits; got != 375*time.Minute {
+	if got := <-limits; got != 380*time.Minute {
 		t.Errorf("limit %v", got)
 	}
 }

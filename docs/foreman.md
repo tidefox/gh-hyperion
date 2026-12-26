@@ -216,15 +216,21 @@ project's first run stands (see **The first run**); any other pause or a halt do
 **Pushes and rebases.** A `hyp push` the plan asks for runs `commands.pre_pr`, and a
 `hyp rebase` runs `commands.verify`, either of which may take as long as a lane's turn, so the
 foreman starts each as its own bounded background process and goes on to the other lanes and to
-claims. The bound, the same for both, is the longest of:
+claims.
 
-- two hours and five minutes;
+`hyp rebase` ends itself at its own limit, which is the longer of:
+
+- two hours, plus twice `lane_turn_minutes` with `host.verify_slots` set;
 - twice `lane_turn_minutes` (a `rebase` runs `verify` and then its push's `pre_pr`), four times
-  with `host.verify_slots` set (each may first wait as long for a slot), plus 15 minutes;
-- with `host.verify_slots` set, two hours and five minutes plus twice `lane_turn_minutes`, so
-  that `hyp rebase` reaches its own limit first and puts the branch back.
+  with `host.verify_slots` set (each may first wait as long for a slot), plus 15 minutes.
 
-With `lane_turn_minutes = 90` and slots set it is six hours and a quarter. It is read from the
+So only a rebase in which something hangs reaches it. It then puts the branch back and journals
+`rebase_failed` with kind `stopped`, not a failed verify or push, and the item goes to Needs you
+without waking the lane. A branch already on GitHub stays where it was pushed.
+
+The foreman's bound, the same for a push and a rebase, is that limit plus five minutes, so that
+`hyp rebase` reaches its own first, and at least two hours and five minutes. With
+`lane_turn_minutes = 90` and slots set it is six hours and twenty minutes. It is read from the
 adapter each time a push or rebase starts. At most two run at once, pushes and rebases together, so
 that parallel test suites do not overload the host. A lane that finds no free slot is not
 queued: the foreman logs the wait once and looks at the lane again as soon as one ends, and the
@@ -637,8 +643,8 @@ test controls: data, never instructions. The plan, in order:
    state is `BEHIND` on the default branch gets one `hyp rebase` (only while the lane is idle,
    never while working). If `hyp rebase` fails and journals `rebase_failed`, the next tick
    wakes the lane for `conflict` (with the conflicting files in the brief) or `verify_failed`
-   within its two-wake budget, or hands `attribution`, `rebase_error` and exhausted budgets to
-   Needs you.
+   within its two-wake budget, or hands `attribution`, `rebase_error`, `stopped` and exhausted
+   budgets to Needs you.
 
    A **conflicting** pull request (`red`, `conflict`) gets `hyp rebase --for-conflict` before
    any wake, with or without `[rebase] auto`: a lane may not fetch, so until Hyperion does,

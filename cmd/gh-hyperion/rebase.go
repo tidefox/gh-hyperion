@@ -34,7 +34,9 @@ const rebaseUsage = `  gh-hyperion rebase [-C dir] [--json] [--for-conflict]
       not working: it refuses when the worktree is dirty or when the lane's last heartbeat
       is recent, or while a push or another rebase of the lane runs. Nothing is left half
       done: on a conflict, a failed verify or a bad trailer, and when it is interrupted or
-      terminated before the push, the branch is as it was.A conflict is not resolved here; the answer names
+      terminated before the push, the branch is as it was. It also ends itself, the same way,
+      when it runs past every wait and check it may do (at least two hours): that is journaled
+      as stopped, and goes to a person. A conflict is not resolved here; the answer names
       its files and what the retry budget says (wake or needs-you), and the foreman acts
       on it. Exit 0 when the branch is up to date or was rebased and pushed, 3 when it
       could not be, 1 on an error, 2 on bad usage. The foreman passes --for-conflict for a
@@ -48,12 +50,31 @@ const (
 	// already knows: conflict and verify_failed can be woken; the rest go to a human.
 	kindAttribution = "attribution"  // a commit on the branch breaks the project's attribution rules
 	kindRebaseError = "rebase_error" // git failed to rebase, and not over a conflict
+	kindStopped     = "stopped"      // the rebase reached its own limit (rebaseLimit): something hangs
 )
+
+// errRebaseLimit is the cause a rebase's context is cancelled with at its own limit.
+var errRebaseLimit = errors.New("hyp rebase reached its own time limit")
+
+// rebaseLimit is how long one hyp rebase of a's project may run before it ends itself. It is
+// over every wait and check a rebase may do within their own limits, so that only a rebase in
+// which something hangs reaches it: commands.verify and then the push's commands.pre_pr, each
+// for a lane's turn, each first waiting as long for a slot on a host with slots, and a margin
+// for the fetch, the rebase, the scans, the push and the pull request. longLimit, the
+// foreman's, is worked out from it. A test replaces it.
+var rebaseLimit = func(a *adapter.Adapter) time.Duration {
+	turn := time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
+	checks, least := 2*turn, 2*time.Hour
+	if a.Host.VerifySlots > 0 {
+		checks, least = checks+2*turn, least+2*turn
+	}
+	return max(least, checks+15*time.Minute)
+}
 
 // rebaseResult is what hyp rebase prints with --json.
 type rebaseResult struct {
 	Outcome string   `json:"outcome"`        // up_to_date, rebased, or "failed"
-	Kind    string   `json:"kind,omitempty"` // when failed: conflict, verify_failed, attribution, rebase_error
+	Kind    string   `json:"kind,omitempty"` // when failed: conflict, verify_failed, attribution, rebase_error, stopped
 	Reason  string   `json:"reason,omitempty"`
 	Files   []string `json:"files,omitempty"` // the files a conflict is in
 	Branch  string   `json:"branch"`
@@ -137,7 +158,7 @@ func short(sha string) string {
 // reads the lane's config or runs its commands does. The rebase runs with the lane's hooks
 // off and no credential in its environment, and so does the verify, which runs code the lane
 // wrote; the token is minted only afterwards, inside push.
-func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr io.Writer) (rebaseResult, error) {
+func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr io.Writer) (res rebaseResult, err error) {
 	jr, err := journal.New("")
 	if err != nil {
 		return rebaseResult{}, err
@@ -161,14 +182,13 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 	}
 	wt := rec.Worktree
 	verifyLimit := time.Duration(a.Deadlines.LaneTurnMinutes) * minuteUnit
-	// Fetch, verify and push each have their own limits; this is over all of them, and over the
-	// waits for a verify slot (one for verify, one for the push's pre_pr) on a host with slots.
-	limit := 2 * time.Hour
-	if a.Host.VerifySlots > 0 {
-		limit += 2 * time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
-	}
-	ctx, cancel := context.WithTimeout(ctx, limit)
-	defer cancel()
+	// The limit cancels, with a cause, and is not a context deadline: the push inside then
+	// journals no failure of its own for a rebase that was stopped, as for a signal.
+	limit := rebaseLimit(a)
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	timer := time.AfterFunc(limit, func() { cancel(errRebaseLimit) })
+	defer timer.Stop()
 	// A lane still working is a refusal to try again later, so it is checked before the start
 	// is journaled. Whatever ends the attempt after that, the foreman does not repeat it.
 	if err := checkLaneIdle(jr, rec, a, clock()); err != nil {
@@ -183,6 +203,23 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 		return rebaseResult{}, needsSandbox(ctx, rec, err)
 	}
 	g := rebaseGit{wt: wt}
+	var from, def, onto, behind string
+	var slot map[string]any
+	pushed := false
+	// Whatever the limit ended, it says nothing about the lane: the failure the ending caused
+	// is journaled as a stop, unless the rebased branch is already on GitHub. The branch has
+	// been put back by then, or err says that it could not be.
+	defer func() {
+		if err == nil || pushed || !errors.Is(context.Cause(ctx), errRebaseLimit) {
+			return
+		}
+		if from == "" {
+			from, _ = g.run(context.WithoutCancel(ctx), "rev-parse", "HEAD")
+		}
+		res.From = from
+		reason := fmt.Sprintf("hyp rebase did not finish within %s and was stopped, so something hangs: %v", limit, err)
+		res, err = failRebase(jr, rec, res, kindStopped, reason, err.Error(), nil, slot)
+	}()
 	if forConflict {
 		from, err := g.run(ctx, "rev-parse", "HEAD")
 		if err != nil {
@@ -196,11 +233,10 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 	if err != nil {
 		return rebaseResult{}, err
 	}
-	res := rebaseResult{Branch: branch}
+	res = rebaseResult{Branch: branch}
 	if rec.Branch != "" && branch != rec.Branch {
 		return res, fmt.Errorf("the worktree is on %s, but the lane's branch is %s", branch, rec.Branch)
 	}
-	var from, def, onto, behind string
 	look := func() error {
 		if err := g.ready(ctx); err != nil {
 			return err
@@ -233,7 +269,7 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 
 	// The verify slot is taken while the branch is still untouched, so a wait that runs out, or
 	// a rebase stopped while it waits, has nothing to put back.
-	release, slot, waited, err := takeVerifySlot(ctx, jr, a.Host.VerifySlots, "rebase", "commands.verify", verifyLimit, stderr)
+	release, fields, waited, err := takeVerifySlot(ctx, jr, a.Host.VerifySlots, "rebase", "commands.verify", verifyLimit, stderr)
 	var se *slotError
 	if errors.As(err, &se) {
 		if _, jerr := jr.Append(rec.Project, rec.Item, lanerec.KindPushFailed, se.journalFields()); jerr != nil {
@@ -244,6 +280,7 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 		return res, err
 	}
 	defer release()
+	slot = fields
 	if waited {
 		// The lane, the branch and the default branch may all have moved during the wait.
 		if err := checkLaneIdle(jr, rec, a, clock()); err != nil {
@@ -326,6 +363,7 @@ func doRebase(ctx context.Context, dir string, forConflict bool, stdout, stderr 
 	// stays where it was pushed, or the lane would hold a head older than GitHub's.
 	if err := doPush(ctx, wt, true, "", "", false, io.Discard, stderr); err != nil {
 		if push.Pushed(cleanup, wt, branch) == res.Head {
+			pushed = true
 			g.journalRebase(jr, rec, branch, res, stderr)
 			return res, fmt.Errorf("the rebased branch was pushed at %s, but the pull request step failed: %w", short(res.Head), err)
 		}
