@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
+
+	"github.com/tidefox/gh-hyperion/internal/lanerec"
 )
 
 // The files `hyp claim` writes into a lane's .hyperion directory, named in one place: the
@@ -51,13 +54,15 @@ var gitHooks = map[string]bool{
 const StreamExt = ".stream.jsonl"
 
 // IsOwnFile reports whether rel, a slash-separated path below a worktree's .hyperion
-// directory, names a file that `hyp claim` writes there.
+// directory, names a file that `hyp claim` writes there, or the temporary file that a killed
+// write of the record left.
 func IsOwnFile(rel string) bool {
 	rel = filepath.ToSlash(rel)
 	if hook, ok := strings.CutPrefix(rel, HooksDir+"/"); ok {
 		return hook == HookStamp || gitHooks[hook]
 	}
-	return ownFiles[rel]
+	temp, _ := path.Match(lanerec.TempPattern, rel) // "*" does not cross a "/"
+	return temp || ownFiles[rel]
 }
 
 // StrayFile looks through worktree's .hyperion directory and returns the first path, relative

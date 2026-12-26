@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/journal"
@@ -160,9 +161,12 @@ func ConfigDir(jr *journal.Journal, project, item string) (string, error) {
 
 // RemoveState deletes a lane's record, settings, pending review payload and private Claude
 // Code config directory from the state directory; a lane that is finished needs none of them.
-// Files already gone are not an error.
+// Files already gone are not an error. It also clears the project's old temporary files.
 func RemoveState(jr *journal.Journal, project, item string) error {
 	var first error
+	if p, err := jr.File(project, item, StateExt); err == nil {
+		removeOldTemps(filepath.Dir(p))
+	}
 	// The private config directory is in one of two places (ConfigDir), by when the lane was
 	// claimed.
 	old, err := jr.File(project, item, ConfigExt)
@@ -194,13 +198,43 @@ func RemoveState(jr *journal.Journal, project, item string) error {
 // beside path and renames over it, so a reader sees the old file or the new one, never part of
 // one, and a failed write leaves the old one.
 func WriteFilePrivate(path string, b []byte) error {
-	// The name must not end in an extension that readers of the state directory look for.
-	f, err := os.CreateTemp(filepath.Dir(path), ".write-*.tmp")
+	return writeWhole(path, b, 0o600)
+}
+
+// TempPattern matches the name of the temporary file a write makes beside its target. A
+// process killed during the write leaves it. It must not end in an extension that readers of
+// the state directory look for.
+const TempPattern = ".write-*.tmp"
+
+// tempMaxAge is how old a temporary file must be to count as left over: a younger one may
+// belong to a write in progress.
+const tempMaxAge = time.Hour
+
+// removeOldTemps removes the left-over temporary files in dir. It is housekeeping, so what it
+// cannot read or remove it leaves for the next time.
+func removeOldTemps(dir string) {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range ents {
+		if ok, _ := filepath.Match(TempPattern, e.Name()); !ok || !e.Type().IsRegular() {
+			continue
+		}
+		if fi, err := e.Info(); err == nil && time.Since(fi.ModTime()) > tempMaxAge {
+			_ = os.Remove(filepath.Join(dir, e.Name()))
+		}
+	}
+}
+
+// writeWhole replaces path with b in one step, leaving it with mode.
+func writeWhole(path string, b []byte, mode fs.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), TempPattern)
 	if err != nil {
 		return err
 	}
 	defer os.Remove(f.Name()) // a no-op once renamed
-	err = f.Chmod(0o600)      // whatever the umask
+	err = f.Chmod(mode)       // whatever the umask
 	if err == nil {
 		_, err = f.Write(b)
 	}
@@ -261,7 +295,7 @@ func WriteRecord(i Info) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(RecordPath(i.Worktree), append(b, '\n'), 0o644)
+	return writeWhole(RecordPath(i.Worktree), append(b, '\n'), 0o644)
 }
 
 // ErrNoLane means the directory is not in a lane's worktree.

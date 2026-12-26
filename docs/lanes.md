@@ -175,6 +175,11 @@ when the old XDG directory is used), which holds, per item:
 | `<item>.settings.json` | The per-lane settings loaded with `--settings`: hooks and attribution for Claude Code, or per-session `trustedWorkspaces` (this worktree only) for `agy` (below). Mode 0600; removed by `hyp lane done`. An operator-run lane has none |
 | `<item>.claude/` | A Claude Code lane's private config directory (`CLAUDE_CONFIG_DIR`, "What a lane inherits" below, which also says where it is). Mode 0700; holds `.claude.json`, which `hyp claim` seeds, and what Claude Code adds while the lane runs. Removed by `hyp lane done`, `hyp lane sweep` and the undo of a failed claim. A `--self` lane and an `agy` lane have none |
 
+A file here is replaced whole, through a temporary `.write-*.tmp` beside it, and so is the
+worktree's `lane.json`. A process killed during a write leaves that temporary file. Removing any
+lane's state also removes the ones here that are more than an hour old; one left in a worktree
+goes with the worktree.
+
 The adapter the Stop hook runs `commands.verify` from is `root`'s, not the worktree's: a
 branch that edits `.hyperion.toml` is verified by the adapter on the project's main checkout
 until that change is merged there. The command itself runs in the worktree. A hook finds its
