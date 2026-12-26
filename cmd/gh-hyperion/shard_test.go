@@ -34,6 +34,10 @@ var shardableFlags = map[string]bool{
 // when the caller should run them itself.
 func runSharded() (code int, ran bool) {
 	flag.Parse()
+	if calledAsHyp(flag.CommandLine) {
+		fmt.Fprintf(os.Stderr, "this is the test binary, called as hyp %s: it runs no tests\n", strings.Join(flag.Args(), " "))
+		return 2, true
+	}
 	n := min(runtime.NumCPU(), maxShards)
 	whole := n > 1
 	flag.Visit(func(f *flag.Flag) {
@@ -60,6 +64,15 @@ func runSharded() (code int, ran bool) {
 		return strings.HasPrefix(a, "-test.testlogfile")
 	})
 	return runShards(exe, args, strings.Fields(string(list)), n, os.Stdout), true
+}
+
+// calledAsHyp reports whether the test binary got a hyp command and no -test.run: code under
+// test ran os.Executable() as hyp. Running the tests then would run that code again, and each
+// shard would split once more, since flags after the command are not read: processes without
+// end. A helper that stands in for hyp names its test with -test.run.
+func calledAsHyp(fs *flag.FlagSet) bool {
+	run := fs.Lookup("test.run")
+	return fs.NArg() > 0 && (run == nil || run.Value.String() == "")
 }
 
 // splitTests deals the names out to at most n shards, so that neighbours, which tend to cost
@@ -132,5 +145,34 @@ func TestOneFailingShardFailsTheRun(t *testing.T) {
 	code := runShards(exe, nil, []string{"TestA", "TestB", "TestC"}, 3, &out)
 	if code != 1 || !strings.Contains(out.String(), "--- FAIL: TestB") || !strings.HasSuffix(out.String(), "FAIL\n") || strings.Contains(out.String(), "PASS") {
 		t.Errorf("code %d, output:\n%s", code, &out)
+	}
+}
+
+func TestCalledAsHypRunsNoTests(t *testing.T) {
+	for _, c := range []struct {
+		args []string
+		want bool
+	}{
+		{[]string{"plan", "-C", "/src/acme-widgets", "--json"}, true},
+		{[]string{"plan", "-test.run=^TestA$"}, true}, // the flag comes too late to be read
+		{[]string{"-test.v", "plan"}, true},
+		{[]string{"-test.run=^TestLaneStartHelper$", "--", "lane", "start"}, false},
+		{[]string{"-test.v"}, false},
+		{nil, false},
+	} {
+		fs := flag.NewFlagSet("gh-hyperion.test", flag.ContinueOnError)
+		fs.String("test.run", "", "")
+		fs.Bool("test.v", false, "")
+		if err := fs.Parse(c.args); err != nil {
+			t.Fatal(err)
+		}
+		if got := calledAsHyp(fs); got != c.want {
+			t.Errorf("%q: %v, want %v", c.args, got, c.want)
+		}
+	}
+	// The foreman's own way to run a command, which is this binary here.
+	_, err := execHyp(t.Context(), []string{"plan", "--json"})
+	if err == nil || !strings.Contains(err.Error(), "it runs no tests") {
+		t.Errorf("err %v", err)
 	}
 }
