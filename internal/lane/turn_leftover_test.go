@@ -149,6 +149,7 @@ func TestAClaudeItsRunnerNeverRecordedIsFound(t *testing.T) {
 	exited := make(chan struct{})
 	go func() { cmd.Wait(); close(exited) }()
 	t.Cleanup(func() { cmd.Process.Kill(); <-exited })
+	awaitExec(t, cmd.Process.Pid)
 	stand := procOf(cmd.Process.Pid)
 	r.write(lockPath, string(b))
 
@@ -184,6 +185,7 @@ func TestOnlyTheTurnsOwnProcessesAreSignalled(t *testing.T) {
 		exited := make(chan struct{})
 		go func() { cmd.Wait(); close(exited) }()
 		t.Cleanup(func() { cmd.Process.Kill(); <-exited })
+		awaitExec(t, cmd.Process.Pid)
 		return procOf(cmd.Process.Pid)
 	}
 	other := start(turnMarkEnv + "=of-another-turn-longer")
