@@ -44,6 +44,7 @@ file, `.hyperion.toml`, that names the project's own commands.
 | **No agent sitting idle on CI** | The foreman waits, not the agent. It wakes a lane only when there is something to fix. |
 | **You stay in charge** | The rules on your default branch decide what merges. Items with a gate label wait for you. |
 | **No GitHub login for agents** | Every act on GitHub is a GitHub App's, with a token made for that act and then revoked. |
+| **Lanes you can box in** | On Linux, a host can run each lane in a [bubblewrap sandbox](docs/adapter.md#the-sandbox). Processes and memory are [limited](docs/lanes.md#resource-limits). |
 | **Nothing hidden** | State is the board, issues, pull requests and git, plus a local journal you can read. |
 
 ## Supported agents
@@ -306,9 +307,11 @@ Claude Code can show a live sidebar of the foreman, lanes and board too
 | `hyp board split <item> --into parts.json` | Split an item into parts |
 | `hyp board block <item> --by <item>` | Make an item wait on another; `unblock` undoes it |
 | `hyp board convert <item> --repo acme/widgets` | Turn a draft into an issue |
+| `hyp board archive --dry-run` | List Done items that would be archived; without the flag it archives |
 | `hyp board apply changes.json` | Show a set of changes as a diff; `--yes` writes it |
 | `hyp board apply --resume FILE --yes` | Finish an apply that stopped |
 | `hyp plan --dry-run` | Show what the planner would write; without the flag it writes |
+| `hyp ruling <item> --answer "Yes"` | Answer an item that waits for your ruling |
 
 </details>
 
@@ -320,12 +323,18 @@ Claude Code can show a live sidebar of the foreman, lanes and board too
 | `hyp foreman start --model claude-sonnet-5-6 --for 12h` | Start the foreman in the background |
 | `hyp foreman run --model claude-sonnet-5-6 --for 12h` | Run it in this terminal |
 | `hyp foreman show` | Is it running, since when and with what |
+| `hyp next` | What should happen next, and why |
 | `hyp claim` | Claim an item and make its worktree, without starting an agent |
 | `hyp lane start` | Claim an item and start its lane |
 | `hyp lane tail --follow <item>` | Show what a lane is doing |
 | `hyp lane done <item>` | Remove a finished lane's worktree and free its slot |
 | `hyp lane sweep --dry-run` | List merged branches and worktrees that can go |
 | `hyp brief <item>` | Write a lane's brief again |
+| `hyp lane say <item> "Keep the old flag"` | Leave a note for the lane's next turn |
+| `hyp lane hold <item>` | Stop the foreman's acts on one lane; `release` undoes it |
+| `hyp lane stop <item>` | End a lane's turn and free its slot; its branch and worktree stay |
+| `hyp usage show` | What is left of your subscription's quota |
+| `hyp pace <pool> off --for 2h` | Change how fast lanes may spend a quota, for a while |
 | `hyp stats` | What was merged, at what cost, and how often the first push was green |
 
 `hyp claim` and `hyp lane start` take the model from `--model` or `HYPERION_MODEL`.
@@ -359,6 +368,9 @@ Claude Code can show a live sidebar of the foreman, lanes and board too
 | `hyp adapter check` | Check `.hyperion.toml` |
 | `hyp app check` | Check where the App is installed and what it may do |
 | `hyp board setup` | Give the board its columns and fields |
+| `hyp board migrate --to acme/4 --dry-run` | List what would be copied to another board |
+| `hyp labels sync --check` | Compare the repository's labels with a reviewed file |
+| `hyp ci-ledger` | Where GitHub Actions minutes go |
 | `hyp commits check origin/main HEAD` | Check commit messages |
 | `hyp commits check-fix origin/main HEAD` | Check that a fix's tests fail without the fix |
 | `hyp attribution check origin/main HEAD` | Check that agents' commits say which model helped |
@@ -387,6 +399,10 @@ Claude Code can show a live sidebar of the foreman, lanes and board too
 |---|---|
 | [`docs/adapter.md`](docs/adapter.md) | Every setting in `.hyperion.toml` ([JSON schema](schema/adapter.json)) |
 | [`docs/host-identity.md`](docs/host-identity.md) | How to set up a machine |
+| [`docs/board.md`](docs/board.md) | The board's fields, the `hyperion` block and the claim order |
+| [`docs/lanes.md`](docs/lanes.md) | How a lane is claimed, run, limited and finished |
+| [`docs/foreman.md`](docs/foreman.md) | What the foreman does on each tick, and when it stops |
+| [`docs/github.md`](docs/github.md) | Pushes, reviews, auto-merge and branch rules |
 | [`docs/lane-contract.md`](docs/lane-contract.md) | What an agent in a lane can rely on |
 | [`docs/plan.md`](docs/plan.md) | The design and the build order |
 | [`docs/exit-test.md`](docs/exit-test.md) | Recorded runs, with timings and failures |
