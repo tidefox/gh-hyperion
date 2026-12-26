@@ -65,6 +65,10 @@ type fakeContextAPI struct {
 	// teamMembers maps "org/team/login" -> JSON response (200) or empty for 404.
 	teamMembers map[string][]byte
 
+	// branchPRs maps a head branch -> JSON response for GET /pulls?head=owner:branch
+	// (default: none).
+	branchPRs map[string]string
+
 	// failOn matches a substring of "METHOD /path" and returns failStatus.
 	failOn     string
 	failStatus int
@@ -142,6 +146,15 @@ func (f *fakeContextAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == prefix:
 		w.Header().Set("Content-Type", "application/json")
 		w.Write([]byte(f.repoFixture))
+		return
+
+	case r.Method == http.MethodGet && r.URL.Path == prefix+"/pulls":
+		w.Header().Set("Content-Type", "application/json")
+		if resp, ok := f.branchPRs[strings.TrimPrefix(r.URL.Query().Get("head"), f.owner+":")]; ok {
+			io.WriteString(w, resp)
+			return
+		}
+		io.WriteString(w, "[]")
 		return
 
 	case r.Method == http.MethodGet && r.URL.Path == prefix+"/branches/"+f.defaultBranch:
@@ -286,6 +299,7 @@ func handleActiveClaimContext(w http.ResponseWriter, r *http.Request) bool {
 	}
 	p := r.URL.Path
 	if strings.HasPrefix(p, "/repos/acme/widgets/branches/") ||
+		(r.Method == http.MethodGet && p == "/repos/acme/widgets/pulls") ||
 		strings.HasPrefix(p, "/repos/acme/widgets/git/") ||
 		strings.HasPrefix(p, "/repos/acme/widgets/commits") ||
 		strings.HasPrefix(p, "/orgs/") {
@@ -305,6 +319,7 @@ func wrapFakeClaimApp(api *fakeAPI, ctxAPI *fakeContextAPI) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 		if ctxAPI != nil && (p == "/repos/acme/widgets" ||
+			(r.Method == http.MethodGet && p == "/repos/acme/widgets/pulls") ||
 			strings.HasPrefix(p, "/repos/acme/widgets/branches/") ||
 			strings.HasPrefix(p, "/repos/acme/widgets/git/") ||
 			strings.HasPrefix(p, "/repos/acme/widgets/contents/") ||

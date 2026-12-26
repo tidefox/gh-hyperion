@@ -19,7 +19,11 @@ that comes before the board's is the claim lock (step 5).
    cannot pick the same item. It stays, as the cheap first filter; it cannot see another host
    (step 5).
 3. Pick the item and its slot (above); choose a free branch `{type}/{slug}` (a numbered
-   `-2`, `-3` if the name is taken) and worktree path from `project.worktree`; choose the
+   `-2`, `-3` if the name is taken) and worktree path from `project.worktree`. A name is taken
+   when a local branch or the worktree path has it, when `origin` (where `hyp push` sends it)
+   has the branch, or when any pull request there, open, merged or closed, ever came from it,
+   even with the branch deleted. When GitHub cannot be asked, the claim refuses with the
+   reason before anything is written. Then choose the
    harness (the first of `harness.order` that is installed) and resolve the model: `--model`
    or `$HYPERION_MODEL` always wins as `pinned` (for `--self`, the session's model; otherwise
    for every lane in the run); without one, a `model:<class or name>` label on the item (or in
