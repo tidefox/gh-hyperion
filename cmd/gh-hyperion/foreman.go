@@ -93,11 +93,15 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       and can-claim answer anyone else that there is nothing to do. --once ticks once; --dry
       prints what it would do, runs no op and takes no lock. An interrupt ends it and stops no
       lane.
+      A folder not yet trusted is refused before any change, with --dry too: run hyp there
+      once, on a terminal, and answer its question (docs/adr/0037-open-as-an-app.md).
   gh-hyperion foreman start [the flags of foreman run, but not --dry]
       Starts foreman run with those flags as a process of its own, with no terminal, which
       outlives this command. Returns once it holds the project's lock, or fails with why it did
       not; refused while one runs, naming it. Its standard error (and, with --logfile=false, its
       log) is appended to foreman.out in the state directory.
+      A folder not yet trusted is refused before any change: run hyp there once, on a
+      terminal, and answer its question (docs/adr/0037-open-as-an-app.md).
   gh-hyperion foreman stop [-C dir]
       Interrupts the running foreman, however it was started, and waits until it has let go of
       the lock. No lane is stopped. With none running it says so.

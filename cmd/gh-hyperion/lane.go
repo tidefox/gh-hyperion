@@ -55,6 +55,8 @@ const laneUsage = `  gh-hyperion lane done [-C dir] [--force] [--json] <item>
       Operator-run lanes are refused, as is a pane lane left from before (ADR 0035). A start
       that fails after the claim leaves the lane claimed and says how to reopen it. Prints JSON
       once the turn has begun. Exit 0 on a start, 1 on a refusal or error, 2 on bad usage.
+      A folder not yet trusted is refused before any change, with --reopen too: run hyp there
+      once, on a terminal, and answer its question (docs/adr/0037-open-as-an-app.md).
   gh-hyperion lane headless [-C dir] [--prompt text] <item>
       Runs one turn of a lane as claude -p and returns when claude does. It is what hyp lane
       start and hyp foreman run start.
