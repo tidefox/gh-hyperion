@@ -322,6 +322,7 @@ func TestTheNotesBoxGivesWayToAQuestion(t *testing.T) {
 
 // No screen may be wider or longer than the terminal, whatever is in it.
 func TestEveryStateFitsEveryTerminal(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("วิดเจ็ตขนาดใหญ่ 大きなウィジェット widget-", 9)
 	claim := entryAt(time.Hour, "claim")
 	stream := append(recorded(),

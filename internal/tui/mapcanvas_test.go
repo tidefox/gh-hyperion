@@ -103,6 +103,7 @@ func TestTheSmallMapTakesTheScreenThere(t *testing.T) {
 }
 
 func TestEveryLevelFitsItsScreenWhereverTheMapIs(t *testing.T) {
+	t.Parallel()
 	for _, w := range []int{160, 97, 12} {
 		for _, h := range []int{44, 30, 14, 9} {
 			m := press(mapOn(t, w, h, draftView()), "-", "-")
