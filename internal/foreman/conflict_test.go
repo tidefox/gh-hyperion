@@ -18,12 +18,12 @@ import (
 // simLane is a lane of the simulated project: every one edits CHANGELOG.md, so a merge puts
 // each open pull request that lacks it in conflict.
 type simLane struct {
-	id, slot             string
-	pr                   int
-	head                 string
-	base                 int // how many merges its branch holds
-	turnEnds, green      time.Time
-	merged, done, closed bool
+	id, slot        string
+	pr              int
+	head            string
+	base            int // how many merges its branch holds
+	turnEnds, green time.Time
+	merged, done    bool
 }
 
 // Three lanes conflict in one file with two more items Ready. Each is woken once, resolves

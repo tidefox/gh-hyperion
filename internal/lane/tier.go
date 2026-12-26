@@ -3,7 +3,6 @@ package lane
 import (
 	"strings"
 
-	"github.com/tidefox/gh-hyperion/internal/agentctx"
 	"github.com/tidefox/gh-hyperion/internal/board"
 )
 
@@ -31,17 +30,4 @@ func Tier(class, size string, owned bool) string {
 		return board.TierS
 	}
 	return board.TierM
-}
-
-// TierForPaths is Tier for a list of repository-relative paths checked against co, the
-// CODEOWNERS at the base. repoFiles is optional and has the meaning it has for PathCodeOwned.
-func TierForPaths(class, size string, paths []string, co *agentctx.Codeowners, repoFiles []string) string {
-	owned := false
-	for _, p := range paths {
-		if PathCodeOwned(co, p, repoFiles) {
-			owned = true
-			break
-		}
-	}
-	return Tier(class, size, owned)
 }

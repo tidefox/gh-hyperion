@@ -1,7 +1,0 @@
-{
-  "default_branch": "main",
-  "owner": {
-    "login": "acme-org",
-    "type": "Organization"
-  }
-}

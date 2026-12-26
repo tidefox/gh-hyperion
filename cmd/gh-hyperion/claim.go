@@ -1122,16 +1122,12 @@ func checkLargeClaimQuota(ctx context.Context, jr *journal.Journal, project, har
 	return quota.CheckLargeQuota(checks, float64(minRemainingPct)/100.0), nil
 }
 
-// checkClaimQuota refuses the claim when any host quota pool configured for harness
+// checkClaimQuotaWithPoll refuses the claim when any host quota pool configured for harness
 // (pools.toml) would cross its weekly pace or window reserve or
 // lacks a fresh reading (ADR 0013). For harnesses with a poll source (such as agy), it polls
 // before checking when the snapshot is missing or older than max_age; a failing or
 // unparseable read writes nothing so the staleness or missing rule refuses the claim. When
 // no pool is configured for harness, claims run unpaced.
-func checkClaimQuota(ctx context.Context, jr *journal.Journal, project, harness, model, size string, items []board.Item, local []lane.Info, now time.Time, stderr io.Writer) error {
-	return checkClaimQuotaWithPoll(ctx, jr, project, harness, model, size, items, local, now, true, stderr)
-}
-
 func checkClaimQuotaWithPoll(ctx context.Context, jr *journal.Journal, project, harness, model, size string, items []board.Item, local []lane.Info, now time.Time, doPoll bool, stderr io.Writer) error {
 	cfgDir, err := quota.DefaultConfigDir()
 	if err != nil {

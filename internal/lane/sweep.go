@@ -839,15 +839,10 @@ func gitNoPrompt(ctx context.Context, dir string, args ...string) (string, error
 	return strings.TrimRight(out.String(), "\n"), nil
 }
 
-// CheckWorktreeClean reports whether worktree has no tracked changes, no untracked files,
-// no in-progress git operation, and no ignored files other than plain build output.
-func CheckWorktreeClean(ctx context.Context, worktree string) (bool, string) {
-	return checkWorktreeClean(ctx, worktree, false)
-}
-
-// checkWorktreeClean is CheckWorktreeClean. With hasLane, the worktree has an open lane, and
-// Hyperion's own files in its .hyperion directory (IsOwnFile) are not work either; any other
-// file there is, and is named.
+// checkWorktreeClean reports whether worktree has no tracked changes, no untracked files,
+// no in-progress git operation, and no ignored files other than plain build output. With
+// hasLane, the worktree has an open lane, and Hyperion's own files in its .hyperion directory
+// (IsOwnFile) are not work either; any other file there is, and is named.
 func checkWorktreeClean(ctx context.Context, worktree string, hasLane bool) (bool, string) {
 	for _, op := range []string{"rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "BISECT_LOG"} {
 		p, err := Git(ctx, worktree, "rev-parse", "--git-path", op)

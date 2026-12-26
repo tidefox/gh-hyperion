@@ -87,8 +87,3 @@ func SeedClaudeConfig(dir, worktree string) error {
 	}
 	return os.Chmod(p, 0o600)
 }
-
-// resolvedWorktree is worktree as an absolute path with symlinks resolved.
-func resolvedWorktree(worktree, what string) (string, error) {
-	return driver.ResolvedWorktree(worktree, what)
-}
