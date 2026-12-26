@@ -53,7 +53,7 @@ func TestARestartKeepsTheFlags(t *testing.T) {
 	}{
 		"planner off":  {foreman.RunInfo{PlanOff: true}, []string{"--plan=false"}},
 		"interval":     {foreman.RunInfo{Interval: 90}, []string{"--interval", "90"}},
-		"both":         {foreman.RunInfo{PlanOff: true, Interval: 90}, []string{"--interval", "90", "--plan=false"}},
+		"both":         {foreman.RunInfo{PlanOff: true, Interval: 90}, []string{"--plan=false", "--interval", "90"}},
 		"neither":      {foreman.RunInfo{}, nil},
 		"attended":     {foreman.RunInfo{Attended: true}, nil},
 		"attended too": {foreman.RunInfo{Attended: true, PlanOff: true}, []string{"--plan=false"}},

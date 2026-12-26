@@ -190,7 +190,8 @@ const bareUsage = `  gh-hyperion
       starts (docs/adr/0037-open-as-an-app.md).
       The foreman takes the model, effort and lane width from the environment, else from
       hyp settings, else from the project's last foreman run, never that run's end time; with
-      none of them, the defaults of hyp foreman start. A project's first run starts paused
+      none of them, the defaults of hyp foreman start. A last run with --plan=false gives a
+      foreman with --plan=false. A project's first run starts paused
       until hyp foreman resume. A pause or a halt stays set. If the foreman cannot start, the
       UI opens and its foreman panel says why.
       While that UI is open, a foreman that ends without a stop is started again the same way,
@@ -311,8 +312,9 @@ func ensureForeman(dir string, more ...string) error {
 }
 
 // lastRunArgs are the flags that give a foreman what last, the record of an earlier run or
-// zero, had of the model, effort and lane width: each only when neither the environment nor
-// the settings give it, since both win over the last run. hostLanes is the overlay's
+// zero, had of the model, effort and lane width, and of the planner being off. The first
+// three only when neither the environment nor the settings give them, since both win over the
+// last run; neither has a say on the planner. hostLanes is the overlay's
 // host.lanes, 0 when not set; maxLanes is project.max_lanes, which may be lower than it was
 // then. A last model or effort of "" is the harness's default, which no flag says.
 func lastRunArgs(last foreman.RunInfo, set settings.Foreman, hostLanes, maxLanes int) (args []string) {
@@ -329,6 +331,10 @@ func lastRunArgs(last foreman.RunInfo, set settings.Foreman, hostLanes, maxLanes
 	}
 	if strings.TrimSpace(os.Getenv(lane.MaxLanesEnv)) == "" && hostLanes == 0 && last.MaxLanes > 0 {
 		args = append(args, "--max-lanes", strconv.Itoa(min(last.MaxLanes, maxLanes)))
+	}
+	// The planner moves Inbox items to Ready, and so to a claim: no start turns it on again.
+	if last.PlanOff {
+		args = append(args, "--plan=false")
 	}
 	return args
 }
@@ -350,14 +356,11 @@ func limitArgs(last foreman.RunInfo, until time.Time) (args []string) {
 }
 
 // modeArgs are the flags that keep how a run was asked to work in the one that replaces it:
-// the tick interval and the planner being off. --attended is never one of them: nothing says
-// that the person is still there. Only the UI's restart takes them.
+// the tick interval. The planner being off is kept by every start (lastRunArgs). --attended is
+// never kept: nothing says that the person is still there. Only the UI's restart takes them.
 func modeArgs(last foreman.RunInfo) (args []string) {
 	if last.Interval > 0 {
 		args = append(args, "--interval", strconv.Itoa(last.Interval))
-	}
-	if last.PlanOff {
-		args = append(args, "--plan=false")
 	}
 	return args
 }
