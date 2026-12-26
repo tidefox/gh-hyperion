@@ -76,6 +76,7 @@ func scrollThrough(t *testing.T, m Model) (string, Model) {
 }
 
 func TestTheWholeSummaryIsReachedByScrolling(t *testing.T) {
+	t.Parallel()
 	for _, size := range [][2]int{{160, 16}, {160, 44}, {160, 90}, {100, 16}, {80, 44}} {
 		m := panelOn(t, size[0], size[1], "PVTI_42", summaryWorktree(t, longSummary(120)))
 		got, end := scrollThrough(t, m)

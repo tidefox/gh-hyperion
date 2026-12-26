@@ -210,6 +210,7 @@ func TestAnEmptyMapSaysSo(t *testing.T) {
 
 // What the board says of an item is not to break the map's cells, whatever is in it.
 func TestEveryLineOfTheMapFits(t *testing.T) {
+	t.Parallel()
 	v := draftView()
 	titles := []string{"ตะกร้าสินค้าว่างเปล่าน้ำ", "購物車總金額不得低於零元", "family 👨‍👩‍👧‍👦 cart \x1b[31mred", strings.Repeat("long", 30)}
 	n := 0

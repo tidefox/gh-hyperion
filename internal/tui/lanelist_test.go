@@ -18,6 +18,7 @@ import (
 )
 
 func TestMain(m *testing.M) {
+	pulseEvery = time.Millisecond // talkDeliver waits out each pulse
 	gittest.ClearEnv()
 	os.Exit(m.Run())
 }

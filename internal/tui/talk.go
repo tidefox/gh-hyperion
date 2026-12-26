@@ -67,7 +67,6 @@ type TalkResult struct {
 const (
 	// talksShown is how many conversations are listed before "N more".
 	talksShown = 5
-	pulseEvery = 200 * time.Millisecond
 	// cardBlock begins the id of the block that stands for a card in a conversation, and
 	// saidBlock is the id of one that holds a message of the operator's.
 	cardBlock = "card:"
@@ -447,6 +446,10 @@ func (m *Model) send() tea.Cmd {
 	}
 	return tea.Batch(turn, pulse())
 }
+
+// pulseEvery is how often a running turn is drawn again. The tests shorten it: they run the
+// timer for real and drop what it sends.
+var pulseEvery = 200 * time.Millisecond
 
 func pulse() tea.Cmd {
 	return tea.Tick(pulseEvery, func(time.Time) tea.Msg { return talkPulseMsg{} })

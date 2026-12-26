@@ -55,6 +55,7 @@ func wideTitles() view.View {
 
 // The risk: a line too long or too short, which wraps the whole screen.
 func TestBoardTelemetryAndPacingFitEveryTerminal(t *testing.T) {
+	t.Parallel()
 	noColour := themeFrom(Palette{}, NerdGlyphs())
 	filled, err := NamedTheme("tidefox-blue", PlainGlyphs())
 	if err != nil {

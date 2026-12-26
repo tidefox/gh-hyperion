@@ -133,6 +133,7 @@ func TestClickOnAnEventOpensIt(t *testing.T) {
 }
 
 func TestAShortScreenScrollsToTheEvents(t *testing.T) {
+	t.Parallel()
 	m := trendsOn(t, 80, 24, nil)
 	for range 200 {
 		m = press(m, "down")

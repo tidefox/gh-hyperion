@@ -124,6 +124,7 @@ func TestARunningTurnSaysSoAndCtrlXStopsIt(t *testing.T) {
 }
 
 func TestTheConductorFitsEveryScreen(t *testing.T) {
+	t.Parallel()
 	long := strings.Repeat("ร้านค้าต้องการบัตรของขวัญ 漢字テキスト widgets ", 12)
 	f := &fakeTalker{results: []TalkResult{{Session: "s-1", Model: "claude-opus-5-6", Proposals: []TalkProposal{proposalOf("aaaa")}}}}
 	first := talking(t, 100, 40, f, nil, Options{})

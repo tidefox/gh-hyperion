@@ -63,6 +63,7 @@ func TestTheCursorIsWhereTheBoxDrawsIt(t *testing.T) {
 }
 
 func TestTheCursorFollowsWrappedAndWideText(t *testing.T) {
+	t.Parallel()
 	for name, text := range map[string]string{
 		"words": strings.Repeat("widget sizes and colours ", 12) + "end",
 		"Thai":  strings.Repeat("สวัสดีที่นี่ ", 20) + "ครับ",
