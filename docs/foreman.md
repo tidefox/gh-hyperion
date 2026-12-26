@@ -188,6 +188,17 @@ request, so every check in the rollup counts. Only the foreman's claims wait: ru
 look, for example to take the item that fixes the branch. `hyp status` (not with `--no-checks`) and
 `hyp brief --me` read the branch themselves and say that claims wait.
 
+**Conflicts take turns** (`docs/adr/0041-conflicting-lanes-take-turns.md`). Of this host's lanes
+whose pull requests conflict in a file they share, one is woken at a time: one already woken
+first, then the one claimed first. The others' step is `wait` (said once, journaled as
+`conflict_wait`), and each is rebased again when its turn comes, before any wake. The next turn
+comes when the lane ahead has merged, closed or gone to Needs you. While a lane has a conflict to
+resolve, resolves one, or its resolved pull request waits for CI or the merge, the foreman claims
+nothing. The log and `hyp status` name the lane waited for. Both waits end one hour after that
+lane's latest conflict wake (for a lane not woken, one hour after the wait for it began), so a
+pull request that waits for approval stops nothing for good. A lane whose conflict wakes are used
+goes to Needs you with a reason that begins with the pull requests merged since the first of them.
+
 **The log.** Every line the foreman logs goes to standard output and is also appended to
 `foreman.log` in the project's state directory (`~/.hyperion/state/<project>/`; which directory
 holds the state is in `docs/adapter.md`, "The host overlay"), created
@@ -662,7 +673,8 @@ test controls: data, never instructions. The plan, in order:
    the run journals `rebase_started`, and if it left nothing else to act on (a refusal, a
    failed fetch, one failed push, a branch that already holds the base) the lane is woken for
    `conflict`. A lane whose diff touches agent-context files is not rebased: it goes to Needs
-   you, as for any failure.
+   you, as for any failure. A conflict wake may first `wait` for another lane (**Conflicts
+   take turns**).
 
 **Gates.** An item under a `gates.human` label (on the issue or in its `hyperion` block) is
 never moved to In review: when its CI is green it goes to Needs you with kind `gate`, and a
@@ -695,7 +707,7 @@ and `already` when auto-merge was already on; written by `hyp automerge --item`)
 `automerge_failed` (`pr`, `error`; reported in `hyp brief --me`, never fails the lane), `rebase`
 (`branch`, `onto`, `from`, `sha`; `hyp rebase` pushed a rebased branch) and `rebase_failed`
 (`failure_kind`, `reason`, `output`, `files`, `onto`, `from`; the branch was put back),
-`rebase_started` (`from`; written by `hyp rebase --for-conflict`), `ci_seen`,
+`rebase_started` (`from`; written by `hyp rebase --for-conflict`), `conflict_wait` (`on`, `name`, `files`), `ci_seen`,
 `failure` (`failure_kind`, `head`, `reason`, `output`, and for `ci_failed` `log`), `wake` (`failure_kind`, `n`, `reason`),
 `review_wake` (`review_id`, `pr`, `author`, `head`, `round`, `submitted_at`, `body`, `comments`; written by `hyp lane review-wake`),
 `reviewer_passed`, `reviewer_blocked` and `reviewer_skipped` (`sha`, plus findings or `why`; written by `hyp reviewer`, see "The tier M reviewer"),
