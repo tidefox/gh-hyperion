@@ -46,6 +46,9 @@ const doctorUsage = `  gh-hyperion doctor [-C dir]
       With host.sandbox = "bubblewrap" in the host overlay it runs a trial sandbox (ADR 0038):
       "ok" with bwrap's version, or FAIL; without it an "info" line says lanes are not
       sandboxed.
+      "info" lines give the process and memory limit of a lane's runs (ADR 0042), each the
+      default or set in the host overlay, whether the kernel holds the process limit too, and
+      when the memory limit times the host's lanes is more than the host's memory.
       An "info" line says when an old XDG directory is still in use (hyp home move).
       Last, one "info" line per path a lane's harness loads from outside the repository (user
       instruction files, skills and their links, plugins, settings, MCP configuration), with
@@ -128,6 +131,8 @@ func doctorCmd(args []string, stdout, stderr io.Writer) int {
 	doctorTrust(ctx, *dir, line, stderr)
 
 	doctorSandbox(ctx, *dir, line, stdout)
+
+	doctorLimits(*dir, stdout)
 
 	doctorHome(stdout)
 	providerKeys(stdout)
@@ -238,6 +243,71 @@ func doctorSandbox(ctx context.Context, dir string, line doctorLine, stdout io.W
 		return
 	}
 	line(true, rule+" ("+version+")", "")
+}
+
+// doctorLimits says which limits a lane's runs are held to on this host, and whether the host
+// has the memory for them (ADR 0042). It never fails the run. An adapter that does not load is
+// left to doctorRepo's line for it.
+func doctorLimits(dir string, stdout io.Writer) {
+	a, _, err := loadProject(dir)
+	if err != nil {
+		return
+	}
+	// The width a foreman started from this shell would have. A HYPERION_MAX_LANES it would
+	// refuse is no width, so the overlay's and the project's stand.
+	width, err := lane.ResolveHostMaxLanes(0, false, os.Getenv(lane.MaxLanesEnv), a.Host.Lanes, a.Project.MaxLanes)
+	if err != nil {
+		if width, err = lane.ResolveHostMaxLanes(0, false, "", a.Host.Lanes, a.Project.MaxLanes); err != nil {
+			return
+		}
+	}
+	for _, l := range limitLines(a.Host, limitHost{
+		watched:  sandbox.Watched(),
+		kernel:   sandbox.KernelHolds(),
+		memoryMB: sandbox.HostMemoryMB(),
+		lanes:    width.Value,
+	}) {
+		fmt.Fprintln(stdout, "info  "+l)
+	}
+}
+
+// limitHost is what of a host decides how its lane limits hold.
+type limitHost struct {
+	watched  bool // there are limits on this system
+	kernel   bool // the kernel holds a sandbox's process limit here
+	memoryMB int  // 0 when it cannot be told
+	lanes    int
+}
+
+// limitLines is what doctor says of the limits of host h on the system s.
+func limitLines(h adapter.Host, s limitHost) []string {
+	if !s.watched {
+		return []string{"lanes have no process or memory limit on this system: the limits need Linux"}
+	}
+	l := h.Limits()
+	from := func(set int) string {
+		if set != 0 {
+			return "set in the host overlay"
+		}
+		return "default"
+	}
+	memory := from(h.LaneMemoryMB)
+	if h.LaneMemoryMB == 0 && l.MemoryMB < sandbox.DefaultMemoryMB {
+		memory += ", half the host's memory"
+	}
+	held := "only hyp's watch holds it (the kernel does too in a sandbox on Linux 5.14 or later, not for root)"
+	if h.Sandbox == sandbox.Bubblewrap && s.kernel {
+		held = "hyp's watch holds it, and the kernel does too, a quarter (at least 64) higher"
+	}
+	out := []string{
+		fmt.Sprintf("lane process limit: %d processes and threads (%s); %s", l.Processes, from(h.LaneProcesses), held),
+		fmt.Sprintf("lane memory limit: %d MiB (%s)", l.MemoryMB, memory),
+	}
+	if total := l.MemoryMB * s.lanes; s.memoryMB > 0 && total > s.memoryMB {
+		out = append(out, fmt.Sprintf("this host's lanes (%d) at %d MiB each come to %d MiB, more than its %d MiB of memory: lower host.lane_memory_mb or host.lanes in this host's <project>.toml",
+			s.lanes, l.MemoryMB, total, s.memoryMB))
+	}
+	return out
 }
 
 // doctorTrust says whether a claim would accept the agent-context files (ADR 0017). It runs

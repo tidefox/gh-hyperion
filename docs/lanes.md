@@ -355,6 +355,11 @@ The watch is weaker than a kernel limit (ADR 0042, "Limits"). There are no limit
 that is not Linux, or on a `--self` or `agy` session, apart from the `pre_pr` that `hyp push`
 runs for it.
 
+`hyp doctor` shows the limits in force on a host: each one, whether it is the default or set in
+the host overlay, and whether the kernel holds the process limit too or only the watch does. It
+notes, without failing, a memory limit that times the host's lanes is more than the host's
+memory. On a system that is not Linux it says that there are no limits.
+
 `hyp claim` writes this to `<state>/hyperion/<project>/<item>.settings.json`, outside every
 worktree, and the lane's runner starts `claude --settings` with it, at every turn, so an
 agent cannot take its hooks out. Each command carries `--project P --item I`. A project that
