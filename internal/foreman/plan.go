@@ -30,6 +30,7 @@ const (
 	ActResume    = "resume"    // a parked lane's reset time has passed: resume its session
 	ActNeedsYou  = "needs-you" // a human must look
 	ActReview    = "review"    // CI is green: the item goes to In review
+	ActWait      = "wait"      // its conflict wake waits for another lane's (said once)
 	ActReviewer  = "reviewer"  // tier M: a fresh reviewer reads the head once, before the push
 	ActClose     = "close"     // the pull request merged: finish the lane
 )
@@ -98,6 +99,12 @@ type Facts struct {
 	// merged pull request closes this one. Zero value allows claiming.
 	ClaimGate ClaimGateInput
 
+	// Ahead of this lane's conflict wake: the lane to be resolved first, nil if none
+	// (ConflictAhead). MergedBetween are the pull requests merged since its first conflict
+	// wake, for the Needs you reason once its wakes are used.
+	ConflictAhead *ConflictWait
+	MergedBetween []int
+
 	// ContextFiles are the agent-context files (ADR 0017) touched by the lane's diff against
 	// its base. When non-empty, the foreman plans no automatic wake (nor review wake or park
 	// resume): a red run or a choke goes straight to Needs you, naming the files.
@@ -151,6 +158,8 @@ type Step struct {
 	// saves it beside the journal before the ops run so `hyp lane review-wake` journals it and
 	// `hyp brief` puts it in "Review to address".
 	Review *ReviewWake `json:"review,omitempty"`
+	// Wait is the wait the caller journals (ActWait).
+	Wait *ConflictWait `json:"wait,omitempty"`
 	// Park is the usage-limit park this step records (ActPark) or resumes from (ActResume).
 	Park *Park `json:"park,omitempty"`
 	// Escalation is the model-class escalation planned by ActEscalate (routed lanes only).
@@ -228,8 +237,18 @@ func Plan(f Facts) Step {
 			why := reason
 			if err == nil {
 				why = reason + " (" + d.Reason + ")"
+				if kind == watch.KindConflict && len(f.MergedBetween) > 0 {
+					why = mergedNote(f.MergedBetween) + "; " + why
+				}
 			}
 			return needsYou(kind, why)
+		}
+		if w := f.ConflictAhead; kind == watch.KindConflict && w != nil {
+			s.Kind, s.Reason = kind, w.Reason()
+			if !waitRecorded(f.Entries, w.On) {
+				s.Action, s.Wait = ActWait, w
+			}
+			return s
 		}
 		s.Action, s.Kind, s.Reason = ActWake, kind, reason
 		s.Ops = append(s.Ops, prep...)
@@ -493,6 +512,9 @@ func Plan(f Facts) Step {
 		return none("pushed; no pull request to look at yet")
 	}
 	v := f.PR
+	// A lane whose turn to resolve a conflict has come rebases again, onto the base as it is
+	// now, rather than being woken for what the base was when it began to wait.
+	stale := f.ConflictAhead == nil && len(ctxFiles) == 0 && waitedSinceRebase(f.Entries)
 	// Right after a lane's pull request opens, arm GitHub's auto-merge when the default
 	// branch's adapter opts in (ADR 0008), unless the item is human-gated or touches
 	// agent-context files (ADR 0017 ruling 2). Attempt once per PR: a failure is journaled
@@ -520,7 +542,7 @@ func Plan(f Facts) Step {
 			return needsYou(KindGate, fmt.Sprintf("CI is green; the item is under the human gate %q, so a person decides", f.Gated))
 		}
 		if f.AutoRebase && v.OutOfDate() && !v.Draft && v.Review != "changes_requested" && (v.Head == "" || v.Head == f.Head) {
-			if kind, why, ok := rebaseFailedAt(f.Entries, f.Head); ok {
+			if kind, why, ok := rebaseFailedAt(f.Entries, f.Head); ok && !(stale && kind == watch.KindConflict) {
 				return wake(kind, why)
 			}
 			if why, ok := prePRFailedSincePush(f.Entries); ok {
@@ -551,7 +573,7 @@ func Plan(f Facts) Step {
 		// Last failure. One attempt per head: a rebase that left nothing else to read falls
 		// through to the wake below. A lane gated on agent-context files goes to a person there.
 		if v.Kind == watch.KindConflict {
-			if kind, why, ok := rebaseFailedAt(f.Entries, f.Head); ok {
+			if kind, why, ok := rebaseFailedAt(f.Entries, f.Head); ok && !(stale && kind == watch.KindConflict) {
 				return wake(kind, why)
 			}
 			if why, ok := prePRFailedSincePush(f.Entries); ok {
@@ -560,7 +582,7 @@ func Plan(f Facts) Step {
 			if n := pushFailures(f.Entries); n >= lanerec.MaxVerifyTries {
 				return needsYou(KindPushFailed, fmt.Sprintf("hyp push failed %d times", n))
 			}
-			if len(ctxFiles) == 0 && !conflictRebaseStarted(f.Entries, f.Head) {
+			if len(ctxFiles) == 0 && (stale || !conflictRebaseStarted(f.Entries, f.Head)) {
 				s.Action, s.Kind = ActRebase, v.Kind
 				s.Reason = v.Reason + ": rebasing to fetch the base"
 				s.Ops = []Op{{Op: "hyp", Argv: []string{"rebase", "-C", f.Worktree, "--for-conflict"}, Note: "fetch the base and rebase the conflicting branch"}}
@@ -569,8 +591,12 @@ func Plan(f Facts) Step {
 		}
 		s.Record = &Failure{Kind: v.Kind, Head: v.Head, Reason: v.Reason, Output: failureOutput(*v)}
 		if IsWakeable(v.Kind) {
+			record := s.Record
 			w := wake(v.Kind, v.Reason)
-			w.Record = s.Record
+			if w.Action == ActWait || w.Action == ActNone {
+				record = nil // said when the lane is woken
+			}
+			w.Record = record
 			return w
 		}
 		n := needsYou(v.Kind, v.Reason)
