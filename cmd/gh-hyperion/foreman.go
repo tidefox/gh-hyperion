@@ -127,8 +127,9 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
       Whether the foreman may claim another item now ("allow" or "stop: <reason>"): checks
       the project's halt and pause files, then --claims against --max-claims (0 means no limit), then
       now against --until (RFC 3339, YYYY-MM-DDTHH:MM, or HH:MM) or --for (a positive Go
-      duration resolved from now), then any host quota pools configured for the project's
-      harness (pools.toml, ADR 0013).Without --running, which is
+      duration resolved from now), then a recorded agent-context refusal (stopped_by
+      agent_context, context; one that cannot be read exits 1), then any host quota pools
+      configured for the project's harness (pools.toml, ADR 0013). Without --running, which is
       what the foreman asks just before a claim, it then reads the checks on the head commit of
       the default branch of origin's repository: a failed one stops the claim (stopped_by
       base_red, base). Pending or missing checks do not, nor does a read that fails (base_error).
@@ -1642,6 +1643,18 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 			Paused: paused, Halted: halted, Claims: claims, MaxClaims: maxClaims, Until: until, Now: now,
 		}),
 	}
+	// Before the running foreman, which is the one that records it: its claims wait too.
+	if d.Allow {
+		refusal, err := foreman.ReadContextRefusal(jr, a.Project.Name)
+		if err != nil {
+			fmt.Fprintln(stderr, "foreman can-claim: agent-context refusal:", oneLine(err.Error(), 200))
+			return 1
+		}
+		if refusal != nil {
+			d.Allow, d.StoppedBy, d.Reason = false, stopContext, refusal.String()
+			d.Context = refusal
+		}
+	}
 	if d.Allow {
 		held, running, err := foreman.RunningForeman(jr, a.Project.Name)
 		if err != nil {
@@ -1726,6 +1739,7 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 const (
+	stopContext               = "agent_context" // the recorded refusal (ADR 0040)
 	stopQuota                 = foreman.StopQuota
 	gateParked quota.GateKind = "parked"
 )
@@ -1789,6 +1803,8 @@ type claimGateDecision struct {
 	ReadyKey     string             `json:"ready_key,omitempty"`
 	Base         *baseRed           `json:"base,omitempty"`       // set when stopped_by is base_red
 	BaseError    string             `json:"base_error,omitempty"` // why the default branch could not be read
+	// Context is set when stopped_by is agent_context.
+	Context *foreman.ContextRefusal `json:"context,omitempty"`
 }
 
 // ---- the default branch ----

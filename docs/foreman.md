@@ -187,6 +187,14 @@ run started with two free slots fills both, two lanes that close together are bo
 idle foreman does not run `hyp claim` on every tick. The pause, halt, budget and quota gates are
 checked before each claim.
 
+**A refused agent-context file.** While a refusal is recorded (`docs/lanes.md`, "Claiming a lane"),
+`can-claim` stops with `agent_context`: the reason gives the file, the commit and what makes it
+trusted, and `--json` adds `context` (`kind`, `reason`, `head`, `checked_at`). It runs no check of
+its own, so the answer holds until the foreman or a claim has seen a check pass. A halt, a pause
+and a spent budget are given first, and it is given before `foreman_run`. A refusal that cannot be
+read is an error (exit 1), not an answer. hyp's screen says that claims wait on its top line and at
+the foot of the map, and the foreman panel gives the refusal and how long ago it was checked.
+
 **A red default branch.** A lane started from a broken base spends quota on a failure that is not
 its own, so just before each claim (`hyp foreman can-claim` without `--running`, after every other
 gate) Go reads the check verdict of the head commit of the default branch of origin's repository,
