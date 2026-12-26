@@ -331,6 +331,30 @@ Nothing runs unsandboxed instead:
 
 A `--self` lane is the operator's session: neither it nor its commands are sandboxed.
 
+### Resource limits
+
+Each headless turn, and each run of `verify`, `pre_pr`, `cleanup` and a rebase's verify, is a
+run of its own under `host.lane_processes` and `host.lane_memory_mb` (`docs/adapter.md`, "Lane
+limits"; ADR 0042). `hyp` counts the run's processes every 100 ms: the first one, those in its
+process group, and all they start. Processes and threads count alike. Memory is what is resident
+or swapped, a shared page counted once.
+
+A run that reaches the process limit, or passes the memory limit, is killed whole. Only that run:
+the foreman, the other lanes and the lane's other runs go on. The reason names the key:
+
+- a turn ends as failed: `the headless turn: it reached host.lane_processes (…) and was stopped`;
+- a verify or `pre_pr` fails, with that line in place of an exit code and at the end of its
+  output.
+
+On Linux 5.14 and later a sandbox also has a kernel limit on processes, a quarter (at least 64)
+above `lane_processes`, counted for that sandbox alone: past it `fork` fails, however fast the
+processes start. The kernel does not hold root to it. Lane processes are also marked to be
+killed first if the host runs out of memory.
+
+The watch is weaker than a kernel limit (ADR 0042, "Limits"). There are no limits on a system
+that is not Linux, or on a `--self` or `agy` session, apart from the `pre_pr` that `hyp push`
+runs for it.
+
 `hyp claim` writes this to `<state>/hyperion/<project>/<item>.settings.json`, outside every
 worktree, and the lane's runner starts `claude --settings` with it, at every turn, so an
 agent cannot take its hooks out. Each command carries `--project P --item I`. A project that
