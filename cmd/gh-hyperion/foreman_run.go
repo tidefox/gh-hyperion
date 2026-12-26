@@ -74,15 +74,9 @@ func hypLimit(command string) time.Duration {
 // longLimit is how long a push or rebase of a's project may run: longer than every wait and
 // check either may do within its own limits, so only one that hangs is ended.
 func longLimit(a *adapter.Adapter) time.Duration {
-	turn := time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
-	// A rebase does the most: commands.verify, then its push's commands.pre_pr. own is the
-	// limit hyp rebase sets itself, which it must reach first to put the branch back.
-	checks, own := 2*turn, 2*time.Hour
-	if a.Host.VerifySlots > 0 { // each may first wait as long for a slot
-		checks, own = checks+2*turn, own+2*turn
-	}
-	// The margins are for the fetch, the scans, the push and the pull request.
-	return max(longTimeout, checks+15*time.Minute, own+5*time.Minute)
+	// A rebase does the most, so its own limit covers a push too. It must reach that limit
+	// first, with time left to put the branch back.
+	return max(longTimeout, rebaseLimit(a)+5*time.Minute)
 }
 
 // longLimitKey is the context key under which the foreman hands execHyp the longLimit.
