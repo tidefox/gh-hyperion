@@ -24,6 +24,7 @@ const (
 	HoldLanes    = "lanes"    // the claim would make a lane this foreman cannot open
 	HoldCheckout = "checkout" // the main checkout cannot be fast-forwarded
 	HoldAdapter  = "adapter"  // the adapter on main is newer than this binary
+	HoldContext  = "context"  // the agent-context check refuses every claim (ADR 0040)
 )
 
 // ClaimHold is why the next claim waits although the gates are open.
@@ -36,6 +37,9 @@ const (
 	ClaimQuota  = "quota"  // a quota gate refused it
 	ClaimBusy   = "busy"   // another claim or plan holds the lock
 	ClaimFailed = "failed" // no answer about the board
+	// ClaimRefused is the agent-context check refusing, which holds for every item; Text is
+	// what Prepare then holds with, so that it is logged once.
+	ClaimRefused = "refused"
 )
 
 // ClaimResult is one claim's outcome: what to log, and for ClaimQuota what makes it news.
@@ -292,6 +296,9 @@ func (c *Claiming) one(ctx context.Context) string {
 		c.Log("main checkout ready; claiming resumed")
 	}
 	c.clear(HoldLanes)
+	if _, ok := c.clear(HoldContext); ok {
+		c.Log("agent-context files trusted; claiming resumed")
+	}
 	if c.Dry {
 		c.Log("  would claim the next item")
 		c.armed = false
@@ -327,6 +334,13 @@ func (c *Claiming) one(ctx context.Context) string {
 		return ""
 	case ClaimBusy:
 		c.Log("not claiming yet: " + r.Text)
+		return ""
+	case ClaimRefused:
+		c.armed = true // asked again once the check passes
+		c.clear("claim quota")
+		if c.news(HoldContext, r.Text) {
+			c.Log("not claiming: " + r.Text + " (running lanes go on)")
+		}
 		return ""
 	default:
 		c.armed = true

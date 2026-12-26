@@ -38,8 +38,16 @@ that comes before the board's is the claim lock (step 5).
    into the default branch with a code-owner `APPROVED` review on the final head against
    `CODEOWNERS` of the base before the merge, or an owner's verified signature, never
    `web-flow`). Provenance is cached by commit SHA in the state directory. An API error
-   refuses the claim (fail closed). If provenance does not hold, the claim refuses, the item
-   moves to Needs you naming the file and commit, and `context_refused` is journaled.
+   refuses the claim (fail closed). If the files differ or provenance does not hold, the claim
+   refuses and `context_refused` is journaled. The cause is the project's, not the item's, so
+   **the item stays Ready**: it is not moved, converted or commented on
+   ([`adr/0040-context-refusal-holds-claims.md`](adr/0040-context-refusal-holds-claims.md)).
+   The refusal is kept in the state directory (`foreman.context`) until a check passes.
+   `hyp foreman run` then claims nothing, while running lanes go on: it runs the check again
+   before its next claim once the default branch has moved, and every ten minutes besides (an
+   approval given after the merge moves nothing). `hyp status`, `hyp brief --me` and the
+   foreman's log give the file, the commit and what makes it trusted: a pull request that a
+   code owner other than its author approved (or an owner's signed commit).
 5. Take the item's **claim lock** on GitHub ([`adr/0019-several-hosts-one-board.md`](adr/0019-several-hosts-one-board.md)):
    create the reference `refs/hyperion/claims/<item>` (the board item's ID) in the repository
    of `project.base`'s remote, through the API as the App, never `--repo`: every host must

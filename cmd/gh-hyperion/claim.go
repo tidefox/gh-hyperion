@@ -628,7 +628,7 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 		return lane.Info{}, err
 	}
 	if err := verifyClaimContext(ctx, a, root, jr, app, inst, rem, stderr); err != nil {
-		return lane.Info{}, handleContextRefusal(ctx, a, root, t, jr, item, err, stderr)
+		return lane.Info{}, handleContextRefusal(a, jr, item, err, stderr)
 	}
 
 	// Every refusal is behind us: take the item's claim lock on GitHub (ADR 0019). A host that
@@ -808,7 +808,7 @@ func verifyClaimContext(ctx context.Context, a *adapter.Adapter, root string, jr
 	}
 	defer gh.Close()
 
-	api := agentctx.NewRESTClient(apiBase, gh.Client.Token(), nil)
+	api := &headRecorder{API: agentctx.NewRESTClient(apiBase, gh.Client.Token(), nil)}
 	_, err = agentctx.Verify(ctx, agentctx.VerifyInput{
 		API:       api,
 		Owner:     rem.Owner,
@@ -818,99 +818,38 @@ func verifyClaimContext(ctx context.Context, a *adapter.Adapter, root string, jr
 		BaseTree:  baseTree,
 		CachePath: filepath.Join(jr.Root, a.Project.Name, agentctx.CacheFileName),
 	})
+	noteContextCheck(jr, a.Project.Name, api.head, err, stderr)
 	return err
 }
 
-// handleContextRefusal records a context refusal in the journal and, for provenance failures,
-// moves the item to Needs you naming the file and commit (posting one line on an issue;
-// drafts are never converted on refusal). Base mismatches and API errors refuse before any
-// change on GitHub.
-func handleContextRefusal(ctx context.Context, a *adapter.Adapter, root string, t board.Tracker, jr *journal.Journal, item board.Item, cause error, stderr io.Writer) error {
-	var provErr *agentctx.ProvenanceError
-	if errors.As(cause, &provErr) {
-		reason := oneLine(provErr.Error(), 300)
-		if _, jerr := jr.Append(a.Project.Name, item.ID, lanerec.KindContextRefused, map[string]any{
-			"kind":   "provenance",
-			"file":   provErr.File,
-			"commit": provErr.Commit,
-			"reason": reason,
-		}); jerr != nil {
-			fmt.Fprintln(stderr, "claim: could not journal context_refused:", jerr)
-		}
-
-		var notes []string
-		moved := false
-		if item.Status != board.NeedsYou {
-			if _, merr := t.Move(ctx, item.ID, board.NeedsYou); merr != nil {
-				notes = append(notes, fmt.Sprintf("could not move %s to Needs you: %v", item.ID, merr))
-			} else {
-				moved = true
-			}
-		}
-
-		commented := false
-		nyFields := map[string]any{
-			"failure_kind": lanerec.KindContextRefused,
-			"file":         provErr.File,
-			"commit":       provErr.Commit,
-			"reason":       reason,
-		}
-		if item.Repo == "" || item.Number == 0 {
-			commented = true
-			nyFields["no_issue"] = true
-		} else {
-			line := needsYouLine(lanerec.KindContextRefused, fmt.Sprintf("%s at %s: %s", provErr.File, provErr.Commit, provErr.Reason), "")
-			owner, name, _ := strings.Cut(item.Repo, "/")
-			var postErr error
-			if postErr = scanTexts(ctx, root, []string{scanComment}, []string{line}); postErr == nil {
-				var gh *gitHub
-				if gh, postErr = openGitHub(ctx, owner, name, commentPerms, stderr); postErr == nil {
-					defer gh.Close()
-					if postErr = gh.Comment(ctx, owner, name, item.Number, line); postErr == nil {
-						commented = true
-					}
-				}
-			}
-			if postErr != nil {
-				notes = append(notes, fmt.Sprintf("could not comment on %s: %v", item.Ref(), postErr))
-			}
-		}
-		nyFields["commented"] = commented
-		if moved || item.Status == board.NeedsYou {
-			if _, jerr := jr.Append(a.Project.Name, item.ID, lanerec.KindNeedsYou, nyFields); jerr != nil {
-				notes = append(notes, fmt.Sprintf("could not journal needs_you: %v", jerr))
-			}
-		}
-		if len(notes) > 0 {
-			return fmt.Errorf("%w (%s)", cause, strings.Join(notes, "; "))
-		}
-		return fmt.Errorf("%w (moved %s to Needs you)", cause, lane.Describe(item))
+// handleContextRefusal records a context refusal in the journal of the item the claim picked
+// and returns why it refused. The cause is the project's, not the item's, so the item is left
+// as it is: nothing on GitHub or the board changes (ADR 0040).
+func handleContextRefusal(a *adapter.Adapter, jr *journal.Journal, item board.Item, cause error, stderr io.Writer) error {
+	fields := map[string]any{"kind": "api_error", "reason": oneLine(cause.Error(), 300)}
+	refusal, refused := contextRefusal(cause)
+	if refused {
+		fields["kind"] = refusal.Kind
 	}
-
+	var provErr *agentctx.ProvenanceError
 	var mmErr *agentctx.BaseMismatchError
-	if errors.As(cause, &mmErr) {
+	switch {
+	case errors.As(cause, &provErr):
+		fields["file"], fields["commit"] = provErr.File, provErr.Commit
+	case errors.As(cause, &mmErr):
 		files := make([]string, len(mmErr.Diffs))
 		for i, d := range mmErr.Diffs {
 			files[i] = d.Path
 		}
-		if _, jerr := jr.Append(a.Project.Name, item.ID, lanerec.KindContextRefused, map[string]any{
-			"kind":   "base_mismatch",
-			"base":   mmErr.BaseRef,
-			"files":  files,
-			"reason": oneLine(mmErr.Error(), 300),
-		}); jerr != nil {
-			fmt.Fprintln(stderr, "claim: could not journal context_refused:", jerr)
-		}
-		return cause
+		fields["base"], fields["files"] = mmErr.BaseRef, files
 	}
-
-	if _, jerr := jr.Append(a.Project.Name, item.ID, lanerec.KindContextRefused, map[string]any{
-		"kind":   "api_error",
-		"reason": oneLine(cause.Error(), 300),
-	}); jerr != nil {
+	if _, jerr := jr.Append(a.Project.Name, item.ID, lanerec.KindContextRefused, fields); jerr != nil {
 		fmt.Fprintln(stderr, "claim: could not journal context_refused:", jerr)
 	}
-	return fmt.Errorf("agent-context check failed: %w", cause)
+	if !refused {
+		return fmt.Errorf("agent-context check failed: %w", cause)
+	}
+	return fmt.Errorf("%s is still Ready: %w; %s", lane.Describe(item), cause, refusal.Fix())
 }
 
 // authorTrust checks whether a board item's creator may feed a lane's brief: the repository

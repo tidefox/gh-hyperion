@@ -273,18 +273,6 @@ func doctorTrust(ctx context.Context, dir string, line doctorLine, stderr io.Wri
 // claimContextDryRun is verifyClaimContext with the same repository and credentials a claim
 // uses, on a copy of the claim's verdict cache: doctor writes nothing to the state directory.
 func claimContextDryRun(ctx context.Context, a *adapter.Adapter, root string, stderr io.Writer) error {
-	repo := lane.Repo{Dir: root}
-	if err := repo.CheckBase(ctx, a.Project.Base); err != nil {
-		return err
-	}
-	rem, err := claimRepo(ctx, repo, a.Project.Base, "")
-	if err != nil {
-		return err
-	}
-	app, inst, err := claimAppInst(ctx, rem.Owner, rem.Repo)
-	if err != nil {
-		return err
-	}
 	state, err := journal.DefaultRoot()
 	if err != nil {
 		return err
@@ -305,7 +293,7 @@ func claimContextDryRun(ctx context.Context, a *adapter.Adapter, root string, st
 			return err
 		}
 	}
-	return verifyClaimContext(ctx, a, root, &journal.Journal{Root: tmp}, app, inst, rem, stderr)
+	return checkContextAt(ctx, a, root, &journal.Journal{Root: tmp}, stderr)
 }
 
 // trustFix lists, in order, what makes a refused file trusted by the reviewed rule.

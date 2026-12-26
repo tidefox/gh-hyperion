@@ -409,15 +409,12 @@ func TestClaimContextUnreviewedDirectPushMovesToNeedsYou(t *testing.T) {
 			t.Errorf("stderr lacks %q: %q", want, errb)
 		}
 	}
-	// Item must move to Needs you, without setting Lane or converting or making a worktree.
-	if got := e.writes(); len(got) != 1 || got[0] != "SetStatus" {
-		t.Errorf("writes = %v, want [SetStatus] only", got)
+	// The cause is the project's: the item stays Ready, with no comment (ADR 0040).
+	if got := e.writes(); len(got) != 0 {
+		t.Errorf("writes = %v, want none", got)
 	}
-	if st, ok := e.s.Last("SetStatus"); !ok || st.Vars["option"] != "opt_needs_you" {
-		t.Errorf("SetStatus = %+v, want option opt_needs_you", st)
-	}
-	if len(api.comments) != 1 || !strings.Contains(api.comments[0], "2222222222222222222222222222222222222222") {
-		t.Errorf("issue comments = %q, want one Needs you line naming the commit", api.comments)
+	if len(api.comments) != 0 {
+		t.Errorf("issue comments = %q, want none", api.comments)
 	}
 	if ents, _ := os.ReadDir(e.wd); len(ents) != 1 {
 		t.Errorf("refused claim made worktree files: %v", ents)
@@ -476,11 +473,8 @@ func TestClaimContextDraftProvenanceFailureMovesToNeedsYouWithoutConverting(t *t
 	if code != 1 || !strings.Contains(errb, "2222222222222222222222222222222222222222") {
 		t.Fatalf("code = %d, stderr = %q", code, errb)
 	}
-	if got := e.writes(); len(got) != 1 || got[0] != "SetStatus" {
-		t.Errorf("draft provenance failure must not convert draft, got writes = %v", got)
-	}
-	if st, ok := e.s.Last("SetStatus"); !ok || st.Vars["option"] != "opt_needs_you" {
-		t.Errorf("SetStatus = %+v, want opt_needs_you", st)
+	if got := e.writes(); len(got) != 0 {
+		t.Errorf("draft provenance failure must leave the draft as it is, got writes = %v", got)
 	}
 }
 
@@ -564,8 +558,8 @@ func TestClaimContextWebFlowWithoutReviewRefused(t *testing.T) {
 	if !strings.Contains(errb, "3333333333333333333333333333333333333333") {
 		t.Errorf("stderr lacks commit SHA: %q", errb)
 	}
-	if st, ok := e.s.Last("SetStatus"); !ok || st.Vars["option"] != "opt_needs_you" {
-		t.Errorf("SetStatus = %+v, want opt_needs_you", st)
+	if got := e.writes(); len(got) != 0 {
+		t.Errorf("writes = %v, want none", got)
 	}
 }
 

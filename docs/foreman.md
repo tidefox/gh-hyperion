@@ -491,7 +491,9 @@ number of running lanes and the width in force (`lanes: <running>/<width>`, with
 <project.max_lanes>)` when narrowed by `--max-lanes`, `$HYPERION_MAX_LANES` or `[host] lanes`). When
 `foreman.pause` is set, a line shows the pause even when no lanes are running. Without
 `--no-checks`, a line says when the foreman's claims wait because the default branch's CI is red
-(see "A red default branch"). Then one
+(see "A red default branch"). A line also says when claims wait because the agent-context check
+refused one, with the file, the commit and what makes it trusted (`docs/lanes.md`, "Claiming a
+lane"). Then one
 tab-separated line per lane (an item whose Lane is set), by slot: item id, issue reference,
 board status, lane, activity (`working`, `turn-ended`, `permission-prompt`, `choked`, `stale`,
 `parked`, `operator` for an operator-run lane, or `other-host` for a lane another host
@@ -509,7 +511,8 @@ other reader of the same word: it briefs the operator on the project, from the b
 journals and open pull requests, as `hyp next` reads them (it runs the same code once, so the
 two cannot disagree). It changes nothing on GitHub or the board. Sections, in this order:
 
-1. **Needs you**: first, claims waiting because the default branch's CI is red
+1. **Needs you**: first, claims waiting because the agent-context check refused one
+   (`agent-context`) or the default branch's CI is red
    (`default-branch`, with the commit and failing checks); pull requests with green CI that await review or are approved, items in
    Needs you and why, stale claim locks (`stale-lock`: a lock on GitHub older than 15 minutes
    on an item the board shows with no lane, with the `hyp lane done --force` that clears it;

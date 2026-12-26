@@ -432,6 +432,9 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	if rep.baseRed != nil {
 		fmt.Fprintf(stdout, "foreman: claims wait: %s (running lanes go on)\n", rep.baseRed)
 	}
+	if c := rep.context; c != nil {
+		fmt.Fprintf(stdout, "foreman: claims wait: %s (checked %s ago; running lanes go on)\n", c, foreman.Age(rep.now, c.CheckedAt))
+	}
 	for _, line := range formatQuotaStatus(rep.quotas) {
 		fmt.Fprintln(stdout, line)
 	}
@@ -458,6 +461,7 @@ type statusReport struct {
 	paused   *foreman.Pause
 	halted   *foreman.Pause
 	baseRed  *baseRed
+	context  *foreman.ContextRefusal
 	quotas   []quota.PoolCheck
 	now      time.Time
 	root     string
@@ -588,7 +592,11 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 			fmt.Fprintln(stderr, "status: claim locks:", oneLine(lerr.Error(), 200))
 		}
 	}
-	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, halted: halted, baseRed: red, quotas: quotas, now: e.now, root: e.root, project: e.a.Project.Name}, nil
+	refusal, err := foreman.ReadContextRefusal(e.jr, e.a.Project.Name)
+	if err != nil {
+		fmt.Fprintln(stderr, "status: agent-context refusal:", oneLine(err.Error(), 200))
+	}
+	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, halted: halted, baseRed: red, context: refusal, quotas: quotas, now: e.now, root: e.root, project: e.a.Project.Name}, nil
 }
 
 func laneRank(s string) int {

@@ -565,6 +565,9 @@ func (f *foremanClaims) prepare(ctx context.Context) *foreman.ClaimHold {
 	if why := mainSkew(f.root); why != "" {
 		return &foreman.ClaimHold{Kind: foreman.HoldAdapter, Reason: why}
 	}
+	if why := f.contextHold(ctx, def); why != "" {
+		return &foreman.ClaimHold{Kind: foreman.HoldContext, Reason: why}
+	}
 	return nil
 }
 
@@ -591,6 +594,9 @@ func (f *foremanClaims) claim(ctx context.Context) foreman.ClaimResult {
 		var none *lane.NoneError
 		var busy *claimBusyError
 		msg := strings.Join(strings.Fields(err.Error()), " ")
+		if r, refused := contextRefusal(err); refused {
+			return foreman.ClaimResult{Outcome: foreman.ClaimRefused, Text: r.String()}
+		}
 		switch {
 		case errors.As(err, &gate): // first: a claim held by quota alone is a NoneError too
 			return foreman.ClaimResult{Outcome: foreman.ClaimQuota, Text: msg, Key: fmt.Sprintf("%s|%s|%s", gate.Pool, gate.Window, gate.Gate)}
