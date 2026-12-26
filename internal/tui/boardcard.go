@@ -178,6 +178,12 @@ func (m Model) cardState(it view.Item) workState {
 		if m.v.Foreman.Halted != nil || m.v.Foreman.Paused != nil {
 			return plain(t.dim("waits for the foreman"))
 		}
+		if m.v.Foreman.Refused != nil {
+			return plain(t.dim("waits for a trusted file"))
+		}
+		if m.v.Foreman.RefusedUnread != "" {
+			return plain(t.dim("cannot tell if claims wait"))
+		}
 		return plain(t.dim("next free lane"))
 	case statusDone:
 		var out []string
