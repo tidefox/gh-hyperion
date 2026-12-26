@@ -74,9 +74,9 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 
 // foremanRestarter is tui.Restarter for the UI that a bare hyp opened (ADR 0037). It starts a
 // foreman as that hyp did (ensureForeman): for the model, effort and width the environment
-// comes first, then hyp settings, then the last run, then the defaults. It keeps the last run's
-// limits (limitArgs, ADR 0039), its interval and the planner being off (modeArgs), and not
-// --attended.
+// comes first, then hyp settings, then the last run, then the defaults, and the planner stays
+// off if it was. It also keeps the last run's limits (limitArgs, ADR 0039) and its interval
+// (modeArgs), and not --attended.
 type foremanRestarter struct {
 	dir  string
 	from int64 // how much of foreman.out there was before the last restart
