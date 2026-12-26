@@ -7,6 +7,8 @@ package sandbox
 import (
 	"context"
 	"fmt"
+	"os"
+	"runtime"
 	"strings"
 )
 
@@ -37,6 +39,16 @@ func (l Limits) Resolve() Limits {
 	}
 	return l
 }
+
+// Watched says whether this system has limits at all: Watch holds nothing but on Linux.
+func Watched() bool { return runtime.GOOS == "linux" }
+
+// KernelHolds says whether the kernel too holds the process limit of a sandboxed run here:
+// from Linux 5.14, and never for root.
+func KernelHolds() bool { return countsPerNamespace() && os.Geteuid() != 0 }
+
+// HostMemoryMB is the host's physical memory, or 0 when it cannot be told.
+func HostMemoryMB() int { return hostMemoryMB() }
 
 // ceiling is where the kernel refuses another process. It is above the limit, so that a run
 // which starts processes without end is seen past the limit, and ended with its name, and does
