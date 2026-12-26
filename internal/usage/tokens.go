@@ -152,6 +152,9 @@ func (lc LaneCost) Describe() string {
 		return "lane cost: an estimate from the drop in quota over the lane, your own sessions included"
 	}
 	t := lc.Turns
+	if t.Measured == 0 {
+		return fmt.Sprintf("lane cost: unknown, no usage was reported (%d headless turns)", t.Turns)
+	}
 	s := fmt.Sprintf("lane cost: $%.2f, %s, measured over %d headless turns", t.CostUSD, t.Tokens, t.Turns)
 	if missing := t.Turns - t.Measured; missing > 0 {
 		s += fmt.Sprintf(" (%d reported no usage)", missing)
