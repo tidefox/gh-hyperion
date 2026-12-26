@@ -105,6 +105,13 @@ the deny list (`HYPERION_DENY`, "The deny list" below),
 above them. A refused path stops the command, like any other overlay error. A secret kept
 anywhere else is not known to `hyp`: do not name a directory that holds one.
 
+Nor may a path show work that is not the lane's own. One that, itself or through a symlink, is,
+holds or is inside the project's main checkout or another lane's directory (of any project on
+this host) is refused, and so is one that is or holds the folder the worktree template puts
+lanes in, such as the folder all projects are in. `hyp claim`, each turn and command, and
+`hyp doctor` (a `FAIL`) check this and name the path and the reason. A command that names
+`{root}` still sees the main checkout read only.
+
 Every sandbox has `HYPERION_SANDBOX=bubblewrap` in its environment, so that a command which
 needs something a sandbox never shows can leave it to the host.
 

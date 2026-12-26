@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/tidefox/gh-hyperion/internal/home"
 	"github.com/tidefox/gh-hyperion/internal/hook"
+	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/sandbox"
 )
@@ -28,6 +30,78 @@ var ErrNotClone = errors.New("the lane was claimed before this host could sandbo
 type Box struct {
 	ReadOnly []string // the host overlay's host.sandbox_read_only
 	Verify   string   // the adapter's commands.verify, as written
+	Worktree string   // the worktree template in force, "" for none
+}
+
+// CheckExtra refuses the host's extra paths when one would show the main checkout at root, a
+// directory of a lane other than the one at own ("" for none), or the folder new lanes are put
+// in: a mount of that shows lanes claimed after it was made.
+func (b Box) CheckExtra(root, own string) error {
+	if len(b.ReadOnly) == 0 {
+		return nil
+	}
+	work := []sandbox.Work{{Path: root, What: "the project's main checkout"}}
+	if b.Worktree != "" {
+		// What comes before the template's first placeholder names no one lane.
+		fixed, _, _ := strings.Cut(WorktreePath(root, b.Worktree, "{type}", "{slug}"), "{")
+		work = append(work, sandbox.Work{Path: filepath.Dir(fixed), What: "the folder lanes are put in", HoldOnly: true})
+	}
+	lanes, err := laneDirs()
+	if err != nil {
+		return fmt.Errorf("sandbox: cannot tell where the other lanes are: %w", err)
+	}
+	for _, dir := range lanes {
+		if own == "" || filepath.Clean(dir) != filepath.Clean(own) {
+			work = append(work, sandbox.Work{Path: dir, What: "another lane's directory"})
+		}
+	}
+	if err := sandbox.CheckApart(b.ReadOnly, work); err != nil {
+		return fmt.Errorf("sandbox: host.sandbox_read_only: %w", err)
+	}
+	return nil
+}
+
+// laneDirs are the directories of the lanes of every project, as the records in the state
+// directory have them. A record that cannot be read is an error: its lane would go unguarded.
+func laneDirs() ([]string, error) {
+	jr, err := journal.New("")
+	if err != nil {
+		return nil, err
+	}
+	projects, err := os.ReadDir(jr.Root)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, p := range projects {
+		if !p.IsDir() {
+			continue
+		}
+		files, err := os.ReadDir(filepath.Join(jr.Root, p.Name()))
+		if err != nil {
+			return nil, err
+		}
+		for _, f := range files {
+			item, ok := strings.CutSuffix(f.Name(), lanerec.StateExt)
+			if !ok || f.IsDir() {
+				continue
+			}
+			rec, err := lanerec.ReadState(jr, p.Name(), item)
+			if errors.Is(err, lanerec.ErrNoState) {
+				continue // finished since the directory was listed
+			}
+			if err != nil {
+				return nil, err
+			}
+			if filepath.IsAbs(rec.Worktree) {
+				out = append(out, rec.Worktree)
+			}
+		}
+	}
+	return out, nil
 }
 
 // rootFor is the main checkout where the command, as the adapter writes it, names it, else "".
@@ -68,6 +142,9 @@ func (b Box) lane(ctx context.Context, rec Info) (sandbox.Spec, error) {
 	git := filepath.Join(rec.Worktree, ".git")
 	if _, err := os.Lstat(filepath.Join(git, "commondir")); !IsClone(rec.Worktree) || err != nil {
 		return none, ErrNotClone
+	}
+	if err := b.CheckExtra(rec.Root, rec.Worktree); err != nil {
+		return none, err
 	}
 	objects, err := objectsOf(ctx, rec.Root)
 	if err != nil {
@@ -188,6 +265,9 @@ func (b Box) TrialHost(ctx context.Context, root, hyp, claude string) error {
 	}
 	if lanes == "" {
 		return errors.New("sandbox: a sandboxed lane needs Hyperion's home, which this host does not use yet: run hyp home move")
+	}
+	if err := b.CheckExtra(root, ""); err != nil {
+		return err
 	}
 	objects, err := objectsOf(ctx, root)
 	if err != nil {
