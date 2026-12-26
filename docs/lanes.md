@@ -524,6 +524,10 @@ other process is, also when an id is used again. A process meant to outlive its 
 daemon, a dev server) is ended too. If one cannot be ended, no turn starts: a `failure` entry
 says why, and the lock file goes on holding the mark.
 
+Linux shows an empty environment for a moment after a process starts, or refuses the read. A
+process of this user that reads so is read again, for at most 100 ms, one wait for all of them,
+before it is taken to have no mark.
+
 What this cannot find:
 
 - A process that dropped `HYPERION_TURN` from its environment (`env -i`) and whose parent is

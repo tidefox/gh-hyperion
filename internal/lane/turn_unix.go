@@ -55,13 +55,8 @@ func (p turnProc) alive() bool {
 // that cannot be told. Linux says it in /proc; elsewhere ps does.
 func processStart(pid int) string {
 	if _, err := os.Stat("/proc/self/stat"); err == nil {
-		b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
-		if err != nil {
-			return ""
-		}
-		// The fields after the command's name, which may hold spaces: state is the first and
-		// starttime, in ticks since the boot, the twentieth.
-		f := strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
+		// state is the first field and starttime, in ticks since the boot, the twentieth.
+		f := statFields(pid)
 		if len(f) < 20 || f[0] == "Z" {
 			return ""
 		}
@@ -75,6 +70,16 @@ func processStart(pid int) string {
 	}
 	_, start, _ := strings.Cut(s, " ")
 	return strings.TrimSpace(start)
+}
+
+// statFields is the fields of /proc/<pid>/stat after the command's name, which may hold spaces,
+// or nil when they cannot be read.
+func statFields(pid int) []string {
+	b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+	if err != nil {
+		return nil
+	}
+	return strings.Fields(string(b[strings.LastIndexByte(string(b), ')')+1:]))
 }
 
 // writeTurnProcs records the turn's processes in the lock file. It writes into the file and
@@ -192,9 +197,9 @@ var killLeftover = func(pid int) { syscall.Kill(pid, syscall.SIGKILL) }
 // turn's mark, and all below either. found is their ids, claude's first when it was among them.
 // Each is signalled by its own id, never by its group, which others may share.
 func endLeftover(p turnProcs) (found []int, err error) {
-	seen := map[turnProc]bool{}
+	seen, bare := map[turnProc]bool{}, map[turnProc]bool{}
 	for deadline := time.Now().Add(stopWait); ; {
-		left := turnLeftovers(p)
+		left := turnLeftovers(p, bare)
 		if len(left) == 0 {
 			return found, nil
 		}
@@ -224,14 +229,14 @@ func endLeftover(p turnProcs) (found []int, err error) {
 }
 
 // turnLeftovers is the processes of the turn p names that run now, claude first. This process
-// is never one of them.
-func turnLeftovers(p turnProcs) []turnProc {
+// is never one of them. bare is as in marked.
+func turnLeftovers(p turnProcs, bare map[turnProc]bool) []turnProc {
 	var roots []int
 	if p.Harness.alive() {
 		roots = append(roots, p.Harness.PID)
 	}
 	if p.Mark != "" {
-		roots = append(roots, marked(turnMarkEnv+"="+p.Mark)...)
+		roots = append(roots, marked(turnMarkEnv+"="+p.Mark, bare)...)
 	}
 	if len(roots) == 0 {
 		return nil
@@ -250,24 +255,78 @@ func turnLeftovers(p turnProcs) []turnProc {
 	return left
 }
 
+// startingWait bounds the wait for processes whose environment cannot be seen yet. It has been
+// seen to read empty for 12 ms on a busy host.
+var startingWait = 100 * time.Millisecond
+
+// mayBeStarting says whether pid, whose environment read empty or was refused, is worth reading
+// again: a process of this user that has not ended. A zombie and a kernel thread read empty for
+// good. The file of a process that has made itself unreadable is root's, not the user's.
+func mayBeStarting(pid int) (turnProc, bool) {
+	fi, err := os.Stat("/proc/" + strconv.Itoa(pid) + "/environ")
+	if err != nil {
+		return turnProc{}, false
+	}
+	if st, ok := fi.Sys().(*syscall.Stat_t); !ok || int(st.Uid) != os.Geteuid() {
+		return turnProc{}, false
+	}
+	f := statFields(pid) // the flags are the seventh
+	if len(f) < 7 {
+		return turnProc{}, false
+	}
+	const exiting, kernelThread = 0x4, 0x200000 // PF_EXITING, PF_KTHREAD
+	if flags, err := strconv.ParseUint(f[6], 10, 64); err != nil || flags&(exiting|kernelThread) != 0 {
+		return turnProc{}, false
+	}
+	q := procOf(pid)
+	return q, q.Start != ""
+}
+
 // marked lists the processes whose environment holds the entry kv. Linux says it in /proc, for
 // the user's own processes; elsewhere ps appends the environment to the command, where the
 // system lets it be read.
-func marked(kv string) []int {
+//
+// Linux shows an empty environment for a moment after a process starts, or refuses the read. Such
+// a process is read again, for startingWait in all, however many there are. Those still unseen
+// then are put in bare, and are not waited for again, only read.
+func marked(kv string, bare map[turnProc]bool) []int {
 	var pids []int
 	if _, err := os.Stat("/proc/self/environ"); err == nil {
 		dir, err := os.ReadDir("/proc")
 		if err != nil {
 			return nil
 		}
-		for _, d := range dir {
-			pid, err := strconv.Atoi(d.Name())
-			if err != nil || pid <= 1 {
-				continue
-			}
-			b, err := os.ReadFile("/proc/" + d.Name() + "/environ")
+		read := func(pid int) (unseen bool) {
+			b, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/environ")
 			if err == nil && slices.Contains(strings.Split(string(b), "\x00"), kv) {
 				pids = append(pids, pid)
+			}
+			return errors.Is(err, fs.ErrPermission) || err == nil && len(b) == 0
+		}
+		var unseen []int
+		for _, d := range dir {
+			pid, err := strconv.Atoi(d.Name())
+			if err == nil && pid > 1 && read(pid) {
+				unseen = append(unseen, pid)
+			}
+		}
+		for deadline := time.Now().Add(startingWait); ; {
+			unseen = slices.DeleteFunc(unseen, func(pid int) bool {
+				q, ok := mayBeStarting(pid)
+				return !ok || bare[q]
+			})
+			if len(unseen) == 0 {
+				return pids
+			}
+			if time.Now().After(deadline) {
+				break
+			}
+			time.Sleep(2 * time.Millisecond)
+			unseen = slices.DeleteFunc(unseen, func(pid int) bool { return !read(pid) })
+		}
+		for _, pid := range unseen {
+			if q, ok := mayBeStarting(pid); ok {
+				bare[q] = true
 			}
 		}
 		return pids
