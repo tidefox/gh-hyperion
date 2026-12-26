@@ -149,6 +149,9 @@ Where a card stands says how far its work has come.
     the focus, not whether its window can be seen, so a merge watched in an unfocused window plays
     twice. At most the five newest play; the others are in the pile at once. What was merged before
     the UI was opened, and a lane closed without a merge, ram nothing.
+  - A merge that landed while nothing was read, as while the machine slept, is shown when reading
+    goes on. A lane that left the map is forgotten after 10 minutes of reading; a time of more than
+    a minute between two reads does not count.
   - News sends one ring through the ground's dots: green from a merge, blue from a claim, red from a
     step that failed, orange from an item that starts to need the operator.
   - Other cards glide to their new place when their lane goes on, and the map glides from one level or
