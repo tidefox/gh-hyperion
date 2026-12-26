@@ -269,36 +269,68 @@ share, so the foreman paces against them.
 
 ## Verification before CI
 
-The lane plugin's Stop hook runs the adapter's `verify` command. The turn can't end as "done"
-until it passes, or until 2 tries, after which it ends as "failed" with the output. An optional
-second-opinion step (another harness reviews the diff) runs before a human sees the PR. Keep PRs
-small: the planner proposes a split above about 400 changed lines.
+Status: partly built (`docs/adr/0023-prove-a-lane-by-tier.md`; checked against the code on
+2026-12-26).
 
-Proposed stages, in order: `verify` (the lane's Stop hook), the item's done-when check,
-`hygiene` (a deterministic script: no unrelated files, no commented-out code, no weakened or
-deleted tests, no new lint suppressions), then the second opinion
-(`docs/adr/0010-second-opinion-stage.md`), which sees only the diff and the spec. Scripts run
-first, so a model reviews only a diff that is already clean.
+**Built:**
+
+- **Verify.** The lane's Stop hook runs the adapter's `verify` command, read from the project's
+  main checkout and not the lane's worktree. A turn that fails it is sent back once; the second
+  failure ends the turn as failed, with the output in the journal, and the foreman acts on it.
+- **A verdict at the head.** Each run is journaled with the head SHA as `pass`, `fail` or
+  `blocked`; a commit with no run, or a run over a dirty tree, reads as `not_verified`. `hyp
+  push` of a lane goes on only on `pass`. A passing `commands.pre_pr` also writes a `pass`, so
+  a lane with no Stop hook can push.
+- **The tier M reviewer**, the second opinion that is left: before a tier M head is pushed, a
+  fresh reviewer with no tools and no GitHub credential reads the item, the diff and the
+  verdict. Blocking findings wake the lane, up to a cap. It is off unless `review.reviewer`
+  names one, and only a Claude reviewer exists. Operator-run lanes are not reviewed.
+- **Small changes.** The planner's prompt asks for a split above about 400 changed lines
+  (applying a split is not built, phase 5).
+
+**Not built:** a reviewer from another vendor, and the tier counting `CODEOWNERS` before the
+first push: until then the reviewer step reads only class and Size.
+
+**Dropped by ADR 0023:** the done-when check and `hygiene` as stages Hyperion runs (`done_when`
+is prose: the tier M reviewer judges it, and on other tiers the owner does), the test that
+fails at the base for a bug fix, and from ADR 0010 the `[second_opinion]` table, the pinned
+harness with no fallback and the pull-request line naming the reviewer.
 
 ## Autonomy: proof for routine work, people for architecture
 
-Status: accepted (`docs/adr/0014-proof-and-architecture-gates.md`). The operator is asked
-where the project's direction is decided, not at every step.
+Status: accepted (`docs/adr/0014-proof-and-architecture-gates.md`, narrowed by
+`docs/adr/0023-prove-a-lane-by-tier.md`), partly built (checked against the code on
+2026-12-26). The operator is asked where the project's direction is decided, not at every step.
 
-- **Proof is evidence in the journal, keyed to the head commit:** verify passed, the
-  done-when check ran and passed, hygiene passed, the second opinion passed or was skipped
-  with a reason. A bug fix adds a test that failed before the fix. The agent's own account
-  counts for nothing. The pull request body gets the proof as deterministic lines.
-- **A routine item with full proof goes ahead with no question:** claim, lane, push, CI, In
-  review. The operator reviews and merges. A project that wants proof to be enough to merge
-  opts into auto-merge (`docs/adr/0008-auto-merge.md`) under its own branch rules.
-- **Architecture is decided by a person and an agent together.** Code, not a model, marks an
-  item `architecture` from its predicted paths (the adapter names them: ADRs, schemas, the
-  adapter contract, dependency manifests, package boundaries) or from its class. Such an item
-  gets a spec gate before Ready: the agent writes the design or a proposed ADR, and the
-  operator settles it with the agent before any code. A lane whose diff touches an
-  architecture path it did not predict stops and goes to Needs you.
-- A model can raise an item to `architecture`, never lower it.
+**Built:**
+
+- **Two classes.** An item's block says `routine` or `architecture`, and the Ready contract
+  requires one. `/hyp-goal` marks a slice `architecture`; the planner's proposal has no class
+  field. A model may raise a class, never lower it: the skill says so and `hyp board apply`
+  writes only on the operator's yes, but no code refuses a lower class.
+- **The tier follows.** Code derives S, M or L from class, Size and `CODEOWNERS`;
+  `architecture` is tier L, which no model reviews.
+- **Proof.** The verify verdict at the head is in the journal ("Verification before CI"), and
+  the agent's own account is no verdict. The pull request gets one line: tier, verdict at the
+  SHA, paths in scope or the files outside them, and, in the App's comment, CI at the SHA.
+- **Routine work goes ahead:** claim, lane, push, CI, In review. The operator reviews and
+  merges. A project may opt into auto-merge (`docs/adr/0008-auto-merge.md`) under its own
+  branch rules.
+
+**Not built** (decided, and still to build):
+
+- Code marking an item `architecture` from predicted paths the adapter names (ADRs, schemas,
+  the adapter contract, dependency manifests, package boundaries); the adapter has no key for
+  them.
+- The spec gate before Ready: the agent writes the design or a proposed ADR, and the operator
+  settles it with the agent before any code.
+- The human gate on a tier L lane, which also sends the item to Needs you.
+- The stop on a stray diff: a lane whose diff touches an architecture path it did not predict
+  goes to Needs you. `hyp push` only lists the files outside the predicted paths.
+
+**Dropped by ADR 0023:** the done-when check and `hygiene` as stages of proof, the
+fail-at-base test for a bug fix, the rule that a routine item with full proof needs no
+question, and the proof as fixed lines in the pull-request body (now the one line).
 
 ## Attribution
 
@@ -364,20 +396,34 @@ project's board; it lands in the project by PR, never in hidden memory.
 
 ## Harnesses
 
-Contract: launch with a brief, a session id, hooks for heartbeat and wait-blocking, resume by id,
-a headless JSON mode for the planner.
+Status: partly built (checked against the code on 2026-12-26). Each harness is a driver behind
+one interface (`docs/adr/0025-harness-drivers.md`).
 
-| Order | Harness | Fit |
+Contract of a lane Hyperion starts: launch with a brief and a session id, hooks for heartbeat
+and wait-blocking, resume by id, and a headless mode (`docs/adr/0035-remove-rex-now.md`). The
+planner also needs headless JSON.
+
+| Harness | Built | Not built |
 |---|---|---|
-| 1 | Claude Code | Full: `--settings` (the lane's hooks, without touching the project's settings; a plugin dir stays an option for a lane skill), `--session-id`/`--resume`, `-p --json-schema` |
-| 2 | Antigravity CLI (`agy`) | `-p`, `--json-schema`, model and effort flags; `--mode auto --settings <state>/<project>/<item>.settings.json --prompt-interactive` starts a lane (auto mode: nobody answers a permission prompt; per-session `trustedWorkspaces` trusts only the lane's worktree without touching `agy`'s own `settings.json`, removed at `lane done`). Started without hooks (its contract is unverified), so the heartbeat falls back to the screen hash |
-| later | OpenCode, Codex CLI | Adapter slot kept. Use each model vendor's own harness where one exists |
+| Claude Code | Lanes (`--settings` for the lane's hooks, `--session-id`/`--resume`), the planner (`-p --json-schema`), the reviewer | |
+| Antigravity CLI (`agy`) | Named in `harness.order`; an operator-run lane (`hyp claim --self`), pool readings, skills (`hyp harness setup`) | A lane Hyperion starts (it has no headless mode here, so `hyp claim` refuses), hooks, the planner, the reviewer |
+| Codex CLI, OpenCode | A driver and skills (`hyp harness setup`) | Lanes (`harness.order` does not take them), the planner, the reviewer |
 
-Proposed: harnesses by role rather than one order. The front door, lanes, the second opinion
-and the planner each name a harness, a model and a pacing pool, so the scarcest model goes to
-the short, rare work (the front door, review) and lanes spread across subscriptions. Skills stay
-in the open `SKILL.md` form, installed into each harness, so the front door runs wherever there
-is a shell.
+Use each model vendor's own harness where one exists.
+
+**Harnesses by role** (phase 12) is partly built. The aim is that the front door, lanes, the
+reviewer and the planner each get a harness, a model and a pacing pool, so the scarcest model
+goes to the short, rare work (the front door, review) and lanes spread across subscriptions.
+
+- Lanes: **built**, the harness is the first installed one in `harness.order` and the model
+  comes from a pin or, by class, from `[models]`. **Not built:** spreading them across
+  subscriptions.
+- Reviewer: **built**, `review.reviewer` turns it on and names its model; code picks the vendor
+  and pool. ADR 0023 dropped ADR 0010's pinned harness.
+- Planner: **not built** as a role. It runs on Claude Code, with a model from `--model` or
+  `HYPERION_PLANNER_MODEL` and no pool.
+- Front door: **not built** as a role. It runs in whatever session the operator opens. Its
+  skills are in the open `SKILL.md` form, so it can run wherever there is a shell.
 
 ## Processes, not terminals
 
@@ -454,7 +500,9 @@ code on 2026-12-25):
     the verify verdict at the head that `hyp push` requires, the tier, the proof line on the
     pull request, the `architecture` class in an item's block and the tier M reviewer (off
     unless `review.reviewer` names one; only a Claude reviewer exists). ADR 0023 dropped
-    `hygiene` and the done-when check as stages. Missing:
+    `hygiene` and the done-when check as stages and the fail-at-base test. Missing:
+    - the tier does not count `CODEOWNERS` before the first push, so an XS or S item on an
+      owned path is pushed unreviewed;
     - code does not mark an item `architecture` from its predicted paths;
     - no spec gate before Ready;
     - a tier L lane gets no human gate and does not go to Needs you for being tier L;
