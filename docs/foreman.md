@@ -376,7 +376,7 @@ prints a JSON verdict:
 | `pending` | Checks are running or queued, inside their deadlines | |
 | `green` | Every check that counts passed (`success`, `neutral`, `skipped`) | |
 | `red` | A check failed, or the branch conflicts with its base | `ci_failed` (`failure`, `timed_out`), `ci_cancelled`, `ci_infra` (`startup_failure`, `stale`, a job never started), `action_required`, `conflict` |
-| `no-start` | A check was still queued, or none reported, `deadlines.ci_start_minutes` after the push | `ci_no_start` |
+| `no-start` | A check was still queued, or none reported, `deadlines.ci_start_minutes` after the push (`deadlines.ci_minutes` while GitHub has not judged mergeability, below) | `ci_no_start` |
 | `deadline` | Checks were not done `deadlines.ci_minutes` after the push | `ci_deadline` |
 | `merged`, `closed` | The pull request itself ended; `closed` means without a merge | `pr_closed` |
 
@@ -392,6 +392,10 @@ Rules the verdict keeps:
   app's check and a commit status stay `ci_failed`, and so does a mix with a really failed job.
 - Red comes before the deadlines: a failure is reported at once, not when the clock runs out.
   A conflict comes first of all, since GitHub may not run the checks of a conflicting branch.
+- GitHub answers `unknown` for a while when it is working out again whether a branch conflicts,
+  as after the base moved. An open pull request with no checks and that answer is `pending`
+  past `deadlines.ci_start_minutes`; still `unknown` at `deadlines.ci_minutes`, it is
+  `no-start`.
 - A rerun replaces the run it follows, per check name, so an old failure cannot hold a
   branch red.
 - If branch protection marks some checks required (`isRequired`, which needs no administration
