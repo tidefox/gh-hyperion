@@ -349,6 +349,19 @@ func limitArgs(last foreman.RunInfo, until time.Time) (args []string) {
 	return args
 }
 
+// modeArgs are the flags that keep how a run was asked to work in the one that replaces it:
+// the tick interval and the planner being off. --attended is never one of them: nothing says
+// that the person is still there. Only the UI's restart takes them.
+func modeArgs(last foreman.RunInfo) (args []string) {
+	if last.Interval > 0 {
+		args = append(args, "--interval", strconv.Itoa(last.Interval))
+	}
+	if last.PlanOff {
+		args = append(args, "--plan=false")
+	}
+	return args
+}
+
 func foremanStopCmd(args []string, stdout, stderr io.Writer) int {
 	var dir string
 	fs := flag.NewFlagSet("foreman stop", flag.ContinueOnError)

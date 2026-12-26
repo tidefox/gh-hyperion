@@ -75,7 +75,8 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 // foremanRestarter is tui.Restarter for the UI that a bare hyp opened (ADR 0037). It starts a
 // foreman as that hyp did (ensureForeman): for the model, effort and width the environment
 // comes first, then hyp settings, then the last run, then the defaults. It keeps the last run's
-// limits (limitArgs, ADR 0039).
+// limits (limitArgs, ADR 0039), its interval and the planner being off (modeArgs), and not
+// --attended.
 type foremanRestarter struct {
 	dir  string
 	from int64 // how much of foreman.out there was before the last restart
@@ -112,7 +113,19 @@ func (r *foremanRestarter) Restart() error {
 	if st, err := os.Stat(filepath.Join(state, foremanOutFile)); err == nil {
 		r.from = st.Size()
 	}
-	return ensureForeman(r.dir, limitArgs(info, end)...)
+	if err := ensureForeman(r.dir, append(limitArgs(info, end), modeArgs(info)...)...); err != nil {
+		return err
+	}
+	if info.Attended {
+		// In the log, which the screen's foreman panel shows beside the new run.
+		log := &foremanLog{out: io.Discard}
+		log.open(state)
+		log.line("restarted without a stop: --attended was dropped, so no claim takes a human-gated item")
+		if log.file != nil {
+			log.file.Close()
+		}
+	}
+	return nil
 }
 
 // Why is the crash the foreman wrote to standard error, else the error it logged, else the

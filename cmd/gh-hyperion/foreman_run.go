@@ -28,7 +28,8 @@ import (
 
 const (
 	turnPoll    = 2 * time.Second
-	minInterval = 5 // seconds
+	minInterval = 5  // seconds
+	defInterval = 60 // seconds, without --interval
 	opTimeout   = 10 * time.Minute
 	longTimeout = 125 * time.Minute // a review; the least a push or rebase gets (longLimit)
 	planTimeout = 8 * time.Minute   // over the planner's own 3 minutes plus the board writes
@@ -195,7 +196,7 @@ func parseRunFlags(args []string, stderr io.Writer) (*flag.FlagSet, *runFlags, b
 	fs := flag.NewFlagSet("foreman run", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.StringVar(&r.dir, "C", ".", "a directory in the project")
-	fs.IntVar(&r.interval, "interval", 60, "seconds between ticks")
+	fs.IntVar(&r.interval, "interval", defInterval, "seconds between ticks")
 	fs.IntVar(&r.o.maxLanes, "max-lanes", 0, "effective lane width (1 to project.max_lanes; default $HYPERION_MAX_LANES, then project.max_lanes)")
 	fs.BoolVar(&r.claim, "claim", true, "claim from Ready while a lane slot is free")
 	fs.IntVar(&r.maxClaims, "max-claims", 0, "at most this many claims in this run")
@@ -292,7 +293,10 @@ func foremanRunCmd(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
 	defer stop()
 	info := foreman.RunInfo{PID: os.Getpid(), Since: clock().UTC(), Dir: root, Model: o.model, Effort: o.effort, MaxLanes: width.Value,
-		Until: until, MaxClaims: maxClaims, ClaimOff: !claim}
+		Until: until, MaxClaims: maxClaims, ClaimOff: !claim, PlanOff: !f.plan, Attended: o.attended}
+	if interval != defInterval {
+		info.Interval = interval
+	}
 	// A dry run acts on nothing, so it may look beside a running foreman and holds nobody off.
 	if !dry {
 		release, err := foreman.HoldRun(jr, name, info)
