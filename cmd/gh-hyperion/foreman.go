@@ -1739,9 +1739,9 @@ func foremanCanClaimCmd(args []string, stdout, stderr io.Writer) int {
 }
 
 const (
-	stopContext               = "agent_context" // the recorded refusal (ADR 0040)
-	stopQuota                 = foreman.StopQuota
-	gateParked quota.GateKind = "parked"
+	stopContext                = "agent_context" // the recorded refusal (ADR 0040)
+	stopQuota                  = foreman.StopQuota
+	gateParked  quota.GateKind = "parked"
 )
 
 // harnessPools returns the pool names governing harness: every pool configured for harness
