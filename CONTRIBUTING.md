@@ -38,9 +38,11 @@ GitHub deletes the branch when its pull request merges; then `git fetch --prune`
 ## Pull requests
 
 - One change per pull request, on its own branch, into `main`.
-- Commits land on `main` as they are (rebase merge), so make each one clean: a conventional
-  subject (`feat(scope): summary`, at most 72 characters), a blank line, a body that says why.
-  Squash fixups before asking for review.
+- A pull request lands on `main` as one squashed commit
+  ([ADR 0018](docs/adr/0018-merge-methods.md)): its title becomes the subject and its commits'
+  messages the body. So the title and each commit need a conventional subject
+  (`feat(scope): summary`, at most 72 characters, no emoji), and each commit a blank line and a
+  body that says why. Squash fixups before asking for review.
 - CI must be green: `test`, `gitleaks`, `attribution`, `commits`, `govulncheck`, `zizmor`.
 - A decision that is hard to reverse needs an ADR in the same pull request
   ([`docs/adr/0002-repo-governance.md`](docs/adr/0002-repo-governance.md)).

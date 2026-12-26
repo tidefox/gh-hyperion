@@ -340,20 +340,20 @@ until `resume` removes it. `hyp plan` still shapes the board during a halt: it c
 
 ### Operator intercepts
 
-Decided in `docs/adr/0024-operator-intercepts.md`; **not yet built** (each is its own slice, and
-changes this section in its pull request). Only the operator runs them, from a session on a host
-that holds the project's state and outside any lane's worktree; a lane runs only `hyp lane
-report`. None adds a board Status, and a note or reason is scanned with `commands.scan` and kept
-to one size-capped line.
+Decided in `docs/adr/0024-operator-intercepts.md`, and built, but for one part: the foreman does
+not yet wake an idle lane just to read a note (`docs/lane-contract.md`). Only the operator runs
+them, from a session on a host that holds the project's state and outside any lane's worktree; a
+lane runs only `hyp lane report`. None adds a board Status, and a note or reason is scanned with
+`commands.scan` and kept to one size-capped line.
 
 | Command | Journal | Status after | The foreman next |
 |---|---|---|---|
-| `hyp lane say <item> "<msg>"` | `say` | unchanged | Wakes an idle lane once, with fixed text, to read the note under Operator note in its brief; a working lane reads it next turn; shown once. No wake budget spent. An operator-run lane is not woken. Refuses an item with no lane |
+| `hyp lane say <item> "<msg>"` | `say` | unchanged | Carries the note under Operator note in the lane's next brief, shown once; a working lane reads it next turn. No wake budget spent. **Not built:** waking an idle lane once to read it. Refuses an item with no lane |
 | `hyp lane hold <item>` | `hold` | unchanged | Takes no act on the lane: no wake, reopen, escalation, deadline failure or move to In review. The slot stays taken; `hyp status` shows it held; a merged pull request still closes it. Idempotent |
 | `hyp lane release <item>` | `release` | unchanged | Resumes normal ticks; deadlines and the wake budget count from the release. Idempotent; does not clear a halt |
 | `hyp lane stop <item> [--to Ready\|Inbox]` | `stop` | Ready (default) or Inbox, Lane cleared | Ends the lane's turn with its processes and frees the slot; keeps the branch, worktree and any open pull request. A later claim refuses to overwrite the kept branch and names it |
-| `hyp lane override <item> --reason <text>` (built) | `override` (reason, gate, head SHA), then a `say` carrying the reason | the status it left (In progress), lane intact | The reason reaches the lane as an operator note in its next brief; the wake budget for that kind starts over, as at any Needs you. Refuses without a reason (exit 2), an item not in Needs you, or an unlisted gate, changing nothing. `hyp stats` counts overrides |
-| `hyp foreman halt [--reason text]` (built; see Halt above) | `foreman_halt`, `foreman_resume` | unchanged | Claims nothing and acts on no lane, as if all were held, until `hyp foreman resume` (which clears a pause too). No session is killed; `hyp status` and `hyp brief` show it |
+| `hyp lane override <item> --reason <text>` | `override` (reason, gate, head SHA), then a `say` carrying the reason | the status it left (In progress), lane intact | The reason reaches the lane as an operator note in its next brief; the wake budget for that kind starts over, as at any Needs you. Refuses without a reason (exit 2), an item not in Needs you, or an unlisted gate, changing nothing. `hyp stats` counts overrides |
+| `hyp foreman halt [--reason text]` (see Halt above) | `foreman_halt`, `foreman_resume` | unchanged | Claims nothing and acts on no lane, as if all were held, until `hyp foreman resume` (which clears a pause too). No session is killed; `hyp status` and `hyp brief` show it |
 
 `override` lifts only the same-failure Needs you (the same failure kind and signature twice in a
 row, a kind a wake can fix, whose reason says "same failure twice") and the one `hyp lane report`

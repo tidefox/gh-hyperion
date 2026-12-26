@@ -1,6 +1,7 @@
 # Hyperion plan
 
-Status: draft, 2026-12-11. The design and build order for the first version.
+The design and the build order. Each part below says what is built; the contracts the code keeps
+are in the other files of `docs/`.
 
 ## What it is
 
@@ -134,7 +135,8 @@ Status: accepted (`docs/adr/0024-operator-intercepts.md`). The front door is for
 intercepts are for a lane already running. Six acts, all the operator's, none adding a board
 status, each a `hyp` command with one meaning:
 
-- `hyp lane say <item> "<msg>"` puts a note in the lane's next brief and wakes an idle lane once.
+- `hyp lane say <item> "<msg>"` puts a note in the lane's next brief. Waking an idle lane once to
+  read it is not built.
 - `hyp lane hold <item>` and `hyp lane release <item>` stop and restart the foreman's acts on one
   lane; the session is left alone.
 - `hyp lane stop <item> [--to Ready|Inbox]` stops the lane's turn and frees the slot, keeping the
@@ -351,8 +353,8 @@ Hyperion supplies the mechanism; the project supplies the policy and the enforce
 1. **Stamp:** each lane's worktree gets a `commit-msg` hook that appends the trailer from the
    lane's harness and model (`HYPERION_HARNESS`, `HYPERION_MODEL`, set at launch) and the
    `human_coauthor` line. The harness's own attribution is turned off at launch where the
-   harness allows it, so the trailer is not doubled. `scripts/commit-msg` is that hook; this
-   repository uses it by hand until lanes install it.
+   harness allows it, so the trailer is not doubled. In this repository `scripts/commit-msg` does
+   the same for a session outside a lane.
 2. **Policy:** the adapter's `[attribution]` table turns it off or changes the trailer.
 3. **Catch early:** `hyp attribution check <base> <head>` from the project's pre-push hook.
 4. **Enforce:** the same command as a required check in the project's CI, over every commit
@@ -391,8 +393,9 @@ and `plan_held` on the item. The names are a vocabulary the brief and the hooks 
 `<item>.heartbeat`, only ever the latest.
 
 The brief (`hyp brief` writes it again) is plain markdown built from the issue, the journal and
-the last failure, so any harness or human resumes from the same text. A failure seen twice drafts a "lesson" item for the
-project's board; it lands in the project by PR, never in hidden memory.
+the last failure, so any harness or human resumes from the same text. `/hyp-retro` proposes a
+problem seen twice as an Inbox draft; what is learned lands in the project by PR, never in
+hidden memory.
 
 ## Harnesses
 
@@ -433,30 +436,33 @@ Status: accepted (`docs/adr/0034-foreman-and-lanes-without-rex.md`), and built. 
 and carries out the plan's ops; the decisions are Go. A lane's turn is `hyp lane headless`,
 which runs the harness `claim` chose from the lane's record.
 
-## Repo skeleton
+## Repo layout
+
+Each package's own comment says more (`go doc ./internal/<name>`).
 
 ```
-go.mod       module github.com/tidefox/gh-hyperion
-cmd/gh-hyperion/main.go
+cmd/gh-hyperion/   the commands: flags, output, and the calls into internal/
 internal/
-  adapter/   adapter parse + validate (.hyperion.toml)
-  board/     Tracker interface; GitHub Projects (drafts, status, convert at claim)
-  lane/      the claim's pick, worktree and its files, brief, harness launch spec
-  lanerec/   the lane record and journal kinds the hooks share (no board, no credential)
-  watch/     one-pass check read: terminal states, never-started, deadlines
-  foreman/   wake budget, choke detection, the per-lane plan (`hyp tick`)
-  planner/   headless JSON call, validator, fallback order
-  notify/    interface; GitHub (assign, mention, review request)
-  journal/   append-only JSONL per item
-  attribution/ trailer check (pre-push, CI) and the lane's commit-msg stamp
-  hook/      `hyp hook <event>`: heartbeat, wait-blocker, verify
-harness/     (not yet: the Claude hooks are `claude --settings <state>/<project>/<item>.settings.json`,
-              which claim writes outside the worktree, so no plugin directory is needed; a lane skill would go here)
-schema/      adapter, planner output, brief, journal
-docs/        plan.md, adapter.md, lane-contract.md
-testdata/    fake gh responses
-scripts/     scrub.sh (gitleaks, deny list and attribution before push)
-.github/     ci.yml (vet, test, gitleaks, attribution), hyperion-bots.txt
+  adapter/ home/ settings/ trust/    .hyperion.toml, the host's files and settings, trusted repositories
+  board/ changes/ labels/            GitHub Projects behind a Tracker, change sets, label sync
+  ghapp/ tokencache/ push/           acting as the GitHub App: tokens, push, fetch
+  lane/ lanerec/ hook/ driver/       the claim, worktree and brief; the lane record; lane hooks; harness drivers
+  sandbox/ cmdenv/                   the bubblewrap command, and the environment commands run in
+  foreman/ watch/                    what the foreman decides, and one bounded look at CI
+  planner/                           the planner's and the reviewer's call, and the check of the answer
+  usage/ stats/ ciledger/            quota pools and pacing, factory figures, CI minutes
+  view/ opbrief/ tui/ conductor/     the read model, the operator's brief, the terminal UI and its conversation
+  journal/                           append-only JSONL per item
+  agentctx/                          the check of agent-context files against the default branch
+  attribution/ commitmsg/ checkfix/  checks of commits
+  gittest/                           keeps tests that run git off the real repository
+schema/      adapter, board changes, planner output
+docs/        this plan, the contracts, adr/
+plugins/     the Claude Code sidebar
+.agents/     the skills
+testdata/    fake gh responses and state directories
+scripts/     scrub.sh (gitleaks, deny list, commit checks before a push), hooks, setup
+.github/     ci.yml, the main ruleset, CODEOWNERS, hyperion-bots.txt
 ```
 
 ## Build order (each phase works alone, by hand first)
