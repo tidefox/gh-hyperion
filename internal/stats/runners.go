@@ -125,9 +125,9 @@ func computeRunners(lanes []LaneRun, prByNum map[int]PR, weekly map[string]strin
 					s.QuotaMerged++
 				}
 			}
+			s.TurnsWithoutResult += turns.Turns - turns.Measured
 			if turns.Measured > 0 {
 				s.MeasuredLanes++
-				s.TurnsWithoutResult += turns.Turns - turns.Measured
 				usd += turns.CostUSD
 				tokens = tokens.Add(turns.Tokens)
 				if merged {

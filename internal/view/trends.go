@@ -114,6 +114,9 @@ type DayNumbers struct {
 	// estimate, not a bill).
 	Measured int     `json:"measured"`
 	CostUSD  float64 `json:"cost_usd"`
+	// Unmeasured is how many headless turns ended that day and reported no usage: CostUSD is
+	// short by what they spent.
+	Unmeasured int `json:"unmeasured,omitempty"`
 	// ClaimToMerge is the median time from the claim to the merge of the day's merges; zero
 	// when there were none. The journals date a merge by the close of its lane.
 	ClaimToMerge time.Duration `json:"claim_to_merge,omitempty"`
@@ -158,6 +161,7 @@ func (b builder) trends(v *View, snap foreman.Snapshot) {
 		return
 	}
 	v.Trends.Days, v.Trends.Cost = days(b.o.Project, journals, v.Trends.Since, b.now)
+	b.countUnmeasured(v, runs)
 
 	items := map[string]foreman.SnapshotItem{}
 	for _, it := range snap.Items {
@@ -253,6 +257,94 @@ func days(project string, journals stats.JournalData, since, now time.Time) ([]D
 		return cmp.Or(cmp.Compare(b.CostUSD, a.CostUSD), cmp.Compare(a.Item, b.Item))
 	})
 	return out, byItem
+}
+
+// countUnmeasured counts on each day the turns that ended on it and reported no usage. It
+// reads each item's journal whole: what shows that a run's last turn is over may be in the
+// next run.
+func (b builder) countUnmeasured(v *View, runs []stats.LaneRun) {
+	seen := map[string]bool{}
+	for _, r := range runs {
+		if seen[r.Item] {
+			continue
+		}
+		seen[r.Item] = true
+		for _, end := range b.unmeasuredEnds(v, r.Item) {
+			day := end.UTC().Truncate(24 * time.Hour)
+			for i := range v.Trends.Days {
+				if v.Trends.Days[i].Day.Equal(day) {
+					v.Trends.Days[i].Unmeasured++
+				}
+			}
+		}
+	}
+}
+
+// unmeasuredEnds is when each of the item's turns that reported no usage ended.
+func (b builder) unmeasuredEnds(v *View, item string) []time.Time {
+	read := func() []journal.Entry {
+		entries, err := b.journals().Read(b.o.Project, item)
+		if err != nil {
+			b.problem(v, "trends: %v", err)
+		}
+		return entries
+	}
+	ends, open := lostTurns(read())
+	if open < 0 {
+		return ends
+	}
+	// The last turn may still run. The journal is read again after the look: a turn writes its
+	// usage before it frees its lock.
+	running, err := lane.TurnRunning(b.jr, b.o.Project, item)
+	if err != nil {
+		b.problem(v, "trends: turn of %s: %v", item, err)
+		return ends
+	}
+	if running {
+		return ends
+	}
+	entries := read()
+	ends, last := lostTurns(entries)
+	if last == open {
+		ends = append(ends, turnEnd(entries[open:]))
+	}
+	return ends
+}
+
+// lostTurns is when the turns that another turn or a claim followed, with no usage between,
+// ended. open is where the journal's last turn starts if it has no usage, else -1.
+func lostTurns(entries []journal.Entry) (ends []time.Time, open int) {
+	open = -1
+	for i, e := range entries {
+		switch e.Kind {
+		case usage.KindHeadlessTurn, lanerec.KindClaim:
+			if open >= 0 {
+				ends = append(ends, turnEnd(entries[open:i+1]))
+				open = -1
+			}
+			if e.Kind == usage.KindHeadlessTurn {
+				open = i
+			}
+		case usage.KindTurnUsage:
+			open = -1
+		}
+	}
+	return ends, open
+}
+
+// turnEnd is when the turn that starts entries ended, as near as the journal says: a killed
+// turn writes nothing at its end, so it is the first entry that a verdict on the turn or what
+// came after it left, else the last one there is.
+func turnEnd(entries []journal.Entry) time.Time {
+	for _, e := range entries[1:] {
+		switch e.Kind {
+		case lanerec.KindVerifyPassed, lanerec.KindFailure, lanerec.KindParked, lanerec.KindWake,
+			lanerec.KindReviewWake, lanerec.KindEscalate, lanerec.KindNeedsYou, lanerec.KindClose,
+			lanerec.KindClaim, lane.KindLeftoverEnded, usage.KindHeadlessTurn:
+			return e.Time
+		}
+	}
+	return entries[len(entries)-1].Time
 }
 
 // quotaTrends collects each pool's weekly readings: the latest one, and those every lane's

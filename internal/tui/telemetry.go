@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -582,7 +583,8 @@ func (m Model) todayPanel(w, _ int) []string {
 	}
 	out := m.spaced(m.panelHead(w, title, m.daysNote()...), w)
 	first := true
-	row := func(label, value string, ink func(string) seg, least float64, of func(view.DayNumbers) float64) {
+	// A row with a note stands even when no day has a number for it: the note is what is known.
+	row := func(label, value string, ink func(string) seg, least float64, of func(view.DayNumbers) float64, note ...string) {
 		values := make([]float64, len(days))
 		known := false
 		for i, d := range days {
@@ -592,7 +594,7 @@ func (m Model) todayPanel(w, _ int) []string {
 			}
 			known = known || !math.IsNaN(values[i])
 		}
-		if !known {
+		if !known && len(note) == 0 {
 			return
 		}
 		if !first {
@@ -601,6 +603,9 @@ func (m Model) todayPanel(w, _ int) []string {
 		first = false
 		out = append(out, t.line(w, on, append([]seg{t.second(padTo(label, labelCells, "")), t.bold(padTo(value, valueCells, ""))},
 			t.trend(values, sparkTop(values, least), ink)...), nil))
+		for _, n := range note {
+			out = append(out, t.line(w, on, []seg{t.dim("  " + n)}, nil))
+		}
 	}
 	when := func(ok bool, v float64) float64 {
 		if ok {
@@ -616,8 +621,14 @@ func (m Model) todayPanel(w, _ int) []string {
 	}
 	const counts, minutes = 8, 60 // what a full cell stands for at least
 	row("Merged", said(today.Known, strconv.Itoa(today.Merged)), t.green, counts, func(d view.DayNumbers) float64 { return float64(d.Merged) })
-	row("Spent", said(today.Measured > 0, fmt.Sprintf("$%.2f", today.CostUSD)), t.blue, 0,
-		func(d view.DayNumbers) float64 { return when(d.Measured > 0, d.CostUSD) })
+	spent := said(today.Measured > 0, fmt.Sprintf("$%.2f", today.CostUSD))
+	var short []string
+	if n := today.Unmeasured; n > 0 {
+		spent = cmp.Or(spent, "unknown")
+		short = []string{plural(n, "turn", "turns") + " reported no usage"}
+	}
+	row("Spent", spent, t.blue, 0,
+		func(d view.DayNumbers) float64 { return when(d.Measured > 0, d.CostUSD) }, short...)
 	row("First push green", said(today.Evaluated > 0, fmt.Sprintf("%d of %d", today.Green, today.Evaluated)), t.green, 1,
 		func(d view.DayNumbers) float64 {
 			return when(d.Evaluated > 0, float64(d.Green)/float64(max(1, d.Evaluated)))
