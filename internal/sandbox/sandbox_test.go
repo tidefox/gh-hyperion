@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/tidefox/gh-hyperion/internal/home"
+	"github.com/tidefox/gh-hyperion/internal/sandbox/sandboxtest"
 )
 
 // fakeHost is a made-up user home with every secret in it, and a lane of acme-widgets.
@@ -41,7 +42,7 @@ func newFakeHost(t *testing.T) fakeHost {
 	t.Helper()
 	dir, err := os.MkdirTemp("/var/tmp", "hyp-sandbox-*")
 	if err != nil {
-		t.Skipf("no /var/tmp: %v", err)
+		sandboxtest.Skipf(t, "no /var/tmp: %v", err)
 	}
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	if dir, err = filepath.EvalSymlinks(dir); err != nil {
@@ -204,7 +205,7 @@ func real(t *testing.T) fakeHost {
 	t.Helper()
 	f := newFakeHost(t)
 	if _, err := Trial(context.Background(), f.spec); err != nil {
-		t.Skipf("skipped, no working bwrap on this host, so the sandbox is NOT tested here: %v", err)
+		sandboxtest.Skipf(t, "skipped, no working bwrap on this host, so the sandbox is NOT tested here: %v", err)
 	}
 	return f
 }

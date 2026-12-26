@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tidefox/gh-hyperion/internal/sandbox/sandboxtest"
 )
 
 // hogEnv makes the test binary hold that much memory and wait.
@@ -130,21 +132,21 @@ func TestUlimitScriptSetsTheLimitAndRunsTheCommand(t *testing.T) {
 
 func TestSandboxRefusesProcessesPastItsCeiling(t *testing.T) {
 	if runtime.GOOS != "linux" || !countsPerNamespace() {
-		t.Skip("needs Linux 5.14")
+		sandboxtest.Skipf(t, "needs Linux 5.14")
 	}
 	if os.Geteuid() == 0 {
-		t.Skip("the kernel holds root to no process limit")
+		sandboxtest.Skipf(t, "the kernel holds root to no process limit")
 	}
 	dir, err := os.MkdirTemp("/var/tmp", "hyp-limits-*")
 	if err != nil {
-		t.Skip(err)
+		sandboxtest.Skipf(t, "no /var/tmp: %v", err)
 	}
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	s := Spec{LaneDir: dir, Limits: Limits{Processes: 100}}
 	if _, err := Trial(ctx, s); err != nil {
-		t.Skipf("skipped, no working bwrap on this host, so the kernel's limit is NOT tested here: %v", err)
+		sandboxtest.Skipf(t, "skipped, no working bwrap on this host, so the kernel's limit is NOT tested here: %v", err)
 	}
 	// No watch: the kernel alone stops the 400.
 	cmd, err := Command(ctx, s, "sh", "-c", runaway)
