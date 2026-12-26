@@ -281,7 +281,13 @@ func Evaluate(s Snapshot, lim Limits, since Since, now time.Time) Verdict {
 	if len(counted) == 0 || len(v.Pending) > 0 {
 		waiting := len(counted) == 0
 		unstarted := waiting || len(v.NotStarted) > 0
+		// GitHub runs no checks on a conflicting branch, and answers unknown while it works out
+		// again whether this one is, so a missing check says nothing until deadlines.ci_minutes.
+		unjudged := waiting && s.Mergeable == "unknown"
 		switch {
+		case unjudged && elapsed < lim.CI:
+			v.Verdict = Pending
+			v.Reason = fmt.Sprintf("no checks reported; waiting for GitHub to say whether #%d conflicts with %s", s.Number, s.Base)
 		case unstarted && elapsed >= lim.CIStart:
 			v.Verdict, v.Kind = NoStart, KindCINoStart
 			if waiting {

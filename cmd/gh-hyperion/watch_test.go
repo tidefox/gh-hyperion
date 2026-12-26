@@ -42,8 +42,8 @@ func TestWatchMapsDeadlines(t *testing.T) {
 		_, v, _ := watchVerdict(t, "-C", sub, "acme/widgets#7", "--since", time.Now().Add(-since).Format(time.RFC3339))
 		return v.Verdict
 	}
-	fg.pr = "pr_no_rollup.json"
-	for since, want := range map[time.Duration]string{2 * time.Minute: "pending", 11 * time.Minute: "no-start", 60 * time.Minute: "no-start"} {
+	fg.pr = "pr_no_rollup.json" // GitHub answers unknown for mergeability, so the wait ends at ci_minutes
+	for since, want := range map[time.Duration]string{2 * time.Minute: "pending", 11 * time.Minute: "pending", 60 * time.Minute: "no-start"} {
 		if got := f(since); got != want {
 			t.Errorf("no checks for %s: %s, want %s", since, got, want)
 		}
