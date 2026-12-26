@@ -120,6 +120,10 @@ func lastNoClaim(lines []string) *NoClaim {
 				return &NoClaim{Time: at, Reason: msg}
 			}
 		}
+		// What held the claims before this line holds them no more.
+		if strings.HasSuffix(msg, "claiming resumed") {
+			return nil
+		}
 		// The start line says what already held the claims then; it is not logged again.
 		if strings.HasPrefix(msg, "started: ") {
 			return nil

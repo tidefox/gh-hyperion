@@ -58,6 +58,10 @@ func (m Model) hyperionDoes() (does seg, busy bool) {
 		return t.bold(held("The foreman is not running", "")), busy
 	case f.Paused != nil:
 		return t.bold(held("Paused", f.Paused.Reason)), busy
+	case f.Refused != nil:
+		return t.bold(held("Claims wait for a trusted agent-context file", "")), busy
+	case f.RefusedUnread != "":
+		return t.bold(held("Cannot read whether claims wait", "")), busy
 	}
 	blocked, review := m.needs(m.needing())
 	var wait []string

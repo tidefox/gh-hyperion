@@ -343,6 +343,13 @@ func (m Model) foremanHead() []string {
 	if p := m.v.Foreman.Paused; p != nil {
 		wrap(t.bold, "paused: "+orElse(p.Reason, "no reason given"))
 	}
+	if c := m.v.Foreman.Refused; c != nil {
+		wrap(t.bold, "claims wait: "+c.String())
+		wrap(t.second, "Checked "+formatAge(m.now().Sub(c.CheckedAt))+" ago")
+	}
+	if why := m.v.Foreman.RefusedUnread; why != "" {
+		wrap(t.red, "Cannot read whether claims wait: "+why)
+	}
 	if n := r.NoClaim; n != nil {
 		ago := ""
 		if !n.Time.IsZero() {

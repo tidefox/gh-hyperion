@@ -239,6 +239,12 @@ func (m Model) topParts(f topFit) (left, right []seg) {
 	case m.v.Foreman.Paused != nil:
 		warn(t.bold("foreman paused"))
 	}
+	switch {
+	case m.v.Foreman.Refused != nil:
+		warn(t.bold("claims wait"))
+	case m.v.Foreman.RefusedUnread != "":
+		warn(t.bold("claims wait not known"))
+	}
 	note, old := m.snapshotNote()
 	if f.one {
 		note = strings.TrimPrefix(note, "stale: ")

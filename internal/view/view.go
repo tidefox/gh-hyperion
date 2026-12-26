@@ -130,12 +130,16 @@ type BaseCI struct {
 	Age     time.Duration `json:"age,omitempty"` // Built less Seen; zero if it was never read
 }
 
-// Foreman is the foreman's run (foreman_run.go), and whether it is held, from the pause and
-// halt files.
+// Foreman is the foreman's run (foreman_run.go), and whether it is held, from the pause,
+// halt and agent-context files.
 type Foreman struct {
 	Halted *foreman.Pause `json:"halted,omitempty"`
 	Paused *foreman.Pause `json:"paused,omitempty"`
-	Run    ForemanRun     `json:"run,omitzero"`
+	// Refused is the recorded agent-context refusal: claims wait while there is one (ADR
+	// 0040). RefusedUnread is why it could not be read, which is not the same as none.
+	Refused       *foreman.ContextRefusal `json:"refused,omitempty"`
+	RefusedUnread string                  `json:"refused_unread,omitempty"`
+	Run           ForemanRun              `json:"run,omitzero"`
 }
 
 // Group is the items in one status that a viewer groups by stage.
@@ -351,6 +355,10 @@ func (b builder) foreman(v *View) {
 		b.problem(v, "foreman pause file: %v", err)
 	}
 	v.Foreman = Foreman{Halted: h, Paused: p, Run: b.foremanRun(v)}
+	if v.Foreman.Refused, err = foreman.ReadContextRefusal(b.jr, b.o.Project); err != nil {
+		v.Foreman.RefusedUnread = err.Error()
+		b.problem(v, "agent-context refusal: %v", err)
+	}
 }
 
 // items fills Groups, Columns and Lanes from the snapshot. Without one they stay empty
