@@ -36,6 +36,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
+	"github.com/tidefox/gh-hyperion/internal/sandbox"
 )
 
 const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-file f] [--no-pr] [--reopen-pr] [--no-automerge]
@@ -1518,6 +1519,8 @@ func runPrePR(ctx context.Context, dir string, stdout io.Writer) (*prePRFailure,
 	why := fmt.Sprintf("exit code %d", code)
 	if timedOut {
 		why = "it did not finish within " + timeout.String()
+	} else if limit := sandbox.LimitIn(out); code == -1 && limit != "" {
+		why = limit
 	}
 	return &prePRFailure{sha: sha, command: command, why: why, output: strings.TrimRight(out, "\n"), exit: code, timedOut: timedOut, slot: slot}, nil
 }

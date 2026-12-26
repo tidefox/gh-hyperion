@@ -18,6 +18,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/sandbox"
 )
 
 // Output limits: what goes to the journal, and what goes to the agent.
@@ -67,7 +68,17 @@ func ShellIn(ctx context.Context, dir, command string, env []string, timeout tim
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.WaitDelay = 5 * time.Second
 	ownGroup(cmd)
-	err := cmd.Run()
+	// The command and all it starts run under the limits ctx carries (ADR 0042).
+	limit := ""
+	err := cmd.Start()
+	if err == nil {
+		stop := sandbox.Watch(cmd.Process.Pid, sandbox.LimitsFrom(ctx))
+		err = cmd.Wait()
+		limit = stop()
+	}
+	if limit != "" {
+		return sandbox.LimitOutput(out.String(), limit), -1, false
+	}
 	code := 0
 	if err != nil {
 		code = -1
@@ -190,6 +201,7 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 		command = expanded
 		timeout = time.Duration(a.Deadlines.LaneTurnMinutes) * time.Minute
 		slots = a.Host.VerifySlots
+		ctx = sandbox.WithLimits(ctx, a.Host.Limits())
 	}
 	// A wait for a slot is over before the command's own limit starts.
 	release, waitedFields := func() {}, map[string]any{}
@@ -251,6 +263,8 @@ func Verify(ctx context.Context, jr *journal.Journal, rec lanerec.Info, session 
 	why := fmt.Sprintf("exit code %d", code)
 	if timedOut {
 		why = "it did not finish within " + timeout.String()
+	} else if limit := sandbox.LimitIn(output); code == -1 && limit != "" {
+		why = limit
 	}
 	output = strings.TrimRight(output, "\n")
 	appendEntry(jr, rec, lanerec.KindVerifyFailed, withFields(verdict, map[string]any{
