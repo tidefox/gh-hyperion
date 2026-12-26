@@ -34,6 +34,12 @@ type RunInfo struct {
 	MaxClaims int       `json:"max_claims,omitempty"` // the claim limit; 0 is none
 	Claims    int       `json:"claims,omitempty"`     // made against MaxClaims
 	ClaimOff  bool      `json:"claim_off,omitempty"`  // it claims nothing
+
+	// How the run was asked to work. A restart keeps the first two and drops Attended, which
+	// says that a person is there.
+	PlanOff  bool `json:"plan_off,omitempty"` // it runs no planner
+	Interval int  `json:"interval,omitempty"` // seconds between ticks; 0 is the default
+	Attended bool `json:"attended,omitempty"` // a claim may take a human-gated item
 }
 
 func readRunInfo(f *os.File) (info RunInfo) {

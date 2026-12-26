@@ -121,6 +121,13 @@ none. They go by the run lock alone, so they find and stop a foreman run by hand
   left of the limit, and `--claim=false` when none is left
   (`docs/adr/0039-restart-keeps-run-limits.md`).
 
+  That restart keeps `--plan=false` and an `--interval` other than 60 too, so the planner does not
+  come back on. It does not keep `--attended`, which says that a person is there: the new run
+  takes no human-gated item, and `foreman.log` says that the flag was dropped. The run lock holds
+  `plan_off`, `interval` and `attended`; `show` does not print them, and a lock written by an
+  older `hyp` gives the defaults. `hyp foreman start`, also from the screen's `s`, and a bare
+  `hyp` take none of the three from the last run.
+
 **Settings.** `hyp settings [-C dir] [--json]` lists what this host chooses for the project's
 foreman, each with its value and where it came from. `hyp settings set KEY VALUE` changes one,
 and an empty value (`''`) removes it. All of the files are in the places of `docs/adapter.md`,
