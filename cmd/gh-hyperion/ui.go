@@ -74,8 +74,8 @@ func uiCmd(args []string, stdout, stderr io.Writer) int {
 
 // foremanRestarter is tui.Restarter for the UI that a bare hyp opened (ADR 0037). It starts a
 // foreman as that hyp did (ensureForeman): for the model, effort and width the environment
-// comes first, then hyp settings, then the last run, then the defaults; never the last run's
-// end time.
+// comes first, then hyp settings, then the last run, then the defaults. It keeps the last run's
+// limits (limitArgs, ADR 0039).
 type foremanRestarter struct {
 	dir  string
 	from int64 // how much of foreman.out there was before the last restart
@@ -101,14 +101,18 @@ func (r *foremanRestarter) Restart() error {
 	if held || info.Since.IsZero() || !info.Stopped.IsZero() {
 		return tui.ErrNotRestarted
 	}
-	if end := runEndTime(filepath.Join(state, "foreman.log"), info.Since); !end.IsZero() && !clock().Before(end) {
+	end := info.Until
+	if end.IsZero() { // an older hyp's lock: its log names the end time
+		end = runEndTime(filepath.Join(state, "foreman.log"), info.Since)
+	}
+	if !end.IsZero() && !clock().Before(end) {
 		return fmt.Errorf("%w: its end time, %s, has passed", tui.ErrNotRestarted, end.Format(time.RFC3339))
 	}
 	r.from = 0
 	if st, err := os.Stat(filepath.Join(state, foremanOutFile)); err == nil {
 		r.from = st.Size()
 	}
-	return ensureForeman(r.dir)
+	return ensureForeman(r.dir, limitArgs(info, end)...)
 }
 
 // Why is the crash the foreman wrote to standard error, else the error it logged, else the

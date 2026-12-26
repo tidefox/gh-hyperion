@@ -273,8 +273,8 @@ func holdFirstPlan(loop *foreman.Loop, jr *journal.Journal, project string, argv
 }
 
 // ensureForeman starts the foreman of dir's project unless one runs, with what the last one
-// was started with; a project's first one starts paused.
-func ensureForeman(dir string) error {
+// was started with; a project's first one starts paused. more are flags for this start alone.
+func ensureForeman(dir string, more ...string) error {
 	a, _, err := loadProject(mainCheckoutDir(dir))
 	if err != nil {
 		return err
@@ -291,7 +291,7 @@ func ensureForeman(dir string) error {
 	if err != nil {
 		return err
 	}
-	args := lastRunArgs(last, set, a.Host.Lanes, a.Project.MaxLanes)
+	args := append(lastRunArgs(last, set, a.Host.Lanes, a.Project.MaxLanes), more...)
 	_, f, ok := parseRunFlags(append([]string{"-C", dir}, args...), io.Discard)
 	if !ok {
 		return fmt.Errorf("the last run's settings are not usable: %s", strings.Join(args, " "))
@@ -329,6 +329,22 @@ func lastRunArgs(last foreman.RunInfo, set settings.Foreman, hostLanes, maxLanes
 	}
 	if strings.TrimSpace(os.Getenv(lane.MaxLanesEnv)) == "" && hostLanes == 0 && last.MaxLanes > 0 {
 		args = append(args, "--max-lanes", strconv.Itoa(min(last.MaxLanes, maxLanes)))
+	}
+	return args
+}
+
+// limitArgs are the flags that keep a run's limits in the one that replaces it: the end time,
+// and the claims left of its limit. With none left it claims nothing and watches its lanes.
+// Only the UI's restart takes them.
+func limitArgs(last foreman.RunInfo, until time.Time) (args []string) {
+	if !until.IsZero() {
+		args = append(args, "--until", until.UTC().Format(time.RFC3339Nano))
+	}
+	switch left := last.MaxClaims - last.Claims; {
+	case last.ClaimOff || last.MaxClaims > 0 && left <= 0:
+		args = append(args, "--claim=false")
+	case last.MaxClaims > 0:
+		args = append(args, "--max-claims", strconv.Itoa(left))
 	}
 	return args
 }
@@ -402,10 +418,20 @@ type foremanState struct {
 	Model    string     `json:"model"`           // "" is the harness's default
 	Effort   string     `json:"effort"`
 	MaxLanes int        `json:"max_lanes,omitempty"`
+	// The run's limits.
+	Until     *time.Time `json:"until,omitempty"`
+	MaxClaims int        `json:"max_claims,omitempty"`
+	Claims    int        `json:"claims,omitempty"` // made against max_claims
+	ClaimOff  bool       `json:"claim_off,omitempty"`
 }
 
 func showState(info foreman.RunInfo, held bool) foremanState {
-	s := foremanState{State: foremanStopped, Model: info.Model, Effort: info.Effort, MaxLanes: info.MaxLanes}
+	s := foremanState{State: foremanStopped, Model: info.Model, Effort: info.Effort, MaxLanes: info.MaxLanes,
+		MaxClaims: info.MaxClaims, Claims: info.Claims, ClaimOff: info.ClaimOff}
+	if !info.Until.IsZero() {
+		until := info.Until.UTC()
+		s.Until = &until
+	}
 	since := info.Stopped
 	switch {
 	case held:
@@ -462,6 +488,15 @@ func foremanShowCmd(args []string, stdout, stderr io.Writer) int {
 			effort = "default"
 		}
 		line += fmt.Sprintf(", %s %s, model %s, effort %s, %d lanes wide", word, s.Since.Format(time.RFC3339), model, effort, s.MaxLanes)
+		if s.Until != nil {
+			line += ", until " + s.Until.Format(time.RFC3339)
+		}
+		if s.MaxClaims > 0 {
+			line += fmt.Sprintf(", max %d claims (%d used)", s.MaxClaims, s.Claims)
+		}
+		if s.ClaimOff {
+			line += ", not claiming"
+		}
 	}
 	fmt.Fprintln(stdout, line)
 	return 0

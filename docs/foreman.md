@@ -114,7 +114,12 @@ none. They go by the run lock alone, so they find and stop a foreman run by hand
   the host went down). `since` is when a running foreman started, when a stopped one stopped, and
   for `ended_without_stop` when it had started, since nothing records when it ended. With them,
   `pid` while it runs, and `model`, `effort` (both `""` for the harness's default) and `max_lanes`
-  as it started. Nothing restarts a foreman.
+  as it started. The run's limits follow, each only when set: `until`, `max_claims` with `claims`
+  (the successful claims made against it) and `claim_off` (`--claim=false`). The run lock holds
+  them; a lock written by an older `hyp` has none. Only the UI that bare `hyp` opened restarts a
+  foreman (`docs/adr/0037-open-as-an-app.md`), and it keeps them: the same end time, the claims
+  left of the limit, and `--claim=false` when none is left
+  (`docs/adr/0039-restart-keeps-run-limits.md`).
 
 **Settings.** `hyp settings [-C dir] [--json]` lists what this host chooses for the project's
 foreman, each with its value and where it came from. `hyp settings set KEY VALUE` changes one,
