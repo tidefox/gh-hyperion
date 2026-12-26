@@ -286,3 +286,69 @@ UTC, from the lane journals (claim, push, close) and GitHub (CI green, merge).
 
 - A restart while an agent turn is running: at the restart above, the only lane was waiting on CI.
 - A wake: no lane in the batch had a red check, a conflict or a requested change.
+
+## Hard kills
+
+**Status:** complete — **pass**. The foreman, a lane's runner and its `claude` were ended with
+`kill -9` in the middle of a turn. Each item still went from Ready to Done, with one claim, one
+push and one pull request.
+
+| Field | Value |
+|---|---|
+| Date (UTC) | `2026-12-26`, `05:33:34Z` (start) to `05:42:32Z` (end) |
+| Project | `acme-widgets`, the test project; its CI is one short check |
+| Hyperion | built from `77d1b5d` |
+| Harness / model | `claude`, headless / `claude-sonnet-5-6`, effort `medium` (`model_class: pinned`) |
+| Foreman | `interval=60`, one lane, `--plan=false` |
+| Items | 4, all size `S`; one for each kill |
+| Sandbox | off for kill 1, bubblewrap for kills 2 to 4 |
+
+The operator ran a script that did the kills. It signalled a process only when its id and start
+time were those in the lane's turn lock (for the foreman, those of the running `foreman run`), 6
+seconds after it first saw the turn.
+
+### What happened
+
+| Kill | 3 s later | How the item went on |
+|---|---|---|
+| 1. The runner, no sandbox | `claude` alive | `claude` finished its turn alone, and its Stop hook ran `verify`. The foreman pushed on its next tick. No second turn was started. |
+| 2. The foreman, sandboxed; then again with the pull request open | runner and `claude` alive | The turn went on. Each new foreman took the lane over: the first pushed it, the second closed it. |
+| 3. The runner, sandboxed | nothing of the turn left | The sandbox ended `claude` with its runner. The foreman woke the lane (`choked`), which resumed its session and did the work. |
+| 4. The foreman, the runner and `claude`, sandboxed | nothing of the turn left | A new foreman was started. It woke the lane, which resumed its session and did the work. |
+
+### Counts and timings
+
+UTC, from the lane journals (claim, push, close), the script (kill) and GitHub (CI green, merge).
+
+| Kill | Claims / turns / wakes / pushes | Claim | Kill | Push | CI green | Merge | Close | Claim to close |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 1 / 1 / 0 / 1 | `05:33:54` | `05:34:04` | `05:35:21` | `05:35:34` | `05:35:38` | `05:35:56` | `2m02s` |
+| 2 | 1 / 1 / 0 / 1 | `05:36:22` | `05:36:32`, `05:37:20` | `05:37:19` | `05:37:39` | `05:37:43` | `05:37:58` | `1m36s` |
+| 3 | 1 / 2 / 1 / 1 | `05:38:31` | `05:38:41` | `05:39:29` | `05:39:42` | `05:39:45` | `05:40:02` | `1m31s` |
+| 4 | 1 / 2 / 1 / 1 | `05:40:39` | `05:40:49` | `05:41:55` | `05:42:09` | `05:42:13` | `05:42:27` | `1m48s` |
+
+No item had more than one lane directory at a time. At the end no lane directory and no process
+of a turn was left. The App opened all four pull requests, and its armed auto-merge merged them.
+
+### Manual touches
+
+The operator started the script. The script paused and resumed claims, turned the sandbox on after
+kill 1, and started the foreman again after each time it killed it: nothing restarts a killed
+foreman by itself.
+
+### Findings
+
+- **The cost of a killed turn is lost.** The runner records a turn's usage when the turn ends, so
+  the turns of kills 1, 3 and 4 have none. `close` says so (`measured` is lower than `turns`), but
+  the cost it gives is too low; for kill 1 it is `0`, although `claude` did the whole item.
+- **A first attempt killed nothing.** The script took an item with a journal for one already used,
+  and the planner had written a journal for each. Its four items went to Done as ordinary work.
+  The fault was the script's.
+
+### Not shown
+
+- Hyperion ending a leftover `claude` (`leftover_ended`): in kill 1 it finished by itself before
+  another turn was due, and in kills 3 and 4 the sandbox had ended it.
+- Work half written at the kill: in kills 3 and 4 the lane had only read files.
+- A kill during `verify`, a push or a rebase, and more than one lane at a time.
+- A restart of the host.
