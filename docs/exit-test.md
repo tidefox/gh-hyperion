@@ -352,3 +352,87 @@ foreman by itself.
 - Work half written at the kill: in kills 3 and 4 the lane had only read files.
 - A kill during `verify`, a push or a rebase, and more than one lane at a time.
 - A restart of the host.
+
+## Several lanes editing the same files
+
+**Status:** complete — **fail** for part 1, **pass** for part 2. Four lanes edited files that none
+of their items predicted. Three of six items merged by themselves; the other three resolved their
+conflict twice, were overtaken each time, and went to Needs you. Handed back one at a time, each
+merged after one more wake. In part 2 a new turn ended the `claude` that a killed runner had left.
+
+| Field | Value |
+|---|---|
+| Date (UTC) | `2026-12-26`; part 1 `07:20:23Z` to `07:48:38Z`, part 2 `08:46:05Z` to `08:50:20Z` |
+| Project | `acme-widgets`, the test project; its CI is one short check |
+| Hyperion | built from `77d1b5d` |
+| Harness / model | `claude`, headless / `claude-sonnet-5-6`, effort `medium` (`model_class: pinned`) |
+| Foreman | up to four lanes, `--plan=false`; `interval=60` in part 1, `10` in part 2 |
+| Items | 8, all size `S`: six in part 1, two in part 2 |
+| Sandbox | bubblewrap in part 1, off in part 2 |
+
+Every item had to add a line at the top of `CHANGELOG.md`, and six of the eight a line to
+`README.md`. No item named either file in its `paths`, so no claim could see the overlap. Two items
+of part 1 also predicted the same source file.
+
+### Part 1: what the conflicts cost
+
+`Alone` is the state when the script stopped at `07:30:31Z`. `CI runs` are those on the pull
+request: GitHub ran none for most pushes that conflicted.
+
+| Item | Alone | Conflict wakes | Pushes | CI runs | Cost | Claim to close |
+|---|---|---|---|---|---|---|
+| A | merged | 0 | 1 | 1 | `$0.12` | `3m05s` |
+| B | Needs you | 2, then 1 | 4 | 3 | `$0.42` | `21m31s` |
+| C | Needs you | 2, then 1 | 4 | 3 | `$0.44` | `25m17s` |
+| D | Needs you | 2, then 1 | 4 | 1 | `$0.44` | `26m52s` |
+| E | merged | 0 | 1 | 1 | `$0.14` | `1m53s` |
+| F | merged | 0 | 1 | 1 | `$0.12` | `1m36s` |
+
+The six first turns cost `$0.77`, and the nine conflict wakes `$0.91`. Hyperion's own rebase was
+tried before each wake and settled none of the conflicts: each was two lines added in one place.
+
+A, B, C and D were claimed first. A merged and put B, C and D in conflict. E was claimed after that
+and merged at `07:25:53Z`; F was claimed after the next conflicts and merged at `07:28:23Z`. Each
+time B, C and D had resolved the conflict they were woken for, and each time the newer item changed
+`CHANGELOG.md` again before they could merge. C's push came 10 seconds before E merged.
+
+**Could a person act on the reason in Needs you?** Partly. It named the file and the commands to
+run. It did not say that the lane had resolved the conflict twice, or what had merged in between.
+
+### Part 2: a killed runner beside another lane
+
+| Time (UTC) | What happened |
+|---|---|
+| `08:46:46Z` | Both lanes are in their first turn. `kill -9` ends one lane's runner; its `claude` goes on. |
+| `08:47:10Z` | The foreman wakes the lane (`choked`). The new turn first ends the old `claude` (`leftover_ended`, one process), then resumes the session. |
+| `08:48:25Z` | The other lane merges, with one turn and no wake. |
+| `08:49:57Z` | The killed lane merges, after one more wake for a conflict with the other. |
+
+This is what "Hard kills" could not show. At the end no lane directory and no process of a turn was
+left.
+
+### Manual touches
+
+- The operator started the script for each part, and stopped the foreman between them.
+- B, C and D were moved from Needs you back to In progress, each once the one before it had merged.
+  C had to be moved twice (see the findings).
+
+### Findings
+
+- **Work that began later overtakes a lane in a conflict**, until its wakes are used. Filed:
+  `PVTI_lAHOCVZn7s4Bky6nzhVN4js`.
+- **GitHub's `unknown` is taken for CI that never started.** C was handed back just after `main`
+  had moved, while GitHub was most likely still working out whether it conflicted. The foreman sent
+  it to Needs you as `ci_no_start`. Filed: `PVTI_lAHOCVZn7s4Bky6nzhVOcr4`.
+- **One cause sent six items to Needs you.** A first attempt claimed nothing: a change to
+  `.hyperion.toml` had no approving review, so the agent-context check refused every claim, one item
+  a minute. The refusal was right; trying the next item was not. Filed:
+  `PVTI_lAHOCVZn7s4Bky6nzhVN4ko`.
+- **`ci_attempts` counts pushes, not CI runs:** `close` gives 4 for B, C and D. Not filed.
+
+### Not shown
+
+- A conflict that Hyperion's own rebase settles without waking the lane.
+- That the two items which predicted the same file were kept apart by the overlap check: the second
+  was claimed after the first had closed, but the lanes were also full before that.
+- Work half written at the kill: the killed lane had written nothing yet.

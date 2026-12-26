@@ -534,8 +534,9 @@ Next, before what is left of 7 to 12:
       `verify` has no time limit of its own (it is cut off after
       `deadlines.lane_turn_minutes`), and the slots and the foreman's cap of two pushes and
       rebases at once do not count each other.
-    - **Three recorded runs**, added to `docs/exit-test.md`. Partly built: the hard kills are
-      recorded ("Hard kills"). Missing: the other two.
+    - **Three recorded runs**, added to `docs/exit-test.md`. Partly built: the hard kills and
+      several lanes editing the same files are recorded. Missing: a one-lane ramp on a large
+      compiled project.
 
 ### Later
 
