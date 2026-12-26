@@ -31,6 +31,8 @@ type Box struct {
 	ReadOnly []string // the host overlay's host.sandbox_read_only
 	Verify   string   // the adapter's commands.verify, as written
 	Worktree string   // the worktree template in force, "" for none
+	// Limits is what each sandbox of a lane may use: the host overlay's (ADR 0042).
+	Limits sandbox.Limits
 }
 
 // CheckExtra refuses the host's extra paths when one would show the main checkout at root, a
@@ -157,6 +159,7 @@ func (b Box) lane(ctx context.Context, rec Info) (sandbox.Spec, error) {
 		Locked:  []string{filepath.Join(git, "config"), filepath.Join(git, "hooks"), filepath.Join(git, "commondir"), filepath.Join(git, "objects", "info", "alternates")},
 		Objects: objects,
 		Extra:   b.ReadOnly,
+		Limits:  b.Limits,
 	}
 	if len(rec.Launch.Argv) > 0 {
 		s.Hyp = hypFor(rec.Launch.Argv[0])
@@ -307,9 +310,16 @@ func (b Box) CommandRunner(rec Info, written string, env map[string]string) hook
 		cmd.Stdout, cmd.Stderr = out, out
 		cmd.WaitDelay = afterExitDelay
 		ownTree(cmd)
-		err = cmd.Run()
+		limit := ""
+		if err = cmd.Start(); err == nil {
+			stop := sandbox.Watch(cmd.Process.Pid, b.Limits)
+			err = cmd.Wait()
+			limit = stop()
+		}
 		var exit *exec.ExitError
 		switch {
+		case limit != "":
+			return sandbox.LimitOutput(string(out.buf), limit), -1, false
 		case err == nil:
 			return string(out.buf), 0, false
 		case ctx.Err() != nil:

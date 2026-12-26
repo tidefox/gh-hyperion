@@ -23,6 +23,8 @@ const loggingBwrap = `[ "$1" = --version ] && { echo "bubblewrap 0.0"; exit 0; }
 all=$(printf '%s ' "$@")
 while [ "$1" != -- ]; do [ "$1" = --chdir ] && cd "$2"; shift; done
 shift
+# Drop the wrapper that sets the process limit: with no namespace it would count all the user's.
+[ "$4" = hyp-limits ] && shift 5
 [ "$1" = sh ] && printf '%s\n' "$all" >>LOG
 exec "$@"
 `
@@ -173,7 +175,7 @@ func TestLaneCommandsRunThroughBwrap(t *testing.T) {
 	}
 	ran := map[string]int{}
 	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
-		_, command, _ := strings.Cut(line, " -- sh -c ")
+		_, command, _ := strings.Cut(line, " sh -c ")
 		ran[strings.Fields(command)[2]]++
 		if !strings.Contains(line, "--ro-bind "+e.root+" "+e.root+" ") {
 			t.Errorf("the main checkout is not shown read only: %s", line)

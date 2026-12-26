@@ -29,6 +29,22 @@ type Host struct {
 	Sandbox string `toml:"sandbox" json:"sandbox,omitempty"`
 	// SandboxReadOnly are paths a sandbox shows read only over the system directories.
 	SandboxReadOnly []string `toml:"sandbox_read_only" json:"sandbox_read_only,omitempty"`
+	// LaneProcesses and LaneMemoryMB are what one turn, verify or pre_pr of a lane may use
+	// (ADR 0042); 0 means not set, so the default holds.
+	LaneProcesses int `toml:"lane_processes" json:"lane_processes,omitempty"`
+	LaneMemoryMB  int `toml:"lane_memory_mb" json:"lane_memory_mb,omitempty"`
+}
+
+// The least and most host.lane_processes and host.lane_memory_mb may be: under the least no
+// harness starts, and over the most is no limit on any host.
+const (
+	minLaneProcesses, maxLaneProcesses = 64, 1 << 20
+	minLaneMemoryMB, maxLaneMemoryMB   = 256, 1 << 22
+)
+
+// Limits is the limits of this host's lanes, with the defaults filled in.
+func (h Host) Limits() sandbox.Limits {
+	return sandbox.Limits{Processes: h.LaneProcesses, MemoryMB: h.LaneMemoryMB}.Resolve()
 }
 
 // overlayDoc is the closed list of tables the overlay may hold. Anything else in the file is
@@ -59,7 +75,7 @@ func IsPolicyKey(key string) bool {
 // default.
 var hostKeyList = []string{
 	"host.name", "host.lanes", "host.worktree", "host.verify_slots", "host.sandbox",
-	"host.sandbox_read_only", "harness.order",
+	"host.sandbox_read_only", "host.lane_processes", "host.lane_memory_mb", "harness.order",
 	"models.route", "models.large_min_remaining",
 	"models.claude.small", "models.claude.medium", "models.claude.large",
 	"models.agy.small", "models.agy.medium", "models.agy.large",
@@ -159,9 +175,9 @@ func (a *Adapter) applyOverlay(path, adapterPath string, md toml.MetaData) error
 		}
 		top, _, _ := strings.Cut(k, ".")
 		if slices.Contains(policyTables, top) {
-			errs.List = append(errs.List, Error{Key: k, Msg: "is a policy key; the host overlay takes host keys only (host.name, host.lanes, host.worktree, host.verify_slots, host.sandbox, host.sandbox_read_only, harness.order, models), and policy is read from " + FileName + " on the default branch"})
+			errs.List = append(errs.List, Error{Key: k, Msg: "is a policy key; the host overlay takes host keys only (host.name, host.lanes, host.worktree, host.verify_slots, host.sandbox, host.sandbox_read_only, host.lane_processes, host.lane_memory_mb, harness.order, models), and policy is read from " + FileName + " on the default branch"})
 		} else {
-			errs.List = append(errs.List, Error{Key: k, Msg: "unknown key; the host overlay takes host keys only (host.name, host.lanes, host.worktree, host.verify_slots, host.sandbox, host.sandbox_read_only, harness.order, models)"})
+			errs.List = append(errs.List, Error{Key: k, Msg: "unknown key; the host overlay takes host keys only (host.name, host.lanes, host.worktree, host.verify_slots, host.sandbox, host.sandbox_read_only, host.lane_processes, host.lane_memory_mb, harness.order, models)"})
 		}
 	}
 
@@ -219,6 +235,12 @@ func (a *Adapter) validateHost(md toml.MetaData, errs *Errors) {
 	if md.IsDefined("host", "sandbox") && h.Sandbox != sandbox.Bubblewrap {
 		bad("host.sandbox", "must be %q, got %q", sandbox.Bubblewrap, h.Sandbox)
 	}
+	if md.IsDefined("host", "lane_processes") && (h.LaneProcesses < minLaneProcesses || h.LaneProcesses > maxLaneProcesses) {
+		bad("host.lane_processes", "must be %d to %d, got %d", minLaneProcesses, maxLaneProcesses, h.LaneProcesses)
+	}
+	if md.IsDefined("host", "lane_memory_mb") && (h.LaneMemoryMB < minLaneMemoryMB || h.LaneMemoryMB > maxLaneMemoryMB) {
+		bad("host.lane_memory_mb", "must be %d to %d, got %d", minLaneMemoryMB, maxLaneMemoryMB, h.LaneMemoryMB)
+	}
 	for _, p := range h.SandboxReadOnly {
 		if err := sandbox.CheckPath(home.This(), p); err != nil {
 			bad("host.sandbox_read_only", "%v", err)
@@ -243,6 +265,8 @@ func (a *Adapter) HostKeys() []HostKey {
 		"host.verify_slots":          fmt.Sprint(a.Host.VerifySlots),
 		"host.sandbox":               a.Host.Sandbox,
 		"host.sandbox_read_only":     strings.Join(a.Host.SandboxReadOnly, ", "),
+		"host.lane_processes":        fmt.Sprint(a.Host.LaneProcesses),
+		"host.lane_memory_mb":        fmt.Sprint(a.Host.LaneMemoryMB),
 		"harness.order":              strings.Join(a.Harness.Order, ", "),
 		"models.route":               fmt.Sprint(a.Models.Route),
 		"models.large_min_remaining": fmt.Sprint(a.Models.LargeMinRemaining),

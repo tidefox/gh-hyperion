@@ -169,7 +169,7 @@ func sandboxOf(a *adapter.Adapter) *lane.Box {
 	if a.Host.Sandbox != sandbox.Bubblewrap {
 		return nil
 	}
-	return &lane.Box{ReadOnly: a.Host.SandboxReadOnly, Verify: a.Commands.Verify, Worktree: a.Project.Worktree}
+	return &lane.Box{ReadOnly: a.Host.SandboxReadOnly, Verify: a.Commands.Verify, Worktree: a.Project.Worktree, Limits: a.Host.Limits()}
 }
 
 // checkSandbox refuses a turn of rec on a host that sandboxes its lanes when it cannot run in

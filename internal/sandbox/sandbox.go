@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,6 +51,10 @@ type Spec struct {
 
 	// Env is set inside, over the variables kept from the host (envAllow).
 	Env map[string]string
+
+	// Limits is what the sandbox may use. Command has the kernel refuse processes past a
+	// ceiling; whoever runs the command holds the limits with Watch.
+	Limits Limits
 }
 
 // systemDirs are the system directories and toolchains every sandbox reads. One that the host
@@ -58,6 +63,10 @@ var systemDirs = []string{"/usr", "/bin", "/sbin", "/lib", "/lib32", "/lib64", "
 
 // envAllow are the variables kept from the host; nothing else of its environment is inside.
 var envAllow = []string{"PATH", "LANG", "LANGUAGE", "LC_ALL", "LC_CTYPE", "TERM", "TZ", "USER", "LOGNAME", "SHELL"}
+
+// ulimitScript sets the process limit $1, soft and hard, and runs the rest. A host whose own
+// limit is lower keeps it. dash calls the limit -p, other shells -u.
+const ulimitScript = `ulimit -u "$1" 2>/dev/null || ulimit -p "$1" 2>/dev/null; shift; exec "$@"`
 
 // mount is one thing put at dest.
 type mount struct {
@@ -181,7 +190,8 @@ func Args(h home.Host, s Spec) ([]string, error) {
 	// A parent is mounted before what is inside it, so that no mount hides an earlier one.
 	sort.SliceStable(b.mounts, func(i, j int) bool { return depth(b.mounts[i].dest) < depth(b.mounts[j].dest) })
 
-	args := []string{"--unshare-pid", "--unshare-ipc", "--new-session", "--die-with-parent", "--cap-drop", "ALL"}
+	// The user namespace is what the kernel counts a sandbox's processes by (ADR 0042).
+	args := []string{"--unshare-user", "--unshare-pid", "--unshare-ipc", "--new-session", "--die-with-parent", "--cap-drop", "ALL"}
 	for _, m := range b.mounts {
 		args = append(args, m.args...)
 	}
@@ -272,6 +282,10 @@ func Command(ctx context.Context, s Spec, argv ...string) (*exec.Cmd, error) {
 	env, err := environ(h, s)
 	if err != nil {
 		return nil, err
+	}
+	if countsPerNamespace() {
+		// Set inside, where the count is this sandbox's alone.
+		argv = append([]string{"/bin/sh", "-c", ulimitScript, "hyp-limits", strconv.Itoa(s.Limits.Resolve().ceiling())}, argv...)
 	}
 	cmd := exec.CommandContext(ctx, bwrap, append(append(args, "--"), argv...)...)
 	cmd.Env = env

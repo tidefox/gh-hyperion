@@ -64,6 +64,8 @@ It takes a closed list of host keys, and nothing else:
 | `[host] verify_slots` | integer | How many full checks (verify, `pre_pr`) may run at once on this host, 1 to 16. Unset means no limit. See "Verify slots" below |
 | `[host] sandbox` | string | `"bubblewrap"`, the only value: this host sandboxes its lanes. See "The sandbox" below |
 | `[host] sandbox_read_only` | list of paths | Absolute paths a sandbox shows read only, over the system directories. One that holds a secret is refused |
+| `[host] lane_processes` | integer | How many processes and threads one turn, verify or `pre_pr` of a lane may use, 64 to 1048576. Default 4096. See "Lane limits" below |
+| `[host] lane_memory_mb` | integer | How much memory, in MiB, one of the same may use, 256 to 4194304. Default 8192, or half the host's memory if that is less |
 | `[harness] order` | list of harnesses | As in `[harness]` |
 | `[models]` | | `route`, `large_min_remaining` and `[models.claude]`, `[models.agy]`, as in `[models]` |
 
@@ -114,6 +116,14 @@ lanes in, such as the folder all projects are in. `hyp claim`, each turn and com
 
 Every sandbox has `HYPERION_SANDBOX=bubblewrap` in its environment, so that a command which
 needs something a sandbox never shows can leave it to the host.
+
+#### Lane limits
+
+Every turn, verify and `pre_pr` of a lane runs under `lane_processes` and `lane_memory_mb`,
+sandboxed or not, so that one which runs away ends itself and not the host (ADR 0042). A host
+that sets neither has the defaults; there is no way to turn the limits off, only to raise them.
+The same holds for `commands.cleanup` and `hyp rebase`'s verify. `docs/lanes.md`, "Resource
+limits", says what is counted and what happens at a limit.
 
 #### The deny list
 

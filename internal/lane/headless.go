@@ -25,6 +25,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/hook"
 	"github.com/tidefox/gh-hyperion/internal/journal"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
+	"github.com/tidefox/gh-hyperion/internal/sandbox"
 	"github.com/tidefox/gh-hyperion/internal/usage"
 )
 
@@ -204,6 +205,9 @@ type Turn struct {
 	// Sandbox, when not nil, is what claude and all it starts run in (ADR 0038). Nil runs it
 	// as the user, with the environment the runner has.
 	Sandbox *Box
+	// Resources is what claude and all it starts may use, the host overlay's (ADR 0042). A
+	// turn that reaches one is stopped and fails with it as the reason.
+	Resources sandbox.Limits
 }
 
 // TurnResult is how a turn ended, as the journal has it.
@@ -406,7 +410,9 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 
 	start := t.Journal.Now()
 	runErr := cmd.Start()
+	limitHit := ""
 	if runErr == nil {
+		stopWatch := sandbox.Watch(cmd.Process.Pid, t.Resources)
 		procs.Harness = procOf(cmd.Process.Pid)
 		if err := writeTurnProcs(lockPath, procs); err != nil {
 			fmt.Fprintln(out, "hyperion:", err)
@@ -419,6 +425,7 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 			progress(out, done, time.Now())
 		}()
 		runErr = cmd.Wait()
+		limitHit = stopWatch()
 		close(done)
 		ticker.Wait()
 		endGroup(cmd) // nothing claude left behind may go on writing in the worktree
@@ -459,6 +466,11 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		fmt.Fprintf(out, "%s until %s (pool %s)\n", HeadlessParkedPrefix, reset, pool)
 		return TurnResult{Reason: "parked at a usage limit until " + reset}, nil
 	}
+	output := strings.TrimSpace(strings.ToValidUTF8(string(bytes.ReplaceAll(errTail.buf, []byte(token), []byte("<redacted>"))), ""))
+	// Over whatever verdict the dying turn left but a pass: the limit is why the lane failed.
+	if limitHit != "" && !res.Passed && ctx.Err() == nil {
+		return fail("the headless turn: "+limitHit, output)
+	}
 	if judged {
 		if res.Passed {
 			fmt.Fprintln(out, "hyperion: turn ended, verify passed")
@@ -468,7 +480,6 @@ func RunTurn(ctx context.Context, t Turn) (TurnResult, error) {
 		return res, nil
 	}
 	timedOut := ctx.Err() == nil && errors.Is(turnCtx.Err(), context.DeadlineExceeded)
-	output := strings.TrimSpace(strings.ToValidUTF8(string(bytes.ReplaceAll(errTail.buf, []byte(token), []byte("<redacted>"))), ""))
 	switch {
 	case ctx.Err() != nil:
 		return TurnResult{Interrupted: true, Reason: "the runner was stopped"}, nil

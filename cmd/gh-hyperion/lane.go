@@ -21,6 +21,7 @@ import (
 	"github.com/tidefox/gh-hyperion/internal/lane/clonedir"
 	"github.com/tidefox/gh-hyperion/internal/lanerec"
 	"github.com/tidefox/gh-hyperion/internal/push"
+	"github.com/tidefox/gh-hyperion/internal/sandbox"
 	quota "github.com/tidefox/gh-hyperion/internal/usage"
 	"github.com/tidefox/gh-hyperion/internal/watch"
 )
@@ -941,7 +942,10 @@ func finishSplitParents(ctx context.Context, t board.Tracker, part string, field
 func commandRunner(ctx context.Context, a *adapter.Adapter, rec lane.Info, written string, env map[string]string, plain hook.Runner) (hook.Runner, error) {
 	box := sandboxOf(a)
 	if box == nil || rec.Operator() {
-		return plain, nil
+		limits := a.Host.Limits()
+		return func(ctx context.Context, dir, command string, timeout time.Duration) (string, int, bool) {
+			return plain(sandbox.WithLimits(ctx, limits), dir, command, timeout)
+		}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, sandboxWait)
 	defer cancel()
