@@ -34,14 +34,6 @@ func LaunchDrop() []string {
 	return append(append([]string(nil), credentialVars...), ProviderKeyVars...)
 }
 
-// attributionName is the harness as the trailer names it: "Assisted-by: claude-code:<model>".
-func attributionName(harness string) string {
-	if d, err := driver.Get(harness); err == nil {
-		return d.Attribution()
-	}
-	return ""
-}
-
 // IdleMarker returns the bottom-line idle prompt marker for harness when it runs without a
 // Stop hook, or "" for a harness with a Stop hook or an unknown harness.
 func IdleMarker(harness string) string {
@@ -234,11 +226,6 @@ func ClaudeSettings(hyp string, stopSeconds int, project, item string, denyMore 
 		BriefPath: Dir + "/" + FileBrief, DenyMore: denyMore,
 	})
 }
-
-// compactHook is the command of the SessionStart hook with matcher compact: it prints the
-// lane's brief. CLAUDE_PROJECT_DIR is the directory the session started in, the lane's
-// worktree, so the hook still finds the brief after the session has changed directory.
-const compactHook = `cat "${CLAUDE_PROJECT_DIR:-.}/` + Dir + `/` + FileBrief + `"`
 
 // ClaudeDeny returns a copy of the deny rules a Claude Code lane's settings carry.
 func ClaudeDeny() []string { return driver.ClaudeDeny() }

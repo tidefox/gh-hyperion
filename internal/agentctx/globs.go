@@ -36,13 +36,6 @@ var builtInGlobs = []string{
 	".agent/**",
 }
 
-// BuiltInGlobs returns a copy of Hyperion's built-in agent-context glob list.
-func BuiltInGlobs() []string {
-	out := make([]string, len(builtInGlobs))
-	copy(out, builtInGlobs)
-	return out
-}
-
 type compiledGlob struct {
 	raw     string
 	segs    []string

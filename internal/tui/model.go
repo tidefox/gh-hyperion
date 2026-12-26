@@ -404,19 +404,6 @@ func orElse(s, d string) string {
 	return d
 }
 
-// fit makes lines exactly h lines of exactly w cells, as a block that can sit beside another.
-func fit(lines []string, w, h int) string {
-	out := make([]string, h)
-	for i := range out {
-		if i < len(lines) {
-			out[i] = padTo(lines[i], w, "")
-		} else {
-			out[i] = strings.Repeat(" ", w)
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
 // padTo cuts s to w cells and fills it with spaces to w.
 func padTo(s string, w int, tail string) string {
 	if w <= 0 {

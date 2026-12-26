@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/tidefox/gh-hyperion/internal/driver"
 )
 
 // golden compares got with testdata/launch/name; HYPERION_UPDATE_GOLDEN=1 rewrites it.
@@ -73,8 +75,7 @@ func TestGoldenClaudePrivateConfig(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resolved, _ := resolvedWorktree(wt, "t")
-	b = []byte(string(b))
+	resolved, _ := driver.ResolvedWorktree(wt, "t")
 	// The worktree path varies; the golden holds a placeholder for it.
 	golden(t, "claude_config.json", replaceAll(b, resolved, "/work/tree"))
 
