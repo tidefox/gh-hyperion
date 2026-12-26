@@ -54,7 +54,7 @@ const foremanUsage = `  gh-hyperion status [-C dir] [--max-lanes n] [--no-checks
   gh-hyperion tick [-C dir] [--screen file|-] [--claims n] [--max-claims n]
                    [--until time] <item>
       What the foreman does next for one lane, as JSON: an action (none, push, reviewer, automerge, rebase, wake,
-      escalate, park, resume, needs-you, review, close), a kind, a reason, and the ops to carry out in order (hyp
+      escalate, park, resume, needs-you, review, close, wait), a kind, a reason, and the ops to carry out in order (hyp
       commands, a session reopen, a stop of the lane's turn), stopping at the first that fails.
       A lane whose turn lock is held is working, and nothing is planned for it but its close. An
       operator-run lane gets none of the acts that touch its session (no wake, reopen, stop,
@@ -435,6 +435,9 @@ func statusCmd(args []string, stdout, stderr io.Writer) int {
 	if c := rep.context; c != nil {
 		fmt.Fprintf(stdout, "foreman: claims wait: %s (checked %s ago; running lanes go on)\n", c, foreman.Age(rep.now, c.CheckedAt))
 	}
+	for _, line := range conflictStatus(rep.conflicts, rep.now) {
+		fmt.Fprintln(stdout, line)
+	}
 	for _, line := range formatQuotaStatus(rep.quotas) {
 		fmt.Fprintln(stdout, line)
 	}
@@ -454,7 +457,27 @@ func formatLanesHeader(running int, width lane.EffectiveMaxLanes) string {
 	return fmt.Sprintf("lanes: %d/%d", running, width.Value)
 }
 
+// conflictStatus is what hyp status says of lanes that take turns at a conflict (ADR 0041):
+// what the claims wait for, and which lane each waiting one waits for.
+func conflictStatus(all []foreman.Conflict, now time.Time) []string {
+	var lines []string
+	if h := foreman.ConflictClaimHold(all, now); h != nil {
+		lines = append(lines, "foreman: claims wait: "+h.Reason)
+	}
+	for _, c := range all {
+		if len(c.Waits) == 0 {
+			continue
+		}
+		if ahead, files, ok := foreman.ConflictAhead(c.Item, all, now); ok {
+			lines = append(lines, "foreman: "+c.Name+" "+foreman.ConflictWait{On: ahead.Item, Name: ahead.Name, Files: files}.Reason())
+		}
+	}
+	return lines
+}
+
 type statusReport struct {
+	conflicts []foreman.Conflict
+
 	locks    []staleLock
 	rows     []statusRow
 	maxLanes lane.EffectiveMaxLanes
@@ -596,7 +619,11 @@ func doStatus(ctx context.Context, dir string, maxLanes int, maxLanesSet, noChec
 	if err != nil {
 		fmt.Fprintln(stderr, "status: agent-context refusal:", oneLine(err.Error(), 200))
 	}
-	return statusReport{rows: rows, locks: locks, maxLanes: width, paused: paused, halted: halted, baseRed: red, context: refusal, quotas: quotas, now: e.now, root: e.root, project: e.a.Project.Name}, nil
+	conflicts, err := foreman.ConflictLanes(e.jr, e.a.Project.Name, e.now)
+	if err != nil {
+		fmt.Fprintln(stderr, "status: lanes in a conflict:", oneLine(err.Error(), 200))
+	}
+	return statusReport{conflicts: conflicts, rows: rows, locks: locks, maxLanes: width, paused: paused, halted: halted, baseRed: red, context: refusal, quotas: quotas, now: e.now, root: e.root, project: e.a.Project.Name}, nil
 }
 
 func laneRank(s string) int {
@@ -863,7 +890,15 @@ func doTick(ctx context.Context, dir, ref, text string, budget foreman.ClaimGate
 			return foreman.Step{}, err
 		}
 	}
+	if err := e.conflictFacts(ctx, &f, baseRef, stderr); err != nil {
+		return foreman.Step{}, err
+	}
 	step := foreman.Plan(f)
+	if w := step.Wait; w != nil {
+		if err := foreman.RecordConflictWait(e.jr, e.a.Project.Name, item.ID, *w); err != nil {
+			return foreman.Step{}, err
+		}
+	}
 	if step.Action == foreman.ActReview && f.PR != nil && f.PR.Head != "" {
 		step.Ops = withInReviewSHA(step.Ops, f.PR.Head)
 	}
@@ -882,6 +917,37 @@ func doTick(ctx context.Context, dir, ref, text string, budget foreman.ClaimGate
 		}
 	}
 	return step, nil
+}
+
+// conflictFacts fills in what the plan needs of the other lanes' conflicts and, once the
+// lane's conflict wakes are used, of what merged between them (ADR 0041).
+func (e *laneEnv) conflictFacts(ctx context.Context, f *foreman.Facts, baseRef string, stderr io.Writer) error {
+	if f.Operator {
+		return nil
+	}
+	project := e.a.Project.Name
+	all, err := foreman.ConflictLanes(e.jr, project, e.now)
+	if err != nil {
+		return err
+	}
+	if ahead, files, ok := foreman.ConflictAhead(f.Item.ID, all, e.now); ok {
+		f.ConflictAhead = &foreman.ConflictWait{On: ahead.Item, Name: ahead.Name, Files: files}
+	}
+	at, onto, woken := foreman.FirstConflictWake(f.Entries)
+	if !woken {
+		return nil
+	}
+	if d, err := foreman.Decide(f.Entries, watch.KindConflict); err != nil || d.Action == foreman.Wake {
+		return nil
+	}
+	var subjects string
+	if onto != "" {
+		if subjects, err = lane.Git(ctx, f.Worktree, "log", "--first-parent", "--format=%s", onto+".."+baseRef, "--"); err != nil {
+			fmt.Fprintln(stderr, "tick: warning: cannot read what merged since the first conflict:", oneLine(err.Error(), 200))
+		}
+	}
+	f.MergedBetween = foreman.MergedPulls(e.jr, project, subjects, at, foreman.PRNumber(f.Entries))
+	return nil
 }
 
 // failureLog reads the end of the failing jobs' logs for a failure about to be journaled. The

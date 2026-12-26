@@ -545,6 +545,15 @@ func (f *foremanClaims) prepare(ctx context.Context) *foreman.ClaimHold {
 			return &foreman.ClaimHold{Kind: foreman.HoldLanes, Reason: why}
 		}
 	}
+	// A lane that resolves a conflict is not overtaken by work that begins now (ADR 0041).
+	now := clock()
+	conflicts, err := foreman.ConflictLanes(f.jr, f.project, now)
+	if err != nil {
+		f.log("cannot look for lanes in a conflict: " + oneLine(err.Error(), 300))
+	}
+	if hold := foreman.ConflictClaimHold(conflicts, now); hold != nil {
+		return hold
+	}
 	if f.dry {
 		f.log("  would run: hyp fetch --ff (a dry run of the foreman fetches nothing)")
 		return nil

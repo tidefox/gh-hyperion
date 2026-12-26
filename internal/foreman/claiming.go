@@ -296,6 +296,9 @@ func (c *Claiming) one(ctx context.Context) string {
 		c.Log("main checkout ready; claiming resumed")
 	}
 	c.clear(HoldLanes)
+	if _, ok := c.clear(HoldConflict); ok {
+		c.Log("conflict wait over; claiming resumed")
+	}
 	if _, ok := c.clear(HoldContext); ok {
 		c.Log("agent-context files trusted; claiming resumed")
 	}
