@@ -43,7 +43,7 @@ func newSandboxedLane(t *testing.T, script func(key string) string, trial func(*
 	_, remote, api := setup(t)
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	dir, err := os.MkdirTemp("","hyp-commands-*")
+	dir, err := os.MkdirTemp("/var/tmp", "hyp-commands-*")
 	if err != nil {
 		t.Skipf("no /var/tmp: %v", err)
 	}
