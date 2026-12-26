@@ -495,7 +495,23 @@ func doClaimOnce(ctx context.Context, o claimOpts, stderr io.Writer) (lane.Info,
 	}
 
 	typ := lane.TypeOf(item.Title, plan.Spec)
-	_, branch, wt, err := freeName(ctx, repo, root, a.Project.Worktree, typ, item.Title)
+	// hyp push sends the branch to origin, whatever --repo says, so origin is asked.
+	origin, err := push.Origin(ctx, root)
+	if err != nil {
+		return lane.Info{}, fmt.Errorf("cannot ask GitHub which branch names were used, so nothing was claimed: %w", err)
+	}
+	gh, err := openGitHub(ctx, origin.Owner, origin.Repo, map[string]string{"contents": "read", "pull_requests": "read", "metadata": "read"}, stderr)
+	if err != nil {
+		return lane.Info{}, fmt.Errorf("cannot ask GitHub which branch names were used, so nothing was claimed: %w", err)
+	}
+	defer gh.Close()
+	_, branch, wt, err := freeName(ctx, repo, root, a.Project.Worktree, typ, item.Title, func(branch string) (bool, error) {
+		used, err := usedOnGitHub(ctx, gh.Client, origin, branch)
+		if err != nil {
+			return false, fmt.Errorf("cannot ask GitHub whether the branch name %s was used, so nothing was claimed: %w", branch, err)
+		}
+		return used, nil
+	})
 	if err != nil {
 		return lane.Info{}, err
 	}
@@ -959,22 +975,47 @@ func authorTrust(owner, appSlug string, extra []string) func(board.Item) string 
 	}
 }
 
-// freeName finds a slug whose branch and worktree path are both unused, adding -2, -3 and
-// so on to the title's slug.
-func freeName(ctx context.Context, repo lane.Repo, root, template, typ, title string) (slug, branch, wt string, err error) {
+// maxNames is how many names of one title a claim tries. A name once used on GitHub stays
+// taken, so a title that comes back again and again needs room.
+const maxNames = 100
+
+// freeName finds a slug whose branch and worktree path are both unused, here and by
+// usedRemotely, adding -2, -3 and so on to the title's slug.
+func freeName(ctx context.Context, repo lane.Repo, root, template, typ, title string, usedRemotely func(branch string) (bool, error)) (slug, branch, wt string, err error) {
 	base := lane.Slug(title)
-	for n := 1; n <= 20; n++ {
+	for n := 1; n <= maxNames; n++ {
 		slug = base
 		if n > 1 {
 			slug = fmt.Sprintf("%s-%d", base, n)
 		}
 		branch, wt = lane.Branch(typ, slug), lane.WorktreePath(root, template, typ, slug)
 		_, statErr := os.Lstat(wt)
-		if !repo.BranchExists(ctx, branch) && errors.Is(statErr, os.ErrNotExist) {
+		if repo.BranchExists(ctx, branch) || !errors.Is(statErr, os.ErrNotExist) {
+			continue
+		}
+		used, err := usedRemotely(branch)
+		if err != nil {
+			return "", "", "", err
+		}
+		if !used {
 			return slug, branch, wt, nil
 		}
 	}
-	return "", "", "", fmt.Errorf("branch %s and its numbered variants, or their worktrees, are all taken; remove the old ones", lane.Branch(typ, base))
+	return "", "", "", fmt.Errorf("branch %s and its numbered variants are all taken, here or on GitHub; change the item's title", lane.Branch(typ, base))
+}
+
+// usedOnGitHub reports whether remote has this branch, or ever had a pull request from it,
+// open, merged or closed: hyp push refuses a merged or closed one (checkBranchPRs).
+func usedOnGitHub(ctx context.Context, gh *ghapp.Client, remote push.Remote, branch string) (bool, error) {
+	_, err := gh.GetRef(ctx, remote.Owner, remote.Repo, "refs/heads/"+branch)
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, ghapp.ErrRefNotFound) {
+		return false, err
+	}
+	prs, err := gh.BranchPRs(ctx, remote.Owner, remote.Repo, branch)
+	return len(prs) > 0, err
 }
 
 // writeLaneFiles writes the lane's record to the state directory, where the hooks and the
