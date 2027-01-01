@@ -10,8 +10,9 @@ lanes never do. Commands: `docs/adapter.md`; the lane's side: `docs/lane-contrac
 
 ## Before anything
 
-- **Build `hyp` from the default branch** into a scratch directory and call it by path:
-  `go build -o <scratch>/hyp ./cmd/gh-hyperion`. Rebuild after a merge that changes it.
+- **Use the installed `hyp`.** If it is missing or too old (`unknown key` in the adapter), build
+  it from the default branch of a gh-hyperion clone into a scratch directory and call it by
+  path: `go build -o <scratch>/hyp ./cmd/gh-hyperion`.
 - **Credentials come from the owner, inline on each command, never exported or printed:**
   `HYPERION_APP_ID`, `HYPERION_APP_KEY` and `HYPERION_BOARD_TOKEN`, else the files `app-id`,
   `app.pem` and `board-token` under `~/.hyperion/` (or `HYPERION_HOME`), else the old
@@ -57,9 +58,9 @@ lane: the default is the last commit's subject.
 1. `hyp fetch`, then branch from the fresh default branch, one branch per change.
 2. Commit in the project's form. The `commit-msg` hook stamps `Assisted-by` from
    `HYPERION_HARNESS` and `HYPERION_MODEL`; without them CI rejects the commits.
-3. Before every push run what CI runs: the project's verify (here `go vet ./... && go test
-   ./...`), `hyp commits check -C . <base> HEAD`, `hyp attribution check --bots-file
-   .github/hyperion-bots.txt <base> HEAD` and `scripts/scrub.sh <base>`.
+3. Before every push run the project's verify (`commands.verify` in `hyp adapter check --json`)
+   and `hyp commits check -C . <base> HEAD`. In gh-hyperion, also run `hyp attribution check
+   --bots-file .github/hyperion-bots.txt <base> HEAD` and `scripts/scrub.sh <base>`.
 4. `hyp push` with a title and a body saying what changed, why and what was checked.
 5. Read CI with `hyp gh -- pr checks <n>`; on red, read the log, fix, push again.
 6. **The owner merges.** Never merge, approve or use `--admin`.
