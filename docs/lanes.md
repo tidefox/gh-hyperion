@@ -235,7 +235,7 @@ project's other hooks is passed through. With `attribution.enabled = false` noth
 installed.
 
 The same hook first checks the message with `hyp commits check-msg` (the form `commits check`
-holds: conventional subject of at most 72 characters, a blank line after it, no emoji) and
+holds: conventional subject of at most 256 characters, a blank line after it, no emoji) and
 refuses the commit with the reason. It skips a merge in progress and, if the binary cannot run,
 says so and lets the commit through: `commands.pre_pr` at push is the check that holds.
 

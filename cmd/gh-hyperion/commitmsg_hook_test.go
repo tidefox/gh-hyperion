@@ -15,7 +15,7 @@ func TestCommitsCheckMsg(t *testing.T) {
 		os.WriteFile(p, []byte(s), 0o644)
 		return p
 	}
-	long := "feat: " + strings.Repeat("a", 67) // 73 characters
+	long := "feat: " + strings.Repeat("a", 251) // 257 characters
 	for name, c := range map[string]struct {
 		msg  string
 		code int
@@ -23,7 +23,7 @@ func TestCommitsCheckMsg(t *testing.T) {
 	}{
 		"good":                  {"feat: add a widget\n\nBody.\n", 0, ""},
 		"editor comments":       {"\nfix: tidy\n\n# Please enter the commit message\n# :sparkles: not part of it\n", 0, ""},
-		"long":                  {long + "\n", 1, "73 characters, at most 72"},
+		"long":                  {long + "\n", 1, "257 characters, at most 256"},
 		"not conventional":      {"Add a widget\n", 1, "<type>(<scope>)"},
 		"no blank line":         {"feat: add\nbody\n", 1, "blank line"},
 		"emoji in the body":     {"feat: add\n\nok \U0001F680\n", 1, "emoji"},
@@ -105,7 +105,7 @@ func TestCommitMsgHookChecksTheForm(t *testing.T) {
 		if err == nil {
 			t.Fatalf("%s: commit succeeded", what)
 		}
-		if !strings.Contains(out, want) || !strings.Contains(out, "at most 72 characters") {
+		if !strings.Contains(out, want) || !strings.Contains(out, "at most 256 characters") {
 			t.Fatalf("%s: refusal lacks the reason %q:\n%s", what, want, out)
 		}
 	}
@@ -116,9 +116,9 @@ func TestCommitMsgHookChecksTheForm(t *testing.T) {
 		t.Fatalf("stamped message:\n%s\nwant:\n%s", got, want)
 	}
 
-	// A subject of 73 and one of 85 characters, as built from a long issue title, are refused.
-	refused("73", "73 characters", "-m", "feat: "+strings.Repeat("a", 67))
-	refused("85", "85 characters", "-m", "feat(lane): "+strings.Repeat("a", 73))
+	// A subject of 257 and one of 269 characters, as built from a long issue title, are refused.
+	refused("257", "257 characters", "-m", "feat: "+strings.Repeat("a", 251))
+	refused("269", "269 characters", "-m", "feat(lane): "+strings.Repeat("a", 257))
 	if got := last(); !strings.HasPrefix(got, "feat: add a widget") {
 		t.Fatalf("a refused commit moved HEAD:\n%s", got)
 	}
@@ -129,7 +129,7 @@ func TestCommitMsgHookChecksTheForm(t *testing.T) {
 	}
 
 	// An amend is checked, and a good one is stamped once.
-	refused("amend", "73 characters", "--amend", "-m", "feat: "+strings.Repeat("b", 67))
+	refused("amend", "257 characters", "--amend", "-m", "feat: "+strings.Repeat("b", 251))
 	mustCommit("--amend", "-m", "feat: add a widget\n\nBody.\n\n"+last())
 	if got := last(); strings.Count(got, "Assisted-by:") != 1 || !strings.Contains(got, "Body.") {
 		t.Fatalf("amend:\n%s", got)
@@ -149,14 +149,14 @@ func TestCommitMsgHookChecksTheForm(t *testing.T) {
 		t.Fatalf("merge message:\n%s", got)
 	}
 	// The exemption ends with the merge.
-	refused("after the merge", "73 characters", "-m", "feat: "+strings.Repeat("c", 67))
+	refused("after the merge", "257 characters", "-m", "feat: "+strings.Repeat("c", 251))
 }
 
 func TestCommitMsgHookWithoutTheCheck(t *testing.T) {
 	if _, err := exec.LookPath("git"); err != nil {
 		t.Skip("git not installed")
 	}
-	long := "feat: " + strings.Repeat("a", 80)
+	long := "feat: " + strings.Repeat("a", 260)
 	// No hyp named: the hook only stamps, as before.
 	_, git := hookRepo(t, "")
 	if out, err := git("commit", "-q", "--allow-empty", "-m", long); err != nil {

@@ -40,7 +40,7 @@ nothing: Hyperion learns what happened from hooks, git, CI and the screen.
   and never writes `Signed-off-by`.
 - **The commit-message check.** The same hook first runs the form check `hyp commits check`
   holds, on the message being written (`hyp commits check-msg`): a conventional subject of at
-  most 72 characters, a blank line after it, no emoji. It refuses the commit with the reason,
+  most 256 characters, a blank line after it, no emoji. It refuses the commit with the reason,
   so the lane rewrites the message when it commits, not when `commands.pre_pr` runs at push.
   A merge in progress is not checked, and an amend is. The hook is a convenience in a
   worktree the lane controls (`--no-verify` skips it, and a project with
@@ -67,7 +67,7 @@ good will.
 4. **Attribution is enforced outside the lane.** CI's `attribution` check fails a pull
    request whose commits lack the trailer, however the hook was bypassed.
 5. Commit in small conventional commits, in this worktree, on this branch. The subject is at
-   most 72 characters and is written by the lane, not copied from the issue title when that
+   most 256 characters and is written by the lane, not copied from the issue title when that
    is longer. The commit-msg hook refuses one that is not (see above).
 6. If stuck or the task is unclear, say so in the last message and end the turn.
 

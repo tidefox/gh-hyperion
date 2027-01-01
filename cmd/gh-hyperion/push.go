@@ -59,7 +59,7 @@ const pushUsage = `  gh-hyperion push [-C dir] [--force] [--title t] [--body-fil
       fail, blocked and not_verified (naming the state and the SHA, journaling
       pre_pr_failed and minting no token); outside a lane there is no verdict check. In a
       lane, a pull request opened with no --title takes a conventional commit subject of
-      at most 72 characters (the item's title when it qualifies, else the single commit's
+      at most 256 characters (the item's title when it qualifies, else the single commit's
       subject, else normalized from it; outside a lane, the subject of HEAD, normalized if
       needed; an explicit --title must already qualify), and one opened with no --body-file opens
       with the lane's own summary, .hyperion/pr-summary.md (a regular file, never a symlink; cut
@@ -464,7 +464,7 @@ func laneRecord(dir string) (project, item string) {
 //   - In a lane, the item's title from the authoritative lane record when it already
 //     qualifies; otherwise the single commit's subject on the branch when there is one and
 //     it qualifies; otherwise the item's title (or HEAD's subject when blank) normalized into
-//     a conventional subject of at most 72 characters.
+//     a conventional subject of at most 256 characters.
 //   - Outside a lane, the subject of HEAD when it qualifies, otherwise normalized.
 func defaultPRTitle(ctx context.Context, dir, branch string) (string, error) {
 	jr, err := journal.New("")

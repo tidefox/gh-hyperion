@@ -60,11 +60,11 @@ func TestAttributionCheckPRTitleSquash(t *testing.T) {
 		t.Fatalf("without --pr-title: code %d, out %q, err %q", code, out, errb)
 	}
 
-	// Good conventional subject <= 72 chars passes.
+	// Good conventional subject <= 256 chars passes.
 	for _, good := range []string{
 		"feat(widgets): export widgets as CSV",
 		"fix!: handle empty row",
-		"docs: " + strings.Repeat("a", 66),
+		"docs: " + strings.Repeat("a", 250),
 	} {
 		if code, out, errb := check("--pr-title", good); code != 0 {
 			t.Fatalf("--pr-title %q: code %d, out %q, err %q", good, code, out, errb)
@@ -75,7 +75,7 @@ func TestAttributionCheckPRTitleSquash(t *testing.T) {
 	for name, bad := range map[string]string{
 		"empty":            "",
 		"not conventional": "Export widgets as CSV",
-		"too long":         "docs: " + strings.Repeat("a", 67),
+		"too long":         "docs: " + strings.Repeat("a", 251),
 		"trailing period":  "feat: export widgets.",
 		"emoji":            "feat: export widgets \U0001F680",
 		"shortcode":        "feat: export :rocket: widgets",

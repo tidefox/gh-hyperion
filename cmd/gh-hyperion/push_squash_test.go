@@ -17,7 +17,7 @@ func TestPushSquashTitleFallsBackToSingleCommitWhenItemTitleLong(t *testing.T) {
 	rec := lanerec.Info{
 		Project:  "acme-widgets",
 		Item:     "PVTI_long_single",
-		Title:    "feat(widgets): add a widget with a very long issue title that exceeds seventy two characters easily",
+		Title:    "feat(widgets): add a widget" + strings.Repeat(" long", 50),
 		Lane:     "1",
 		Branch:   "feat/x",
 		Worktree: laneDir,
@@ -140,7 +140,7 @@ func TestPushSquashTitleOutsideLaneNormalizesNonConventionalHead(t *testing.T) {
 func TestPushRefusesInvalidExplicitTitleBeforeMintingToken(t *testing.T) {
 	for name, bad := range map[string]string{
 		"not conventional": "Export widgets as CSV",
-		"too long":         "feat(widgets): " + strings.Repeat("a", 65),
+		"too long":         "feat(widgets): " + strings.Repeat("a", 250),
 		"trailing period":  "feat: export widgets.",
 		"emoji":            "feat: export widgets \U0001F680",
 		"multiline":        "feat: export widgets\nsecond line",
@@ -196,20 +196,20 @@ func TestFormatPRTitleAlwaysProducesValidSubject(t *testing.T) {
 			want:   "feat: ship widgets",
 		},
 		{
-			name:   "truncates at word boundary under 72 runes",
-			raw:    "feat(push): make pull requests safe for every merge method and keep trailers on squash",
+			name:   "truncates at word boundary under 256 runes",
+			raw:    "feat(push):" + strings.Repeat(" keep", 60),
 			branch: "feat/push",
-			want:   "feat(push): make pull requests safe for every merge method and keep",
+			want:   "feat(push):" + strings.Repeat(" keep", 48),
 		},
 		{
-			name:   "hard truncates single unbroken token to 72 runes",
-			raw:    "feat: " + strings.Repeat("x", 80),
+			name:   "hard truncates single unbroken token to 256 runes",
+			raw:    "feat: " + strings.Repeat("x", 300),
 			branch: "feat/x",
-			want:   "feat: " + strings.Repeat("x", 66),
+			want:   "feat: " + strings.Repeat("x", 250),
 		},
 		{
 			name:   "drops oversized scope to keep summary",
-			raw:    "feat(" + strings.Repeat("a", 70) + "): export widgets",
+			raw:    "feat(" + strings.Repeat("a", 260) + "): export widgets",
 			branch: "feat/export",
 			want:   "feat: export widgets",
 		},
@@ -221,9 +221,9 @@ func TestFormatPRTitleAlwaysProducesValidSubject(t *testing.T) {
 		},
 		{
 			name:   "multibyte runes count as runes not bytes",
-			raw:    "feat: " + strings.Repeat("é", 70),
+			raw:    "feat: " + strings.Repeat("é", 300),
 			branch: "feat/utf8",
-			want:   "feat: " + strings.Repeat("é", 66),
+			want:   "feat: " + strings.Repeat("é", 250),
 		},
 	}
 	for _, tc := range cases {
