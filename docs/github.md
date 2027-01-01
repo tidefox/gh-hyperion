@@ -327,7 +327,7 @@ whose head is this branch, open or not, and refuses with nothing pushed when:
   without `--no-pr`), because the pull request would be empty.
 
 When opening a pull request (without `--no-pr`), `hyp push` guarantees that its title is a
-single-line conventional commit subject of at most 72 characters (safe to become a squash
+single-line conventional commit subject of at most 256 characters (safe to become a squash
 commit headline): with no `--title`, in a lane it uses the item's title when it qualifies,
 else the single commit's subject when the branch has one qualifying commit, else normalizes
 the item's title (or `HEAD`'s subject when blank) using the branch's type prefix; outside a

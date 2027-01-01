@@ -18,7 +18,7 @@ const attributionUsage = `  gh-hyperion attribution check [flags] <base> <head>
       Assisted-by: <harness>:<model> trailer, names no co-author but the supervising
       human (--coauthor, repeatable; else the adapter's attribution.human_coauthor, if
       the repository has an adapter), and no bot signs off. With --pr-title, also checks
-      the pull request title as a conventional commit subject of at most 72 characters
+      the pull request title as a conventional commit subject of at most 256 characters
       when the merge method (--merge-method, else the adapter's merge.auto) is squash or
       unset; rebase and merge keep the per-commit checks unchanged.
 

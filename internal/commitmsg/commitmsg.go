@@ -16,7 +16,7 @@ import (
 )
 
 // MaxSubject is the longest subject line allowed, in characters.
-const MaxSubject = 72
+const MaxSubject = 256
 
 // Types are the conventional-commit types allowed in a subject.
 var Types = []string{"feat", "fix", "docs", "test", "refactor", "perf", "build", "ci", "chore", "revert"}

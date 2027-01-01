@@ -344,7 +344,7 @@ func TestInstallHooksRunsTheFormCheck(t *testing.T) {
 	}
 	// A stand-in for hyp: it refuses a message whose first line mentions "long".
 	hyp := filepath.Join(t.TempDir(), "hyp")
-	os.WriteFile(hyp, []byte("#!/bin/sh\n[ \"$1 $2\" = \"commits check-msg\" ] || exit 2\nif head -n 1 \"$3\" | grep -q long; then echo 'subject too long: 99 characters, at most 72'; exit 1; fi\n"), 0o755)
+	os.WriteFile(hyp, []byte("#!/bin/sh\n[ \"$1 $2\" = \"commits check-msg\" ] || exit 2\nif head -n 1 \"$3\" | grep -q long; then echo 'subject too long: 257 characters, at most 256'; exit 1; fi\n"), 0o755)
 	opts := HookOpts{Enabled: true, Trailer: "Assisted-by", Bots: []string{"acme-bot@users.noreply.github.com"}, Hyp: hyp}
 	if err := InstallHooks(ctx, wt, opts); err != nil {
 		t.Fatal(err)
@@ -360,7 +360,7 @@ func TestInstallHooksRunsTheFormCheck(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=Test", "GIT_AUTHOR_EMAIL=acme-bot@users.noreply.github.com",
 		"GIT_COMMITTER_NAME=Test", "GIT_COMMITTER_EMAIL=acme-bot@users.noreply.github.com")
 	out, err := cmd.CombinedOutput()
-	if err == nil || !strings.Contains(string(out), "subject too long: 99 characters") {
+	if err == nil || !strings.Contains(string(out), "subject too long: 257 characters") {
 		t.Fatalf("a bad message was not refused with the reason: %v\n%s", err, out)
 	}
 }
@@ -555,7 +555,7 @@ func TestBriefFirstAttempt(t *testing.T) {
 		"# Add widget export", "acme/widgets#21 (https://github.com/acme/widgets/issues/21)", "Lane 1, branch `feat/add-widget-export`",
 		"Export CSV.", "## Done when\n\nacme export prints CSV", "- `internal/export`", "You hold no GitHub credential",
 		"end your turn", "run `make verify`", "2 tries",
-		"subject at most 72 characters", "do not copy the issue title when it is longer",
+		"subject at most 256 characters", "do not copy the issue title when it is longer",
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("brief lacks %q:\n%s", want, got)

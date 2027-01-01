@@ -18,7 +18,7 @@ const usage = `usage:
 ` + bareUsage + "\n" + attributionUsage + `
   gh-hyperion commits check [-C dir] <base> <head>
       Checks the form of every non-merge commit message in base..head: a
-      conventional-commit subject of at most 72 characters, a blank line after
+      conventional-commit subject of at most 256 characters, a blank line after
       it, and no emoji.
   gh-hyperion commits check-msg <file>
       Checks one commit message the same way, as the commit-msg hook does: exit 1 with
